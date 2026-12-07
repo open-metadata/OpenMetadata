@@ -20,10 +20,11 @@ import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import { EntityStatus } from '../../../generated/entity/data/searchIndex';
+import { User } from '../../../generated/entity/teams/user';
 import '../entity-matrix/entityMatrix';
 import { SearchCorpus, serveSearch } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 export const modal = () => page.getByTestId('advanced-search-modal');
@@ -159,6 +160,8 @@ export interface Explore {
   searches: URLSearchParams[];
   /** Every aggregate (value suggestion) request, in order. */
   aggregates: URLSearchParams[];
+  /** Every tab count (`/search/entityTypeCounts`) request, in order. */
+  counts: URLSearchParams[];
 }
 
 /**
@@ -168,17 +171,34 @@ export interface Explore {
  * draws on the same values, so a test picks distinct ones per field) and the
  * custom property summary (`customProperties`). Explore opens its first
  * result in the summary panel, so the panel's reads are served too.
+ *
+ * With a search term Explore also asks for every tab's count: `counts` gives
+ * the doc count per entity type, and `beforeCounts` runs before each answer
+ * (await in it to hold the answer back; return false to fail it with a 503).
+ * The open tab's badge shows its own results' total, so a test keeps that
+ * tab's corpus the size of its count.
  */
 export const serveExplore = ({
   corpus = {},
   values = [],
   customProperties = {},
+  counts = {},
+  beforeCounts,
+  suggestFrom,
 }: {
   corpus?: SearchCorpus;
   values?: string[];
+  /** Suggest `values` only to a request for this index and field. */
+  suggestFrom?: { index: string; field: string };
   customProperties?: Record<string, unknown[]>;
+  counts?: Record<string, number>;
+  beforeCounts?: () => boolean | Promise<boolean>;
 } = {}): Explore => {
-  const explore: Explore = { searches: serveSearch(corpus), aggregates: [] };
+  const explore: Explore = {
+    searches: serveSearch(corpus),
+    aggregates: [],
+    counts: [],
+  };
 
   worker.use(
     http.get('/api/v1/search/aggregate', ({ request }) => {
@@ -186,16 +206,43 @@ export const serveExplore = ({
       explore.aggregates.push(params);
       const field = params.get('field') ?? '';
       const include = new RegExp(`^${params.get('value') ?? '.*'}$`, 'i');
+      const suggests =
+        !suggestFrom ||
+        (params.get('index') === suggestFrom.index &&
+          field === suggestFrom.field);
 
       return HttpResponse.json({
         hits: { total: { value: 0 }, hits: [] },
         aggregations: {
           [`sterms#${field}`]: {
             buckets: values
-              .filter((key) => include.test(key))
+              .filter((key) => suggests && include.test(key))
               .map((key) => ({ key, doc_count: 1 })),
           },
         },
+      });
+    }),
+    http.get('/api/v1/search/entityTypeCounts', async ({ request }) => {
+      explore.counts.push(new URL(request.url).searchParams);
+      if (beforeCounts && !(await beforeCounts())) {
+        return HttpResponse.json(
+          { code: 503, message: 'Count unavailable' },
+          { status: 503 }
+        );
+      }
+      const buckets = Object.entries(counts).map(([key, docCount]) => ({
+        key,
+        doc_count: docCount,
+      }));
+
+      return HttpResponse.json({
+        hits: {
+          total: {
+            value: buckets.reduce((sum, { doc_count }) => sum + doc_count, 0),
+          },
+          hits: [],
+        },
+        aggregations: { 'sterms#entityType': { buckets } },
       });
     }),
     http.get('/api/v1/metadata/types/customProperties', () =>
@@ -235,8 +282,12 @@ export const serveExplore = ({
 };
 
 /** Opens Explore (all data assets) and waits for its toolbar. */
-export const openExplore = async (url = '/explore') => {
-  const screen = await renderApp(url);
+export const openExplore = async (
+  url = '/explore',
+  user?: User,
+  options?: RenderAppOptions
+) => {
+  const screen = await renderApp(url, user, options);
 
   await expect
     .element(page.getByRole('button', { name: 'Tools' }), {
@@ -256,6 +307,21 @@ const pickSuggestion = async (scope: Locator, value: string) => {
   await userEvent.fill(input, value);
 
   await expect.poll(() => isOpen(input)).toBe(true);
+  // The list is filtered 300 ms after typing and shrinks around the option;
+  // a click before then lands on an option that is still moving.
+  await expect
+    .poll(() => {
+      const keys = page
+        .getByRole('option')
+        .elements()
+        .map((option) => option.dataset.key?.toLowerCase() ?? '');
+
+      return (
+        keys.length > 0 &&
+        keys.every((key) => key.includes(value.toLowerCase()))
+      );
+    })
+    .toBe(true);
 
   await userEvent.click(page.getByCSS(`[role="option"][data-key="${value}"]`), {
     timeout: 10_000,
@@ -312,7 +378,7 @@ export const queryFilterOf = (search: URLSearchParams) =>
   JSON.parse(search.get('query_filter') ?? '{}');
 
 /** A results search (not a count): the one whose filter the results follow. */
-const isResultsSearch = (search: URLSearchParams) =>
+export const isResultsSearch = (search: URLSearchParams) =>
   search.get('size') !== '0' && search.has('query_filter');
 
 /**

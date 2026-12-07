@@ -65,6 +65,15 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
   // would only produce a 400 the admin cannot act on.
   const isHighlightAllowed = Boolean(entityFieldConfig?.highlight);
 
+  // Restore defaults replaces the field from outside; show its new values.
+  useEffect(() => {
+    setFieldWeight(field.weight);
+  }, [field.weight]);
+
+  useEffect(() => {
+    setFieldMatchType(field.matchType || MatchType.Standard);
+  }, [field.matchType]);
+
   useEffect(() => {
     // If initialOpen is true, open this panel automatically
     if (initialOpen) {
