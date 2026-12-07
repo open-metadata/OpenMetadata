@@ -18,7 +18,7 @@
  * instead. Each edit asserts the PATCH the panel sent and what it shows.
  */
 import { http, HttpResponse } from 'msw';
-import { describe, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { servePickers, USERS } from '../entity-matrix/entityMatrix';
 import {
   editDescription,
@@ -41,8 +41,9 @@ import { serveEntity } from '../fixtures/entityPage';
 import { GLOSSARY, GLOSSARY_TERMS } from '../fixtures/glossary';
 import { PERSONAL_DATA_PERSONAL } from '../fixtures/tags';
 import { EMPTY_LIST, worker } from '../msw';
+import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import { serveGlossaryPage } from './glossaryPage';
 
 const TABLE = PANEL_ENTITIES.Table;
@@ -74,6 +75,21 @@ const openFromAssetsTab = async (): Promise<OpenPanel> => {
     )
   );
   await renderApp(`/glossary/${TERM_FQN}/assets`);
+
+  // The term page asks for its asset count 500ms after load and the new count
+  // makes the tab search again under the click; networkIdle can't see a timer.
+  await expect
+    .poll(
+      () =>
+        searches.some(
+          (params) =>
+            params.get('index') === 'all' && params.get('size') === '0'
+        ),
+      { timeout: scaled(10_000) }
+    )
+    .toBe(true);
+
+  await networkIdle();
   await selectHit(entity.fullyQualifiedName ?? '', entity.name);
 
   return {

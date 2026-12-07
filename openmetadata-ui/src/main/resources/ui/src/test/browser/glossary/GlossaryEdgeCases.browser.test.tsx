@@ -24,7 +24,6 @@ import { page, userEvent } from 'vitest/browser';
 import { CreateGlossary } from '../../../generated/api/data/createGlossary';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import { worker } from '../msw';
-import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -177,15 +176,11 @@ describe('Glossary edge cases', suiteTimeout(200_000), () => {
     });
     await open([nest(1)]);
 
-    await expandRow('Level1');
+    for (let level = 1; level < 10; level++) {
+      await expandRow(`Level${level}`);
 
-    await expect.element(termLink('Level2')).toBeVisible();
-
-    await expandRow('Level2');
-
-    await expect.element(termLink('Level3')).toBeVisible();
-
-    await networkIdle();
+      await expect.element(termLink(`Level${level + 1}`)).toBeVisible();
+    }
   });
 
   test.each([

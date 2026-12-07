@@ -239,7 +239,15 @@ describe.each([
         )
       ).toEqual([0, 0, 0, 0]);
 
-      if (page.getByTestId('manage-button').query()) {
+      // A domain hides the whole menu; a data product keeps it, without
+      // delete or rename.
+      if (kind === 'domain') {
+        await expect
+          .element(page.getByTestId('manage-button'))
+          .not.toBeInTheDocument();
+      } else {
+        await expect.element(page.getByTestId('manage-button')).toBeVisible();
+
         const items = await manageMenuItems();
 
         expect(items.map((item) => item.elements().length)).toEqual([0, 0]);

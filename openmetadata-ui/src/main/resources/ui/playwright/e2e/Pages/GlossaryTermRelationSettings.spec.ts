@@ -396,7 +396,7 @@ test.describe('Glossary Term Relation Settings', () => {
   test(
     'parallel API writers both create relationship types',
     migratedTo.javaIT(
-      'RelationshipTypeResourceIT#post_concurrentCreatesFromTwoClients_201'
+      'RelationshipTypeResourceIT#post_twoConcurrentCreates_201'
     ),
     async () => {
       // Independent request contexts ensure the first-class relationship type API accepts concurrent

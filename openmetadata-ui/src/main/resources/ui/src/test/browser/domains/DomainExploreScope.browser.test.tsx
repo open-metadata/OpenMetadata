@@ -221,6 +221,7 @@ describe('Explore under a navbar domain pick', suiteTimeout(180_000), () => {
   });
 
   test('the navbar search suggests only the picked domain’s assets', async () => {
+    const answered: string[] = [];
     worker.use(
       http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
       http.get('/api/v1/search/query', ({ request }) => {
@@ -230,6 +231,7 @@ describe('Explore under a navbar domain pick', suiteTimeout(180_000), () => {
           ASSETS,
           params.get('query_filter') ?? ''
         ).filter((a) => a.name.toLowerCase().includes(q));
+        answered.push(q);
 
         return HttpResponse.json({
           hits: {
@@ -262,6 +264,10 @@ describe('Explore under a navbar domain pick', suiteTimeout(180_000), () => {
       .toBeVisible();
 
     await userEvent.fill(box, 'domainless_table');
+
+    // The bar debounces by 400ms, longer than networkIdle's quiet window.
+    await expect.poll(() => answered).toContain('domainless_table');
+
     await networkIdle();
 
     await expect

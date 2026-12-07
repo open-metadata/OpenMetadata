@@ -159,15 +159,22 @@ describe(
     ])('each card shows the asset count it reads, with %s', async (_, n) => {
       await open({ Finance: n, Marketing: n, Revenue: n });
 
+      const assets = `${n} assets`;
+
       await expect
-        .element(domainsCard().getByTestId(`domain-card-${FINANCE.id}`))
-        .toHaveTextContent(String(n));
+        .element(
+          domainsCard()
+            .getByTestId(`domain-card-${FINANCE.id}`)
+            .getByTestId('domain-asset-count')
+        )
+        .toHaveTextContent(new RegExp(`^${assets}$`));
       await expect
-        .element(productsCard().getByText(PRODUCT.displayName))
-        .toBeVisible();
-      await expect
-        .poll(() => productsCard().element().textContent)
-        .toContain(String(n));
+        .element(
+          productsCard()
+            .getByTestId(`data-product-card-${PRODUCT.id}`)
+            .getByTestId('data-product-asset-count')
+        )
+        .toHaveTextContent(new RegExp(`^${assets}$`));
     });
 
     test('Domains shows only the navbar-picked domain', async () => {

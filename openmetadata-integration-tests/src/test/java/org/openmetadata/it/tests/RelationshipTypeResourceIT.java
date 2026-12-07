@@ -83,7 +83,7 @@ public class RelationshipTypeResourceIT
   }
 
   @Test
-  void post_concurrentCreatesFromTwoClients_201(TestNamespace ns) {
+  void post_twoConcurrentCreates_201(TestNamespace ns) {
     CompletableFuture<RelationshipType> first =
         CompletableFuture.supplyAsync(() -> createEntity(request(ns.prefix("parallelA"))));
     CompletableFuture<RelationshipType> second =

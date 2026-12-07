@@ -52,18 +52,23 @@ const PAGES = [
 
 type Page_ = (typeof PAGES)[number];
 
-/** Only the View operations allowed, as for a view-only user. */
+const viewOnlyAccess = ({ params }: { params: Record<string, unknown> }) =>
+  HttpResponse.json({
+    resource: params.type,
+    permissions: Object.values(Operation).map((operation) => ({
+      operation,
+      access: operation.startsWith('View') ? 'allow' : 'deny',
+    })),
+  });
+
+/**
+ * Only the View operations allowed, as for a view-only user. A domain page
+ * asks for its permissions by id, a data product's by name.
+ */
 const viewOnly = () =>
   worker.use(
-    http.get('/api/v1/permissions/:type/name/:fqn', ({ params }) =>
-      HttpResponse.json({
-        resource: params.type,
-        permissions: Object.values(Operation).map((operation) => ({
-          operation,
-          access: operation.startsWith('View') ? 'allow' : 'deny',
-        })),
-      })
-    )
+    http.get('/api/v1/permissions/:type/name/:fqn', viewOnlyAccess),
+    http.get('/api/v1/permissions/:type/:id', viewOnlyAccess)
   );
 
 let searches: URLSearchParams[] = [];
@@ -192,12 +197,21 @@ describe(
         viewOnly();
         await open(p);
 
-        await expect
-          .element(page.getByTestId('edit-tier'))
-          .not.toBeInTheDocument();
-        await expect
-          .element(page.getByTestId('edit-certification'))
-          .not.toBeInTheDocument();
+        // The fixtures carry no tier or certification, so an editor would get
+        // the Add controls; the widgets themselves still render for a viewer.
+        await expect.element(page.getByTestId('tier')).toBeVisible();
+        await expect.element(page.getByTestId('certification')).toBeVisible();
+
+        for (const control of [
+          'add-tier',
+          'edit-tier',
+          'add-certification',
+          'edit-certification',
+        ]) {
+          await expect
+            .element(page.getByTestId(control))
+            .not.toBeInTheDocument();
+        }
       }
     );
   }

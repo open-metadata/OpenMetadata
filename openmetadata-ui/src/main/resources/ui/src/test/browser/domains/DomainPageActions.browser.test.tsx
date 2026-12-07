@@ -19,7 +19,7 @@
  * checked against what the page sent and what it shows after the round trip.
  */
 import { http, HttpResponse } from 'msw';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { Domain } from '../../../generated/entity/domains/domain';
@@ -209,6 +209,8 @@ describe('Domain and data product page actions', suiteTimeout(150_000), () => {
     const write = vi
       .spyOn(navigator.clipboard, 'writeText')
       .mockResolvedValue(undefined);
+    // Browser tests share one page (isolate: false); a failure must not leave it mocked.
+    onTestFinished(() => write.mockRestore());
     await openDomain();
 
     await userEvent.click(page.getByTestId('entity-header-copy-button'));
@@ -218,8 +220,6 @@ describe('Domain and data product page actions', suiteTimeout(150_000), () => {
       .toEqual([
         expect.stringContaining(`/domain/${DOMAIN.fullyQualifiedName}`),
       ]);
-
-    write.mockRestore();
   });
 });
 

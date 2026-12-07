@@ -19,7 +19,6 @@
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
-import { cleanup } from 'vitest-browser-react';
 import { Locator, page, userEvent } from 'vitest/browser';
 import { openPanel, panel } from '../entity-matrix/entityColumnPanel.contract';
 import {
@@ -331,22 +330,8 @@ describe(
         expect.objectContaining({ path: '/mutuallyExclusive', value: true })
       );
 
-      // A term's flag is fixed at creation: the server ignores the PATCH
-      // (GlossaryTermResourceIT#patch_mutuallyExclusive_afterCreation_isIgnored),
-      // so the picker still reads the children as multi-pick.
-      await cleanup();
-      await mountTable();
-      serveMeGlossary(G, false, [
-        {
-          name: 'Parent',
-          mutuallyExclusive: false,
-          children: children('Child', 2),
-        },
-      ]);
-      await openAndSearch(at('Parent', 'Child1'));
-
-      await expectCheckbox(at('Parent', 'Child1'));
-      await expectCheckbox(at('Parent', 'Child2'));
+      // The server keeps the flag a term was created with; that half is
+      // GlossaryTermResourceIT#patch_mutuallyExclusive_afterCreation_isIgnored.
     });
   }
 );
