@@ -1,6 +1,6 @@
 
 #
-# Security overrides: certifi, dnspython, filelock, oauthlib, snowflake-connector-python, uv, virtualenv, python-discovery, GitPython, PyJWT, pymongo, tornado, urllib3, OpenTelemetry, thrift, databricks-sql-connector, sqlparse, pyarrow, pydantic.
+# Security overrides: certifi, dnspython, filelock, oauthlib, snowflake-connector-python, uv, virtualenv, python-discovery, GitPython, PyJWT, pymongo, tornado, urllib3, OpenTelemetry, thrift, databricks-sql-connector, sqlparse, pyarrow, pydantic, httpx2, httpcore2.
 # Re-apply these overrides after regenerating from upstream: ADR:2026-10-23-ingestion-images-pin-python-security-packages-in-tree
 # This constraints file was automatically generated on 2026-09-17T09:17:15.849003
 # via `uv pip install --resolution highest` for the "v3-3-test" branch of Airflow.
@@ -401,12 +401,12 @@ hdfs==2.7.3
 hf-xet==1.6.0
 hmsclient==0.1.1
 hpack==4.2.0
-httpcore2==2.12.0
+httpcore2==2.18.0
 httpcore==1.0.9
 httplib2==0.32.0
 httpr==0.7.2
 httptools==0.8.0
-httpx2==2.12.0
+httpx2==2.18.0
 httpx==0.28.1
 huggingface_hub==1.31.0
 humanize==4.16.0
