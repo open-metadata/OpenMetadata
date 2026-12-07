@@ -2153,12 +2153,14 @@ public class SearchRepository {
    * entity to the durable retry outbox. Returns {@code false} (run inline) for every non-flush
    * caller — the post-commit search-index handler, reindex apps, lineage jobs.
    */
+  public static final String UPDATE_ENTITY_INDEX_OPERATION = "updateEntityIndex";
+
   private boolean deferEntityIndex(EntityInterface<?> entity, Long relationshipRevision) {
     EntityReference ref = entity.getEntityReference();
     return deferSearchWrite(
         new DeferredSearchWrite(
             () -> updateEntityIndex(entity, relationshipRevision),
-            "updateEntityIndex",
+            UPDATE_ENTITY_INDEX_OPERATION,
             entity.getId() != null ? entity.getId().toString() : null,
             entity.getFullyQualifiedName(),
             ref != null ? ref.getType() : null));

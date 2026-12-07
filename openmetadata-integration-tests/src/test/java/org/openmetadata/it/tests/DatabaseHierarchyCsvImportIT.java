@@ -27,6 +27,7 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -234,6 +235,82 @@ public class DatabaseHierarchyCsvImportIT {
     assertImported(
         importInto(client.databases(), hierarchy.parent, cleared, false), List.of(ENTITY_UPDATED));
     assertCleared(client.databaseSchemas().getByName(fqn, FIELDS));
+  }
+
+  @Test
+  void test_reorderedColumnsPreserveOrdinalsAndUnchangedReimportSkipsVersionBump(
+      final TestNamespace ns) throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Database database = createDatabase(client, ns);
+    final DatabaseSchema schema = createSchema(client, database, ns);
+    final Table alpha = createTable(client, schema.getFullyQualifiedName(), "alpha");
+    final Table beta = createTable(client, schema.getFullyQualifiedName(), "beta");
+
+    // 1. Unchanged recursive round-trip must not bump versions or disturb stored ordinals.
+    final String exported = client.databases().exportCsv(database.getFullyQualifiedName(), true);
+    final List<List<String>> exportedRows = recordsOf(exported);
+    assertImported(
+        importInto(client.databases(), database.getFullyQualifiedName(), exported, false),
+        Collections.nCopies(exportedRows.size(), ENTITY_UPDATED));
+
+    assertEquals(
+        alpha.getVersion(),
+        client.tables().getByName(alpha.getFullyQualifiedName()).getVersion(),
+        0.001,
+        "Unchanged re-import must not bump table version");
+    assertEquals(
+        beta.getVersion(),
+        client.tables().getByName(beta.getFullyQualifiedName()).getVersion(),
+        0.001,
+        "Unchanged re-import must not bump table version");
+
+    // 2. Sort rows alphabetically by name* (placing columns before their table rows and
+    // interleaving tables, as spreadsheet sorts do), edit one column description, and add a new
+    // column. Results must come back in input order, existing ordinals stay 1..3, new column is 4.
+    final int descIndex = RECURSIVE_HEADER.indexOf("description");
+    final int fqnIndex = RECURSIVE_HEADER.indexOf(FQN);
+    final List<List<String>> editedRows = new ArrayList<>();
+    for (List<String> row : exportedRows) {
+      final List<String> copy = new ArrayList<>(row);
+      if ((alpha.getFullyQualifiedName() + ".status").equals(copy.get(fqnIndex))) {
+        copy.set(descIndex, "Updated status description");
+      }
+      editedRows.add(copy);
+    }
+    editedRows.add(
+        rowOf(RECURSIVE_HEADER, columnCells("zeta", beta.getFullyQualifiedName() + ".zeta")));
+    editedRows.sort(Comparator.comparing(row -> row.getFirst()));
+
+    final String sortedCsv = csvOf(RECURSIVE_HEADER, editedRows);
+    final CsvImportResult result =
+        importInto(client.databases(), database.getFullyQualifiedName(), sortedCsv, false);
+    assertImported(result, Collections.nCopies(editedRows.size(), ENTITY_UPDATED));
+
+    final List<List<String>> resultRows = recordsOf(result.getImportResultsCsv());
+    final List<String> expectedInputNames = editedRows.stream().map(List::getFirst).toList();
+    final List<String> actualResultNames = resultRows.stream().map(row -> row.get(2)).toList();
+    assertEquals(
+        expectedInputNames,
+        actualResultNames,
+        "importResultsCsv must preserve the original spreadsheet row order");
+
+    final Table updatedAlpha = client.tables().getByName(alpha.getFullyQualifiedName(), "columns");
+    assertEquals(List.of(1, 2, 3), ordinalPositionsOf(updatedAlpha));
+    assertEquals(
+        "Updated status description",
+        updatedAlpha.getColumns().stream()
+            .filter(col -> "status".equals(col.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getDescription());
+
+    final Table updatedBeta = client.tables().getByName(beta.getFullyQualifiedName(), "columns");
+    assertEquals(List.of(1, 2, 3, 4), ordinalPositionsOf(updatedBeta));
+    assertEquals("zeta", updatedBeta.getColumns().get(3).getName());
+  }
+
+  private static List<Integer> ordinalPositionsOf(final Table table) {
+    return table.getColumns().stream().map(Column::getOrdinalPosition).toList();
   }
 
   /** Names of one test's hierarchy under {@code parent}; commas exercise CSV quoting. */

@@ -57,6 +57,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -1628,8 +1629,22 @@ public class UserRepository extends EntityRepository<User> {
       rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
         keepStoredFieldsTheRowDoesNotWrite(user, stored);
-        createUserEntity(printer, csvRecord, user);
+        boolean unchanged = isUserUnchanged(stored, user);
+        createUserEntity(printer, csvRecord, user, unchanged);
       }
+    }
+
+    private static boolean isUserUnchanged(final User stored, final User incoming) {
+      return stored != null
+          && !Boolean.TRUE.equals(stored.getDeleted())
+          && CsvEntityDiff.sameOptionalText(stored.getName(), incoming.getName())
+          && CsvEntityDiff.sameOptionalText(stored.getDisplayName(), incoming.getDisplayName())
+          && CsvEntityDiff.sameOptionalText(stored.getDescription(), incoming.getDescription())
+          && CsvEntityDiff.sameOptionalText(stored.getEmail(), incoming.getEmail())
+          && CsvEntityDiff.sameOptionalText(stored.getTimezone(), incoming.getTimezone())
+          && Boolean.TRUE.equals(stored.getIsAdmin()) == Boolean.TRUE.equals(incoming.getIsAdmin())
+          && CsvEntityDiff.sameDirectReferences(stored.getTeams(), incoming.getTeams())
+          && CsvEntityDiff.sameDirectReferences(stored.getRoles(), incoming.getRoles());
     }
 
     // Loaded once per row with every field the checks and the carry-over below read.

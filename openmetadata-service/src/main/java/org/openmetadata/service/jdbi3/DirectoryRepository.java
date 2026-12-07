@@ -410,6 +410,15 @@ public class DirectoryRepository extends EntityRepository<Directory> {
     return new DirectoryCsv(directory, user, recursive).exportCsv(List.of(directory), callback);
   }
 
+  /**
+   * Appends this directory's CSV row directly into {@code target} so recursive drive-service
+   * exports avoid formatting and re-parsing an intermediate CSV string.
+   */
+  void appendToCsv(String name, String user, boolean recursive, CsvFile target) {
+    Directory directory = getByName(null, name, EntityUtil.Fields.EMPTY_FIELDS);
+    new DirectoryCsv(directory, user, recursive).addRecord(target, directory);
+  }
+
   @Override
   public CsvImportResult importFromCsv(
       String name, String csv, boolean dryRun, String user, boolean recursive) throws IOException {
@@ -469,7 +478,12 @@ public class DirectoryRepository extends EntityRepository<Directory> {
 
       Directory newDirectory;
       try {
-        newDirectory = Entity.getEntityByName(DIRECTORY, directoryFqn, "*", Include.NON_DELETED);
+        newDirectory =
+            Entity.getEntityByName(
+                DIRECTORY,
+                directoryFqn,
+                "owners,tags,domains,extension,dataProducts,service,parent",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Directory not found: {}, it will be created with Import.", directoryFqn);
         newDirectory =
@@ -483,7 +497,7 @@ public class DirectoryRepository extends EntityRepository<Directory> {
           EntityReference parentRef = null;
           try {
             Directory parentDirectory =
-                getEntityWithDependencyResolution(DIRECTORY, parentFqn, "*", Include.NON_DELETED);
+                getEntityWithDependencyResolution(DIRECTORY, parentFqn, "", Include.NON_DELETED);
             parentRef = parentDirectory.getEntityReference();
           } catch (EntityNotFoundException parentEx) {
             // Fall back to regular lookup

@@ -387,7 +387,11 @@ public class SpreadsheetRepository extends EntityRepository<Spreadsheet> {
       Spreadsheet newSpreadsheet;
       try {
         newSpreadsheet =
-            Entity.getEntityByName(SPREADSHEET, spreadsheetFqn, "*", Include.NON_DELETED);
+            Entity.getEntityByName(
+                SPREADSHEET,
+                spreadsheetFqn,
+                "owners,tags,domains,extension,dataProducts,service,directory",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Spreadsheet not found: {}, it will be created with Import.", spreadsheetFqn);
 

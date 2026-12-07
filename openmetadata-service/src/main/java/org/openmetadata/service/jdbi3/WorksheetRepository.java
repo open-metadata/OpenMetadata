@@ -428,7 +428,12 @@ public class WorksheetRepository extends EntityRepository<Worksheet> {
 
       Worksheet newWorksheet;
       try {
-        newWorksheet = Entity.getEntityByName(WORKSHEET, worksheetFqn, "*", Include.NON_DELETED);
+        newWorksheet =
+            Entity.getEntityByName(
+                WORKSHEET,
+                worksheetFqn,
+                "owners,tags,domains,extension,dataProducts,service,spreadsheet",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Worksheet not found: {}, it will be created with Import.", worksheetFqn);
 

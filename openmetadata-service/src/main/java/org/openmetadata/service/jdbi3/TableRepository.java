@@ -16,7 +16,6 @@ package org.openmetadata.service.jdbi3;
 import static java.util.stream.Collectors.groupingBy;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrDefault;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.addField;
 import static org.openmetadata.csv.CsvUtil.addGlossaryTerms;
@@ -78,6 +77,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.apache.commons.lang3.tuple.Triple;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -2900,10 +2900,14 @@ public class TableRepository extends EntityRepository<Table> {
       if (Boolean.FALSE.equals(importResult.getDryRun())) { // If not dry run, create the entity
         try {
           JsonPatch jsonPatch = JsonUtils.getJsonPatch(originalTable, table);
-          UUID pendingChangeRequestId =
-              repository.patch(null, table.getId(), importedBy, jsonPatch).pendingChangeRequestId();
-          if (pendingChangeRequestId != null) {
-            result = pendingApprovalDetail(pendingChangeRequestId);
+          if (!jsonPatch.toJsonArray().isEmpty()) {
+            UUID pendingChangeRequestId =
+                repository
+                    .patch(null, table.getId(), importedBy, jsonPatch)
+                    .pendingChangeRequestId();
+            if (pendingChangeRequestId != null) {
+              result = pendingApprovalDetail(pendingChangeRequestId);
+            }
           }
         } catch (Exception ex) {
           for (int i = 1; i < records.size(); i++) {
@@ -2948,9 +2952,12 @@ public class TableRepository extends EntityRepository<Table> {
                 .withFullyQualifiedName(
                     table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn);
       }
-      column.withDisplayName(csvRecord.get(1));
-      column.withDescription(csvRecord.get(2));
-      column.withDataTypeDisplay(csvRecord.get(3));
+      column.withDisplayName(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDisplayName(), csvRecord.get(1)));
+      column.withDescription(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDescription(), csvRecord.get(2)));
+      column.withDataTypeDisplay(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDataTypeDisplay(), csvRecord.get(3)));
       column.withDataType(
           nullOrEmpty(csvRecord.get(4)) ? null : ColumnDataType.fromValue(csvRecord.get(4)));
       column.withArrayDataType(
@@ -2964,11 +2971,7 @@ public class TableRepository extends EntityRepository<Table> {
               List.of(
                   Pair.of(7, TagLabel.TagSource.CLASSIFICATION),
                   Pair.of(8, TagLabel.TagSource.GLOSSARY)));
-      column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
-      column.withOrdinalPosition(
-          nullOrDefault(
-              column.getOrdinalPosition(),
-              Long.valueOf((csvRecord.getRecordNumber() - 1)).intValue()));
+      column.withTags(CsvEntityDiff.resolveTags(column.getTags(), tagLabels));
 
       // If Column Does not Exist add it to the table
       if (!columnExists) {
@@ -2977,6 +2980,7 @@ public class TableRepository extends EntityRepository<Table> {
         if (splitColumnName.length == 1) {
           List<Column> tableColumns =
               table.getColumns() == null ? new ArrayList<>() : table.getColumns();
+          column.withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(tableColumns));
           tableColumns.add(column);
           table.withColumns(tableColumns);
         } else {
@@ -2996,13 +3000,11 @@ public class TableRepository extends EntityRepository<Table> {
 
           // Update Name And Ordinal position in the parent column
           column.withName(splitColumnName[splitColumnName.length - 1]);
-          column.withOrdinalPosition(
-              nullOrEmpty(parentColumn.getChildren()) ? 0 : parentColumn.getChildren().size());
-          // Add this column to children of Parent
           List<Column> children =
               nullOrEmpty(parentColumn.getChildren())
                   ? new ArrayList<>()
                   : parentColumn.getChildren();
+          column.withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(children));
           children.add(column);
           parentColumn.withChildren(children);
         }

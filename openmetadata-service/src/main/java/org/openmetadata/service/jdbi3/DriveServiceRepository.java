@@ -28,14 +28,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
-import org.openmetadata.csv.CsvUtil;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Directory;
@@ -150,27 +147,8 @@ public class DriveServiceRepository extends ServiceEntityRepository<DriveService
         addEntityToCSV(csvFile, directory, DIRECTORY);
         DirectoryRepository directoryRepository =
             (DirectoryRepository) Entity.getEntityRepository(DIRECTORY);
-        String dirCsv =
-            directoryRepository.exportToCsv(
-                directory.getFullyQualifiedName(), importedBy, recursive);
-        if (dirCsv != null && !dirCsv.isEmpty()) {
-          try {
-            // Parse the CSV content
-            CSVParser parser = CSVParser.parse(dirCsv, CSVFormat.DEFAULT.withFirstRecordAsHeader());
-            for (CSVRecord record : parser) {
-              // Convert the CSV record to a List<String>
-              List<String> recordList = new ArrayList<>();
-              for (int i = 0; i < record.size(); i++) {
-                // Child export cells are already escaped; restore so formatCsv escapes once.
-                recordList.add(CsvUtil.restoreFormula(record.get(i)));
-              }
-              // Add the record to the CSV file using the overridden addRecord method
-              this.addRecord(csvFile, recordList);
-            }
-          } catch (Exception e) {
-            LOG.error("Error parsing directory CSV: {}", e.getMessage());
-          }
-        }
+        directoryRepository.appendToCsv(
+            directory.getFullyQualifiedName(), importedBy, recursive, csvFile);
 
         exported++;
         if (exported % DEFAULT_BATCH_SIZE == 0 || exported == total) {
@@ -198,7 +176,12 @@ public class DriveServiceRepository extends ServiceEntityRepository<DriveService
           FullyQualifiedName.add(service.getFullyQualifiedName(), csvRecord.get(0));
       Directory directory;
       try {
-        directory = Entity.getEntityByName(DIRECTORY, directoryFqn, "*", Include.NON_DELETED);
+        directory =
+            Entity.getEntityByName(
+                DIRECTORY,
+                directoryFqn,
+                "owners,tags,domains,extension,dataProducts,service,parent",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Directory not found: {}, it will be created with Import.", directoryFqn);
         directory =

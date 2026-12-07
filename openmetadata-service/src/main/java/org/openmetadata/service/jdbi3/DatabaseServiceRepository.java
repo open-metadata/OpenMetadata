@@ -34,14 +34,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
-import org.openmetadata.csv.CsvUtil;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -160,26 +157,8 @@ public class DatabaseServiceRepository
         addEntityToCSV(csvFile, database, DATABASE);
         DatabaseRepository databaseRepository =
             (DatabaseRepository) Entity.getEntityRepository(DATABASE);
-        String dbCsv =
-            databaseRepository.exportToCsv(database.getFullyQualifiedName(), importedBy, recursive);
-        if (dbCsv != null && !dbCsv.isEmpty()) {
-          try {
-            // Parse the CSV content
-            CSVParser parser = CSVParser.parse(dbCsv, CSVFormat.DEFAULT.withFirstRecordAsHeader());
-            for (CSVRecord record : parser) {
-              // Convert the CSV record to a List<String>
-              List<String> recordList = new ArrayList<>();
-              for (int i = 0; i < record.size(); i++) {
-                // Child export cells are already escaped; restore so formatCsv escapes once.
-                recordList.add(CsvUtil.restoreFormula(record.get(i)));
-              }
-              // Add the record to the CSV file using the overridden addRecord method
-              this.addRecord(csvFile, recordList);
-            }
-          } catch (Exception e) {
-            LOG.error("Error parsing database CSV: {}", e.getMessage());
-          }
-        }
+        databaseRepository.appendToCsv(
+            database.getFullyQualifiedName(), importedBy, recursive, csvFile);
 
         exported++;
         if (exported % DEFAULT_BATCH_SIZE == 0 || exported == total) {
@@ -264,7 +243,12 @@ public class DatabaseServiceRepository
           FullyQualifiedName.add(service.getFullyQualifiedName(), csvRecord.get(0));
       Database database;
       try {
-        database = Entity.getEntityByName(DATABASE, databaseFqn, "*", Include.NON_DELETED);
+        database =
+            Entity.getEntityByName(
+                DATABASE,
+                databaseFqn,
+                "owners,tags,domains,extension,service",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Database not found: {}, it will be created with Import.", databaseFqn);
         database = new Database().withService(service.getEntityReference());
@@ -334,12 +318,17 @@ public class DatabaseServiceRepository
               : FullyQualifiedName.add(service.getFullyQualifiedName(), csvRecord.get(0));
 
       Database database;
+      boolean databaseExisted = false;
       if (importResult.getDryRun()) {
-        // Dry run mode: Try lookup first, simulate if not found
         try {
-          database = Entity.getEntityByName(DATABASE, databaseFqn, "*", Include.NON_DELETED);
+          database =
+              Entity.getEntityByName(
+                  DATABASE,
+                  databaseFqn,
+                  "owners,tags,domains,extension,service",
+                  Include.NON_DELETED);
+          databaseExisted = true;
         } catch (EntityNotFoundException ex) {
-          // Simulate a database for validation without persisting it
           database =
               new Database()
                   .withName(databaseFqn)
@@ -347,15 +336,20 @@ public class DatabaseServiceRepository
                   .withId(UUID.randomUUID());
         }
       } else {
-        // Dry Run = false, True Run: Use dependency resolution helper
         try {
           database =
-              getEntityWithDependencyResolution(DATABASE, databaseFqn, "*", Include.NON_DELETED);
+              getEntityWithDependencyResolution(
+                  DATABASE,
+                  databaseFqn,
+                  "owners,tags,domains,extension,service",
+                  Include.NON_DELETED);
+          databaseExisted = true;
         } catch (EntityNotFoundException ex) {
           LOG.warn("Database not found: {}, it will be created with Import.", databaseFqn);
           database = new Database().withService(service.getEntityReference());
         }
       }
+      Object before = databaseExisted ? captureEntitySnapshot(database) : null;
 
       // Headers: name, displayName, description, owners, tags, glossaryTerms, tiers,
       // certification, retentionPeriod, sourceUrl, domains, extension
@@ -381,7 +375,8 @@ public class DatabaseServiceRepository
           .withExtension(getExtension(printer, csvRecord, 11));
 
       if (processRecord) {
-        createEntity(printer, csvRecord, database, DATABASE);
+        boolean unchanged = before != null && isEntitySnapshotUnchanged(before, database);
+        createEntity(printer, csvRecord, database, DATABASE, unchanged);
       }
     }
 
@@ -398,11 +393,11 @@ public class DatabaseServiceRepository
       // Fetch Database Entity with dependency resolution
       Database database;
       if (importResult.getDryRun()) {
-        // Dry run mode: Try lookup first, simulate if not found
         try {
-          database = Entity.getEntityByName(DATABASE, dbFQN, "*", Include.NON_DELETED);
+          database =
+              Entity.getEntityByName(
+                  DATABASE, dbFQN, "name,displayName,service", Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
-          // Simulate a database for validation without persisting it
           database =
               new Database()
                   .withName(dbFQN)
@@ -410,20 +405,26 @@ public class DatabaseServiceRepository
                   .withId(UUID.randomUUID());
         }
       } else {
-        // Dry Run = false, True Run: Use dependency resolution helper
         try {
-          database = getEntityWithDependencyResolution(DATABASE, dbFQN, "*", Include.NON_DELETED);
+          database =
+              getEntityWithDependencyResolution(
+                  DATABASE, dbFQN, "name,displayName,service", Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
           throw new IllegalArgumentException("Database not found: " + dbFQN);
         }
       }
 
       DatabaseSchema schema;
-      DatabaseSchemaRepository databaseSchemaRepository =
-          (DatabaseSchemaRepository) Entity.getEntityRepository(DATABASE_SCHEMA);
       String schemaFqn = FullyQualifiedName.add(dbFQN, csvRecord.get(0));
+      boolean schemaExisted = false;
       try {
-        schema = Entity.getEntityByName(DATABASE_SCHEMA, schemaFqn, "*", Include.NON_DELETED);
+        schema =
+            Entity.getEntityByName(
+                DATABASE_SCHEMA,
+                schemaFqn,
+                "owners,tags,domains,extension,database,service",
+                Include.NON_DELETED);
+        schemaExisted = true;
       } catch (Exception ex) {
         LOG.warn("Database Schema not found: {}, it will be created with Import.", schemaFqn);
         schema =
@@ -431,6 +432,7 @@ public class DatabaseServiceRepository
                 .withDatabase(database.getEntityReference())
                 .withService(database.getService());
       }
+      Object before = schemaExisted ? captureEntitySnapshot(schema) : null;
 
       // Headers: name, displayName, description, owner, tags, glossaryTerms, tiers retentionPeriod,
       // sourceUrl, domain
@@ -459,7 +461,8 @@ public class DatabaseServiceRepository
           .withUpdatedAt(System.currentTimeMillis())
           .withUpdatedBy(importedBy);
       if (processRecord) {
-        createEntity(printer, csvRecord, schema, DATABASE_SCHEMA);
+        boolean unchanged = before != null && isEntitySnapshotUnchanged(before, schema);
+        createEntity(printer, csvRecord, schema, DATABASE_SCHEMA, unchanged);
       }
     }
 

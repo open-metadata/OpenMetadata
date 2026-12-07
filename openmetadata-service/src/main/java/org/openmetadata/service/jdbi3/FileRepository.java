@@ -400,7 +400,12 @@ public class FileRepository extends EntityRepository<File> {
 
       File newFile;
       try {
-        newFile = Entity.getEntityByName(FILE, fileFqn, "*", Include.NON_DELETED);
+        newFile =
+            Entity.getEntityByName(
+                FILE,
+                fileFqn,
+                "owners,tags,domains,extension,dataProducts,service,directory",
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("File not found: {}, it will be created with Import.", fileFqn);
 
