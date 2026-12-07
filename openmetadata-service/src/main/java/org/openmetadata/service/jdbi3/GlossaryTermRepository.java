@@ -1116,6 +1116,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           .withStatus(ApiStatus.SUCCESS)
           .withSuccessRequest(List.of(new BulkResponse().withMessage("Nothing to Validate.")));
     }
+    if (!nullOrEmpty(glossary.getTags())) {
+      checkMutuallyExclusive(mergeOwnTags(term.getTags(), glossary.getTags()));
+    }
 
     // Validation for entityReferences
     EntityUtil.populateEntityReferences(request.getAssets());
@@ -1176,13 +1179,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
 
     // Apply the tags of glossary to the glossary term
-    if (!dryRun
-        && CommonUtil.nullOrEmpty(result.getFailedRequest())
-        && (!(term.getTags().isEmpty() && glossary.getTags().isEmpty()))) {
-      // Remove current entity tags in the database. It will be added back later from the merged tag
-      // list.
-      daoCollection.tagUsageDAO().deleteTagsByTarget(term.getFullyQualifiedName());
-      applyTags(getUniqueTags(glossary.getTags()), term.getFullyQualifiedName());
+    if (!dryRun && nullOrEmpty(result.getFailedRequest()) && !nullOrEmpty(glossary.getTags())) {
+      List<TagLabel> merged = mergeOwnTags(term.getTags(), glossary.getTags());
+      deleteTagsPreservingCertification(term.getFullyQualifiedName());
+      applyTags(merged, term.getFullyQualifiedName());
       invalidateCacheAfterTagMutation(term.getEntityReference());
 
       searchRepository.updateEntity(term.getEntityReference());
@@ -1202,6 +1202,21 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
 
     return result;
+  }
+
+  // Term labels take precedence over glossary labels and DERIVED labels are excluded so a derived
+  // label on the glossary cannot shadow the term's own applied label before applyTags skips it.
+  static List<TagLabel> mergeOwnTags(List<TagLabel> termTags, List<TagLabel> glossaryTags) {
+    List<TagLabel> merged = new ArrayList<>(ownUniqueTags(termTags));
+    EntityUtil.mergeTags(merged, ownUniqueTags(glossaryTags));
+    return merged;
+  }
+
+  private static List<TagLabel> ownUniqueTags(List<TagLabel> tags) {
+    return getUniqueTags(
+        listOrEmpty(tags).stream()
+            .filter(tag -> !TagLabel.LabelType.DERIVED.equals(tag.getLabelType()))
+            .toList());
   }
 
   /**
