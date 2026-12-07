@@ -256,19 +256,21 @@ export const ExploreSearchInput = ({
               onClick={onClearSearch}
             />
           )}
-          <kbd
-            aria-hidden
-            className="tw:mr-1 tw:flex tw:items-center"
-            data-testid="explore-search-shortcut">
-            <Badge
-              bordered={false}
-              className="tw:bg-tertiary"
-              color="gray"
-              size="xs"
-              type="color">
-              <KeyboardSlash className="tw:text-fg-quaternary" size={16} />
-            </Badge>
-          </kbd>
+          {!isDisabled && (
+            <kbd
+              aria-hidden
+              className="tw:mr-1 tw:flex tw:items-center"
+              data-testid="explore-search-shortcut">
+              <Badge
+                bordered={false}
+                className="tw:bg-tertiary"
+                color="gray"
+                size="xs"
+                type="color">
+                <KeyboardSlash className="tw:text-fg-quaternary" size={16} />
+              </Badge>
+            </kbd>
+          )}
         </div>
         {/* Non-modal suggestions keep the search input focused and editable. */}
         <SelectPopover

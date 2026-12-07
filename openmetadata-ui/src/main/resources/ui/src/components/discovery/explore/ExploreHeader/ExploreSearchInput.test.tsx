@@ -83,7 +83,10 @@ describe('ExploreSearchInput', () => {
   it('renders the / shortcut hint', () => {
     render(<SearchInputHarness />);
 
-    expect(screen.getByTestId('explore-search-shortcut')).toBeInTheDocument();
+    const shortcut = screen.getByTestId('explore-search-shortcut');
+
+    expect(shortcut).toHaveAttribute('aria-hidden', 'true');
+    expect(shortcut.querySelector('svg')).toBeInTheDocument();
   });
 
   it('focuses the search when / is pressed outside a text field', () => {
@@ -115,9 +118,12 @@ describe('ExploreSearchInput', () => {
   it('ignores / when the search is disabled', () => {
     render(<SearchInputHarness isDisabled />);
 
-    fireEvent.keyDown(document.body, { key: '/' });
+    const notPrevented = fireEvent.keyDown(document.body, { key: '/' });
 
-    expect(screen.getByRole('textbox')).not.toHaveFocus();
+    expect(notPrevented).toBe(true);
+    expect(
+      screen.queryByTestId('explore-search-shortcut')
+    ).not.toBeInTheDocument();
   });
 
   it('turns off browser autocomplete so it does not cover the suggestions', () => {
