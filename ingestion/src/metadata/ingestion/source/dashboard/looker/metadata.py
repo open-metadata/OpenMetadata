@@ -415,12 +415,11 @@ class LookerSource(DashboardServiceSource):
                 else:
                     # For remote repositories, clone the dependency as before
                     url_parsed = giturlparse.parse(remote_git_url)
-                    if not _clone_repo(
+                    _clone_repo(
                         f"{url_parsed.owner}/{url_parsed.repo}",  # type: ignore
                         f"{repo.path}/{IMPORTED_PROJECTS_DIR}/{remote_name}",
                         credentials,
-                    ):
-                        self.datamodel_listing.mark_failed()
+                    )
 
             return manifest
 
@@ -428,8 +427,17 @@ class LookerSource(DashboardServiceSource):
         if self.service_connection.gitCredentials:
             credentials = self.service_connection.gitCredentials
             self._main_lookml_repos = self.__init_repo(credentials)
-            if not all(repo.cloned for repo in self._main_lookml_repos):
-                self.datamodel_listing.mark_failed()
+            for repo in self._main_lookml_repos:
+                if not repo.cloned:
+                    self.datamodel_listing.mark_failed()
+                    self.status.failed(
+                        StackTraceError(
+                            name=repo.name,
+                            error=f"Could not clone LookML repository [{repo.name}]: its views are not ingested"
+                            " and no data model is marked deleted in this run.",
+                            stackTrace=None,
+                        )
+                    )
             if self._main_lookml_repos:
                 # Read manifest from the first repository (primary repository)
                 self._main__lookml_manifest = self.__read_manifest(credentials, self._main_lookml_repos[0])
