@@ -13,6 +13,7 @@
 
 import type { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
+import type { DocumentFileFilter } from '../../../rest/assetAPI';
 
 export interface FolderOption {
   id: string;
@@ -131,12 +132,7 @@ export interface FileRowProps {
   onLoadMoreFolders?: () => void;
 }
 
-export interface FolderFilesState {
-  files: ContextFile[];
-  after?: string;
-  isExpanded: boolean;
-  isLoadingMore: boolean;
-}
+export type { FolderFilesState } from '../../../hooks/discovery/context-center/useFolderTreeFilter';
 
 export interface DocumentFolderViewProps {
   folders: Folder[];
@@ -152,6 +148,8 @@ export interface DocumentFolderViewProps {
   onFoldersChanged: () => void;
   onUploadToFolder?: (folderId: string) => void;
   onLoadMoreFolders?: () => void;
+  /** The active filters and search; the tree then shows only the folders and files that match. */
+  fileFilter?: DocumentFileFilter;
 }
 
 export interface DocumentFolderViewHandle {

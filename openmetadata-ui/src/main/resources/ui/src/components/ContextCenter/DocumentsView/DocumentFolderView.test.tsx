@@ -19,7 +19,12 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { createRef } from 'react';
-import { deleteFolder, listContextFiles } from '../../../rest/assetAPI';
+import {
+  deleteFolder,
+  getFolderMatchCounts,
+  listContextFiles,
+  listFolderFiles,
+} from '../../../rest/assetAPI';
 import DocumentFolderView from './DocumentFolderView.component';
 import {
   DocumentFolderViewHandle,
@@ -41,10 +46,31 @@ const renderFolderView = (
     />
   );
 
-jest.mock('rest/assetAPI', () => ({
-  listContextFiles: jest.fn(),
-  deleteFolder: jest.fn(),
-}));
+jest.mock('rest/assetAPI', () => {
+  const listContextFiles = jest.fn();
+
+  return {
+    listContextFiles,
+    deleteFolder: jest.fn(),
+    getFolderMatchCounts: jest.fn(),
+    // Unfiltered, a folder read is the REST list; filtered reads are asserted on directly.
+    listFolderFiles: jest.fn(
+      (folderId: string, limit: number, filter?: object, after?: string) =>
+        filter
+          ? Promise.resolve({ data: [], after: undefined })
+          : listContextFiles({
+              folderId,
+              limit,
+              ...(after ? { after } : {}),
+            }).then(
+              (response: { data: unknown[]; paging: { after?: string } }) => ({
+                data: response.data,
+                after: response.paging.after,
+              })
+            )
+    ),
+  };
+});
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn((entity) => entity?.displayName ?? entity?.name ?? ''),
@@ -398,6 +424,130 @@ describe('DocumentFolderView', () => {
 
       await waitFor(() =>
         expect(screen.getByText('File Two')).toBeInTheDocument()
+      );
+    });
+  });
+
+  describe('while filtering', () => {
+    const fileFilter = {
+      queryFilter: {
+        query: { bool: { must: [{ term: { 'tier.tagFQN': 'tier.tier1' } }] } },
+      },
+      searchText: 'budget',
+    };
+
+    beforeEach(() => {
+      (getFolderMatchCounts as jest.Mock).mockResolvedValue({
+        counts: new Map([['folder-2', 1]]),
+        total: 3,
+      });
+    });
+
+    it('shows only the folders with matches, counted by the search server', async () => {
+      renderFolderView({
+        folders: mockFolders,
+        totalFileCount: 9,
+        totalFolderCount: 2,
+        fileFilter,
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder Two')).toBeInTheDocument()
+      );
+
+      expect(getFolderMatchCounts).toHaveBeenCalledWith(fileFilter);
+      expect(screen.queryByText('Folder One')).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId('folder-file-count-badge-folder-2')
+      ).toHaveTextContent('1');
+      expect(screen.getByTestId('folder-view-file-count')).toHaveTextContent(
+        '3'
+      );
+    });
+
+    it('keeps the selected folder visible when it holds no matches', async () => {
+      renderFolderView({
+        folders: mockFolders,
+        selectedFolderId: 'folder-1',
+        fileFilter,
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+
+      expect(
+        screen.getByTestId('folder-file-count-badge-folder-1')
+      ).toHaveTextContent('0');
+    });
+
+    it('reads an expanded folder through the filter, not the REST list', async () => {
+      (getFolderMatchCounts as jest.Mock).mockResolvedValue({
+        counts: new Map([['folder-1', 2]]),
+        total: 2,
+      });
+      renderFolderView({ folders: mockFolders, fileFilter });
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('expand-folder-1'));
+      });
+
+      await waitFor(() =>
+        expect(listFolderFiles).toHaveBeenCalledWith(
+          'folder-1',
+          expect.any(Number),
+          fileFilter
+        )
+      );
+
+      expect(listContextFiles).not.toHaveBeenCalled();
+    });
+
+    it('falls back to every folder when the match count fails', async () => {
+      (getFolderMatchCounts as jest.Mock).mockRejectedValue(new Error('boom'));
+      renderFolderView({ folders: mockFolders, totalFileCount: 9, fileFilter });
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+
+      expect(screen.getByText('Folder Two')).toBeInTheDocument();
+      expect(screen.getByTestId('folder-view-file-count')).toHaveTextContent(
+        '9'
+      );
+    });
+
+    it('returns to every folder and its total when the filter clears', async () => {
+      const { rerender } = renderFolderView({
+        folders: mockFolders,
+        totalFileCount: 9,
+        fileFilter,
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByText('Folder One')).not.toBeInTheDocument()
+      );
+
+      rerender(
+        <DocumentFolderView
+          folders={mockFolders}
+          isLoading={false}
+          totalFileCount={9}
+          onFoldersChanged={jest.fn()}
+          onSelectFolder={jest.fn()}
+        />
+      );
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+
+      expect(screen.getByTestId('folder-view-file-count')).toHaveTextContent(
+        '9'
       );
     });
   });

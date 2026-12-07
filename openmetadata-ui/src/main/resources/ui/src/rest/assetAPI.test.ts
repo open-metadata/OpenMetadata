@@ -15,7 +15,9 @@ import { Include } from '../generated/type/include';
 import {
   extractFileMemories,
   getContextFileById,
+  getFolderMatchCounts,
   listContextFiles,
+  listFolderFiles,
 } from './assetAPI';
 import APIClient from './axiosClient';
 
@@ -143,5 +145,88 @@ describe('extractFileMemories', () => {
     expect(mockPost).toHaveBeenCalledWith(
       '/contextCenter/drive/files/file-1/extract'
     );
+  });
+});
+
+describe('folder tree reads under the Documents filters', () => {
+  const queryFilter = {
+    query: { bool: { must: [{ term: { 'tier.tagFQN': 'tier.tier1' } }] } },
+  };
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('counts matches per folder on the search server', async () => {
+    mockPost.mockResolvedValueOnce({
+      data: {
+        hits: { total: { value: 3 } },
+        aggregations: {
+          'sterms#folder.id': {
+            buckets: [
+              { key: 'folder-1', doc_count: 1 },
+              { key: 'folder-2', doc_count: 1 },
+            ],
+          },
+        },
+      },
+    });
+
+    const result = await getFolderMatchCounts({
+      queryFilter,
+      searchText: 'budget',
+    });
+
+    expect(mockPost).toHaveBeenCalledWith(
+      '/search/aggregate',
+      expect.objectContaining({
+        index: 'contextFile',
+        fieldName: 'folder.id',
+        query: JSON.stringify(queryFilter),
+        queryText: 'budget',
+      })
+    );
+    expect(result.total).toBe(3);
+    expect(result.counts.get('folder-2')).toBe(1);
+  });
+
+  it('sends no query for search text alone, which the server cannot aggregate on', async () => {
+    mockPost.mockResolvedValueOnce({ data: { hits: { total: { value: 0 } } } });
+
+    await getFolderMatchCounts({ searchText: 'runbook' });
+
+    expect(mockPost.mock.calls[0][1]).not.toHaveProperty('query');
+  });
+
+  it('reads a folder over the REST list when unfiltered', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { data: [{ id: 'f1' }], paging: { after: 'next' } },
+    });
+
+    const result = await listFolderFiles('folder-1', 10);
+
+    expect(mockGet.mock.calls[0][0]).toBe('/contextCenter/drive/files');
+    expect(mockGet.mock.calls[0][1].params).toEqual(
+      expect.objectContaining({ folderId: 'folder-1', limit: 10 })
+    );
+    expect(result).toEqual({ data: [{ id: 'f1' }], after: 'next' });
+  });
+
+  it('reads a folder through the search server with the filter when filtered', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        hits: { total: { value: 12 }, hits: [{ _source: { id: 'f2' } }] },
+      },
+    });
+
+    const result = await listFolderFiles('folder-1', 10, { queryFilter });
+
+    const params = mockGet.mock.calls[0][1].params;
+
+    expect(mockGet.mock.calls[0][0]).toContain('/search/query');
+    expect(params.index).toBe('contextFile');
+    expect(JSON.parse(params.query_filter).query.bool.must).toEqual([
+      { term: { 'tier.tagFQN': 'tier.tier1' } },
+      { term: { 'folder.id': 'folder-1' } },
+    ]);
+    expect(result).toEqual({ data: [{ id: 'f2' }], after: '2' });
   });
 });

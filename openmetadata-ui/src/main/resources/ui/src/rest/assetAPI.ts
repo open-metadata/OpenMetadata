@@ -24,8 +24,11 @@ import { EntityReference } from '../generated/entity/type';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
+import { SearchIndex } from '../enums/search.enum';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
+import { postAggregateFieldOptions } from './miscAPI';
+import { searchQuery } from './searchAPI';
 
 export interface CreateFolderRequest {
   name: string;
@@ -161,6 +164,82 @@ export const getContextFileByFqn = async (
   );
 
   return response.data;
+};
+
+/**
+ * The active Documents filters, applied by the search server: the quick-filter clauses and the free
+ * text. Undefined means unfiltered, which reads folders over the REST list.
+ */
+export interface DocumentFileFilter {
+  queryFilter?: { query: { bool: { must?: unknown[] } } };
+  searchText?: string;
+}
+
+// ponytail: one aggregation call covers this many folders; page it if a drive outgrows it.
+const FOLDER_MATCH_AGGREGATION_SIZE = 1000;
+
+/** How many files each folder holds that match the filter, and how many match in all. */
+export const getFolderMatchCounts = async (filter: DocumentFileFilter) => {
+  const response = await postAggregateFieldOptions({
+    index: SearchIndex.DRIVE_FILE,
+    fieldName: 'folder.id',
+    fieldValue: '',
+    // The server cannot build an aggregation from an empty query, so search text alone sends none.
+    ...(filter.queryFilter
+      ? { query: JSON.stringify(filter.queryFilter) }
+      : {}),
+    size: FOLDER_MATCH_AGGREGATION_SIZE,
+    ...(filter.searchText ? { queryText: filter.searchText } : {}),
+  });
+  const buckets: { key: string; doc_count: number }[] =
+    response.data.aggregations?.['sterms#folder.id']?.buckets ?? [];
+
+  return {
+    counts: new Map(buckets.map((bucket) => [bucket.key, bucket.doc_count])),
+    total: response.data.hits?.total?.value ?? 0,
+  };
+};
+
+/**
+ * One page of a folder's files: the REST list when unfiltered, the search server when filtered.
+ * `after` is the REST cursor, or the next page number on the search path.
+ */
+export const listFolderFiles = async (
+  folderId: string,
+  limit: number,
+  filter?: DocumentFileFilter,
+  after?: string
+): Promise<{ data: ContextFile[]; after?: string }> => {
+  if (!filter) {
+    const response = await listContextFiles({ folderId, limit, after });
+
+    return { data: response.data, after: response.paging.after };
+  }
+  const pageNumber = Number(after ?? 1);
+  const response = await searchQuery({
+    query: filter.searchText ?? '',
+    pageNumber,
+    pageSize: limit,
+    searchIndex: SearchIndex.DRIVE_FILE,
+    sortField: 'updatedAt',
+    sortOrder: 'desc',
+    queryFilter: {
+      query: {
+        bool: {
+          must: [
+            ...(filter.queryFilter?.query.bool.must ?? []),
+            { term: { 'folder.id': folderId } },
+          ],
+        },
+      },
+    },
+  });
+  const files = response.hits.hits.map(
+    (hit) => hit._source as unknown as ContextFile
+  );
+  const hasMore = pageNumber * limit < (response.hits.total?.value ?? 0);
+
+  return { data: files, after: hasMore ? String(pageNumber + 1) : undefined };
 };
 
 /** Links data assets to a file, as an asset page does; already linked assets are left as they are. */

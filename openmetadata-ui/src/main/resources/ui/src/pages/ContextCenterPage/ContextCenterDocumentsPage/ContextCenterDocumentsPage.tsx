@@ -69,6 +69,7 @@ import {
   downloadDriveFiles,
   getContextFileById,
   listContextFiles,
+  DocumentFileFilter,
   listFolders,
 } from '../../../rest/assetAPI';
 import { searchQuery as fetchSearchResults } from '../../../rest/searchAPI';
@@ -457,6 +458,18 @@ const ContextCenterDocumentsPage: FC = () => {
   );
 
   const isSearchPath = Boolean(debouncedSearchQuery) || hasActiveFilters;
+
+  // The folder tree follows the same filters and search, without the selected folder.
+  const folderTreeFilter = useMemo<DocumentFileFilter | undefined>(
+    () =>
+      isSearchPath
+        ? {
+            queryFilter: getQuickFilterQuery(selectedFilters),
+            searchText: debouncedSearchQuery,
+          }
+        : undefined,
+    [isSearchPath, selectedFilters, debouncedSearchQuery]
+  );
 
   const selectedFolderName =
     !documentSearchQuery && !hasActiveFilters && selectedFolder
@@ -1119,6 +1132,7 @@ const ContextCenterDocumentsPage: FC = () => {
                 <DocumentFolderView
                   canCreate={hasCreatePermission}
                   canDelete={hasDeletePermission}
+                  fileFilter={folderTreeFilter}
                   folders={folders}
                   hasMoreFolders={Boolean(foldersAfter)}
                   isLoading={isFoldersLoading}
