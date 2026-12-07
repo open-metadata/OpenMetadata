@@ -7375,6 +7375,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return Collections.emptyList();
   }
 
+  /**
+   * Fields its schema masks that its versions still hold. A mask keeps a field out of change
+   * events. A version is read through the entity's own endpoints, which decide who may read it, so
+   * an entity whose masked field is its content, such as the operations of a draft, keeps it there.
+   */
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return Collections.emptyList();
+  }
+
   /** Stores each entity as the version it was before an update. The only writer of versions. */
   protected final void storeVersions(final List<T> originals) {
     storeVersions(versionRows(originals));
@@ -7424,6 +7433,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private List<String> fieldsHiddenFromHistory() {
     final List<String> hidden = new ArrayList<>(MaskedFields.wholeFieldsOf(entityClass));
+    hidden.removeAll(getMaskedFieldsShownInHistory());
     hidden.addAll(getFieldsHiddenFromHistory());
     return hidden;
   }
@@ -14959,13 +14969,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Loads the policy fields a single-entity authorization loads ({@link
+   * ResourceContext#authorizationFields}), inherited values included, in one batch per field. Not
+   * {@link #setFieldsInBulk}: that also clears unrequested fields (e.g. a table's schemaDefinition)
+   * on these same objects, which the bulk write reuses as its originals.
+   */
   public void enrichEntitiesForAuth(List<T> entities) {
-    if (entities == null || entities.isEmpty()) return;
-    Map<UUID, List<EntityReference>> ownersMap = batchFetchOwners(entities);
-    Map<UUID, List<EntityReference>> domainsMap = batchFetchDomains(entities);
-    for (T entity : entities) {
-      entity.setOwners(ownersMap.getOrDefault(entity.getId(), entity.getOwners()));
-      entity.setDomains(domainsMap.getOrDefault(entity.getId(), entity.getDomains()));
+    if (!nullOrEmpty(entities)) {
+      Fields fields = ResourceContext.authorizationFields(this);
+      fetchAndSetFields(entities, fields);
+      setInheritedFields(entities, fields);
     }
   }
 

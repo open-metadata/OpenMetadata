@@ -25,6 +25,7 @@ import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
 import { AsyncDeleteJob } from '../interface/entity/asyncDelete.interface';
 import { Edge } from '../interface/lineage.interface';
 import { SearchResponse } from '../interface/search.interface';
+import { getBasePath } from '../utils/HistoryUtils';
 import {
   escapeESReservedCharacters,
   getEncodedFqn,
@@ -293,23 +294,11 @@ export const getEntityCount = async (
   return response.data;
 };
 
+// `filePath` is a locale path (`en-US/Database/Mysql.md`), served with the app,
+// so under its base path when it is deployed at a sub-path.
 export const fetchMarkdownFile = async (filePath: string) => {
-  let baseURL;
-
-  try {
-    const url = new URL(filePath);
-    baseURL = `${url.origin}/`;
-  } catch (error) {
-    // eslint-disable-next-line no-console
-    console.info(
-      'Error while fetching markdown file, using default baseURL',
-      error
-    );
-    baseURL = '/';
-  }
-
   const response = await APIClient.get<string>(`/locales/${filePath}`, {
-    baseURL,
+    baseURL: `${getBasePath()}/`,
     headers: {
       'Content-Type': 'text/markdown',
       Accept: 'text/markdown',

@@ -377,7 +377,7 @@ const mockUseActiveAnnouncements = jest.fn((..._args: unknown[]) => ({
   announcements: mockAnnouncements,
   refetch: mockRefetchAnnouncements,
 }));
-jest.mock('./useActiveAnnouncements', () => ({
+jest.mock('../../../hooks/useActiveAnnouncements', () => ({
   useActiveAnnouncements: (...args: unknown[]) =>
     mockUseActiveAnnouncements(...args),
 }));

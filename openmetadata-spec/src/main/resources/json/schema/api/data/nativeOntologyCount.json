@@ -1,0 +1,37 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/nativeOntologyCount.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NativeOntologyCount",
+  "description": "A count that the stored profiles of a table give exactly, or the reason they do not. A count is exact or it is absent: a profile's row count is never used, because the profiler may take it from the engine's catalog, which can be an estimate.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.NativeOntologyCount",
+  "properties": {
+    "state": {
+      "title": "RecordsState",
+      "description": "exact: the stored profiles give the number. noIdentityTable: the class binds tables and none is its identity table. identityTableHidden: the class has an identity table that the caller may not view, or that is deleted. noProfile: the caller may not view the data profile of the table, or the table has no stored profile. joinNotConfirmed: the relation has a join onto the identity table of the related class and it is not confirmed. noJoin: the relation has no join onto it. notDerivable: the stored profiles cannot give the exact number, and a query over the table could.",
+      "type": "string",
+      "enum": [
+        "exact",
+        "noIdentityTable",
+        "identityTableHidden",
+        "noProfile",
+        "joinNotConfirmed",
+        "noJoin",
+        "notDerivable"
+      ]
+    },
+    "value": {
+      "description": "The count. Present exactly when state is exact.",
+      "type": "integer",
+      "existingJavaType": "java.lang.Long",
+      "format": "int64",
+      "minimum": 0
+    },
+    "profiledAt": {
+      "description": "Time of the profile run whose metrics gave the count. Present exactly when state is exact.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    }
+  },
+  "required": ["state"],
+  "additionalProperties": false
+}

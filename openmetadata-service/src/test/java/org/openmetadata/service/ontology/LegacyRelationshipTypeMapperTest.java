@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -71,6 +72,24 @@ class LegacyRelationshipTypeMapperTest {
     assertEquals(NOW.toEpochMilli(), mapped.getUpdatedAt());
     assertEquals("migration-user", mapped.getUpdatedBy());
     assertEquals(ProviderType.USER, mapped.getProvider());
+  }
+
+  @Test
+  void aNameWithASpaceGetsAnEncodedDefaultPredicate() {
+    RelationshipType mapped = mapper.map(type("held by", null), "admin");
+
+    assertEquals(
+        URI.create("https://open-metadata.org/ontology/held%20by"), mapped.getRdfPredicate());
+    assertEquals("held by", mapped.getFullyQualifiedName());
+  }
+
+  @Test
+  void aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy() {
+    RelationshipType mapped = mapper.map(type("part.of", null), "admin");
+
+    assertEquals("\"part.of\"", mapped.getFullyQualifiedName());
+    assertEquals(
+        URI.create("https://open-metadata.org/ontology/part.of"), mapped.getRdfPredicate());
   }
 
   private static GlossaryTermRelationType type(String name, RelationCardinality cardinality) {
