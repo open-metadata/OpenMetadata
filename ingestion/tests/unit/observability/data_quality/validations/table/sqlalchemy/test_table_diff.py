@@ -618,6 +618,53 @@ class TestParallelQueries:
         assert thread_counts(data_diff) == [4, 4]
 
 
+@pytest.mark.parametrize("method", ["get_table_diff", "get_incomparable_columns"])
+def test_both_data_diff_connections_get_the_unescaped_private_key(method: str) -> None:
+    """A key read back from the server can carry escaped newlines. The schema check unescaped it but the
+    diff itself did not, so Snowflake key-pair table diffs failed with `Unable to load PEM file`."""
+    from metadata.ingestion.models.custom_pydantic import CustomSecretStr
+
+    escaped = "-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----"
+    tables = []
+    for host in ("service1", "service2"):
+        table = build_table_parameter(
+            build_column("id", constraint=Constraint.PRIMARY_KEY),
+            key_columns=["id"],
+            extra_columns=[],
+            service_url=f"snowflake://user@{host}/db",
+        )
+        table.privateKey = CustomSecretStr(escaped)
+        table.passPhrase = CustomSecretStr("phrase")
+        tables.append(table)
+    runtime_params = TableDiffRuntimeParameters(
+        table1=tables[0],
+        table2=tables[1],
+        table_profile_config=None,
+        whereClause=None,
+        keyColumns=["id"],
+        extraColumns=[],
+    )
+    with patch("metadata.data_quality.validations.table.sqlalchemy.tableDiff.data_diff") as data_diff:
+        mock_table = MagicMock()
+        mock_table.key_columns = []
+        mock_table.extra_columns = []
+        data_diff.connect_to_table = Mock(return_value=mock_table)
+        validator = TableDiffValidator(
+            runner=[],
+            test_case=TestCase.model_construct(parameterValues=[]),
+            execution_date=Timestamp(root=int(datetime.datetime.now().timestamp())),
+        )
+        validator.runtime_params = runtime_params
+
+        getattr(validator, method)()
+
+        calls = data_diff.connect_to_table.call_args_list
+        assert len(calls) == 2
+        for call in calls:
+            assert call.kwargs["key_content"] == "-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----"
+            assert call.kwargs["private_key_passphrase"] == "phrase"
+
+
 VERTICA_CONN_DICT_1 = {
     "driver": "vertica",
     "host": "vertica1.corp.local",

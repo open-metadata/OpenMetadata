@@ -43,10 +43,7 @@ import Reactions from '../../../../../components/ActivityFeed/Reactions/Reaction
 import FeedFieldPath from '../../../../../components/ActivityFeed/Shared/FeedFieldPath/FeedFieldPath';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../../enums/reactions.enum';
 import {
   ActivityEvent,
   ActivityEventType,
@@ -629,7 +626,6 @@ const ActivityFeedItem: React.FC<ActivityFeedItemProps> = ({
             // Like is the tray's thumbs up: picked there once liked.
             pickedReactions={reactions}
             reactions={otherReactions}
-            variant={ReactionsVariant.Pill}
             onReactionSelect={handleReactionSelect}
           />
           <ThreadButton

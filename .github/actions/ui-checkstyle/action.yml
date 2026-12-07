@@ -281,7 +281,7 @@ runs:
       working-directory: openmetadata-ui-core-components/src/main/resources/ui
       run: |
         for attempt in 1 2 3; do
-          yarn install --frozen-lockfile --network-timeout 100000 && break
+          YARN_HTTP_TIMEOUT=100000 yarn install --immutable && break
           if [[ "$attempt" -eq 3 ]]; then
             echo "yarn install failed after 3 attempts" >&2
             exit 1
@@ -390,6 +390,7 @@ runs:
           openmetadata-ui/src/main/resources/ui/vite/**
           openmetadata-ui/src/main/resources/ui/index.html
           openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs
+          openmetadata-ui/src/main/resources/ui/scripts/bundle-route-budget.mjs
           openmetadata-ui/src/main/resources/ui/scripts/check-bundle-runtime.mjs
           openmetadata-ui/src/main/resources/ui/scripts/bundle-boot-packages.json
           openmetadata-ui-core-components/src/main/resources/ui/src/**
@@ -435,7 +436,9 @@ runs:
       run: |
         if ! yarn bundle:check > /tmp/bundle-check.out 2>&1; then
           cat /tmp/bundle-check.out
-          OUT=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/bundle-check.out | grep -E 'Bundle budget' | head -5 | sed 's/^/  /') || true
+          # The message runs from "Bundle budget exceeded" to the stack trace;
+          # keep its indented lines too, they carry the import chains.
+          OUT=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/bundle-check.out | sed -n '/^Error: Bundle budget exceeded/,/^    at /p' | grep -v '^    at ' | head -60 | sed 's/^/  /') || true
           echo "changed_files<<EOF" >> "$GITHUB_OUTPUT"
           echo "$OUT" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
@@ -473,7 +476,7 @@ runs:
       continue-on-error: true
       working-directory: openmetadata-ui/src/main/resources/ui
       run: |
-        if ! yarn --silent knip:files > /tmp/knip.out 2>&1; then
+        if ! yarn knip:files > /tmp/knip.out 2>&1; then
           cat /tmp/knip.out
           OUT=$(grep -E '^src/' /tmp/knip.out | head -30 | sed 's/^/  - `/; s/[[:space:]]*$/`/')
           echo "changed_files<<EOF" >> "$GITHUB_OUTPUT"
@@ -565,7 +568,7 @@ runs:
             },
             {
               name:    'Bundle Budget',
-              reason:  'The bootstrap or a first-view route grew past its budget, or a package not in scripts/bundle-boot-packages.json now loads on every page (the message shows the import chain). Something landed on the entry graph that should be lazy.',
+              reason:  'The bootstrap, a first-view route or a key route grew past its budget, a page now statically loads a heavy library it is not allowlisted for, or a package not in scripts/bundle-boot-packages.json now loads on every page. The message shows the import chain: make that import lazy.',
               result:  '${{ steps.bundle_budget.outcome }}',
               files:   ${{ toJSON(steps.bundle_budget.outputs.changed_files) }} || '',
             },

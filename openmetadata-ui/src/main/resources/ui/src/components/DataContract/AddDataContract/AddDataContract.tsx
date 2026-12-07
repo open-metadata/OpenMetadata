@@ -61,7 +61,6 @@ import { ContractSecurityFormTab } from '../ContractSecurityFormTab/ContractSecu
 import { ContractSemanticFormTab } from '../ContractSemanticFormTab/ContractSemanticFormTab';
 import { ContractSLAFormTab } from '../ContractSLAFormTab/ContractSLAFormTab';
 import ContractTermsOfService from '../ContractTermOfService/ContractTermsOfService.component';
-import './add-data-contract.less';
 
 const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
@@ -229,13 +228,20 @@ const AddDataContract: React.FC<{
     const validSecurity = formValues.security
       ? {
           ...formValues.security,
-          policies: formValues.security.policies?.map((policy) => ({
-            ...policy,
-            rowFilters: policy.rowFilters?.filter(
-              (filter) =>
-                !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+          policies: formValues.security.policies
+            ?.map((policy) => ({
+              ...policy,
+              rowFilters: policy.rowFilters?.filter(
+                (filter) =>
+                  !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+              ),
+            }))
+            .filter(
+              (policy) =>
+                !isEmpty(policy.accessPolicy) ||
+                !isEmpty(policy.identities) ||
+                !isEmpty(policy.rowFilters)
             ),
-          })),
         }
       : undefined;
 
@@ -382,7 +388,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <Contract className="contract-tab-icon" />
+            <Contract className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.contract-detail-plural')}</span>
           </div>
         ),
@@ -402,7 +408,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <TestSuite className="contract-tab-icon" />
+            <TestSuite className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.terms-of-service')}</span>
           </div>
         ),
@@ -424,7 +430,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <TableIcon className="contract-tab-icon" />
+            <TableIcon className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.schema')}</span>
           </div>
         ),
@@ -446,7 +452,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <FileSemantics className="contract-tab-icon" />
+            <FileSemantics className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.semantic-plural')}</span>
           </div>
         ),
@@ -468,7 +474,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <FileLock02 className="contract-tab-icon" />
+            <FileLock02 className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.security')}</span>
           </div>
         ),
@@ -490,7 +496,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <Policy className="contract-tab-icon" />
+            <Policy className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.quality')}</span>
           </div>
         ),
@@ -517,7 +523,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <ClockStopwatch className="contract-tab-icon" />
+            <ClockStopwatch className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.sla')}</span>
           </div>
         ),

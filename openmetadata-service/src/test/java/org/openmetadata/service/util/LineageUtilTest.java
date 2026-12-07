@@ -1,23 +1,29 @@
 package org.openmetadata.service.util;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -35,6 +41,50 @@ import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 
 class LineageUtilTest {
+
+  @ParameterizedTest
+  @CsvSource({"false,true", "false,false", "true,true", "true,false"})
+  void failedDerivedLineageRemovalDoesNotInterruptItsCaller(
+      final boolean deferred, final boolean checkedFailure) throws Exception {
+    final EntityReference from = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.from");
+    final EntityReference to = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.to");
+    final Exception failure =
+        checkedFailure
+            ? new IOException("search timeout")
+            : new IllegalStateException("search unavailable");
+    final SearchRepository repository = failingRemoval(failure);
+    try (final MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getSearchRepository).thenReturn(repository);
+      removeDerivedEdge(from, to, deferred);
+    } finally {
+      LineageUtil.clearLineageDeferred();
+    }
+  }
+
+  private static SearchRepository failingRemoval(final Exception failure) throws IOException {
+    final SearchRepository repository = mock(SearchRepository.class);
+    final SearchClient client = mock(SearchClient.class);
+    when(repository.getSearchClient()).thenReturn(client);
+    when(repository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS)).thenReturn("all");
+    doThrow(failure)
+        .when(client)
+        .updateChildren(any(List.class), any(String.class), any(List.class), any(Pair.class));
+    return repository;
+  }
+
+  private static void removeDerivedEdge(
+      final EntityReference from, final EntityReference to, final boolean deferred)
+      throws Exception {
+    if (deferred) {
+      assertTrue(LineageUtil.beginLineageDeferral());
+    }
+    LineageUtil.deleteLineageFromSearch(from, to, null);
+    if (deferred) {
+      final var writes = LineageUtil.drainLineageDeferred();
+      assertEquals(1, writes.size());
+      assertDoesNotThrow(writes.getFirst()::run);
+    }
+  }
 
   @Test
   void addDomainLineageCreatesSearchableRelationshipsForUpstreamAndDownstreamDomains() {
@@ -216,7 +266,7 @@ class LineageUtilTest {
   }
 
   @Test
-  void recountDeletesTheRollupWhenNoAssetEdgeIsLeft() {
+  void recountDeletesTheRollupWhenNoAssetEdgeIsLeft() throws IOException {
     DataProductPair pair =
         new DataProductPair(
             0,
@@ -232,10 +282,13 @@ class LineageUtilTest {
               pair.to.getId(),
               Entity.DATA_PRODUCT,
               Relationship.UPSTREAM.ordinal());
-      ArgumentCaptor<Pair<String, String>> fieldCaptor = ArgumentCaptor.forClass(Pair.class);
+      final String edgeId = pair.from.getId() + "--->" + pair.to.getId();
       verify(pair.searchClient)
-          .updateChildren(eq(SearchClient.GLOBAL_SEARCH_ALIAS), fieldCaptor.capture(), any());
-      assertEquals(pair.from.getId() + "--->" + pair.to.getId(), fieldCaptor.getValue().getRight());
+          .updateChildren(
+              eq(List.of("all")),
+              eq("upstreamLineage.docUniqueId"),
+              eq(List.of(edgeId)),
+              eq(Pair.of(SearchClient.REMOVE_LINEAGE_SCRIPT, Map.of("docUniqueId", edgeId))));
     }
   }
 
@@ -495,6 +548,8 @@ class LineageUtilTest {
                   : CollectionDAO.EntityRelationshipObject.builder()
                       .json(JsonUtils.pojoToJson(stored))
                       .build());
+      when(searchRepository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS))
+          .thenReturn("all");
       when(searchRepository.getSearchClient()).thenReturn(searchClient);
       when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
           .thenReturn(IndexMapping.builder().indexName("data_product_search").build());
@@ -637,6 +692,46 @@ class LineageUtilTest {
               Entity.DOMAIN,
               Relationship.UPSTREAM.ordinal());
     }
+  }
+
+  /**
+   * Two rollup writers' syncs interleaved: this one read the row (two asset edges) before the other
+   * writer deleted it. Reading the row again after its write, it removes the edge it just wrote.
+   */
+  @Test
+  void syncLineageEdgeToSearchWritesAgainWhenTheRowChangedAfterItsWrite() throws Exception {
+    EntityReference from = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.from");
+    EntityReference to = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.to");
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    SearchClient searchClient = mock(SearchClient.class);
+    when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
+    when(relationshipDAO.getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal()))
+        .thenReturn(
+            CollectionDAO.EntityRelationshipObject.builder()
+                .json(JsonUtils.pojoToJson(LineageDomainRollups.newRollupDetails(2)))
+                .build())
+        .thenReturn(null);
+    when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    when(searchRepository.getIndexMapping(Entity.DOMAIN))
+        .thenReturn(IndexMapping.builder().indexName("domain_search").build());
+    when(searchRepository.getWriteIndexName(any(IndexMapping.class))).thenReturn("domain_search");
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+
+      LineageUtil.syncLineageEdgeToSearch(from, to);
+    }
+
+    verify(searchClient).updateLineage(eq("domain_search"), any(), any(EsLineageData.class));
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("domain_search")), eq("upstreamLineage.docUniqueId"), any(), any());
+    verify(relationshipDAO, times(3))
+        .getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
   }
 
   private static EntityReference entityRef(String type, UUID id, String fqn) {

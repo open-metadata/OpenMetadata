@@ -18,12 +18,27 @@ import { ReactNode, useCallback, useMemo, useState } from 'react';
 export interface DrawerConfig {
   width?: number | string;
   onClose?: () => void;
+  /**
+   * Runs once before the drawer closes regardless of how the close is
+   * triggered: a programmatic `closeDrawer()` call, the header close button,
+   * the footer Cancel button, the Escape key, or a backdrop click. Use this for
+   * cleanup that must run on every close (e.g. resetting form state, discarding
+   * pending edits). It fires before `onClose`.
+   */
+  onBeforeClose?: () => void;
   onOpen?: () => void;
   closeOnEscape?: boolean;
+  /**
+   * Whether a backdrop click closes the drawer. Off by default so a stray
+   * click never discards a half-filled form
+   * (ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants).
+   */
   closeOnBackdrop?: boolean;
   children?: ReactNode;
   defaultOpen?: boolean;
   testId?: string;
+  /** Accessible name of the drawer's dialog; a dialog without one is announced by role only. */
+  ariaLabel?: string;
   className?: string;
   /**
    * Animates width changes over the Form Hint column's 240ms collapse, so the
@@ -41,9 +56,10 @@ export const useDrawer = (config: DrawerConfig = {}) => {
   }, [config.onOpen]);
 
   const closeDrawer = useCallback(() => {
+    config.onBeforeClose?.();
     setOpen(false);
     config.onClose?.();
-  }, [config.onClose]);
+  }, [config.onBeforeClose, config.onClose]);
 
   const toggleDrawer = useCallback(() => {
     setOpen((prev) => !prev);
@@ -63,6 +79,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
   const drawer = useMemo(
     () => (
       <SlideoutMenu
+        aria-label={config.ariaLabel}
         className={({ isEntering, isExiting }) =>
           // Not while sliding in or out: `duration-*` also sets the slide
           // animation's duration.
@@ -75,9 +92,10 @@ export const useDrawer = (config: DrawerConfig = {}) => {
           )
         }
         data-testid={config.testId}
-        isDismissable={config.closeOnBackdrop !== false}
+        isDismissable={config.closeOnBackdrop === true}
         isKeyboardDismissDisabled={config.closeOnEscape === false}
         isOpen={open}
+        variant="floating"
         width={config.width}
         onOpenChange={handleOpenChange}>
         {config.children}
@@ -87,6 +105,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
       open,
       config.children,
       config.testId,
+      config.ariaLabel,
       config.closeOnBackdrop,
       config.className,
       config.animateWidth,

@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -26,7 +27,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
-import { isEmpty } from 'lodash';
+import { isEmpty, isNil } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -45,7 +46,6 @@ import { generateSelectOptionsFromString } from '../../../utils/DataContract/Dat
 import { getColumnOptionsFromTableColumn } from '../../../utils/TablePureUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-sla-form-tab.less';
 
 // Number inputs hold strings: the core Input trims its value on blur.
 interface ContractSLAFormValues {
@@ -89,8 +89,11 @@ const findColumnItem = (
   );
 };
 
-const toNumberString = (value?: number) =>
-  value === undefined ? '' : String(value);
+// A stored legacy refreshFrequency may carry `interval: null` (the backend
+// tolerates missing *or* null intervals for non-minute units); treat both
+// null and undefined as "no interval" so either legacy shape seeds blank.
+const toNumberString = (value?: number | null) =>
+  isNil(value) ? '' : String(value);
 
 const MIN_REFRESH_INTERVAL = 1;
 const MAX_REFRESH_INTERVAL = 2_147_483_647;
@@ -105,14 +108,44 @@ const isRefreshInterval = (interval: string) => {
   return value >= MIN_REFRESH_INTERVAL && value <= MAX_REFRESH_INTERVAL;
 };
 
+// The backend deliberately keeps legacy `refreshFrequency` values that carry a
+// `unit` but no `interval` readable and round-trippable through unrelated JSON
+// patches (see `RefreshFrequencyDeserializer`). The form cannot represent an
+// interval-less frequency, so it seeds a blank interval with the stored unit.
+// A draft that matches that stored legacy shape is the stored, server-valid
+// value, not a user-authored incomplete edit — so it must stay savable even
+// after the refresh group is touched (otherwise re-selecting the stored unit
+// after a stray change bricks the whole SLA form for the rest of the session).
+const matchesStoredLegacyRefreshFrequency = (
+  values: Partial<ContractSLAFormValues>,
+  storedSLA?: ContractSLA
+) => {
+  const interval = values.refresh_frequency_interval?.trim();
+  const unit = values.refresh_frequency_unit?.id;
+  const stored = storedSLA?.refreshFrequency;
+
+  return (
+    !interval &&
+    Boolean(unit) &&
+    isNil(stored?.interval) &&
+    stored?.unit === unit
+  );
+};
+
 const getRefreshFrequencyError = (
   values: Partial<ContractSLAFormValues>,
-  t: TFunction
+  t: TFunction,
+  storedSLA?: ContractSLA
 ) => {
   const interval = values.refresh_frequency_interval?.trim();
   const unit = values.refresh_frequency_unit?.id;
 
   if (!interval && !unit) {
+    return undefined;
+  }
+  // A draft identical to a stored legacy unit-only refreshFrequency is
+  // server-valid; preserve it instead of flagging it invalid by shape.
+  if (matchesStoredLegacyRefreshFrequency(values, storedSLA)) {
     return undefined;
   }
   if (!interval) {
@@ -259,9 +292,19 @@ const toContractSLA = (
   const sla: ContractSLA = { ...storedSLA };
 
   Object.entries(toModelledSLA(values)).forEach(([key, value]) => {
+    const modelledKey = key as ModelledSLAKey;
     if (value !== undefined) {
       sla[key] = value;
-    } else if (touched.has(key as ModelledSLAKey)) {
+    } else if (touched.has(modelledKey)) {
+      // A draft matching a stored legacy unit-only refreshFrequency is the
+      // stored value itself; keep it (already present via the shallow copy)
+      // instead of emitting a destructive JSON-Patch `remove` op.
+      if (
+        modelledKey === 'refreshFrequency' &&
+        matchesStoredLegacyRefreshFrequency(values, storedSLA)
+      ) {
+        return;
+      }
       delete sla[key];
     }
   });
@@ -401,7 +444,7 @@ export const ContractSLAFormTab: React.FC<{
       synchronizeRefreshFields(form, name);
       const draft = form.getValues();
       const error = touched.has('refreshFrequency')
-        ? getRefreshFrequencyError(draft, t)
+        ? getRefreshFrequencyError(draft, t, storedSLARef.current)
         : undefined;
       onRefreshValidityChange?.(!error);
 
@@ -458,13 +501,23 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <div className="sla-form-card-container">
-      <Typography className="sla-form-card-title">{title}</Typography>
-      <Typography className="sla-form-card-description">
-        {description}
-      </Typography>
-      {children}
-    </div>
+    <Card className="sla-form-card-container">
+      <Card.Content>
+        <Typography
+          className="sla-form-card-title tw:block tw:text-secondary"
+          size="text-sm"
+          weight="semibold">
+          {title}
+        </Typography>
+        <Typography
+          className="sla-form-card-description tw:mb-6 tw:block"
+          color="secondary"
+          size="text-sm">
+          {description}
+        </Typography>
+        {children}
+      </Card.Content>
+    </Card>
   );
 
   const renderPair = (left: ReactNode, right: ReactNode) => (
@@ -490,7 +543,12 @@ export const ContractSLAFormTab: React.FC<{
               control={form.control}
               name="refresh_frequency_interval"
               rules={{
-                validate: () => getRefreshFrequencyError(form.getValues(), t),
+                validate: () =>
+                  getRefreshFrequencyError(
+                    form.getValues(),
+                    t,
+                    storedSLARef.current
+                  ),
               }}>
               {({ field, fieldState }) => (
                 // A number input reports incomplete edits like "15e" as empty.

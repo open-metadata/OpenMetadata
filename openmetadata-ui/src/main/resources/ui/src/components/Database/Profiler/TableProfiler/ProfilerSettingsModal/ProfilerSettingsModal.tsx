@@ -763,7 +763,7 @@ const ProfilerSettingsModal = ({
       </SlideoutMenu.Header>
       <SlideoutMenu.Content className="tw:py-6">{content}</SlideoutMenu.Content>
       <SlideoutMenu.Footer>
-        <Box className="drawer-footer-actions" gap={4}>
+        <Box className="tw:w-full" gap={4} justify="end">
           <Button color="secondary" onPress={handleCancel}>
             {t('label.cancel')}
           </Button>
