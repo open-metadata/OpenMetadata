@@ -838,14 +838,18 @@ test.describe('Impact Analysis', () => {
     // Hover over the asset name to trigger the EntityPopOverCard
     await firstAssetLink.hover();
 
-    // Wait for the popover content to appear using the specific testid
-    // The ExploreSearchCard has testid pattern: table-data-card_<fqn>
-    const entityPopoverCard = page.getByTestId(/^table-data-card_/);
+    // The hover card is the core ContextCard.
+    const entityPopoverCard = page.getByTestId('context-card');
     await expect(entityPopoverCard).toBeVisible();
 
     // Verify the popover contains expected entity information
     await expect(
-      entityPopoverCard.getByTestId('entity-header-display-name')
+      entityPopoverCard.getByTestId('context-card-title')
+    ).toBeVisible();
+    // The title comes from the FQN at once; the owner row of a data asset
+    // appears only once the entity itself has loaded.
+    await expect(
+      entityPopoverCard.getByTestId('context-card-row-owners')
     ).toBeVisible();
   });
 
