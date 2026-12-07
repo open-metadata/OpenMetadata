@@ -202,6 +202,11 @@ export const bytesToSize = (bytes: number) => {
   }
 };
 
+// A proxy that times out or rejects a request (e.g. a 504 from a load balancer) answers with its
+// own HTML page, which is not a message to show the user.
+const isHtmlDocument = (text: string): boolean =>
+  /^\s*</.test(text) || /<html[\s>]/i.test(text);
+
 /**
  * Checks the value and return error text
  * @param value - The value to check
@@ -223,7 +228,10 @@ export const getErrorText = (
     }
     if (!errorText) {
       errorText = get(value, 'response.data', '');
-      errorText = typeof errorText === 'string' ? errorText : null;
+      errorText =
+        typeof errorText === 'string' && !isHtmlDocument(errorText)
+          ? errorText
+          : null;
     }
   }
 

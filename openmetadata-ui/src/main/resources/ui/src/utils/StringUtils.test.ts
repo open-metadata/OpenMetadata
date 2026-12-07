@@ -40,6 +40,7 @@ import {
   getBase64EncodedString,
   getDecodedFqn,
   getEncodedFqn,
+  getErrorText,
   getPermissionErrorText,
   getQueryWithSlash,
   getSafeHttpUrl,
@@ -405,6 +406,61 @@ describe('StringUtils', () => {
       expect(stripMarkdown('<p><strong>Bold</strong> then more</p>')).toBe(
         'Bold then more'
       );
+    });
+  });
+
+  describe('getErrorText', () => {
+    it('should return the server message from the response body', () => {
+      const error = {
+        response: { status: 400, data: { message: 'bad request' } },
+      } as AxiosError;
+
+      expect(getErrorText(error, 'fallback')).toBe('bad request');
+    });
+
+    it('should return a plain-text response body', () => {
+      const error = {
+        response: { status: 500, data: 'Internal error' },
+      } as AxiosError;
+
+      expect(getErrorText(error, 'fallback')).toBe('Internal error');
+    });
+
+    it('should return the fallback text when a proxy answers with an HTML page', () => {
+      const error = {
+        response: {
+          status: 504,
+          data: '\n<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body></body>\r\n</html>\r\n',
+        },
+      } as AxiosError;
+
+      expect(getErrorText(error, 'fallback')).toBe('fallback');
+    });
+
+    it('should return the fallback text for an HTML body with a doctype', () => {
+      const error = {
+        response: {
+          status: 502,
+          data: '<!DOCTYPE html><html lang="en"><body>Bad Gateway</body></html>',
+        },
+      } as AxiosError;
+
+      expect(getErrorText(error, 'fallback')).toBe('fallback');
+    });
+
+    it('should return the fallback text for an HTML body after leading text', () => {
+      const error = {
+        response: {
+          status: 503,
+          data: 'Service Unavailable <html><body>retry later</body></html>',
+        },
+      } as AxiosError;
+
+      expect(getErrorText(error, 'fallback')).toBe('fallback');
+    });
+
+    it('should return a plain string error unchanged', () => {
+      expect(getErrorText('plain error', 'fallback')).toBe('plain error');
     });
   });
 
