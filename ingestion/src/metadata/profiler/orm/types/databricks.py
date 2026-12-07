@@ -15,6 +15,6 @@ from sqlalchemy import JSON
 
 def databricks_variant_type() -> JSON:
     """Keep JSON metric selection while preserving the driver's VARIANT values."""
-    from databricks.sqlalchemy import DatabricksVariant
+    from databricks.sqlalchemy import DatabricksVariant  # noqa: PLC0415
 
     return JSON().with_variant(DatabricksVariant(), "databricks")
