@@ -246,7 +246,10 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
           },
         }}>
         {() => (
-          <Card className="tw:mb-5" data-testid="test-case-selection-card">
+          <Card
+            className="tw:mb-5"
+            data-testid="test-case-selection-card"
+            variant="muted">
             <Card.Content className="tw:flex tw:flex-col tw:gap-4">
               <FormItemLabel required label={t('label.test-case-plural')} />
               <AddTestCaseList
