@@ -203,10 +203,14 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
     await userEvent.click(tags);
     await userEvent.type(tags, 'PII');
     await userEvent.click(page.getByTestId('tag-PII.None'));
-    // The open list covers the submit button.
-    await userEvent.keyboard('{Escape}');
 
-    await expect.element(tags).toHaveAttribute('aria-expanded', 'false');
+    // The list stays open on the remaining options and covers the submit
+    // button; Escape doesn't always close it, a click outside does.
+    await userEvent.click(page.getByText('Task Details', { exact: true }));
+
+    await expect
+      .element(page.getByTestId('tag-PersonalData.Personal'))
+      .not.toBeInTheDocument();
 
     await userEvent.click(page.getByTestId('submit-tag-request'));
     const task = await filed(server);
