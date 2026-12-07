@@ -45,6 +45,8 @@ jest.mock('../../../rest/assetAPI', () => ({
   updateContextFile: jest.fn(),
 }));
 
+let mockOwnerUpdateResult: Promise<unknown> | undefined;
+
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
   showSuccessToast: jest.fn(),
@@ -157,11 +159,15 @@ jest.mock(
       ({
         onUpdate,
       }: {
-        onUpdate: (owners: { id: string; type: string }[]) => void;
+        onUpdate: (owners: { id: string; type: string }[]) => unknown;
       }) => (
         <button
           data-testid="edit-owners"
-          onClick={() => onUpdate([{ id: 'user-2', type: 'user' }])}>
+          onClick={() => {
+            mockOwnerUpdateResult = Promise.resolve(
+              onUpdate([{ id: 'user-2', type: 'user' }])
+            );
+          }}>
           owners
         </button>
       )
@@ -838,6 +844,19 @@ describe('DocumentPreviewPanel — governance', () => {
     expect(updateContextFile).toHaveBeenCalledWith('file-1', [
       { op: 'replace', path: '/owners/0/id', value: 'user-2' },
     ]);
+  });
+
+  it('shows the error and settles cleanly when saving owners fails', async () => {
+    mockPermissions(true);
+    const error = new AxiosError('denied');
+    (updateContextFile as jest.Mock).mockRejectedValue(error);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('edit-owners'));
+
+    await expect(mockOwnerUpdateResult).resolves.toBeUndefined();
+    expect(showErrorToast).toHaveBeenCalledWith(error);
+    expect(onFileUpdated).not.toHaveBeenCalled();
   });
 
   it.each([

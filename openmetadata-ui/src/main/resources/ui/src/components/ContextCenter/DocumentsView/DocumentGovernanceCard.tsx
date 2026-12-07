@@ -94,8 +94,12 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   );
 
   const handleOwnersUpdate = useCallback(
+    // The owner picker does not await this, so a rethrow would surface as an unhandled rejection;
+    // patchFile has already shown the error.
     async (owners?: EntityReference[]) => {
-      await patchFile('owners', owners ?? [], t('label.owner-plural'));
+      await patchFile('owners', owners ?? [], t('label.owner-plural')).catch(
+        () => undefined
+      );
     },
     [patchFile, t]
   );
