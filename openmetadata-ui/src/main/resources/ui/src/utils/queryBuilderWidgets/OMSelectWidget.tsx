@@ -53,6 +53,20 @@ const renderSelectItem = (item: SelectItemType) => (
   </Select.Item>
 );
 
+// A reopen goes back to the first page, which need not hold a value picked from a later page or a search. Without
+// the picked option in the list React Aria has no label for it, and its echo of the label is taken for a search.
+// A search shows only its matches, so the picked option joins the unfiltered list alone.
+const withPickedItem = (
+  { search, items }: AsyncResults,
+  picked: SelectItemType | null,
+  selectedKey: string | null
+): SelectItemType[] =>
+  search === '' &&
+  picked?.id === selectedKey &&
+  !items.some((item) => item.id === selectedKey)
+    ? [picked, ...items]
+    : items;
+
 // `tw:contents` keeps this wrapper out of layout entirely, so it is a test handle and nothing else.
 const VALUE_TEST_ID_WRAPPER = 'tw:contents';
 
@@ -92,6 +106,11 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
     return { search: '', items: [], hasMore: false };
   });
   const { items } = results;
+  const [pickedItem, setPickedItem] = useState<SelectItemType | null>(() =>
+    value === null || value === undefined
+      ? null
+      : { id: String(value), label: String(value) }
+  );
   const requestIdRef = useRef(0);
   const isFetchingMoreRef = useRef(false);
   const defaultOptionsRef = useRef<AsyncResults>({
@@ -162,14 +181,15 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
   // The label React Aria puts in the input while a value is selected.
   const selectedKey =
     value === null || value === undefined ? null : String(value);
-  const labelItems = isAsync ? items : staticItems;
+  const asyncItems = withPickedItem(results, pickedItem, selectedKey);
+  const labelItems = isAsync ? asyncItems : staticItems;
   const selectedLabel =
     selectedKey === null
       ? undefined
       : labelItems.find((item) => item.id === selectedKey)?.label;
 
   if (isAsync || showSearch) {
-    const comboItems = isAsync ? items : filteredItems;
+    const comboItems = isAsync ? asyncItems : filteredItems;
 
     return (
       <div
@@ -218,6 +238,9 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
             if (!isAsync && key !== null) {
               setSearchText('');
             }
+            setPickedItem(
+              comboItems.find((item) => item.id === String(key)) ?? null
+            );
             setValue(key !== null ? String(key) : null);
           }}>
           <Collection items={comboItems}>{renderSelectItem}</Collection>

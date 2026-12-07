@@ -19,6 +19,7 @@ import type {
   AsyncFetchListValuesResult,
   SelectWidgetProps,
 } from '@react-awesome-query-builder/ui';
+import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
@@ -85,6 +86,26 @@ const holdLaterPages = () => {
   });
 
   return { asyncFetch, releasePages: () => releasePages() };
+};
+
+// A pick has to reach `value`, so this holds it the way the query builder does.
+const StatefulSelect = ({
+  asyncFetch,
+}: {
+  asyncFetch: ReturnType<typeof vi.fn>;
+}) => {
+  const [value, setValue] = useState<string | null>(null);
+  const props = {
+    value,
+    setValue,
+    placeholder: 'Select table',
+    readonly: false,
+    useAsyncSearch: true,
+    asyncFetch,
+    field: 'name',
+  } as unknown as SelectWidgetProps;
+
+  return <OMSelectWidget {...props} />;
 };
 
 const renderAsyncSelect = async (
@@ -214,5 +235,44 @@ describe('OMSelectWidget async paging', () => {
       .element(page.getByRole('option', { name: 'table-150' }))
       .toBeInTheDocument();
     expect(pagedOffsets(asyncFetch)).toEqual([PAGE_SIZE]);
+  });
+
+  test('a value picked from a later page keeps its name after the list reopens', async () => {
+    const asyncFetch = vi.fn(fetchPage);
+    await render(<StatefulSelect asyncFetch={asyncFetch} />);
+    const input = page.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-049' }))
+      .toBeInTheDocument();
+
+    // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+    await expect
+      .poll(() => {
+        scrollOptionsToEnd();
+
+        return pagedOffsets(asyncFetch).at(-1);
+      })
+      .toBe(PAGE_SIZE);
+
+    await userEvent.click(page.getByRole('option', { name: 'table-060' }));
+
+    await expect.element(input).toHaveValue('table-060');
+
+    // Reopening goes back to the first page, which does not hold table-060.
+    await userEvent.tab();
+    await userEvent.click(input);
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-000' }))
+      .toBeInTheDocument();
+    // React Aria echoes the picked label when the list reopens; that is not a search.
+    expect(asyncFetch).not.toHaveBeenCalledWith('table-060');
+
+    await userEvent.tab();
+
+    await expect.element(input).toHaveValue('table-060');
   });
 });
