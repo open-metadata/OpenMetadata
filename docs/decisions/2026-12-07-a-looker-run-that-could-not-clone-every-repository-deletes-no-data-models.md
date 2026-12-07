@@ -15,13 +15,15 @@ seen-set is therefore non-empty, and `deleteStale` soft-deleted every view of th
 repository. `markDeletedDataModels` defaults to true.
 
 ## Decision
-- A configured repository, or a manifest `remote_dependency`, that fails to clone marks the data
-  model listing failed. That run deletes no stale data model, explores included.
+- A configured repository that fails to clone marks the data model listing failed and records a
+  failure in the run's status. That run deletes no stale data model, explores included.
 - A repository that is already on disk counts as cloned, and a `localRepositoryPath` is never
   cloned, so neither blocks deletion.
 
 ## Consequences
 A data model removed from Looker stays in the catalog until the next run whose clones all
 succeed. A repository that keeps failing to clone blocks data model deletion for the whole
-service until its name or access is fixed; the run logs a warning saying so. Dashboards and charts
-are unaffected: they come from the Looker API, not from the repositories.
+service until its name or access is fixed; each run reports that repository as a failure. Dashboards
+and charts are unaffected: they come from the Looker API, not from the repositories. A manifest
+`remote_dependency` is not covered: `lkml` parses it as `remote_dependencies`, which
+`LookMLManifest` does not read, so it is never cloned today.

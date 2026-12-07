@@ -478,6 +478,7 @@ class LookerUnitTest(TestCase):
             list(self.looker.mark_datamodels_as_deleted())
 
         delete_stale.assert_not_called()
+        assert [failure.name for failure in self.looker.status.failures] == ["org/finance"]
 
     @patch("metadata.ingestion.source.dashboard.looker.metadata._clone_repo")
     def test_every_repository_cloned_deletes_the_unseen_data_models(self, clone_repo):
