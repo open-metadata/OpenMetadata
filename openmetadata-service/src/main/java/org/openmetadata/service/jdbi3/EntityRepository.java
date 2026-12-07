@@ -6173,7 +6173,8 @@ public abstract class EntityRepository<T extends EntityInterface> {
     entity.setExtension(transformedExtension);
   }
 
-  private static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
+  /** A hyperlink custom property's URL must use http or https; the CSV import checks it too. */
+  public static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
     if (fieldValue == null || fieldValue.isNull()) {
       return;
     }
