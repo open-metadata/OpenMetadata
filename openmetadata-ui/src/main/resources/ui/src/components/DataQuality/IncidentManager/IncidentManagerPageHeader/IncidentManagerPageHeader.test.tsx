@@ -125,11 +125,15 @@ jest.mock('react-router-dom', () => ({
   })),
 }));
 
+// A stable function, as PermissionProvider's useCallback gives the app.
+const mockGetEntityPermissionByFqn = jest.fn().mockResolvedValue({});
+
 jest.mock('.../../../../context/PermissionProvider/PermissionProvider', () => ({
   usePermissionProvider: jest.fn().mockImplementation(() => ({
     getEntityPermission: jest
       .fn()
       .mockImplementation(() => mockEntityPermissions),
+    getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
   })),
 }));
 
@@ -153,6 +157,9 @@ jest.mock('../../../../utils/FeedUtilsPure', () => ({
 
 jest.mock('../../../../utils/PermissionsUtils', () => ({
   checkPermission: jest.fn().mockReturnValue(true),
+  getPrioritizedEditPermission: jest.requireActual(
+    '../../../../utils/PermissionsUtils'
+  ).getPrioritizedEditPermission,
 }));
 
 jest.mock('../../../../utils/TaskNavigationUtils', () => ({
