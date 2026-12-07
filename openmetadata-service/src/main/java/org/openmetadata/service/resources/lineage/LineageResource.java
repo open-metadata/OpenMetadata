@@ -716,14 +716,15 @@ public class LineageResource {
           boolean deleted,
       @Parameter(description = "entity type") @QueryParam("type") String entityType)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     return dao.exportCsv(
         fqn,
         upstreamDepth,
         downstreamDepth,
         queryFilter,
         deleted,
-        entityType,
+        root.getType(),
+        root.getId(),
         getSubjectContext(securityContext));
   }
 
@@ -769,13 +770,13 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(false)
             .setFqn(fqn)
-            .setEntityType(entityType)
+            .setEntityType(root.getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
@@ -846,7 +847,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     return Entity.getSearchRepository()
         .getLineagePaginationInfo(
@@ -855,9 +856,10 @@ public class LineageResource {
             downstreamDepth,
             queryFilter,
             deleted,
-            entityType,
+            root.getType(),
             startTime,
-            endTime);
+            endTime,
+            root.getId());
   }
 
   @GET
@@ -932,13 +934,13 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(true)
             .setFqn(fqn)
-            .setEntityType(entityType)
+            .setEntityType(root.getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)

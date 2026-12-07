@@ -973,6 +973,27 @@ public class LineageRepository {
       String entityType,
       SubjectContext subjectContext)
       throws IOException {
+    return exportCsv(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        null,
+        subjectContext);
+  }
+
+  public final String exportCsv(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId,
+      SubjectContext subjectContext)
+      throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
     SearchLineageResult result =
@@ -986,6 +1007,7 @@ public class LineageRepository {
                     queryFilter,
                     deleted,
                     entityType,
+                    rootId,
                     subjectContext),
             fqn);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
@@ -1048,6 +1070,30 @@ public class LineageRepository {
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
+    return exportCsvAsync(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        entityType,
+        null,
+        deleted,
+        startTime,
+        endTime,
+        subjectContext);
+  }
+
+  public final String exportCsvAsync(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      String entityType,
+      UUID rootId,
+      boolean deleted,
+      Long startTime,
+      Long endTime,
+      SubjectContext subjectContext) {
     try {
       SearchLineageResult response =
           Entity.getSearchRepository()
@@ -1055,6 +1101,7 @@ public class LineageRepository {
                   new SearchLineageRequest()
                       .withFqn(fqn)
                       .withEntityType(entityType)
+                      .withRootId(rootId)
                       .withUpstreamDepth(upstreamDepth)
                       .withDownstreamDepth(downstreamDepth)
                       .withQueryFilter(queryFilter)
@@ -2158,11 +2205,44 @@ public class LineageRepository {
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
+    return exportByEntityCountCsvAsync(
+        fqn,
+        direction,
+        from,
+        size,
+        nodeDepth,
+        maxDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        null,
+        includeSourceFields,
+        startTime,
+        endTime,
+        subjectContext);
+  }
+
+  public final String exportByEntityCountCsvAsync(
+      String fqn,
+      LineageDirection direction,
+      int from,
+      int size,
+      Integer nodeDepth,
+      int maxDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId,
+      String includeSourceFields,
+      Long startTime,
+      Long endTime,
+      SubjectContext subjectContext) {
     try {
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
               .withFqn(fqn)
               .withEntityType(entityType)
+              .withRootId(rootId)
               .withDirection(direction)
               .withFrom(from)
               .withSize(size)

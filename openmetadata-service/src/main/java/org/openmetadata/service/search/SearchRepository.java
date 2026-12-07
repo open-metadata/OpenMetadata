@@ -5371,6 +5371,29 @@ public class SearchRepository {
       Long startTime,
       Long endTime)
       throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
+      throws IOException {
     return searchClient.getLineagePaginationInfo(
         fqn,
         upstreamDepth,
@@ -5379,7 +5402,8 @@ public class SearchRepository {
         includeDeleted,
         entityType,
         startTime,
-        endTime);
+        endTime,
+        rootId);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
@@ -5449,11 +5473,33 @@ public class SearchRepository {
       String entityType,
       SubjectContext subjectContext)
       throws IOException {
+    return searchLineageForExport(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        null,
+        subjectContext);
+  }
+
+  public SearchLineageResult searchLineageForExport(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId,
+      SubjectContext subjectContext)
+      throws IOException {
     SearchLineageResult result =
         searchClient.searchLineage(
             new SearchLineageRequest()
                 .withFqn(fqn)
                 .withEntityType(entityType)
+                .withRootId(rootId)
                 .withUpstreamDepth(upstreamDepth)
                 .withDownstreamDepth(downstreamDepth)
                 .withQueryFilter(queryFilter)

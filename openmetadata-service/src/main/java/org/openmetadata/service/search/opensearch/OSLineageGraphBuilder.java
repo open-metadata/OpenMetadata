@@ -718,6 +718,30 @@ public class OSLineageGraphBuilder
       Long startTime,
       Long endTime)
       throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** Counts from {@code rootId} when the caller resolved it, else from the root found by FQN. */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID resolvedRootId)
+      throws IOException {
 
     Map<Integer, Integer> upstreamDepthCounts = new HashMap<>();
     Map<Integer, Integer> downstreamDepthCounts = new HashMap<>();
@@ -727,10 +751,12 @@ public class OSLineageGraphBuilder
     boolean hasNodeFilter = hasNodeLevelFilters(queryFilter);
     String countFilter = getStructuralFilterOnly(queryFilter);
     UUID rootId =
-        LineageUtil.selectLineageRoot(
-                rootCandidates(fqn, entityType, LineageUtil.ROOT_SOURCE_FIELDS))
-            .map(AbstractLineageGraphBuilder::rootIdOf)
-            .orElse(null);
+        resolvedRootId != null
+            ? resolvedRootId
+            : LineageUtil.selectLineageRoot(
+                    rootCandidates(fqn, entityType, LineageUtil.ROOT_SOURCE_FIELDS))
+                .map(AbstractLineageGraphBuilder::rootIdOf)
+                .orElse(null);
 
     if (hasNodeFilter) {
       if (upstreamDepth > 0) {

@@ -186,6 +186,12 @@ public class LineageRootTypeIT {
         assertEquals(
             root.getId().toString(), nodes.path(fqn).at("/entity/id").asText(), "" + query);
         assertTrue(nodes.has(downstream.getFullyQualifiedName()), "" + query);
+        assertEquals(
+            1,
+            lineage(admin(), "getPaginationInfo", query).path("totalDownstreamEntities").asInt(),
+            "" + query);
+        assertTrue(
+            exportCsv(query).contains(downstream.getFullyQualifiedName()), "export " + query);
       }
       JsonNode page =
           lineage(
@@ -207,19 +213,32 @@ public class LineageRootTypeIT {
     }
   }
 
-  /** Indexes a copy of the table's document under a new id, as a failed delete leaves behind. */
+  /**
+   * Indexes a copy of the table's document, as a failed delete leaves behind, under an id that sorts
+   * before any other so it is the copy picked among same-type documents.
+   */
   private static String indexOrphanCopy(Table table) {
     SearchRepository repository = Entity.getSearchRepository();
     String alias =
         repository.getIndexMapping(Entity.TABLE).getIndexName(repository.getClusterAlias());
     SearchClient search = new SearchClient(OssTestServer.defaultHandle());
     JsonNode doc = search.get("/" + alias + "/_doc/" + table.getId());
-    UUID orphanId = UUID.randomUUID();
+    UUID orphanId = new UUID(0L, UUID.randomUUID().getLeastSignificantBits());
     ObjectNode source = (ObjectNode) doc.path("_source");
     source.put("id", orphanId.toString());
     String path = "/" + doc.path("_index").asText() + "/_doc/" + orphanId;
     search.put(path + "?refresh=true", source.toString());
     return path;
+  }
+
+  private static String exportCsv(Map<String, String> query) {
+    return admin()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/lineage/export",
+            null,
+            RequestOptions.builder().queryParams(query).build());
   }
 
   private static void assertOwnGraph(Root root, Root other) {
