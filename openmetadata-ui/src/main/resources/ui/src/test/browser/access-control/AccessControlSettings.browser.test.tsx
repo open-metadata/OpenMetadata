@@ -255,6 +255,7 @@ describe('Access Control › policy enforcement', suiteTimeout(150_000), () => {
     serveAccessControl();
     const preferences = serveRbacPreferences();
     await mount('', page.getByTestId('policy-enforcement'));
+
     await expect
       .poll(
         () =>

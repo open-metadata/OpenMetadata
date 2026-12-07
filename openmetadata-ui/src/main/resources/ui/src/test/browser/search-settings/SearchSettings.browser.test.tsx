@@ -90,6 +90,7 @@ describe('Settings › Search settings', suiteTimeout(150_000), () => {
       missing: 0,
       condition: { range: {} },
     });
+
     await toastShows(/Search Settings updated successfully/);
 
     await expect.element(dialog).not.toBeInTheDocument();
