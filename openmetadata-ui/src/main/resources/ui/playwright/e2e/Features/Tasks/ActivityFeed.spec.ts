@@ -118,7 +118,7 @@ migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.
   });
 
   test('should show task in activity feed widget',
-migratedTo.browser('src/test/browser/activity-feed/HomeMyTasks.browser.test.tsx'), async ({ page }) => {
+migratedTo.browser('src/test/browser/activity-feed/MyTasks.browser.test.tsx'), async ({ page }) => {
     await redirectToHomePage(page);
     await waitForPageLoaded(page);
 
@@ -138,7 +138,7 @@ migratedTo.browser('src/test/browser/activity-feed/HomeMyTasks.browser.test.tsx'
   });
 
   test('should have clickable task links that navigate correctly',
-migratedTo.browser('src/test/browser/activity-feed/HomeMyTasks.browser.test.tsx'), async ({
+migratedTo.browser('src/test/browser/activity-feed/MyTasks.browser.test.tsx'), async ({
     page,
   }) => {
     await redirectToHomePage(page);

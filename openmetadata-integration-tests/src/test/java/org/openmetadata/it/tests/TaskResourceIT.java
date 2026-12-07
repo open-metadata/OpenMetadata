@@ -1224,6 +1224,43 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testAssignedEndpointListsTasksAssignedToTheCallersTeam(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Task task =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("assigned-to-team"))
+                    .withCategory(TaskCategory.Approval)
+                    .withType(TaskEntityType.GlossaryApproval)
+                    .withAssignees(List.of(shared.TEAM11.getFullyQualifiedName())));
+
+    // USER1 is in TEAM11; USER2 is in TEAM21. A wide page, as other tests share both users.
+    Awaitility.await("TEAM11's task is assigned to its member")
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    SdkClients.user1Client()
+                        .tasks()
+                        .listAssigned(null, null, null, null, 1000)
+                        .getData()
+                        .stream()
+                        .anyMatch(t -> t.getId().equals(task.getId())),
+                    "a member of the assigned team should list the task as assigned"));
+    assertFalse(
+        SdkClients.user2Client()
+            .tasks()
+            .listAssigned(null, null, null, null, 1000)
+            .getData()
+            .stream()
+            .anyMatch(t -> t.getId().equals(task.getId())),
+        "a user outside the assigned team should not list the task as assigned");
+  }
+
+  @Test
   void testCreatedEndpointReturnsUserTasks(TestNamespace ns) {
     CreateTask request =
         new CreateTask()

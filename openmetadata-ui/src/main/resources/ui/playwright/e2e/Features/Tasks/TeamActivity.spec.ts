@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { TeamClass } from '../../../support/team/TeamClass';
@@ -77,7 +78,8 @@ test.describe('Team Activity - Membership Changes', () => {
     }
   });
 
-  test('team member should see team membership changes in activity feed', async ({
+  test('team member should see team membership changes in activity feed',
+migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -116,7 +118,8 @@ test.describe('Team Activity - Membership Changes', () => {
     await page.close();
   });
 
-  test('removing team member should create activity', async ({ browser }) => {
+  test('removing team member should create activity',
+migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     // Get current team state
@@ -217,7 +220,8 @@ test.describe('Team Activity - Team Owned Entities', () => {
     }
   });
 
-  test('team member should see team-owned entity changes', async ({
+  test('team member should see team-owned entity changes',
+migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -251,7 +255,8 @@ test.describe('Team Activity - Team Owned Entities', () => {
     await page.close();
   });
 
-  test('non-team member should not see team-only activity', async ({
+  test('non-team member should not see team-only activity',
+migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'), async ({
     page,
   }) => {
     await nonTeamMember.signIn(page);
@@ -348,7 +353,8 @@ test.describe('Team Activity - Tasks Assigned to Team', () => {
     }
   });
 
-  test('team member should see tasks assigned to their team', async ({
+  test('team member should see tasks assigned to their team',
+migratedTo.split('src/test/browser/activity-feed/MyTasks.browser.test.tsx', 'TaskResourceIT#testAssignedEndpointListsTasksAssignedToTheCallersTeam'), async ({
     page,
   }) => {
     await teamMember1.signIn(page);
@@ -370,7 +376,8 @@ test.describe('Team Activity - Tasks Assigned to Team', () => {
     }
   });
 
-  test('different team member should also see team-assigned task', async ({
+  test('different team member should also see team-assigned task',
+migratedTo.split('src/test/browser/activity-feed/MyTasks.browser.test.tsx', 'TaskResourceIT#testAssignedEndpointListsTasksAssignedToTheCallersTeam'), async ({
     page,
   }) => {
     await teamMember2.signIn(page);
@@ -391,7 +398,8 @@ test.describe('Team Activity - Tasks Assigned to Team', () => {
     }
   });
 
-  test('non-team member should NOT see team-assigned task in their tasks', async ({
+  test('non-team member should NOT see team-assigned task in their tasks',
+migratedTo.split('src/test/browser/activity-feed/MyTasks.browser.test.tsx', 'TaskResourceIT#testAssignedEndpointListsTasksAssignedToTheCallersTeam'), async ({
     page,
   }) => {
     await nonTeamMember.signIn(page);
@@ -420,7 +428,8 @@ test.describe('Team Activity - Tasks Assigned to Team', () => {
     }
   });
 
-  test('team member should be able to resolve team-assigned task', async ({
+  test('team member should be able to resolve team-assigned task',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testTeamMemberCanResolveTask'), async ({
     page,
   }) => {
     await teamMember1.signIn(page);
@@ -514,7 +523,8 @@ test.describe('Team Activity - Team Page Feed', () => {
     }
   });
 
-  test('team page should show activity feed for team', async ({ page }) => {
+  test('team page should show activity feed for team',
+migratedTo.browser('src/test/browser/teams/TeamDetails.browser.test.tsx'), async ({ page }) => {
     await adminUser.signIn(page);
 
     // Navigate to team page
@@ -584,7 +594,8 @@ test.describe('Team Activity - Notifications', () => {
     }
   });
 
-  test('team member should receive notification for team-assigned task', async ({
+  test('team member should receive notification for team-assigned task',
+migratedTo.split('src/test/browser/activity-feed/MyTasks.browser.test.tsx', 'TaskResourceIT#testAssignedEndpointListsTasksAssignedToTheCallersTeam'), async ({
     page,
   }) => {
     await teamMember.signIn(page);
