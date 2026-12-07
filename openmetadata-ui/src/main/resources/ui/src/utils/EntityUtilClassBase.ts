@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import type { ContextCardFamily } from '@openmetadata/ui-core-components';
 import type { Operation } from 'fast-json-patch';
 import { capitalize } from 'lodash';
 import type { FC } from 'react';
@@ -59,7 +60,10 @@ import { patchTopicDetails } from '../rest/topicsAPI';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
 import { ExtraDatabaseServiceDropdownOptions } from './DatabaseServiceUtils';
-import { HOVER_CARD_CONFIGS } from './entity/hover-card/hoverCard.configs';
+import {
+  DEFAULT_HOVER_CARD_FAMILY,
+  HOVER_CARD_FAMILY_BY_TYPE,
+} from './entity/hover-card/hoverCard.constants';
 import type { HoverCardConfig } from './entity/hover-card/hoverCard.types';
 import { getEntityByFqnUtil } from './EntityByFqnUtils';
 import { getEntityDetailComponent as getLazyEntityDetailComponent } from './EntityDetailComponentUtils';
@@ -476,14 +480,30 @@ class EntityUtilClassBase {
   }
 
   /**
-   * The hover-card config for a type: its family, the fields to fetch, how the
-   * entity maps onto the card and which facts load separately. A type with no
-   * config gets the minimal card (name, type, path, then what the entity has).
+   * The hover-card config for a type: the fields to fetch, how the entity maps
+   * onto the card and which facts load separately. A type with no config gets
+   * the minimal card (name, type, path, then what the entity has). The configs
+   * load on the first card a session opens, so no route carries them.
    * Collate registers its own types by overriding this in EntityUtilClassCollate
    * (ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config).
    */
-  public getHoverCardConfig(entityType: string): HoverCardConfig | undefined {
-    return getOwnHandler(HOVER_CARD_CONFIGS, entityType);
+  public getHoverCardConfig(
+    entityType: string
+  ): Promise<HoverCardConfig | undefined> {
+    return import('./entity/hover-card/hoverCard.configs').then(
+      ({ HOVER_CARD_CONFIGS }) => getOwnHandler(HOVER_CARD_CONFIGS, entityType)
+    );
+  }
+
+  /**
+   * A type's family colour. Synchronous, unlike the config, because the card's
+   * frame is drawn before anything loads; Collate overrides it for its types.
+   */
+  public getHoverCardFamily(entityType: string): ContextCardFamily {
+    return (
+      getOwnHandler(HOVER_CARD_FAMILY_BY_TYPE, entityType) ??
+      DEFAULT_HOVER_CARD_FAMILY
+    );
   }
 
   public getEntityDetailComponent(entityType: string): FC | null {

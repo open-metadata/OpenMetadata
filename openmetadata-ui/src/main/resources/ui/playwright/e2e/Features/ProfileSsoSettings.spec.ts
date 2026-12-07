@@ -124,6 +124,17 @@ test.describe(
           ]);
         });
 
+        await test.step('the saved client type is shown but cannot be changed', async () => {
+          await page.getByTestId('sso-tab-configure').click();
+          const publicClient = page.getByRole('radio', { name: /^public$/i });
+
+          await expect(publicClient).toBeChecked();
+          await expect(publicClient).toBeDisabled();
+          await expect(
+            page.getByRole('radio', { name: /^confidential$/i })
+          ).toBeDisabled();
+        });
+
         await test.step('discarding restores the saved values without writing', async () => {
           await page.getByTestId('sso-tab-configure').click();
           const clientId = ssoField(

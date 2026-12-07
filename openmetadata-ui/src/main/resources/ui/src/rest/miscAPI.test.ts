@@ -90,6 +90,29 @@ describe('miscAPI aggregate field options', () => {
       );
     });
 
+    it('sends size only when one is given, leaving the server default otherwise', async () => {
+      await getAggregateFieldOptions(
+        SearchIndex.TABLE,
+        'name.keyword',
+        '',
+        '*'
+      );
+      await getAggregateFieldOptions(
+        SearchIndex.TABLE,
+        'name.keyword',
+        '',
+        '*',
+        undefined,
+        false,
+        false,
+        undefined,
+        100
+      );
+
+      expect(mockedGet.mock.calls[0][1]?.params).not.toHaveProperty('size');
+      expect(mockedGet.mock.calls[1][1]?.params).toHaveProperty('size', 100);
+    });
+
     it('targets the NLQ aggregate endpoint when isNLPEnabled is true', async () => {
       await getAggregateFieldOptions(
         SearchIndex.TABLE,

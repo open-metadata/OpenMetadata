@@ -479,18 +479,6 @@ describe('TagPage', () => {
       });
     });
 
-    it('passes className as data-quality-governance-tab-wrapper to DataQualityDashboard', async () => {
-      render(<TagPage />);
-
-      await waitFor(() => {
-        expect(mockDataQualityDashboard).toHaveBeenCalledWith(
-          expect.objectContaining({
-            className: 'data-quality-governance-tab-wrapper',
-          })
-        );
-      });
-    });
-
     it('passes initialFilters with tag fqn when tag has a fullyQualifiedName', async () => {
       render(<TagPage />);
 

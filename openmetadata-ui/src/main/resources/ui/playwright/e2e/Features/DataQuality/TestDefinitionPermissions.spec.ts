@@ -446,114 +446,125 @@ test.describe(
   'Test Definition Permissions - API Level Validation',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should prevent unauthorized users from creating test definitions via API', async ({
-      dataConsumerPage,
-    }) => {
-      await redirectToHomePage(dataConsumerPage);
-      const { apiContext } = await getApiContext(dataConsumerPage);
+    test(
+      'should prevent unauthorized users from creating test definitions via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#post_testDefinitionWithoutCreatePermission_403'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
+        const { apiContext } = await getApiContext(dataConsumerPage);
 
-      // Try to create a test definition via API (should fail)
-      const createResponse = await apiContext.post(
-        '/api/v1/dataQuality/testDefinitions',
-        {
-          data: {
-            name: 'unauthorizedTest',
-            description: 'Should not be created',
-            entityType: 'COLUMN',
-            testPlatforms: ['OpenMetadata'],
-          },
+        // Try to create a test definition via API (should fail)
+        const createResponse = await apiContext.post(
+          '/api/v1/dataQuality/testDefinitions',
+          {
+            data: {
+              name: 'unauthorizedTest',
+              description: 'Should not be created',
+              entityType: 'COLUMN',
+              testPlatforms: ['OpenMetadata'],
+            },
+          }
+        );
+
+        // Verify the request failed with 403 Forbidden
+        expect(createResponse.status()).toBe(403);
+      }
+    );
+
+    test(
+      'should prevent unauthorized users from deleting test definitions via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#delete_testDefinitionWithEditAllOnly_403'
+      ),
+      async ({ dataStewardPage, adminPage }) => {
+        await redirectToHomePage(dataStewardPage);
+        await redirectToHomePage(adminPage);
+        const { apiContext } = await getApiContext(dataStewardPage);
+        const { apiContext: adminApiContext } = await getApiContext(adminPage);
+
+        const createResponse = await adminApiContext.post(
+          '/api/v1/dataQuality/testDefinitions',
+          {
+            data: {
+              name: `unauthorizedTest${uuid()}`,
+              description: `unauthorizedTest`,
+              entityType: 'COLUMN',
+              testPlatforms: ['OpenMetadata'],
+            },
+          }
+        );
+
+        const data = await createResponse.json();
+
+        // Try to delete the test definition (should fail - no Delete permission)
+        const deleteResponse = await apiContext.delete(
+          `/api/v1/dataQuality/testDefinitions/${data.id}`
+        );
+
+        // Verify the request failed with 403 Forbidden
+        expect(deleteResponse.status()).toBe(403);
+      }
+    );
+
+    test(
+      'should prevent all users from modifying system test definition entity type via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#patch_systemTestDefinitionEntityType_400'
+      ),
+      async ({ adminPage }) => {
+        await redirectToHomePage(adminPage);
+        const { apiContext } = await getApiContext(adminPage);
+
+        // Get a system test definition via API directly to ensure we find one
+        const response = await apiContext.get(
+          '/api/v1/dataQuality/testDefinitions?limit=100&testPlatform=OpenMetadata'
+        );
+        expect(response.ok()).toBeTruthy();
+        const data = await response.json();
+
+        // Find a system test definition with COLUMN entity type
+        const systemTestDef = data.data.find(
+          (def: { provider: string; entityType: string }) =>
+            def.provider === 'system' && def.entityType === 'COLUMN'
+        );
+
+        // Ensure we found one to test against
+        if (!systemTestDef) {
+          throw new Error(
+            'System test definition with COLUMN entity type not found'
+          );
         }
-      );
 
-      // Verify the request failed with 403 Forbidden
-      expect(createResponse.status()).toBe(403);
-    });
+        const { id } = systemTestDef;
 
-    test('should prevent unauthorized users from deleting test definitions via API', async ({
-      dataStewardPage,
-      adminPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
-      await redirectToHomePage(adminPage);
-      const { apiContext } = await getApiContext(dataStewardPage);
-      const { apiContext: adminApiContext } = await getApiContext(adminPage);
+        // Try to patch the test definition to change entity type (should fail even for admin)
+        const patchResponse = await apiContext.patch(
+          `/api/v1/dataQuality/testDefinitions/${id}`,
+          {
+            data: [
+              {
+                op: 'replace',
+                path: '/entityType',
+                value: 'TABLE',
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
 
-      const createResponse = await adminApiContext.post(
-        '/api/v1/dataQuality/testDefinitions',
-        {
-          data: {
-            name: `unauthorizedTest${uuid()}`,
-            description: `unauthorizedTest`,
-            entityType: 'COLUMN',
-            testPlatforms: ['OpenMetadata'],
-          },
-        }
-      );
+        // Verify the request failed with 400 Bad Request
+        expect(patchResponse.status()).toBe(400);
 
-      const data = await createResponse.json();
+        const errorBody = await patchResponse.json();
 
-      // Try to delete the test definition (should fail - no Delete permission)
-      const deleteResponse = await apiContext.delete(
-        `/api/v1/dataQuality/testDefinitions/${data.id}`
-      );
-
-      // Verify the request failed with 403 Forbidden
-      expect(deleteResponse.status()).toBe(403);
-    });
-
-    test('should prevent all users from modifying system test definition entity type via API', async ({
-      adminPage,
-    }) => {
-      await redirectToHomePage(adminPage);
-      const { apiContext } = await getApiContext(adminPage);
-
-      // Get a system test definition via API directly to ensure we find one
-      const response = await apiContext.get(
-        '/api/v1/dataQuality/testDefinitions?limit=100&testPlatform=OpenMetadata'
-      );
-      expect(response.ok()).toBeTruthy();
-      const data = await response.json();
-
-      // Find a system test definition with COLUMN entity type
-      const systemTestDef = data.data.find(
-        (def: { provider: string; entityType: string }) =>
-          def.provider === 'system' && def.entityType === 'COLUMN'
-      );
-
-      // Ensure we found one to test against
-      if (!systemTestDef) {
-        throw new Error(
-          'System test definition with COLUMN entity type not found'
+        expect(errorBody.message).toContain(
+          'System test definitions cannot have their entity type modified'
         );
       }
-
-      const { id } = systemTestDef;
-
-      // Try to patch the test definition to change entity type (should fail even for admin)
-      const patchResponse = await apiContext.patch(
-        `/api/v1/dataQuality/testDefinitions/${id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/entityType',
-              value: 'TABLE',
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
-
-      // Verify the request failed with 400 Bad Request
-      expect(patchResponse.status()).toBe(400);
-
-      const errorBody = await patchResponse.json();
-
-      expect(errorBody.message).toContain(
-        'System test definitions cannot have their entity type modified'
-      );
-    });
+    );
   }
 );

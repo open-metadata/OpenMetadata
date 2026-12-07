@@ -40,7 +40,9 @@ nox --no-venv -s cli-e2e -- mysql --suite v2 --no-cov
 The `cli-e2e` session defaults to legacy tests; `--suite v2` selects the replacement directory and
 enforces its contracts. BigQuery uses six workers and Snowflake four. Both workflows use
 `reusable-py-cli-e2e-tests.yml` for stack setup, reporting, failure diagnostics and teardown.
-V2 runs nightly at 02:00 UTC on `main`, an hour after v1, and on manual dispatch, with coverage disabled during stabilization.
+V2 is the connector suite in `ci-nightly` (01:00 UTC on `main`, and on manual dispatch), so it joins the
+nightly gate, its Slack alert and connector coverage. V1 runs separately in `py-cli-e2e-tests-v1.yml`
+at 02:00 UTC, outside the gate, until the connectors only it covers move to v2.
 
 Use `OM_JWT_TOKEN` for an existing token. Without it, `server.py` authenticates with `OM_ADMIN_EMAIL` / `OM_ADMIN_PASSWORD` (defaults: `admin@open-metadata.org` / `admin`) and obtains the ingestion-bot token. Missing credentials, unreachable services, and failed provisioning are errors, not skips.
 
@@ -210,7 +212,7 @@ Do not relax these expectations to report a green run. Running with ADC as a use
 `bigquery.tables.list` on the second project also fails `catalog.multi-project` (403). That is a
 permission difference in the environment, not a product defect.
 
-Remove the v1 BigQuery tests and their `ci-nightly.yml` default connector entries only after this suite has
+Remove the v1 BigQuery tests and their `py-cli-e2e-tests-v1.yml` default connector entries only after this suite has
 passed for the agreed stability window.
 The v2 workflow runs BigQuery with six workers and passes the existing test
 environment credentials only to its BigQuery matrix job.
@@ -275,7 +277,7 @@ Fixed while migrating, found by a strict assertion here: foreign keys were silen
 `get_foreign_keys` reported `referred_table` normalised while `get_table_names` returns the
 dictionary name verbatim, so the exact-FQN lookup never matched.
 
-Remove the v1 Oracle test and its `ci-nightly.yml` default connector entry only after this suite has
+Remove the v1 Oracle test and its `py-cli-e2e-tests-v1.yml` default connector entry only after this suite has
 passed for the agreed stability window.
 
 ## Snowflake
@@ -366,7 +368,7 @@ The v2 workflow runs Snowflake with four workers and passes the v1 job's existin
 test drops and recreates that database for every test, so the Snowflake jobs of both workflows share the
 concurrency group `cli-e2e-snowflake-database`, which runs one at a time and never cancels a running job.
 GitHub keeps one pending job per group, so a newer Snowflake run replaces a pending one, and a replaced
-v1 nightly leg reports as cancelled. Remove the v1 Snowflake test, its `ci-nightly.yml` default connector entry
+v1 nightly leg reports as cancelled. Remove the v1 Snowflake test, its `py-cli-e2e-tests-v1.yml` default connector entry
 and the v1 Snowflake concurrency group in `reusable-py-cli-e2e-tests.yml` only after this suite has
 passed for the agreed stability window.
 
@@ -455,12 +457,12 @@ profiler's ORM type map, so it fell back to `CustomTypes.UNDETERMINED` and its s
 persisted as the literal `OPENMETADATA_UNDETERMIND[<root/>]` instead of the document. `XML`
 now maps to `TEXT`, like every other textual type, for every connector that has one.
 
-**Wired into CI.** `mssql` is in `py-cli-e2e-tests-v2.yml`'s dispatch default, which also defines the
+**Wired into CI.** `mssql` is in `ci-nightly.yml`'s default connector list, which also defines the
 allowed connector list. Selection is validated before image builds. It runs in the
 generic `Run CLI E2E v2 tests` step, like Oracle and Postgres, because the suite owns its source
-through testcontainers and needs no secrets. The workflow runs nightly and on dispatch, not on every PR; the command above still runs it locally.
+through testcontainers and needs no secrets. The nightly runs it, as does a manual dispatch, not every PR; the command above still runs it locally.
 
-Remove the v1 MSSQL test and its `ci-nightly.yml` default connector entry only after this suite has passed
+Remove the v1 MSSQL test and its `py-cli-e2e-tests-v1.yml` default connector entry only after this suite has passed
 for the agreed stability window.
 
 ## Redshift
@@ -526,9 +528,9 @@ Fixed while migrating, each found by a strict assertion here:
 - Sampling any table with a `VARBYTE` column failed the whole table: psycopg2 returns VARBYTE as hex
   text, which the bytes-only binary type rejected. Redshift binary columns now decode the hex first.
 
-**Wired into CI.** `redshift` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its own
+**Wired into CI.** `redshift` is in `ci-nightly.yml`'s default connector list and runs in its own
 `Run Redshift CLI E2E v2 tests` step, which receives the v1 job's existing `E2E_REDSHIFT_*` secrets and
-no others, with four workers. Remove the v1 Redshift test and its `ci-nightly.yml` default connector
+no others, with four workers. Remove the v1 Redshift test and its `py-cli-e2e-tests-v1.yml` default connector
 entry only after this suite has passed for the agreed stability window.
 
 ## Exasol
@@ -579,7 +581,7 @@ reads, so `procedure.code` does not apply.
 
 The `exasol` matrix job runs in the generic `Run CLI E2E v2 tests` step and keeps the existing
 `Reclaim unused disk for Exasol` step, which applies to both suites. Remove the v1 Exasol test and its
-`ci-nightly.yml` default connector entry only after this suite has passed for the agreed stability
+`py-cli-e2e-tests-v1.yml` default connector entry only after this suite has passed for the agreed stability
 window.
 
 ## Metabase
@@ -651,9 +653,9 @@ checked service is always owned by the test, so a pre-provisioned SaaS tenant th
 plug in a fixture that supplies anchored filters and declared expectations instead of creating
 content. The database side is unaffected; no database helper changed.
 
-**Wired into CI.** `metabase` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in the
+**Wired into CI.** `metabase` is in `ci-nightly.yml`'s default connector list and runs in the
 generic `Run CLI E2E v2 tests` step with no secrets. Remove the v1 Metabase test, its configs and its
-`ci-nightly.yml` entry only after this suite has passed for the agreed stability window.
+`py-cli-e2e-tests-v1.yml` entry only after this suite has passed for the agreed stability window.
 
 ## Redash
 
@@ -721,9 +723,9 @@ Fixed while migrating, each found by a strict assertion here:
 no tags and is unaffected; `meta/test_dashboard_checks.py` covers the new rejections. Tableau,
 PowerBI and QuickSight can use it for their native tags.
 
-**Wired into CI.** `redash` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in the
+**Wired into CI.** `redash` is in `ci-nightly.yml`'s default connector list and runs in the
 generic `Run CLI E2E v2 tests` step with four workers and no secrets. Remove the v1 Redash test, its
-config, its `ci-nightly.yml` entry and the `E2E_REDASH_*` secrets only after this suite has passed for
+config, its `py-cli-e2e-tests-v1.yml` entry and the `E2E_REDASH_*` secrets only after this suite has passed for
 the agreed stability window.
 
 ## PowerBI
@@ -793,9 +795,9 @@ Fixed while migrating, each found by a strict assertion here:
   one dashboard the context names. The server now draws these edges itself for every dashboard
   (ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage).
 
-**Wired into CI.** `powerbi` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its own
+**Wired into CI.** `powerbi` is in `ci-nightly.yml`'s default connector list and runs in its own
 `Run PowerBI CLI E2E v2 tests` step, which alone receives the `E2E_POWERBI_*` secrets and the Redshift
-secrets (with `E2E_REDSHIFT_DB: dev`). Remove the v1 PowerBI test, its configs and its `ci-nightly.yml`
+secrets (with `E2E_REDSHIFT_DB: dev`). Remove the v1 PowerBI test, its configs and its `py-cli-e2e-tests-v1.yml`
 entry only after this suite has passed for the agreed stability window.
 
 ## Tableau
@@ -862,7 +864,7 @@ Fixed while migrating, found by a strict assertion here: every table an embedded
 Metadata API lists those tables among the embedded datasource's own. The connector now reads the
 published datasource's tables and links only the rest to the embedded datasource.
 
-Remove the v1 Tableau test, its configs and its `ci-nightly.yml` entry only after this suite has
+Remove the v1 Tableau test, its configs and its `py-cli-e2e-tests-v1.yml` entry only after this suite has
 passed for the agreed stability window.
 
 ## dbt on Redshift
@@ -936,7 +938,7 @@ instead of `artifacts.local_config()`. dbt Cloud (#8873) fetches the artifacts f
 API, so it cannot use the renderer at all, but its persisted state is the same and the
 invocation's options and every check in `checks.py` apply unchanged.
 
-**Wired into CI.** `dbt_redshift` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its
+**Wired into CI.** `dbt_redshift` is in `ci-nightly.yml`'s default connector list and runs in its
 own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the same three
 `E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
 `E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
