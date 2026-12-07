@@ -1,9 +1,9 @@
 # Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests); reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -60,3 +60,15 @@ The service and hierarchy cards (open-metadata/openmetadata-collate#9185) add tw
   pipelines; the card shows the newest `pipelineStatuses[0].timestamp` among them, and the count
   from the same response's paging total. A service with more than 50 pipelines may show an older
   run; that is accepted for a hover preview.
+
+## Amendment (v3, 2026-12-07): asset counts and counts on the entity
+
+The governance cards (open-metadata/openmetadata-collate#9186) count in two more ways:
+
+- **A count the entity carries** (a glossary's `termCount` and `usageCount`, a classification's
+  `termCount`, a tag's or term's `usageCount`, a domain's `childrenCount`) is asked for in
+  `fields` and shown with the entity: no second request.
+- **A domain's or data product's assets** have no list endpoint, so they are counted the way their
+  pages count them: one search over every index with the page's own filter and `pageSize: 0`,
+  reading `hits.total.value`. Like any live fact it shows a skeleton while it loads and `--` if the
+  search fails.
