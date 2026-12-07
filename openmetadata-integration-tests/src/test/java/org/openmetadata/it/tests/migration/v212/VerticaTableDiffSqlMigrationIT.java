@@ -226,8 +226,13 @@ class VerticaTableDiffSqlMigrationIT {
     ConnectionType connectionType =
         MYSQL_DIALECT.equals(dialect) ? ConnectionType.MYSQL : ConnectionType.POSTGRES;
     List<String> statements =
-        MigrationFile.parseSQLFile(migrationFile(dialect).toFile(), connectionType);
-    assertEquals(1, statements.size(), "Expected one statement in 2.1.2 " + dialect + " script");
+        MigrationFile.parseSQLFile(migrationFile(dialect).toFile(), connectionType).stream()
+            .filter(statement -> statement.contains("UPDATE test_definition"))
+            .toList();
+    assertEquals(
+        1,
+        statements.size(),
+        "Expected one test_definition UPDATE in 2.1.2 " + dialect + " script");
     return statements;
   }
 
