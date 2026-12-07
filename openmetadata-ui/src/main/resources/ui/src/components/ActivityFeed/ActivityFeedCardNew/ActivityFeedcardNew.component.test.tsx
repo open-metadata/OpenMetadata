@@ -31,6 +31,7 @@ import {
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
 import { ReactionType } from '../../../generated/type/reaction';
+import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import ActivityFeedCardNew from './ActivityFeedcardNew.component';
 
 const mockProviderValue = {
@@ -215,6 +216,39 @@ describe('ActivityFeedCardNew', () => {
       'true'
     );
   });
+
+  it.each([
+    ['user', 'bob'],
+    ['team', 'Data Platform'],
+  ])(
+    'opens the linked %s profile, not the author, from a conversation about it',
+    (entityType, name) => {
+      render(
+        <MemoryRouter>
+          <ActivityFeedCardNew
+            feed={{
+              ...conversation,
+              about: `<#E::${entityType}::${name}>`,
+              entityRef: {
+                id: `${entityType}-id`,
+                type: entityType,
+                name,
+                fullyQualifiedName: name,
+              },
+            }}
+          />
+        </MemoryRouter>
+      );
+
+      const entityLinkPopover = (UserPopOverCard as jest.Mock).mock.calls
+        .map(([props]) => props)
+        .find((props) => props.showUserName && !props.showUserProfile);
+
+      expect(entityLinkPopover).toEqual(
+        expect.objectContaining({ type: entityType, userName: name })
+      );
+    }
+  );
 
   it('names the field a conversation was started on after the entity', () => {
     render(

@@ -170,7 +170,8 @@ public abstract class BaseResource<T> {
       // Send PATCH request with the JSON Patch document
       return httpClient.execute(
           HttpMethod.PATCH, basePath + "/" + id, patch, getEntityClass(), options);
-    } catch (Exception e) {
+    } catch (IllegalArgumentException e) {
+      // Only the local JSON conversion is wrapped; a server error keeps its type and status.
       throw new OpenMetadataException("Failed to update entity: " + e.getMessage(), e);
     }
   }

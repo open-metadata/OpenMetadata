@@ -20,6 +20,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
@@ -76,6 +77,17 @@ public class RelationshipTypeResourceIT
         .withCharacteristics(Set.of(RelationshipCharacteristic.TRANSITIVE))
         .withCrossGlossaryAllowed(true)
         .withPaletteKey(RelationshipPaletteKey.VIOLET);
+  }
+
+  @Test
+  void putUpdatesATypeWhoseNameHoldsADotInPlace(final TestNamespace ns) {
+    final CreateRelationshipType request = request(ns.prefix("part.of"));
+    final RelationshipType created = service().upsert(request);
+
+    final RelationshipType updated = service().upsert(request.withDescription("Updated by PUT"));
+
+    assertEquals(created.getId(), updated.getId());
+    assertEquals("Updated by PUT", updated.getDescription());
   }
 
   @Override

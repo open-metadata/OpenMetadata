@@ -54,7 +54,9 @@ import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.CreateOntology;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
+import org.openmetadata.schema.api.data.DeclineOntologyDefinitions;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
+import org.openmetadata.schema.api.data.MatchOntologyDeclinedDefinitions;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraph;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPageRequest;
@@ -62,6 +64,7 @@ import org.openmetadata.schema.api.data.NativeOntologyImportDetection;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.NativeOntologyImportPreview;
 import org.openmetadata.schema.api.data.NativeOntologyImportSummary;
+import org.openmetadata.schema.api.data.OntologyMappingHealth;
 import org.openmetadata.schema.api.data.OntologyPackInstallJob;
 import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
@@ -76,6 +79,8 @@ import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionMatches;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
 import org.openmetadata.schema.type.OntologyReference;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyState;
@@ -89,15 +94,18 @@ import org.openmetadata.service.jdbi3.OntologyConceptRepository;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.OntologyShapeRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphPager;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService.Query;
 import org.openmetadata.service.ontology.NativeOntologyTopologyCursorCodec;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyDraftQuery;
 import org.openmetadata.service.ontology.OntologyFormatDetector;
+import org.openmetadata.service.ontology.OntologyMappingHealthService;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
 import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
@@ -134,6 +142,8 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 @Collection(name = "ontologies", order = 3)
 public class OntologyResource extends EntityResource<Ontology, OntologyRepository> {
   public static final String COLLECTION_PATH = "/v1/ontologies/";
+  private static final String MAPPING_SOURCE = "mappingSource";
+  private static final String VIEW_BASIC_FIELDS = "publicationStatus," + MAPPING_SOURCE;
   private final OntologyMapper mapper = new OntologyMapper();
   private final OntologyReleaseCapture releaseCapture;
   private final OntologyReleaseActivation releaseActivation;
@@ -150,7 +160,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
           authorizer,
-          Entity::getEntityReferencesByIds);
+          Entity::getEntityReferencesByIds,
+          Entity::getEntityRepository);
   private final NativeOntologyDataGraphPager dataGraphPages =
       new NativeOntologyDataGraphPager(
           dataGraph,
@@ -158,10 +169,14 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           new OntologyConceptBindingService(bindingStore, authorizer, Entity::getEntityRepository),
           NativeOntologyTopologyCursorCodec.forServerKeys(Fernet.getInstance().getCachedKeys()));
+  private final OntologyMappingHealthService mappingHealth =
+      new OntologyMappingHealthService(bindingStore, authorizer, Entity::getEntityRepository);
+  private final OntologyDeclinedDefinitionEndpoint declinedDefinitions =
+      new OntologyDeclinedDefinitionEndpoint(authorizer);
 
   public OntologyResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY, authorizer, limits);
-    addViewOperation("publicationStatus", MetadataOperation.VIEW_BASIC);
+    addViewOperation(VIEW_BASIC_FIELDS, MetadataOperation.VIEW_BASIC);
     packCatalog = new OntologyPackCatalog(getClass().getClassLoader());
     packContentLoader = new OntologyPackContentLoader(getClass().getClassLoader());
     installJobs = new OntologyPackInstallJobManager(Entity.getJobDAO(), Clock.systemUTC());
@@ -182,7 +197,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
                 MemberKind.PROPERTY,
                 (OntologyPropertyRepository) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
                 MemberKind.AXIOM,
-                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)),
+                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+                MemberKind.SHAPE,
+                (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)),
             Clock.systemUTC());
   }
 
@@ -270,13 +287,53 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
         securityContext,
         new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
         getResourceContextById(id));
-    return releaseActivation.activate(
-        id,
-        request,
-        new OntologyReleaseActivation.Access(
-            user(securityContext),
-            definition ->
-                OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+    final OntologyState state =
+        releaseActivation.activate(
+            id,
+            request,
+            new OntologyReleaseActivation.Access(
+                user(securityContext),
+                definition ->
+                    OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+    OntologyCheckReconcileQueue.instance().afterActivation(id, user(securityContext));
+    return state;
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "declineOntologyDefinitions",
+      summary = "Decline the definitions of operations of a change set")
+  public OntologyDeclinedDefinitionPage declineDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final DeclineOntologyDefinitions request) {
+    return declinedDefinitions.decline(securityContext, id, request);
+  }
+
+  @GET
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "listOntologyDeclinedDefinitions",
+      summary = "List the definitions declined for an ontology")
+  public OntologyDeclinedDefinitionPage listDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) final int limit,
+      @QueryParam("after") final String after) {
+    return declinedDefinitions.list(securityContext, id, limit, after);
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions/match")
+  @Operation(
+      operationId = "matchOntologyDeclinedDefinitions",
+      summary = "Match candidate operations against the declined definitions")
+  public OntologyDeclinedDefinitionMatches matchDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final MatchOntologyDeclinedDefinitions request) {
+    return declinedDefinitions.match(securityContext, id, request);
   }
 
   @GET
@@ -632,6 +689,27 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
   }
 
   @GET
+  @Path("/{id}/mappingHealth")
+  @Operation(
+      operationId = "getOntologyMappingHealth",
+      summary =
+          "List what the table bindings of an ontology's classes still need before their rows can be read as records, from catalog metadata alone")
+  public OntologyMappingHealth getMappingHealth(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit")
+          @DefaultValue("50")
+          @Min(1)
+          @Max(OntologyMappingHealthService.MAX_PAGE_SIZE)
+          final int limit,
+      @QueryParam("after") final String after) {
+    final Ontology ontology =
+        getInternal(uriInfo, securityContext, id, MAPPING_SOURCE, Include.NON_DELETED, null);
+    return mappingHealth.page(new Access(uriInfo, securityContext), ontology, after, limit);
+  }
+
+  @GET
   @Path("/reviews")
   @Operation(
       operationId = "listOntologyReleaseReviews",
@@ -774,7 +852,10 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @QueryParam("after") final String after,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
     final ListFilter filter = new ListFilter(include);
-    return listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final var page = listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final Access access = new Access(uriInfo, securityContext);
+    page.getData().forEach(ontology -> mappingHealth.withViewableMappingSource(access, ontology));
+    return page;
   }
 
   @GET
@@ -786,7 +867,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("id") final UUID id,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getInternal(uriInfo, securityContext, id, fields, include, null);
+    final Ontology ontology = getInternal(uriInfo, securityContext, id, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @GET
@@ -798,7 +880,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("fqn") final String fqn,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    final Ontology ontology =
+        getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @POST

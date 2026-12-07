@@ -871,6 +871,65 @@ public class SearchResourceIT {
     assertTrue(root.has("hits"), "Response should have hits");
   }
 
+  /**
+   * The landing page's Curated Assets card saves its rule as a query filter: the query builder's
+   * conditions, ANDed with an {@code entityType} clause for the asset types picked, searched on the
+   * {@code dataAsset} alias. "Display Name contains" is a wildcard on {@code displayName.keyword},
+   * sent with the text as typed. This runs the filter the card sends for a table and asserts the
+   * index finds it, and that the same filter for another asset type does not.
+   */
+  @Test
+  void testCuratedAssetsFilterFindsAssetByTypeAndDisplayName(TestNamespace ns) throws Exception {
+    initializeSharedDbEntities(ns);
+    String displayName = "PW Curated " + ns.shortPrefix();
+    Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("curated"))
+                    .withDisplayName(displayName)
+                    .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+
+    Awaitility.await()
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    curatedHitIds(displayName, "table").contains(table.getId().toString()),
+                    "the card's filter for tables finds " + displayName));
+
+    assertFalse(
+        curatedHitIds(displayName, "topic").contains(table.getId().toString()),
+        "the card's filter for topics leaves the table out");
+  }
+
+  /** Ids the Curated Assets card's filter finds for "display name contains" on one asset type. */
+  private List<String> curatedHitIds(String displayName, String entityType) throws Exception {
+    String filter =
+        """
+        {"query":{"bool":{"must":[
+          {"bool":{"must":[{"bool":{"must":[
+            {"wildcard":{"displayName.keyword":{"value":"*%s*"}}}]}}]}},
+          {"bool":{"should":[{"term":{"entityType":"%s"}}]}}]}}}
+        """
+            .formatted(displayName, entityType);
+    HttpResponse<String> response =
+        httpGetSearch(
+            "/v1/search/query?q=&index=dataAsset&from=0&size=10&deleted=false&query_filter="
+                + URLEncoder.encode(filter, StandardCharsets.UTF_8));
+    assertEquals(200, response.statusCode(), response.body());
+    List<String> ids = new ArrayList<>();
+    for (JsonNode hit : OBJECT_MAPPER.readTree(response.body()).path("hits").path("hits")) {
+      ids.add(hit.path("_source").path("id").asText());
+    }
+    return ids;
+  }
+
   // ===================================================================
   // HELPER METHODS
   // ===================================================================
@@ -2170,6 +2229,48 @@ public class SearchResourceIT {
     assertTrue(
         response.body().contains("Unknown search index [nope_search_index]"),
         path + " returned " + response.body());
+  }
+
+  /**
+   * The navbar's search scope picker sends each option's index alias as {@code index}
+   * (searchClassBase.getGlobalSearchOptions() in the UI, "All" as {@code dataAsset}); an alias the
+   * server does not know is a 400, so every option must answer 200.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "dataAsset",
+        "database",
+        "databaseSchema",
+        "table",
+        "tableColumn",
+        "topic",
+        "dashboard",
+        "chart",
+        "pipeline",
+        "mlmodel",
+        "container",
+        "storedProcedure",
+        "dashboardDataModel",
+        "glossaryTerm",
+        "tag",
+        "searchIndex",
+        "dataProduct",
+        "apiEndpoint",
+        "apiCollection",
+        "metric",
+        "directory",
+        "file",
+        "spreadsheet",
+        "worksheet",
+        "page"
+      })
+  void testGlobalSearchScopesAreKnownIndexes(String index) throws Exception {
+    HttpResponse<String> response =
+        httpGetSearch("/v1/search/query?q=dim&from=0&size=5&index=" + index);
+
+    assertEquals(200, response.statusCode(), index + " returned " + response.body());
+    assertTrue(OBJECT_MAPPER.readTree(response.body()).has("hits"), response.body());
   }
 
   @Test

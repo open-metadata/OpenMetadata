@@ -2923,6 +2923,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (entities == null || entities.isEmpty()) {
       return;
     }
+    refreshStoredParentReferences(entities);
     try (var ignored = phase("fetchFields")) {
       fetchAndSetFields(entities, fields);
     }
@@ -3912,6 +3913,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setVotes(fields.contains(FIELD_VOTES) ? getVotes(entity) : entity.getVotes());
 
     setFields(entity, fields, relationIncludes);
+    refreshStoredParentReferences(entity);
     return entity;
   }
 
@@ -7298,6 +7300,109 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return Collections.emptyList();
   }
 
+  /**
+   * A parent reference kept in a child's stored JSON carries the parent's name, displayName and
+   * description from when the child was last written. Re-read it so a parent renamed since then
+   * shows its current labels; a parent that is gone keeps its stored copy
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read).
+   */
+  protected static EntityReference currentReference(EntityReference storedReference) {
+    EntityReference current = storedReference;
+    if (storedReference != null && storedReference.getId() != null) {
+      try {
+        current =
+            Entity.getEntityReferenceById(storedReference.getType(), storedReference.getId(), ALL);
+      } catch (EntityNotFoundException e) {
+        LOG.debug("Stored parent reference not found, keeping stored copy: {}", e.getMessage());
+      }
+    }
+    return current;
+  }
+
+  /**
+   * Bulk form of {@link #currentReference}: one query per parent type for the parents of a page of
+   * entities. A field can point at several types (a data contract's entity), so ids are grouped by
+   * the type each stored reference names.
+   */
+  protected static <E> void refreshStoredReferences(
+      List<E> entities,
+      Function<E, EntityReference> getter,
+      BiConsumer<E, EntityReference> setter) {
+    final Map<String, Set<UUID>> parentIdsByType = new HashMap<>();
+    entities.stream()
+        .map(getter)
+        .filter(EntityRepository::isResolvableReference)
+        .forEach(
+            ref ->
+                parentIdsByType
+                    .computeIfAbsent(ref.getType(), type -> new LinkedHashSet<>())
+                    .add(ref.getId()));
+    final Map<UUID, EntityReference> currentById = new HashMap<>();
+    parentIdsByType.forEach(
+        (type, ids) ->
+            Entity.getEntityReferencesByIds(type, List.copyOf(ids), ALL)
+                .forEach(ref -> currentById.put(ref.getId(), ref)));
+    entities.forEach(
+        entity -> {
+          final EntityReference stored = getter.apply(entity);
+          if (isResolvableReference(stored)) {
+            setter.accept(entity, currentById.getOrDefault(stored.getId(), stored));
+          }
+        });
+  }
+
+  // A reference whose type has no repository (a pseudo-type) keeps its stored copy instead of
+  // failing the whole read.
+  private static boolean isResolvableReference(EntityReference reference) {
+    return reference != null
+        && reference.getId() != null
+        && reference.getType() != null
+        && Entity.hasEntityRepository(reference.getType());
+  }
+
+  /**
+   * A parent reference an entity keeps in its stored JSON
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read). {@code readsReferenceRow} reads
+   * a single entity's parent with the reference-only query instead of the entity cache, for parents
+   * whose JSON can be large (a data contract's table): the cache holds JSON, and rebuilding the
+   * reference from it deserializes the whole parent.
+   */
+  public record StoredParentReference<E>(
+      Function<E, EntityReference> getter,
+      BiConsumer<E, EntityReference> setter,
+      boolean readsReferenceRow) {
+    public StoredParentReference(
+        Function<E, EntityReference> getter, BiConsumer<E, EntityReference> setter) {
+      this(getter, setter, false);
+    }
+  }
+
+  /**
+   * The parent references this entity keeps in its stored JSON. Every read replaces them with the
+   * parent's current reference: {@link #setFieldsInternal} for one entity and the default {@link
+   * #setFieldsInBulk(Fields, List)} for a page. A repository that overrides the bulk method without
+   * calling it keeps the declared references current itself (StoredParentReferenceCoverageTest
+   * lists those repositories and the test that covers each).
+   */
+  protected List<StoredParentReference<T>> getStoredParentReferences() {
+    return List.of();
+  }
+
+  protected final void refreshStoredParentReferences(List<T> entities) {
+    getStoredParentReferences()
+        .forEach(parent -> refreshStoredReferences(entities, parent.getter(), parent.setter()));
+  }
+
+  private void refreshStoredParentReferences(T entity) {
+    for (StoredParentReference<T> parent : getStoredParentReferences()) {
+      if (parent.readsReferenceRow()) {
+        refreshStoredReferences(List.of(entity), parent.getter(), parent.setter());
+      } else if (isResolvableReference(parent.getter().apply(entity))) {
+        parent.setter().accept(entity, currentReference(parent.getter().apply(entity)));
+      }
+    }
+  }
+
   protected ObjectNode storageJsonNode(T entity) {
     ObjectNode node = (ObjectNode) JsonUtils.valueToTree(entity);
     node.remove(FIELDS_STORED_AS_RELATIONSHIPS);
@@ -7331,6 +7436,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Fields of this entity type that no version shows, besides the ones its schema masks. */
   protected List<String> getFieldsHiddenFromHistory() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * Fields its schema masks that its versions still hold. A mask keeps a field out of change
+   * events. A version is read through the entity's own endpoints, which decide who may read it, so
+   * an entity whose masked field is its content, such as the operations of a draft, keeps it there.
+   */
+  protected List<String> getMaskedFieldsShownInHistory() {
     return Collections.emptyList();
   }
 
@@ -7383,6 +7497,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private List<String> fieldsHiddenFromHistory() {
     final List<String> hidden = new ArrayList<>(MaskedFields.wholeFieldsOf(entityClass));
+    hidden.removeAll(getMaskedFieldsShownInHistory());
     hidden.addAll(getFieldsHiddenFromHistory());
     return hidden;
   }
@@ -14927,13 +15042,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Loads the policy fields a single-entity authorization loads ({@link
+   * ResourceContext#authorizationFields}), inherited values included, in one batch per field. Not
+   * {@link #setFieldsInBulk}: that also clears unrequested fields (e.g. a table's schemaDefinition)
+   * on these same objects, which the bulk write reuses as its originals.
+   */
   public void enrichEntitiesForAuth(List<T> entities) {
-    if (entities == null || entities.isEmpty()) return;
-    Map<UUID, List<EntityReference>> ownersMap = batchFetchOwners(entities);
-    Map<UUID, List<EntityReference>> domainsMap = batchFetchDomains(entities);
-    for (T entity : entities) {
-      entity.setOwners(ownersMap.getOrDefault(entity.getId(), entity.getOwners()));
-      entity.setDomains(domainsMap.getOrDefault(entity.getId(), entity.getDomains()));
+    if (!nullOrEmpty(entities)) {
+      Fields fields = ResourceContext.authorizationFields(this);
+      fetchAndSetFields(entities, fields);
+      setInheritedFields(entities, fields);
     }
   }
 

@@ -66,6 +66,7 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestCaseGeneratedBy;
 import org.openmetadata.schema.tests.TestCaseParameter;
 import org.openmetadata.schema.tests.TestCaseParameterValidationRule;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
@@ -875,6 +876,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
   @Override
   public void prepare(TestCase test, boolean update) {
+    if (!update) {
+      GeneratedTestScope.requireUnsetOnCreate(test);
+    } else if (test.getGeneratedBy() != null) {
+      // Before the parameter checks, so a change to what the shape freezes says where the test
+      // comes from instead of which parameter it breaks.
+      GeneratedTestScope.requireUnchanged(
+          get(null, test.getId(), getFields(TEST_DEFINITION), ALL, false), test);
+    }
     Table table = validateForWrite(test, update);
     // Create/resolve the basic test suite only after all validations pass.
     // This avoids creating side entities when request validation fails early.
@@ -884,10 +893,40 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
-   * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
-   * CSV dry run reports the rows the real import would and creates nothing.
+   * Prepares a PUT, given the test the PUT finds by name, or null when it creates one. A stored
+   * test that comes from a shape is checked before the parameters, so a change to what the shape
+   * freezes says where the test comes from.
    */
-  void checkForImport(TestCase test, boolean isUpdate) {
+  public void prepareInternal(TestCase test, TestCase stored) {
+    requireGeneratedScope(test, stored);
+    prepareInternal(test, stored != null);
+  }
+
+  /**
+   * A stored test that comes from a shape keeps what the shape freezes. The real import and its
+   * dry run run this same check, so the dry run reports a row that changes what the shape freezes.
+   */
+  private void requireGeneratedScope(TestCase test, TestCase stored) {
+    if (stored != null && stored.getGeneratedBy() != null) {
+      GeneratedTestScope.requireFrozenFieldsUnchanged(
+          new TestCase()
+              .withGeneratedBy(stored.getGeneratedBy())
+              .withEntityLink(stored.getEntityLink())
+              .withParameterValues(stored.getParameterValues())
+              .withTestDefinition(getTestDefinition(stored)),
+          test);
+    }
+  }
+
+  /**
+   * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
+   * CSV dry run creates nothing. The dry run and the real import run the same check of what a
+   * shape freezes, so the dry run reports a row that changes it. It takes the stored test the row
+   * names, or null when the row creates one.
+   */
+  void checkForImport(TestCase test, TestCase stored) {
+    final boolean isUpdate = stored != null;
+    requireGeneratedScope(test, stored);
     validateTags(test);
     validateForWrite(test, isUpdate);
     validateExtension(test, isUpdate);
@@ -2052,6 +2091,32 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return updated;
   }
 
+  /**
+   * Rewrites what a test generated from a shape check holds, in place, so the test keeps its id and
+   * its results. Only the reconcile that keeps such tests in step with their shapes calls it.
+   */
+  public TestCase updateGenerated(
+      UUID testCaseId,
+      String entityLink,
+      List<TestCaseParameterValue> parameterValues,
+      String inspectionQuery,
+      TestCaseGeneratedBy generatedBy,
+      String user) {
+    TestCase original = get(null, testCaseId, getFields("*"));
+    TestCase updated =
+        JsonUtils.readValue(JsonUtils.pojoToJson(original), TestCase.class)
+            .withEntityLink(entityLink)
+            .withParameterValues(parameterValues)
+            .withInspectionQuery(inspectionQuery)
+            .withGeneratedBy(generatedBy)
+            .withUpdatedBy(user)
+            .withUpdatedAt(System.currentTimeMillis());
+    try (GeneratedTestScope.Handle ignored = GeneratedTestScope.enter()) {
+      getUpdater(original, updated, Operation.PATCH, null).update();
+    }
+    return updated;
+  }
+
   @Transaction
   public RestUtil.DeleteResponse<TableData> deleteTestCaseFailedRowsSample(UUID id) {
     daoCollection.entityExtensionDAO().delete(id, FAILED_ROWS_SAMPLE_EXTENSION);
@@ -2136,6 +2201,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      if (operation == Operation.PUT && updated.getGeneratedBy() == null) {
+        // A request body cannot carry generatedBy, so a PUT keeps the stored one.
+        updated.setGeneratedBy(original.getGeneratedBy());
+      }
+      GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
       compareAndUpdate(
           "entity",
@@ -2177,6 +2247,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           () ->
               recordChange(
                   "inspectionQuery", original.getInspectionQuery(), updated.getInspectionQuery()));
+      compareAndUpdate(
+          "generatedBy",
+          () -> recordChange("generatedBy", original.getGeneratedBy(), updated.getGeneratedBy()));
       compareAndUpdate(
           "computePassedFailedRowCount",
           () ->
@@ -2728,7 +2801,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           }
 
           if (importResult.getDryRun()) {
-            repository.checkForImport(testCase, isUpdate);
+            repository.checkForImport(testCase, stored);
             TestCase dryRunSnapshot = JsonUtils.deepCopy(testCase, TestCase.class);
             if (dryRunSnapshot.getId() == null) {
               dryRunSnapshot.setId(isUpdate ? stored.getId() : UUID.randomUUID());
@@ -2736,7 +2809,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
             dryRunTestCases.put(testCaseFqn, dryRunSnapshot);
             importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
           } else {
-            repository.prepareInternal(testCase, isUpdate);
+            repository.prepareInternal(testCase, stored);
             importedTestSuiteIds.putIfAbsent(
                 testCase.getTestSuite().getFullyQualifiedName(), testCase.getTestSuite().getId());
             if (testCase.getId() == null) {

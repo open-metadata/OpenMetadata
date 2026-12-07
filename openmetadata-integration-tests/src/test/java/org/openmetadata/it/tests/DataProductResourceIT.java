@@ -3,7 +3,6 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,11 +14,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -86,7 +88,6 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -135,6 +136,41 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         .withName(name)
         .withDescription("Test data product")
         .withDomains(List.of(domain.getFullyQualifiedName()));
+  }
+
+  @Test
+  void post_dataProductWithTheMarketplaceDrawerPayload_201(TestNamespace ns) throws Exception {
+    // The exact body the marketplace's add-data-product drawer posts, empty collections included.
+    Domain domain = getOrCreateDomain(ns);
+    String name = ns.prefix("marketplace_dp");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace data product</p>",
+            "extension", Map.of(),
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of(),
+            "domains", List.of(domain.getFullyQualifiedName()));
+
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/dataProducts", "application/json", JsonUtils.pojoToJson(drawerPayload));
+    assertEquals(201, response.statusCode());
+    DataProduct created = JsonUtils.readValue(response.body(), DataProduct.class);
+
+    assertEquals(name, created.getName());
+    assertEquals(
+        List.of(domain.getId()),
+        SdkClients.adminClient()
+            .dataProducts()
+            .get(created.getId().toString(), "domains")
+            .getDomains()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
   }
 
   @Test
@@ -1071,13 +1107,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     forged.setDataProducts(List.of(product.getEntityReference()));
 
     // The rule must judge the asset's domain by its stored FQN, not the one in the request.
-    // The SDK wraps a patch failure, so the server's 400 is on the cause.
-    OpenMetadataException wrapped =
-        assertThrows(
-            OpenMetadataException.class,
-            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     InvalidRequestException rejected =
-        assertInstanceOf(InvalidRequestException.class, wrapped.getCause());
+        assertThrows(
+            InvalidRequestException.class,
+            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     assertTrue(
         rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
     assertFalse(
@@ -4377,6 +4410,77 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     ResultList<Map<String, Object>> inputPorts = getInputPorts(dataProduct.getId(), 10, 0);
     assertEquals(1, inputPorts.getPaging().getTotal());
+  }
+
+  /**
+   * The output port picker lists data assets with the query filter
+   * getQueryFilterForDataProductPorts builds: the data product's assets, minus its input ports
+   * by id. That only works once adding an asset has written the data product into its search
+   * document.
+   */
+  @Test
+  void test_outputPortPickerSearchListsOnlyDataProductAssets(TestNamespace ns) throws Exception {
+    Domain domain = getOrCreateDomain(ns);
+    DataProduct dataProduct =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_output_picker"))
+                .withDescription("Data product for the output port picker search")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+    Table member = createTestTable(ns, "picker_member", domain);
+    Table inputPort = createTestTable(ns, "picker_input_port", domain);
+    // In the same domain, but not in the data product.
+    createTestTable(ns, "picker_outsider", domain);
+
+    bulkAddAssets(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets()
+            .withAssets(List.of(member.getEntityReference(), inputPort.getEntityReference())));
+    bulkAddInputPorts(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(inputPort.getEntityReference())));
+
+    String queryFilter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "query",
+                Map.of(
+                    "bool",
+                    Map.of(
+                        "must",
+                        List.of(
+                            Map.of(
+                                "term",
+                                Map.of(
+                                    "dataProducts.fullyQualifiedName",
+                                    dataProduct.getFullyQualifiedName()))),
+                        "must_not",
+                        List.of(
+                            Map.of("ids", Map.of("values", List.of(inputPort.getId().toString()))),
+                            Map.of("term", Map.of("entityType", "tableColumn")))))));
+
+    Awaitility.await("Output port picker lists the data product's assets")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              String response =
+                  SdkClients.adminClient()
+                      .search()
+                      .query("*")
+                      .index("dataAsset")
+                      .queryFilter(queryFilter)
+                      .size(50)
+                      .execute();
+              Set<String> ids = new HashSet<>();
+              JsonUtils.readTree(response)
+                  .path("hits")
+                  .path("hits")
+                  .forEach(hit -> ids.add(hit.path("_source").path("id").asText()));
+              // Neither the input port nor the asset outside the data product is offered.
+              assertEquals(Set.of(member.getId().toString()), ids);
+            });
   }
 
   @Test

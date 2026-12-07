@@ -979,7 +979,7 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
         securityContext, createOrUpdateRequests(stored, test), AuthorizationLogic.ANY);
     PutResponse<TestCase> response;
     if (stored != null) {
-      repository.prepareInternal(test, true);
+      repository.prepareInternal(test, stored);
       response = repository.updateIfCurrent(uriInfo, stored, test, user);
     } else {
       TestCase created =

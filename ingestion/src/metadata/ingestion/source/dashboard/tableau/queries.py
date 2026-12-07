@@ -27,6 +27,10 @@ workbooks(filter:{{luid: "{workbook_id}"}}){{
         id
         name
         description
+        upstreamTables {{
+          id
+          luid
+        }}
         ... on PublishedDatasource {{
           projectName
         }}

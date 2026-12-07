@@ -52,6 +52,7 @@ public class JsonPatchUtils {
   private static final String TEST_OPERATION = "test";
   private static final String ROOT_POINTER = "/";
   private static final String TAGS_FIELD = "tags";
+  private static final String EXTENSION_POINTER = ROOT_POINTER + Entity.FIELD_EXTENSION;
   private static final int MAX_INTROSPECTED_TYPES = 1000;
 
   // JSON field name -> declared type, per bean class; entity types and their nested types only.
@@ -91,6 +92,12 @@ public class JsonPatchUtils {
       // display names. The label operations below are still added, so a deny conditioned on
       // tags applies whatever else the patch touches.
       uniqueOperations.retainAll(Set.of(MetadataOperation.EDIT_ALL));
+    }
+    if (isCustomPropertyPatch(jsonPatch, entityClass)) {
+      // Added after the collapse above: a value the caller may not view is not theirs to write or
+      // read back through a copy, move or test
+      // (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+      uniqueOperations.add(MetadataOperation.VIEW_CUSTOM_FIELDS);
     }
     if (tagsAffected && originalEntity == null) {
       // Without the entity there is no way to tell which labels change.
@@ -132,6 +139,14 @@ public class JsonPatchUtils {
       locations.addAll(touchedLocations(operation));
     }
     return locations;
+  }
+
+  private static boolean isCustomPropertyPatch(JsonPatch jsonPatch, Class<?> entityClass) {
+    return entityClass != null
+        && declaredFields(JsonUtils.getObjectMapper().constructType(entityClass))
+            .containsKey(Entity.FIELD_EXTENSION)
+        && touchedLocations(jsonPatch).stream()
+            .anyMatch(location -> isAtOrUnder(location, EXTENSION_POINTER));
   }
 
   private static String location(JsonObject operation, String member) {
