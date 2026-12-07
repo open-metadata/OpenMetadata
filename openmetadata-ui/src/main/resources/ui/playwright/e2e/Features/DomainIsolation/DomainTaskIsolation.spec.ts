@@ -26,7 +26,7 @@ import {
 
 // Issue #24180 — a user holding the seeded DomainOnlyAccessRole must only see tasks about entities
 // in their accessible domains. Task isolation is role-based (EntityUtil.addDomainQueryParam +
-// TaskRepository.applyTaskDomainFilter on /v1/tasks), so it does not depend on enableAccessControl.
+// TaskRepository.applyTaskDomainFilter on /v1/tasks), so it does not depend on search enforcement.
 const adminUser = new UserClass();
 const userA = new UserClass();
 const userB = new UserClass();

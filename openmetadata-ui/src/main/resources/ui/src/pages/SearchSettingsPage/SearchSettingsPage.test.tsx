@@ -10,10 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { SearchSettings } from '../../generated/configuration/searchSettings';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import {
+  getRbacPreferences,
+  setPolicyEnforcement,
+} from '../../rest/rbacPreferencesAPI';
 import {
   getSettingsByType,
   updateSettingsConfig,
@@ -23,7 +34,6 @@ import SearchSettingsPage from './SearchSettingsPage';
 
 const mockSearchSettings: SearchSettings = {
   globalSettings: {
-    enableAccessControl: true,
     maxAggregateSize: 10000,
     maxResultHits: 10000,
   },
@@ -57,6 +67,11 @@ jest.mock('../../rest/settingConfigAPI', () => ({
   updateSettingsConfig: jest.fn(),
 }));
 
+jest.mock('../../rest/rbacPreferencesAPI', () => ({
+  getRbacPreferences: jest.fn(),
+  setPolicyEnforcement: jest.fn(),
+}));
+
 jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
   showSuccessToast: jest.fn(),
@@ -88,6 +103,14 @@ describe('Test SearchSettingsPage', () => {
     jest.clearAllMocks();
     mockUseApplicationStore.mockImplementation(() => mockAppState);
     (getSettingsByType as jest.Mock).mockResolvedValue(mockSearchSettings);
+    (getRbacPreferences as jest.Mock).mockResolvedValue({
+      policyEnforcement: { search: { enabled: true } },
+    });
+    (setPolicyEnforcement as jest.Mock).mockImplementation(
+      async (_surface: string, enabled: boolean) => ({
+        policyEnforcement: { search: { enabled } },
+      })
+    );
   });
 
   it('Should render the search settings page', async () => {
@@ -102,18 +125,7 @@ describe('Test SearchSettingsPage', () => {
     expect(getSettingsByType).toHaveBeenCalled();
   });
 
-  it('Handles enable roles and polices search toggle', async () => {
-    (updateSettingsConfig as jest.Mock).mockResolvedValue({
-      data: {
-        config_type: 'searchSettings',
-        config_value: {
-          globalSettings: {
-            ...mockSearchSettings.globalSettings,
-          },
-        },
-      },
-    });
-
+  it('Switches search enforcement in RBAC preferences', async () => {
     await act(async () => {
       render(
         <MemoryRouter>
@@ -122,23 +134,18 @@ describe('Test SearchSettingsPage', () => {
       );
     });
 
-    const accessControlSwitch = screen.getByTestId(
-      'enable-roles-polices-in-search-switch'
-    );
+    const accessControlSwitch = screen
+      .getByTestId('enable-roles-polices-in-search-switch')
+      .querySelector('input') as HTMLInputElement;
+
+    await waitFor(() => expect(accessControlSwitch).toBeChecked());
 
     await act(async () => {
       fireEvent.click(accessControlSwitch);
     });
 
-    expect(updateSettingsConfig).toHaveBeenCalledWith({
-      config_type: 'searchSettings',
-      config_value: {
-        globalSettings: {
-          ...mockSearchSettings.globalSettings,
-          enableAccessControl: false,
-        },
-      },
-    });
+    expect(setPolicyEnforcement).toHaveBeenCalledWith('search', false);
+    expect(updateSettingsConfig).not.toHaveBeenCalled();
   });
 
   const renderPage = async () => {

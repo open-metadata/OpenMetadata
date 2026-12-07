@@ -50,10 +50,23 @@ import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.slf4j.LoggerFactory;
 
 /** What a caller who holds only {@code ExecuteSparqlQuery} gets from {@code sparql_query}. */
 class SparqlQueryToolAgentProfileTest {
+  private AutoCloseable policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() throws Exception {
+    policyEnforcement.close();
+  }
 
   private static final String JSON = "application/sparql-results+json";
   private static final String EMPTY_SELECT_RESULT =

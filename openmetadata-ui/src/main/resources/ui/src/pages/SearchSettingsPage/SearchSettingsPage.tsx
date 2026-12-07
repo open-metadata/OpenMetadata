@@ -63,6 +63,7 @@ import { getSearchSettingCategories } from '../../utils/SearchSettingsUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import './search-settings.less';
 import { UpdateConfigParams } from './searchSettings.interface';
+import SearchPolicyEnforcementToggle from '../../components/discovery/personal-space/Profile/tabs/platform-settings/search/SearchPolicyEnforcementToggle';
 
 interface SearchBoostsSectionProps {
   searchConfig?: SearchSettings;
@@ -301,7 +302,7 @@ const SearchSettingsPage = () => {
             ...searchConfig.globalSettings,
             ...(enabled === undefined
               ? { [field as PropertyKey]: value }
-              : { [field ?? 'enableAccessControl']: enabled }),
+              : { [field as PropertyKey]: enabled }),
           },
         },
       };
@@ -600,19 +601,9 @@ const SearchSettingsPage = () => {
               <Typography className="global-setting-card__content">
                 {t('label.enable-roles-polices-in-search')}
               </Typography>
-              <Toggle
+              <SearchPolicyEnforcementToggle
                 className="m-l-xlg global-setting-card__action"
-                data-testid="enable-roles-polices-in-search-switch"
                 isDisabled={isUpdating}
-                isSelected={Boolean(
-                  searchConfig?.globalSettings?.enableAccessControl
-                )}
-                onChange={() =>
-                  handleUpdateSearchConfig({
-                    enabled: !searchConfig?.globalSettings?.enableAccessControl,
-                    field: 'enableAccessControl',
-                  })
-                }
               />
             </Box>
             <Box className="layout-column tw:block global-setting-card">

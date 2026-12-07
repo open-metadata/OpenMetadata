@@ -34,6 +34,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -44,9 +46,22 @@ import org.openmetadata.service.security.listaccess.ListAccess;
 import org.openmetadata.service.security.listaccess.PolicyPushdown;
 import org.openmetadata.service.security.listaccess.PushdownPlan;
 import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class FusekiPolicyAstClientTest {
+  private MockedStatic<PolicyEnforcement> policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() {
+    policyEnforcement.close();
+  }
 
   private static final String EMPTY_SPARQL_JSON =
       "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";

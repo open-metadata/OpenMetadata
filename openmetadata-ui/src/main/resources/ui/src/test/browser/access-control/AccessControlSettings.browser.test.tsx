@@ -32,9 +32,11 @@ import {
   ORGANIZATION,
   policy,
   ref,
+  RBAC_PREFERENCES_OFF,
   role,
   SEEDED_POLICIES,
   serveAccessControl,
+  serveRbacPreferences,
   VIEW_ALL_RULE,
 } from '../fixtures/accessControl';
 import { serveSearch } from '../fixtures/paging';
@@ -215,6 +217,73 @@ describe('Access Control › landing', suiteTimeout(150_000), () => {
 
     await expect.element(page.getByTestId('audit-logs-page')).toBeVisible();
     await expect.poll(() => auditLogCalls.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Access Control › policy enforcement', suiteTimeout(150_000), () => {
+  const row = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}`);
+  const status = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}-status`);
+  const toggle = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}-switch`);
+
+  test('shows each surface with its status and how many are enforced', async () => {
+    serveAccessControl();
+    serveRbacPreferences({
+      policyEnforcement: {
+        ...RBAC_PREFERENCES_OFF.policyEnforcement,
+        search: { enabled: true },
+      },
+    });
+    await mount('', page.getByTestId('policy-enforcement'));
+
+    await expect.element(status('search')).toHaveTextContent('Enforced');
+    await expect
+      .element(status('knowledgeGraph'))
+      .toHaveTextContent('Not enforced');
+    await expect.element(status('listApis')).toHaveTextContent('Not enforced');
+    await expect
+      .element(page.getByTestId('policy-enforcement-count'))
+      .toHaveTextContent('1 of 3 enforced');
+    await expect
+      .element(row('search'))
+      .toHaveTextContent('/api/v1/search/query');
+  });
+
+  test('switches one surface and leaves the others', async () => {
+    serveAccessControl();
+    const preferences = serveRbacPreferences();
+    await mount('', page.getByTestId('policy-enforcement'));
+    await expect
+      .poll(
+        () =>
+          (
+            toggle('listApis')
+              .element()
+              .querySelector('input') as HTMLInputElement
+          ).disabled
+      )
+      .toBe(false);
+
+    await userEvent.click(toggle('listApis'));
+
+    await expect.element(status('listApis')).toHaveTextContent('Enforced');
+    await expect
+      .element(page.getByTestId('policy-enforcement-count'))
+      .toHaveTextContent('1 of 3 enforced');
+    expect(preferences.patches).toEqual([
+      [
+        {
+          op: 'replace',
+          path: '/policyEnforcement/listApis/enabled',
+          value: true,
+        },
+      ],
+    ]);
+    expect(preferences.current().policyEnforcement?.search?.enabled).toBe(
+      false
+    );
   });
 });
 

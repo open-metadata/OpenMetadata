@@ -20,6 +20,7 @@ import org.apache.jena.sparql.modify.request.UpdateDataInsert;
 import org.apache.jena.sparql.modify.request.UpdateDrop;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -195,7 +196,7 @@ public interface RdfStorageInterface extends AutoCloseable {
    */
   default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
-    if (scope.requiresUserPolicyPushdown()) {
+    if (KnowledgeGraphAccess.filtersFor(scope)) {
       throw new RdfStorageUnsupportedException(
           "RDF storage backend "
               + getClass().getSimpleName()
