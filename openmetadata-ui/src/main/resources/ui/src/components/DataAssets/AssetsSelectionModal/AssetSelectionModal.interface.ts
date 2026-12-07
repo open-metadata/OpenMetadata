@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+/* eslint-disable openmetadata-imports/no-lower-layer-page-imports -- a type that still lives in its page module */
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { Classification } from '../../../generated/entity/classification/classification';
@@ -51,6 +52,7 @@ import { StorageService } from '../../../generated/entity/services/storageServic
 import { Team } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
+
 import { QueryFilterInterface } from '../../../pages/ExplorePage/ExplorePage.interface';
 
 export interface AssetSelectionModalProps {

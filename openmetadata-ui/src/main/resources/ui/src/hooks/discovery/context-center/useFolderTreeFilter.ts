@@ -108,6 +108,7 @@ export const useFolderTreeFilter = ({
     setHasCountError(false);
     refreshMatchCounts();
     expandedKeys.forEach((folderId) => {
+      // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- one read per expanded folder
       listFolderFiles(folderId, FOLDER_FILES_PAGE_SIZE, fileFilter)
         .then((response) => {
           if (generation === filterGenerationRef.current) {

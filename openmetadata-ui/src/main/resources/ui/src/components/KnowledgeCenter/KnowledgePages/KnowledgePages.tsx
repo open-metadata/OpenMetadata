@@ -65,26 +65,18 @@ const getPageIcon = (pageType?: PageType) =>
   );
 
 const DOCUMENT_ENTRY_ICON = (
-  <File04
-    data-testid="document-icon"
-    size={16}
-    style={{ verticalAlign: 'middle' }}
-  />
+  <File04 className="tw:align-middle" data-testid="document-icon" size={16} />
 );
 
 const getPageEntryIcon = (pageType?: PageType) =>
   pageType === PageType.QUICK_LINK ? (
     <QuickLinkIcon
+      className="tw:align-middle"
       data-testid="link-icon"
       size={16}
-      style={{ verticalAlign: 'middle' }}
     />
   ) : (
-    <Article
-      data-testid="article-icon"
-      size={16}
-      style={{ verticalAlign: 'middle' }}
-    />
+    <Article className="tw:align-middle" data-testid="article-icon" size={16} />
   );
 
 // A quick link opens its URL in a new tab; an article opens in place.
@@ -161,29 +153,32 @@ const KnowledgePages: FC = () => {
   });
 
   // A refresh after linking updates the card in place instead of swapping it for the loader.
-  const fetchLinkedItems = async (showLoader = true) => {
-    setIsLoading(showLoader);
-    const [pagesResult, documentsResult] = await Promise.allSettled([
-      getListKnowledgePages({ entityId, entityType }),
-      // The card shows names only, so it skips the per-row fields the Documents list reads.
-      listContextFiles({
-        relatedEntityId: entityId,
-        limit: PAGE_SIZE,
-        fields: '',
-      }),
-    ]);
-    // No toast: the widget hides what failed instead of offering links over an unknown list.
-    if (pagesResult.status === 'fulfilled') {
-      setKnowledgePages(pagesResult.value.data);
-      setPaging(pagesResult.value.paging);
-    }
-    setHasLoadError(pagesResult.status === 'rejected');
-    setDocuments(
-      documentsResult.status === 'fulfilled' ? documentsResult.value.data : []
-    );
-    setHasDocumentLoadError(documentsResult.status === 'rejected');
-    setIsLoading(false);
-  };
+  const fetchLinkedItems = useCallback(
+    async (showLoader = true) => {
+      setIsLoading(showLoader);
+      const [pagesResult, documentsResult] = await Promise.allSettled([
+        getListKnowledgePages({ entityId, entityType }),
+        // The card shows names only, so it skips the per-row fields the Documents list reads.
+        listContextFiles({
+          relatedEntityId: entityId,
+          limit: PAGE_SIZE,
+          fields: '',
+        }),
+      ]);
+      // No toast: the widget hides what failed instead of offering links over an unknown list.
+      if (pagesResult.status === 'fulfilled') {
+        setKnowledgePages(pagesResult.value.data);
+        setPaging(pagesResult.value.paging);
+      }
+      setHasLoadError(pagesResult.status === 'rejected');
+      setDocuments(
+        documentsResult.status === 'fulfilled' ? documentsResult.value.data : []
+      );
+      setHasDocumentLoadError(documentsResult.status === 'rejected');
+      setIsLoading(false);
+    },
+    [entityId, entityType]
+  );
 
   useEffect(() => {
     if (entityId && entityType) {
@@ -191,7 +186,7 @@ const KnowledgePages: FC = () => {
     } else {
       setIsLoading(false);
     }
-  }, [entityId, entityType]);
+  }, [entityId, entityType, fetchLinkedItems]);
 
   const entityRef = useMemo(
     () => ({ id: entityId, type: entityType }),
@@ -206,12 +201,14 @@ const KnowledgePages: FC = () => {
         selectedIds
       );
       await settleLinkRequests([
+        // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- no bulk link endpoint
         ...toLink.map((id) => addKnowledgePageUsage(id, [entityRef])),
+        // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- no bulk link endpoint
         ...toUnlink.map((id) => removeKnowledgePageUsage(id, [entityRef])),
       ]);
       await fetchLinkedItems(false);
     },
-    [knowledgePages, entityRef]
+    [knowledgePages, entityRef, fetchLinkedItems]
   );
 
   const handleDocumentLinkUpdate = useCallback(
@@ -221,14 +218,16 @@ const KnowledgePages: FC = () => {
         selectedIds
       );
       await settleLinkRequests([
+        // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- no bulk link endpoint
         ...toLink.map((id) => addContextFileRelatedEntities(id, [entityRef])),
         ...toUnlink.map((id) =>
+          // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- no bulk link endpoint
           removeContextFileRelatedEntities(id, [entityRef])
         ),
       ]);
       await fetchLinkedItems(false);
     },
-    [documents, entityRef]
+    [documents, entityRef, fetchLinkedItems]
   );
 
   const articleNodes = useMemo(
@@ -319,7 +318,7 @@ const KnowledgePages: FC = () => {
     if (!isLoading && hideWidget) {
       filterWidgets?.([DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]);
     }
-  }, [isLoading, hideWidget]);
+  }, [isLoading, hideWidget, filterWidgets]);
 
   if (isLoading) {
     return <Loader />;

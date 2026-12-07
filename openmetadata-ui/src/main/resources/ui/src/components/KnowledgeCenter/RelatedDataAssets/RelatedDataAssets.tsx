@@ -105,7 +105,7 @@ const RelatedDataAssets: FC<RelatedDataAssetsProps> = ({
         {isShowMore ? t('label.show-less') : t('label.show-more')}
       </Typography>
     ),
-    [isShowMore, hiddenDataAssets]
+    [isShowMore, t]
   );
 
   const getDataAssetListing = useCallback((dataAssets: EntityReference[]) => {
@@ -216,11 +216,15 @@ const RelatedDataAssets: FC<RelatedDataAssetsProps> = ({
     );
   }, [
     isEdit,
-    hasPermission,
     filteredRelatedDataAssets,
     isShowMore,
     visibleDataAssets,
     hiddenDataAssets,
+    initialOptions,
+    queryFilter,
+    handleAssetsUpdate,
+    getDataAssetListing,
+    showMoreLessElement,
   ]);
 
   if (isEmpty(filteredRelatedDataAssets) && !hasPermission) {

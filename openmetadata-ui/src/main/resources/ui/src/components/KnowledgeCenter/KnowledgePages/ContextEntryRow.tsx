@@ -14,7 +14,6 @@
 import { Grid, Typography } from '@openmetadata/ui-core-components';
 import { FC } from 'react';
 import { Link } from 'react-router-dom';
-import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { ContextEntryRowProps } from './ContextEntryRow.interface';
 
 /** One linked article, quick link or document in an asset's Context Center card. */
@@ -30,7 +29,7 @@ const ContextEntryRow: FC<ContextEntryRowProps> = ({
   <Grid
     className={`layout-row layout-grid ${isLast ? '' : 'm-b-sm'}`}
     data-testid={dataTestId}
-    style={{ ...getLayoutGutter(0, 4) }}>
+    rowGap="4">
     <Grid.Item className="layout-column d-flex items-center gap-2" span={24}>
       <span>{icon}</span>
       <Link

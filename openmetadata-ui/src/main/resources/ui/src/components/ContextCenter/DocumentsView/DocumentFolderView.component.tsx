@@ -554,6 +554,7 @@ const DocumentFolderView = (
       const refreshedEntries = await Promise.all(
         targets.map(async (folderId) => {
           try {
+            // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- one read per expanded folder
             const response = await listFolderFiles(
               folderId,
               FOLDER_FILES_PAGE_SIZE,
