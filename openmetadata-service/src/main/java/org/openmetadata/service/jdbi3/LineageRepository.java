@@ -92,6 +92,7 @@ import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
+import org.openmetadata.service.csv.CsvAsyncJobArgs.LineageExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
@@ -1049,44 +1050,34 @@ public class LineageRepository {
       Long endTime,
       SubjectContext subjectContext) {
     return exportCsvAsync(
-        fqn,
-        upstreamDepth,
-        downstreamDepth,
-        queryFilter,
-        entityType,
-        deleted,
-        startTime,
-        endTime,
-        subjectContext,
-        null,
-        null);
+        new LineageExportArgs()
+            .setFqn(fqn)
+            .setUpstreamDepth(upstreamDepth)
+            .setDownstreamDepth(downstreamDepth)
+            .setQueryFilter(queryFilter)
+            .setEntityType(entityType)
+            .setDeleted(deleted)
+            .setStartTime(startTime)
+            .setEndTime(endTime),
+        subjectContext);
   }
 
-  public final String exportCsvAsync(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      String entityType,
-      boolean deleted,
-      Long startTime,
-      Long endTime,
-      SubjectContext subjectContext,
-      LineageDirection direction,
-      String columnFilter) {
+  public final String exportCsvAsync(LineageExportArgs args, SubjectContext subjectContext) {
     try {
+      String fqn = args.getFqn();
+      LineageDirection direction = args.getDirection();
       SearchLineageRequest request =
           new SearchLineageRequest()
               .withFqn(fqn)
-              .withUpstreamDepth(upstreamDepth)
-              .withDownstreamDepth(downstreamDepth)
-              .withQueryFilter(queryFilter)
-              .withIncludeDeleted(deleted)
-              .withIsConnectedVia(isConnectedVia(entityType))
-              .withStartTime(startTime)
-              .withEndTime(endTime)
+              .withUpstreamDepth(args.getUpstreamDepth())
+              .withDownstreamDepth(args.getDownstreamDepth())
+              .withQueryFilter(args.getQueryFilter())
+              .withIncludeDeleted(Boolean.TRUE.equals(args.getDeleted()))
+              .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+              .withStartTime(args.getStartTime())
+              .withEndTime(args.getEndTime())
               .withDirection(direction)
-              .withColumnFilter(columnFilter);
+              .withColumnFilter(args.getColumnFilter());
       SearchLineageResult response =
           direction == null
               ? Entity.getSearchRepository().searchLineage(request, subjectContext)

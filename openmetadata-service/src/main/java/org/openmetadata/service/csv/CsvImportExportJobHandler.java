@@ -256,18 +256,7 @@ public class CsvImportExportJobHandler implements JobHandler {
       csvData =
           Boolean.TRUE.equals(args.getByEntityCount())
               ? exportLineageByEntityCount(lineageRepository, args, subjectContext)
-              : lineageRepository.exportCsvAsync(
-                  args.getFqn(),
-                  args.getUpstreamDepth(),
-                  args.getDownstreamDepth(),
-                  args.getQueryFilter(),
-                  args.getEntityType(),
-                  Boolean.TRUE.equals(args.getDeleted()),
-                  args.getStartTime(),
-                  args.getEndTime(),
-                  subjectContext,
-                  args.getDirection(),
-                  args.getColumnFilter());
+              : lineageRepository.exportCsvAsync(args, subjectContext);
     } finally {
       ImpersonationContext.clear();
     }

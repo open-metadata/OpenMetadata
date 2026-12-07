@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -589,6 +590,22 @@ public class LineageImpactAnalysisIT {
         LineageCsvExport.downstreamColumnRows(
                 Entity.TABLE, stgA.getFullyQualifiedName(), "columnName:no_matching_column")
             .isEmpty());
+  }
+
+  @Test
+  void testGraphCsvWithoutDirectionRetainsColumnMappings() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.edgeRows(
+            Entity.TABLE, stgA.getFullyQualifiedName(), intA.getFullyQualifiedName());
+    assertEquals(3, rows.size());
+    assertEquals(
+        Set.of(
+            columnPair(stgA, "customer_id", intA, "customer_id"),
+            columnPair(stgA, "email", intA, "email"),
+            columnPair(stgA, "total_amount", intA, "lifetime_value")),
+        rows.stream()
+            .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+            .collect(Collectors.toSet()));
   }
 
   @Test

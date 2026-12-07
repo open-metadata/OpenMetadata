@@ -710,6 +710,7 @@ public class LineageResource {
         getSubjectContext(securityContext));
   }
 
+  // ADR:2026-12-07-column-impact-csv-matches-the-visible-traversal
   @GET
   @Path("/exportAsync")
   @Produces(MediaType.APPLICATION_JSON)
