@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 
-/** Runs the planner against a real embedded DuckDB. */
+/** Runs the planner on real CSV text. */
 class CsvImportPlannerTest {
   private static final List<String> HEADERS =
       List.of(
@@ -97,8 +97,8 @@ class CsvImportPlannerTest {
 
   @Test
   void spreadsheetUploadIsCanonicalizedAndOnlyChangedRowsAreImported() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -118,8 +118,8 @@ class CsvImportPlannerTest {
 
   @Test
   void mergedResultsKeepFileOrderAndCountUnchangedRowsAsPassed() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
       List<CSVRecord> imported = parse(plan.csvToImport());
       String pipelineCsv =
           String.join(
@@ -161,8 +161,8 @@ class CsvImportPlannerTest {
 
   @Test
   void withoutCurrentStateEveryRowIsImportedWithItsOwnColumnsOnly() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, null, true);
+    {
+      CsvImportPlan plan = plan(SPREADSHEET_UPLOAD, null, true);
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -178,8 +178,8 @@ class CsvImportPlannerTest {
 
   @Test
   void anExportWithADifferentLayoutIsNotUsedForDiffing() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, CURRENT_EXPORT, () -> "name*,description\r\nx,y\r\n", true);
+    {
+      CsvImportPlan plan = plan(CURRENT_EXPORT, () -> "name*,description\r\nx,y\r\n", true);
 
       assertFalse(plan.hasCurrentState());
       assertEquals(5, parse(plan.csvToImport()).size());
@@ -188,8 +188,8 @@ class CsvImportPlannerTest {
 
   @Test
   void reimportingTheExportUnchangedImportsNothing() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, CURRENT_EXPORT, () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(CURRENT_EXPORT, () -> CURRENT_EXPORT, true);
 
       assertEquals(
           List.of(HEADERS), parse(plan.csvToImport()).stream().map(r -> r.toList()).toList());
@@ -199,8 +199,8 @@ class CsvImportPlannerTest {
 
   @Test
   void skipUnchangedOffStillFillsAbsentColumnsButImportsEveryRow() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, false);
+    {
+      CsvImportPlan plan = plan(SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, false);
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -213,8 +213,8 @@ class CsvImportPlannerTest {
 
   @Test
   void anUnrecognisedHeaderPassesThroughAsCommaSeparatedRows() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, "Spalte A;Spalte B\nx;y\n", () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan("Spalte A;Spalte B\nx;y\n", () -> CURRENT_EXPORT, true);
 
       assertFalse(plan.isPlanned());
       assertEquals("Spalte A,Spalte B\r\nx,y\r\n", plan.csvToImport());
@@ -223,9 +223,8 @@ class CsvImportPlannerTest {
 
   @Test
   void aPassedThroughRowKeepsTheValuesPastItsHeader() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan =
-          plan(duckDb, "Spalte A;Spalte B\nx;y;z\nu;v;\n", () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan("Spalte A;Spalte B\nx;y;z\nu;v;\n", () -> CURRENT_EXPORT, true);
 
       assertFalse(plan.isPlanned());
       assertEquals("Spalte A,Spalte B\r\nx,y,z\r\nu,v\r\n", plan.csvToImport());
@@ -234,10 +233,9 @@ class CsvImportPlannerTest {
 
   @Test
   void aRowAPartialFileAddsIsBlankedAndUnknownColumnsAreNamed() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
           plan(
-              duckDb,
               "FQN,Description,Notes\nsvc.db.sch.t.A_BEZ,x,a\nsvc.db.sch.t.NEW,y,b\n",
               () -> CURRENT_EXPORT,
               true);
@@ -252,10 +250,9 @@ class CsvImportPlannerTest {
 
   @Test
   void aFileWithEveryColumnBlanksNoRow() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
           plan(
-              duckDb,
               String.join(",", HEADERS) + "\nNEW,,,,column,svc.db.sch.t.NEW,INT\n",
               () -> CURRENT_EXPORT,
               true);
@@ -267,17 +264,15 @@ class CsvImportPlannerTest {
 
   @Test
   void aRecordWiderThanAnyLayoutRefusesTheFileBeforeItIsRead() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan =
-          plan(duckDb, "name*\n" + ",".repeat(DuckDbCsv.MAX_COLUMNS) + "\n", null, false);
+    {
+      CsvImportPlan plan = plan("name*\n" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
 
       assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
       assertFalse(plan.isPlanned());
     }
     // A quote inside an unquoted value is a character: it opens nothing, and the count goes on.
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan =
-          plan(duckDb, "name*\nx\"" + ",".repeat(DuckDbCsv.MAX_COLUMNS) + "\n", null, false);
+    {
+      CsvImportPlan plan = plan("name*\nx\"" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
 
       assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
     }
@@ -289,12 +284,10 @@ class CsvImportPlannerTest {
     List<String> schemaHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
     String upload =
         String.join(",", DATABASE_SERVICE_HEADERS) + "\nt,,,,,,,,,,,,table,svc.db.sch.t,,,,,,\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, upload);
+    {
+      Path file = uploadFile(upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   schemaHeaders,
@@ -324,12 +317,10 @@ class CsvImportPlannerTest {
             "domains",
             "extension");
     List<String> databaseHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, String.join(",", serviceHeaders) + "\ndb,,,,,,,,,\n");
+    {
+      Path file = uploadFile(String.join(",", serviceHeaders) + "\ndb,,,,,,,,,\n");
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   databaseHeaders,
@@ -346,12 +337,10 @@ class CsvImportPlannerTest {
   void theImportsOwnHeaderIsPlannedWhenAnotherLayoutSharesIt() throws Exception {
     // A database and a schema write the same header; each imports the other's file, as before.
     List<String> schemaHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, String.join(",", schemaHeaders) + "\nt,,,,,,,,,,,\n");
+    {
+      Path file = uploadFile(String.join(",", schemaHeaders) + "\nt,,,,,,,,,,,\n");
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   schemaHeaders,
@@ -366,8 +355,8 @@ class CsvImportPlannerTest {
 
   @Test
   void aFileWithoutTheColumnThatIdentifiesItsRowsIsRefused() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, "name,description\nt,x\n", () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan("name,description\nt,x\n", () -> CURRENT_EXPORT, true);
 
       assertEquals(
           "The file has no fullyQualifiedName column, which identifies each row.", plan.refusal());
@@ -381,9 +370,9 @@ class CsvImportPlannerTest {
         CURRENT_EXPORT.replace(
             "C,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\n",
             "C,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\nC,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\n");
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
-          plan(duckDb, "FQN,Description\nsvc.db.sch.t.C,changed\n", () -> duplicated, true);
+          plan("FQN,Description\nsvc.db.sch.t.C,changed\n", () -> duplicated, true);
 
       assertEquals(0, plan.ambiguousRows());
       assertTrue(plan.csvToImport().contains("changed"));
@@ -392,13 +381,9 @@ class CsvImportPlannerTest {
 
   @Test
   void valuesUnderABlankHeaderAreNamed() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
-          plan(
-              duckDb,
-              "FQN,,Description,\nsvc.db.sch.t.C,lost edit,x,\n",
-              () -> CURRENT_EXPORT,
-              true);
+          plan("FQN,,Description,\nsvc.db.sch.t.C,lost edit,x,\n", () -> CURRENT_EXPORT, true);
 
       assertEquals(List.of("column 2 (no header)"), plan.unclaimedHeaders());
     }
@@ -407,9 +392,8 @@ class CsvImportPlannerTest {
   @Test
   void aRowBothAmbiguousAndTooWideFailsOnce() throws Exception {
     String export = CURRENT_EXPORT + "C2,,,,column,svc.db.sch.t.C,BIGINT\r\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan =
-          plan(duckDb, "FQN,Description\nsvc.db.sch.t.C,a,b\n", () -> export, true);
+    {
+      CsvImportPlan plan = plan("FQN,Description\nsvc.db.sch.t.C,a,b\n", () -> export, true);
 
       assertEquals(1, plan.failedRows());
     }
@@ -424,12 +408,11 @@ class CsvImportPlannerTest {
             + "\r\nB,,,,,,,,,,,,column,s.d.sc.t.B,int,INT,,,,\r\n";
     String upload =
         "Entity Type;FQN;Name;Display Name\ncolumn;s.d.sc.t.A;A;Anzeige\ncolumn;s.d.sc.t.B;B;\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, upload);
+    {
+      Path file = uploadFile(upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb, new CsvImportPlanner.Request(file, headers, () -> export, true, HIERARCHY));
+              new CsvImportPlanner.Request(file, headers, () -> export, true, HIERARCHY));
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -471,8 +454,8 @@ class CsvImportPlannerTest {
             "Neue Beschreibung;svc.db.sch.t.A_BEZ",
             "\"multi\nline \"\"quoted\"\"\";svc.db.sch.t.B",
             "");
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, upload, () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(upload, () -> CURRENT_EXPORT, true);
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -488,13 +471,9 @@ class CsvImportPlannerTest {
   @Test
   void aKeyTheCatalogHoldsTwiceFailsAndNamesTheColumnThatWouldChoose() throws Exception {
     String export = CURRENT_EXPORT + "t2,,,,storedProcedure,svc.db.sch.t.A_BEZ,\r\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
-          plan(
-              duckDb,
-              "FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,y\n",
-              () -> export,
-              true);
+          plan("FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,y\n", () -> export, true);
       List<CSVRecord> imported = parse(plan.csvToImport());
 
       assertEquals(
@@ -529,8 +508,8 @@ class CsvImportPlannerTest {
         "Entity Type;Service Name;FQN;Name;Display Name;Description;Owners;Tier\r\n"
             + "tableColumn;svc;svc.db.sch.t.A_BEZ;A_BEZ;Bezugsquelle;;;\r\n"
             + "tableColumn;svc;svc.db.sch.t.C;C;'=SUM(A1);;;\r\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, upload, () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(upload, () -> CURRENT_EXPORT, true);
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -555,12 +534,10 @@ class CsvImportPlannerTest {
             + "table;s.d.sc.t;t;;user:bob;Tier.Tier1\n"
             + "tableColumn;s.d.sc.t.A;a;;user:alice;Tier.Tier1\n"
             + "tableColumn;s.d.sc.t.B;B;Changed;user:alice;Tier.Tier1\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open();
-        DuckDbCsv everyCellDuckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
-          planDatabaseService(duckDb, upload, export, EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS);
-      CsvImportPlan comparingEveryCell =
-          planDatabaseService(everyCellDuckDb, upload, export, Map.of());
+          planDatabaseService(upload, export, EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS);
+      CsvImportPlan comparingEveryCell = planDatabaseService(upload, export, Map.of());
 
       List<String> importedFqns =
           parse(plan.csvToImport()).stream().skip(1).map(row -> row.get(13)).toList();
@@ -572,12 +549,9 @@ class CsvImportPlannerTest {
   }
 
   private static CsvImportPlan planDatabaseService(
-      DuckDbCsv duckDb, String upload, String export, Map<String, Set<String>> updatable)
-      throws IOException, SQLException {
-    Path file = duckDb.newFile("upload");
-    duckDb.writeFile(file, upload);
+      String upload, String export, Map<String, Set<String>> updatable) throws IOException {
+    Path file = uploadFile(upload);
     return CsvImportPlanner.plan(
-        duckDb,
         new CsvImportPlanner.Request(
             file,
             DATABASE_SERVICE_HEADERS,
@@ -595,12 +569,10 @@ class CsvImportPlannerTest {
             + "Finance,margin,Kept,\r\n"
             + "Sales,margin,Also kept,\r\n";
     String upload = "Description;Name\nMoney earned;revenue\nAmbiguous;margin\nNew;fresh\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, upload);
+    {
+      Path file = uploadFile(upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   glossaryHeaders,
@@ -638,12 +610,10 @@ class CsvImportPlannerTest {
             + "null_check,Orders id,s.d.sc.orders.id\r\n"
             + "null_check,Users id,s.d.sc.users.id\r\n";
     String upload = "Name;Entity FQN;Description\nnull_check;s.d.sc.users.id;Users key\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(file, upload);
+    {
+      Path file = uploadFile(upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   testCaseHeaders,
@@ -660,13 +630,11 @@ class CsvImportPlannerTest {
 
   @Test
   void aLayoutItsImporterDoesNotDescribeIsNotCompared() throws Exception {
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      Path file = duckDb.newFile("upload");
-      duckDb.writeFile(
-          file, String.join(",", HEADERS) + "\nC,'=SUM(A1),,,column,svc.db.sch.t.C,INT\n");
+    {
+      Path file =
+          uploadFile(String.join(",", HEADERS) + "\nC,'=SUM(A1),,,column,svc.db.sch.t.C,INT\n");
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb,
               new CsvImportPlanner.Request(
                   file,
                   HEADERS,
@@ -682,14 +650,14 @@ class CsvImportPlannerTest {
 
   @Test
   void aRowWithMoreValuesThanTheHeaderFailsInsteadOfImportingCutShort() throws Exception {
-    // After more rows than DuckDB samples to size the table, an unquoted comma splits a value.
+    // Far below the header, an unquoted comma splits a value.
     StringBuilder upload = new StringBuilder("FQN,Description\n");
     for (int i = 0; i < 25_000; i++) {
       upload.append("svc.db.sch.t.N").append(i).append(",new\n");
     }
     upload.append("svc.db.sch.t.C,Amount, in USD\n");
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      CsvImportPlan plan = plan(duckDb, upload.toString(), () -> CURRENT_EXPORT, true);
+    {
+      CsvImportPlan plan = plan(upload.toString(), () -> CURRENT_EXPORT, true);
       List<CSVRecord> imported = parse(plan.csvToImport());
 
       assertEquals(1, plan.overflowingRows());
@@ -713,13 +681,9 @@ class CsvImportPlannerTest {
   void withoutSkippingARowEqualToTheCatalogReportsItsPipelineResult() throws Exception {
     // A non-admin's import: rows are compared to fill absent columns, but none is skipped.
     String export = CURRENT_EXPORT + "t2,,,,storedProcedure,svc.db.sch.t.A_BEZ,\r\n";
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+    {
       CsvImportPlan plan =
-          plan(
-              duckDb,
-              "FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,\n",
-              () -> export,
-              false);
+          plan("FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,\n", () -> export, false);
       List<CSVRecord> imported = parse(plan.csvToImport());
 
       CsvImportResult merged = plan.mergeResults(passed(HEADERS, imported));
@@ -755,15 +719,21 @@ class CsvImportPlannerTest {
   }
 
   private static CsvImportPlan plan(
-      DuckDbCsv duckDb, String upload, CsvImportPlanner.CurrentState current, boolean skipUnchanged)
-      throws IOException, SQLException {
-    Path file = duckDb.newFile("upload");
-    duckDb.writeFile(file, upload);
+      String upload, CsvImportPlanner.CurrentState current, boolean skipUnchanged)
+      throws IOException {
+    Path file = uploadFile(upload);
     return CsvImportPlanner.plan(
-        duckDb, new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged, HIERARCHY));
+        new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged, HIERARCHY));
   }
 
   private static List<CSVRecord> parse(String csv) throws IOException {
     return CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
+  }
+
+  private static Path uploadFile(String upload) throws IOException {
+    Path file = Files.createTempFile("csv-import-planner-test-", ".csv");
+    file.toFile().deleteOnExit();
+    Files.writeString(file, upload);
+    return file;
   }
 }

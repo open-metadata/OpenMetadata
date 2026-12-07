@@ -55,8 +55,6 @@ public class OpenMetadataAssetServlet extends AssetServlet {
   private static final Pattern HASHED_ASSET =
       Pattern.compile(".*-[A-Za-z0-9_-]{8,}\\.[a-z0-9]+(\\.br|\\.gz)?$");
 
-  private static final String WASM_MEDIA_TYPE = "application/wasm";
-
   private static final String ASSETS_PREFIX = "/assets/";
   private static final String IMAGES_PREFIX = "/images/";
   private static final String IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
@@ -86,9 +84,8 @@ public class OpenMetadataAssetServlet extends AssetServlet {
   }
 
   @Override
-  protected void doGet(HttpServletRequest req, HttpServletResponse servletResponse)
+  protected void doGet(HttpServletRequest req, HttpServletResponse resp)
       throws ServletException, IOException {
-    HttpServletResponse resp = withoutWasmCharset(servletResponse);
     setSecurityHeader(webConfiguration, resp);
     applyCacheControl(req, resp);
 
@@ -530,34 +527,6 @@ public class OpenMetadataAssetServlet extends AssetServlet {
         };
 
     super.doGet(compressedReq, compressedResp);
-  }
-
-  /**
-   * Serves WebAssembly with a {@code Content-Type} of exactly {@code application/wasm}.
-   *
-   * <p>Dropwizard's {@link AssetServlet} sets its default charset on every asset it serves.
-   * Browsers ignore a charset on other types, but WebAssembly's streaming compile rejects any
-   * {@code Content-Type} other than {@code application/wasm}, parameters included. The browser's
-   * DuckDB, which reads CSV uploads, then never starts, and every upload waits for its fallback
-   * reader.
-   */
-  private static HttpServletResponse withoutWasmCharset(HttpServletResponse resp) {
-    return new HttpServletResponseWrapper(resp) {
-      private boolean wasm;
-
-      @Override
-      public void setContentType(String type) {
-        wasm = type != null && WASM_MEDIA_TYPE.equalsIgnoreCase(type.split(";", 2)[0].trim());
-        super.setContentType(wasm ? WASM_MEDIA_TYPE : type);
-      }
-
-      @Override
-      public void setCharacterEncoding(String charset) {
-        if (!wasm) {
-          super.setCharacterEncoding(charset);
-        }
-      }
-    };
   }
 
   /**

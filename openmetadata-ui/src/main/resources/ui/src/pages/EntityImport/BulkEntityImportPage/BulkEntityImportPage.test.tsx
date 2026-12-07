@@ -108,8 +108,8 @@ jest.mock('../../../hooks/useGridEditController', () => ({
   })),
 }));
 
-// DuckDB-wasm cannot start in jsdom, so by default the upload is read the way the real reader
-// falls back: the text as read, with its line breaks normalized.
+// The reader is mocked; by default the upload is the text as read, with its line breaks
+// normalized.
 const mockReadCsvUpload = jest.fn();
 jest.mock('../../../utils/CSV/CsvUploadReader', () => ({
   readCsvUpload: (...args: unknown[]) => mockReadCsvUpload(...args),

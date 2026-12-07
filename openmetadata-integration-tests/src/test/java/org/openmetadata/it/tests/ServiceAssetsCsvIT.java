@@ -76,7 +76,7 @@ import org.openmetadata.service.Entity;
 /**
  * The services without a database hierarchy export their assets, with the assets' nested fields,
  * columns and features, as one CSV, and take a partial one back: an asset or nested row described
- * by its key alone (ADR:2026-12-03-csv-import-runs-through-duckdb). Dashboard and pipeline
+ * by its key alone (ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows). Dashboard and pipeline
  * services are covered by {@link CsvImportFlexibleFilesIT}.
  */
 @Execution(ExecutionMode.CONCURRENT)

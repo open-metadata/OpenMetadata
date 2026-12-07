@@ -171,7 +171,9 @@ public class CsvAsyncJobResourceIT {
     assertEquals(400, result.statusCode(), "Export jobs have no import result: " + result.body());
   }
 
-  // An entity import is limited by size only (ADR:2026-12-03-csv-import-runs-through-duckdb); the
+  // An entity import is limited by size only
+  // (ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows);
+  // the
   // column-search import keeps its row cap.
   @Test
   void test_columnImportPayloadOverRowCapIsRejected() throws Exception {

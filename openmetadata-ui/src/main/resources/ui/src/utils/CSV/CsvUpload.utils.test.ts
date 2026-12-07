@@ -14,7 +14,6 @@ import { TextDecoder as NodeTextDecoder } from 'util';
 import {
   decodeCsvBytes,
   detectCsvDelimiter,
-  duckDbColumnsOption,
   exceedsCsvColumnLimit,
   findHeaderRow,
   getCsvUploadIssueText,
@@ -23,7 +22,6 @@ import {
   normalizeCsvUpload,
   repairMojibake,
   toCsv,
-  widestCsvRecord,
 } from './CsvUpload.utils';
 
 const EXPECTATIONS = {
@@ -161,35 +159,6 @@ describe('CsvUpload utils', () => {
     expect(detectCsvDelimiter('name*,description\r\nt,"a; b"\r\n')).toBe(',');
     expect(detectCsvDelimiter('name\tdescription\na\tb\n')).toBe('\t');
     expect(detectCsvDelimiter('fullyQualifiedName\na.b\n')).toBe(',');
-  });
-
-  it('counts a wide record past the rows DuckDB samples', () => {
-    // DuckDB sizes a lenient read from its first 20,480 rows and drops what later rows hold past
-    // that width.
-    const narrow = Array.from({ length: 25_000 }, (_row, i) => `t${i};d`);
-    const text = [
-      'name;description',
-      ...narrow,
-      't;d;unquoted; value',
-      '',
-    ].join('\n');
-
-    expect(widestCsvRecord(text, ';')).toBe(4);
-  });
-
-  it('does not count delimiters or line breaks inside quotes', () => {
-    expect(widestCsvRecord('a,b\n"x, y","multi\nline, z"\n', ',')).toBe(2);
-  });
-
-  it('leaves the width to DuckDB when the quotes do not parse', () => {
-    expect(widestCsvRecord('a,b\n"open,b\n', ',')).toBe(0);
-    expect(duckDbColumnsOption(0)).toBe('');
-  });
-
-  it('names every column of the width for DuckDB', () => {
-    expect(duckDbColumnsOption(3)).toBe(
-      ", auto_detect=false, columns={'column0': 'VARCHAR', 'column1': 'VARCHAR', 'column2': 'VARCHAR'}"
-    );
   });
 
   it('does not ask for required columns when rows are matched on their fully qualified name', () => {

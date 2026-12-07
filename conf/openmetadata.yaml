@@ -403,8 +403,6 @@ database:
 # 1 GB heap, at most 1 GB). Raise it together with the heap (OPENMETADATA_HEAP_OPTS).
 csvImportExport:
   maxImportBytes: ${CSV_IMPORT_MAX_BYTES:-0}
-  duckdbMemoryLimit: ${CSV_IMPORT_DUCKDB_MEMORY_LIMIT:-"2GB"}
-  duckdbThreads: ${CSV_IMPORT_DUCKDB_THREADS:-2}
   skipUnchangedRows: ${CSV_IMPORT_SKIP_UNCHANGED_ROWS:-true}
 
 objectStorage:

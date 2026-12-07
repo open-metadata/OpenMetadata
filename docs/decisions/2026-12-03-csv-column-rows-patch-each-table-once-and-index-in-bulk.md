@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `EntityCsvTableBatchTest`, `CsvBatchBoundaryTest`, `TableSearchBatchTest`
-- **Related:** ADR:2026-12-03-csv-import-runs-through-duckdb,
+- **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows,
   ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
 ## Context
@@ -12,7 +12,7 @@
 A customer's database service import (77,449 rows, mostly column rows, ~44 columns per table)
 wrote about 4 rows a second, while its dry run read about 290. Column rows are written as one
 PATCH per table at the end of each 100-row batch. Measured locally (1,000 tables × 40 columns,
-descriptions changed on 15% of the columns, 6,027 rows after DuckDB skipped the unchanged ones),
+descriptions changed on 15% of the columns, 6,027 rows after the planner skipped the unchanged ones),
 the import took 567 s. Table PATCHes took 98% of that: 1,046 PATCHes for 998 tables. 82% of each
 PATCH was one synchronous search write, rewriting the table document and the table's column
 documents with requests that refresh the index (p50 198 ms). As the refreshes piled up, single

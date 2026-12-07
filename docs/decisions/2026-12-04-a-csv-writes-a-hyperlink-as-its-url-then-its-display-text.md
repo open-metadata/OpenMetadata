@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `EntityCsvTest#test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText`; UI `CSV.utils.test.tsx` (the hyperlink read and write cases)
-- **Related:** ADR:2026-12-03-csv-import-runs-through-duckdb
+- **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows
 
 ## Context
 

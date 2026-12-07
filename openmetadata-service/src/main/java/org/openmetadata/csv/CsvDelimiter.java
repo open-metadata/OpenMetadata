@@ -19,9 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Picks the delimiter of an uploaded CSV from its first records. DuckDB's own sniffer reads a narrow
- * file ("FQN;Description") as one comma-separated column, which is the very file a user writes to
- * change one field, so the delimiter is chosen here and passed to DuckDB.
+ * Picks the delimiter of an uploaded CSV from its first records. A sniffer that prefers the comma
+ * reads a narrow file ("FQN;Description") as one comma-separated column, which is the very file a
+ * user writes to change one field, so the delimiter is chosen here.
  *
  * <p>The delimiter is the candidate that splits the most of the first records into the same number
  * of fields, more than one; quoted text, line breaks included, is skipped. With no such candidate

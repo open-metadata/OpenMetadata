@@ -19,8 +19,6 @@
  * columns — so nothing the user uploaded is dropped here.
  */
 
-import { parse } from 'papaparse';
-
 export type CsvEncoding = 'utf-8' | 'windows-1252';
 
 export type CsvUploadNote =
@@ -340,8 +338,8 @@ const mostCommon = (counts: number[]) => {
 
 /**
  * The delimiter that splits the most of the first records into the same number of fields (more
- * than one), as the server picks it. DuckDB's sniffer reads a narrow "FQN;Description" file as one
- * comma-separated column, so the choice is made here.
+ * than one), as the server picks it (CsvDelimiter), so a narrow "FQN;Description" file is not
+ * read as one comma-separated column.
  */
 export const detectCsvDelimiter = (text: string): string => {
   let best = ',';
@@ -365,31 +363,7 @@ export const detectCsvDelimiter = (text: string): string => {
   return best;
 };
 
-/**
- * The number of values in the file's widest record, or 0 when its quotes do not parse. DuckDB sizes
- * its table from the records it samples and, read leniently, drops what a wider record holds past
- * that width, as the server's reader does.
- */
-export const widestCsvRecord = (text: string, delimiter: string): number => {
-  let widest = 0;
-  let malformed = false;
-  parse<string[]>(text, {
-    delimiter,
-    skipEmptyLines: false,
-    step: ({ data, errors }, parser) => {
-      if (errors.length > 0) {
-        malformed = true;
-        parser.abort();
-      }
-      widest = Math.max(widest, data.length);
-    },
-  });
-
-  return malformed ? 0 : widest;
-};
-
-/** The read_csv options that give DuckDB the file's width rather than letting it sample one. */
-/** The most values a record may have, as on the server (DuckDbCsv.MAX_COLUMNS). */
+/** The most values a record may have, as on the server (CsvRows.MAX_COLUMNS). */
 export const MAX_CSV_COLUMNS = 4096;
 
 /**
@@ -455,20 +429,6 @@ export const exceedsCsvColumnLimit = (
   }
 
   return scan.values > MAX_CSV_COLUMNS;
-};
-
-export const duckDbColumnsOption = (width: number): string => {
-  if (width <= 0) {
-    return '';
-  }
-  const columns = Array.from(
-    { length: width },
-    (_value, index) => `'column${index}': 'VARCHAR'`
-  ).join(', ');
-
-  // With the delimiter, quote and width given, nothing is left to detect, and the sniffer would
-  // refuse a width that only a few records have.
-  return `, auto_detect=false, columns={${columns}}`;
 };
 
 export const toCsv = (rows: string[][]): string =>

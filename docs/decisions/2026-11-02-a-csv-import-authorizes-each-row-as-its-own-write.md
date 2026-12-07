@@ -56,7 +56,7 @@ entities outside their permissions. A dry run and a real run reach the same deci
 
 v2 recorded that the recursive import set each column's `ordinalPosition` from its row. The row
 number counts every row in the file (databases, schemas, tables, other tables' columns), and once
-the DuckDB import planner passed only changed rows to `EntityCsv` it counted rows of that filtered
+the import planner passed only changed rows to `EntityCsv` it counted rows of that filtered
 file, so an edited column took a position like 1101 and moved to the end of its table's columns.
 The file has no position column and the planner skips a row that only moved, so it cannot express
 a reorder.

@@ -294,43 +294,6 @@ public class OpenMetadataAssetServletTest {
     verify(response, never()).setHeader("Content-Encoding", "br");
   }
 
-  // Dropwizard sets the default charset on every asset, and WebAssembly's streaming compile rejects
-  // application/wasm;charset=utf-8, so the browser's DuckDB would never start.
-  @Test
-  public void testWasmAssetIsServedWithoutCharset() throws Exception {
-    mockStaticAssetRequest("/module.wasm");
-    when(servletContext.getMimeType(anyString())).thenReturn("application/wasm");
-
-    servlet.doGet(request, response);
-
-    verify(response).setContentType("application/wasm");
-    verify(response, never()).setCharacterEncoding(anyString());
-  }
-
-  @Test
-  public void testBrotliWasmAssetIsServedWithoutCharset() throws Exception {
-    mockStaticAssetRequest("/module.wasm");
-    when(request.getHeader("Accept-Encoding")).thenReturn("br");
-    when(servletContext.getMimeType(anyString())).thenReturn("application/wasm");
-
-    servlet.doGet(request, response);
-
-    verify(response).setHeader("Content-Encoding", "br");
-    verify(response).setContentType("application/wasm");
-    verify(response, never()).setCharacterEncoding(anyString());
-  }
-
-  @Test
-  public void testOtherAssetsKeepTheDefaultCharset() throws Exception {
-    mockStaticAssetRequest("/normal.js");
-    when(servletContext.getMimeType(anyString())).thenReturn("application/javascript");
-
-    servlet.doGet(request, response);
-
-    verify(response).setContentType("application/javascript");
-    verify(response).setCharacterEncoding("UTF-8");
-  }
-
   @Test
   public void testHashedAssetGetsImmutableCacheControl() throws Exception {
     String path = "/assets/index-Z3O_FBkA.js";

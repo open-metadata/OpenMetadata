@@ -3105,7 +3105,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
    * importing it would clear columns the file never had. Returns whether the row failed. It runs
    * after the row is authorized, and names the entity the row names, not the one found: the found
    * one may be hidden from the importer.
-   * ADR:2026-12-03-csv-import-runs-through-duckdb
+   * ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows
    */
   protected boolean rejectBlankedUpdate(
       CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing, EntityInterface<?> row)

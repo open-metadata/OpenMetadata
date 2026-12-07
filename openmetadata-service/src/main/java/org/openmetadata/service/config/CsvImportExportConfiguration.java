@@ -19,9 +19,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 /**
- * Bounds for CSV bulk import and the embedded DuckDB that parses and diffs uploads. Only DuckDB's
- * memory and threads are capped: uncapped, it claims 80% of memory and every core. Its memory is
- * native, outside the Java heap.
+ * Bounds for CSV bulk import.
  *
  * <p>The heap is bounded only through the upload size. An import holds its file several times over
  * (the upload, the target's export, the filtered CSV, the parsed rows and the results: roughly ten
@@ -36,20 +34,11 @@ public class CsvImportExportConfiguration {
 
   public static final long MAX_IMPORT_BYTES_CEILING = 1024L * 1024 * 1024;
   static final int HEAP_PER_IMPORT_BYTE = 32;
-  public static final String DEFAULT_DUCKDB_MEMORY_LIMIT = "2GB";
-  public static final int DEFAULT_DUCKDB_THREADS = 2;
 
   /** The largest upload accepted, in bytes; 0 derives it from the heap. */
   @JsonProperty("maxImportBytes")
   @Min(0)
   private long maxImportBytes = HEAP_DERIVED_MAX_IMPORT_BYTES;
-
-  @JsonProperty("duckdbMemoryLimit")
-  private String duckdbMemoryLimit = DEFAULT_DUCKDB_MEMORY_LIMIT;
-
-  @JsonProperty("duckdbThreads")
-  @Min(1)
-  private int duckdbThreads = DEFAULT_DUCKDB_THREADS;
 
   /** The upload limit in force on a server whose heap may grow to {@code maxHeapBytes}. */
   public static long effectiveMaxImportBytes(long configuredBytes, long maxHeapBytes) {

@@ -19,7 +19,6 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
@@ -30,14 +29,14 @@ import org.openmetadata.csv.CsvImportPlan;
 import org.openmetadata.csv.CsvImportPlanner;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.CsvLayouts;
-import org.openmetadata.csv.DuckDbCsv;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.service.jdbi3.EntityRepository;
 
 /**
- * Runs one CSV import. DuckDB reads the upload in whatever dialect it arrived in, maps its headers
- * onto the importer's, and compares it with the target's current export; the {@link
+ * Runs one CSV import. The upload is read in whatever dialect it arrived in ({@link
+ * org.openmetadata.csv.CsvRows}), its headers are mapped onto the importer's, and it is compared
+ * with the target's current export ({@link org.openmetadata.csv.CsvImportPlanner}); the {@link
  * org.openmetadata.csv.EntityCsv} pipeline then handles only the rows that change something, and
  * the rest come back in the result as unchanged.
  *
@@ -105,27 +104,20 @@ public final class CsvImportRunner {
   }
 
   public Outcome run(Upload upload, CsvImportProgressCallback callback) throws IOException {
-    Outcome outcome;
-    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
-      outcome = runPlanned(duckDb, upload, callback);
-    } catch (DuckDbCsv.UnavailableException e) {
-      LOG.warn("DuckDB is unavailable; importing the CSV as uploaded", e);
-      outcome = new Outcome(importRows(upload.read(), callback), 0);
-    } catch (SQLException e) {
-      throw new IOException("Failed to read the uploaded CSV: " + e.getMessage(), e);
+    Path file = Files.createTempFile("om-csv-import-", ".csv");
+    try {
+      upload.copyTo(file);
+      return runPlanned(file, callback);
+    } finally {
+      Files.deleteIfExists(file);
     }
-    return outcome;
   }
 
-  private Outcome runPlanned(DuckDbCsv duckDb, Upload upload, CsvImportProgressCallback callback)
-      throws IOException, SQLException {
-    Path file = duckDb.newFile("upload");
-    upload.copyTo(file);
+  private Outcome runPlanned(Path file, CsvImportProgressCallback callback) throws IOException {
     report(callback, 0, 0, "Comparing the file with the catalog.");
     String export = currentExport();
     CsvImportPlan plan =
         CsvImportPlanner.plan(
-            duckDb,
             new CsvImportPlanner.Request(
                 file,
                 export == null ? List.of() : headerOf(export),
@@ -160,7 +152,7 @@ public final class CsvImportRunner {
 
   /** Tells the importer which rows the plan left blank, so it fails one that names an entity. */
   private static CsvImportProgressCallback withBlankedRows(
-      CsvImportProgressCallback callback, CsvImportPlan plan) throws IOException, SQLException {
+      CsvImportProgressCallback callback, CsvImportPlan plan) {
     Set<Long> records = plan.blankedRecords();
     List<String> columns = plan.blankedColumns();
     return records.isEmpty()
@@ -208,7 +200,7 @@ public final class CsvImportRunner {
     return records.hasNext() ? records.next().toList() : List.of();
   }
 
-  private static String planMessage(CsvImportPlan plan) throws SQLException {
+  private static String planMessage(CsvImportPlan plan) {
     int failed = plan.failedRows();
     String failedNote =
         failed > 0

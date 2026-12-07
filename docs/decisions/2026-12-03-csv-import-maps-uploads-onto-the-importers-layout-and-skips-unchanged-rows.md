@@ -1,9 +1,9 @@
-# CSV import runs through DuckDB, which maps the upload onto the importer's layout and skips unchanged rows
+# A CSV import maps the upload onto the importer's layout and skips unchanged rows
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-04 (the browser's DuckDB timeouts and the import page's job poll)
+- **Revisions:** v1 2026-12-03 (initial, through an embedded DuckDB) · v2 2026-12-04 (the import page's job poll) · v3 2026-12-07 (plain Java on the server and papaparse in the browser replace DuckDB)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `CsvImportPlannerTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll); reviewer (the browser's DuckDB timeouts)
+- **Guard:** `CsvImportPlannerTest`, `CsvRowsTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll)
 - **Related:** ADR:2026-11-20-a-method-returns-once
 
 ## Context
@@ -23,14 +23,16 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
 
 ## Decision
 
-1. **The upload is read by an embedded DuckDB** (`org.duckdb:duckdb_jdbc`, in memory, capped by
-   `csvImportExport.duckdbMemoryLimit`/`duckdbThreads`, default 2 GB / 2 threads). The delimiter is
-   chosen by `CsvDelimiter` (DuckDB's sniffer reads a narrow `FQN;Description` file as one column);
-   quotes are doubled, ragged rows padded, every value text. A record of more than 4,096 values
-   (`DuckDbCsv.MAX_COLUMNS`) refuses the file before any SQL is built, counted as the bytes stream,
-   with quotes read as a strict parser reads them (one opens a quoted value only as its first
-   character), so a file of separators cannot exhaust the heap; the same pass sizes DuckDB's
-   columns; the browser stops reading such a file and sends it as read, for the server to refuse.
+1. **The upload is read in Java** (`CsvRows`), every value as text, in file order. The delimiter is
+   chosen by `CsvDelimiter` (a comma-first sniffer reads a narrow `FQN;Description` file as one
+   column). Values are read as RFC 4180 and Commons CSV read them (a quote opens a quoted value only
+   as its first character; inside one a doubled quote is a quote and a line break is text), but a
+   file that breaks those rules is still read: text after a closing quote stays in its value, and an
+   unclosed quote runs to the end of the file. A byte-order mark is dropped, empty lines are
+   skipped, and a short record is padded to the widest. A record of more than 4,096 values
+   (`CsvRows.MAX_COLUMNS`) refuses the file as soon as it is read, so a file of separators cannot
+   exhaust the heap; the browser stops reading such a file and sends it as read, for the server to
+   refuse.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
    any order, below a junk first row. An optional prefixed header may come without its prefix
@@ -82,10 +84,8 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    is reported unchanged; any other row reports what the pipeline did with it. An import in which no
    more than one row changes records no bulk-import version. A row with more values than the file's
    header has columns (a separator inside an unquoted value) fails, rather than importing with its
-   last value cut short, in every file the planner reads; a file imported as uploaded (DuckDB
-   unavailable) is still cut to its header by a hierarchy importer, as before. A file whose header
-   matches no layout goes to the pipeline with such values kept, for its header check to fail. Both
-   readers take the width from the file's widest record, not from the rows DuckDB samples.
+   last value cut short. A file whose header matches no layout goes to the pipeline with such values
+   kept, for its header check to fail.
 4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
    connection still stop the job, after the search documents and change events of what it wrote are
    flushed. An importer that takes several rows in one call (the table import, which writes its
@@ -106,13 +106,13 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is
    `csvImportExport.maxImportBytes`; the entity import has no row cap (the column search import
-   keeps its own 100,000-row cap). Only DuckDB's memory is capped, and it is native, outside the
-   heap. An import holds its file in the heap several times over (upload, export, filtered CSV,
-   parsed rows, results: about ten times, estimated from the code, not measured) and up to three
+   keeps its own 100,000-row cap). An import holds its file in the heap several times over (upload,
+   its parsed rows, export, its parsed rows, filtered CSV, results: about ten times, estimated from
+   the code, not measured; an empty cell costs no string of its own) and up to three
    import jobs run at once, so unless set the limit is 1/32 of the heap, at most 1 GB: 32 MB at the
    default 1 GB heap. An operator who raises it sizes the heap to match.
-6. **The browser does the same reading first** (`@duckdb/duckdb-wasm`, papaparse when WebAssembly is
-   unavailable): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
+6. **The browser does the same reading first** (papaparse, with the server's delimiter choice and
+   column cap): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
    and blank rows, renames recognisable headers, and lists per-row problems before upload. It never
    reorders or drops columns; the server owns the layout.
 7. **Every service type has a CSV.** Services without a hierarchy of their own (dashboard, pipeline,
@@ -129,30 +129,38 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
   what its row does not carry: a table row is written with its columns (and their tags) loaded.
 - Each import (and each preview) runs one export of its target; that is the price of the diff, and
   it is much cheaper than running every row through the pipeline.
-- The server artifact grows by the DuckDB JDBC jar (~80 MB, all platforms); the UI ships the
-  DuckDB-wasm "eh" bundle (~33 MB), loaded only on the import page. If DuckDB cannot start on a
-  platform, the import falls back to the pipeline on the upload as received.
+- Nothing is packaged for it: the reading and the comparison are plain Java over the upload and the
+  export, and the browser reads with papaparse, already a dependency.
 - Revisit if the export of a target becomes slower than the import it saves, or if an importer's
   export stops writing the layout it validates.
 
-## Amendment (v2, 2026-12-04): the browser's DuckDB timeouts and the import page's job poll
+## Amendment (v2, 2026-12-04): the import page's job poll
 
-Decision 6's fallback to papaparse also covers a DuckDB-wasm that starts but does not answer. A
-worker that dies leaves its promises pending rather than rejected, so without a limit an upload
-would wait forever. The browser therefore gives DuckDB-wasm **15 s to start**
-(`DUCKDB_START_TIMEOUT_MS`) and **60 s to read an upload** (`DUCKDB_READ_TIMEOUT_MS`, in
-`CsvUploadReader.ts`). Past either limit it reads the file with papaparse. A failed start is kept
-for the page's session, so later uploads fall back at once instead of waiting again.
-
-Both values are judgment calls, not measurements. 15 s allows for fetching and compiling the ~33 MB
-module on a slow connection, and 60 s for reading a large file. Either only bounds how long a stuck
-DuckDB delays an upload, because the file is read either way. A packaged server must serve the
-module as exactly `application/wasm` (`OpenMetadataAssetServlet`). Otherwise the streaming compile
-fails, and every upload waits out the 15 s and falls back.
-
-The import page also **polls its job every 10 s** (`IMPORT_JOB_POLL_INTERVAL_MS`, in
+The import page **polls its job every 10 s** (`IMPORT_JOB_POLL_INTERVAL_MS`, in
 `BulkEntityImportPage.utils.ts`) while the job runs, for a page whose websocket dropped (a server
 restart, a proxy timeout). A poll reports progress only while the socket is down, and a job's end is
 handled once, from whichever channel reports it first. The interval is 10 s because each status
 read carries the job's whole log, a line per batch. A dropped socket therefore delays seeing the end
 by at most 10 s.
+
+## Amendment (v3, 2026-12-07): no DuckDB
+
+v1 read uploads and compared them with the export in an embedded DuckDB, on the server (JDBC) and
+in the browser (WebAssembly). Review asked not to package another database. Timing showed the
+speed came from what the plan does, not from DuckDB, so the same plan now runs in Java and the
+browser reads with papaparse. v2's DuckDB-wasm timeouts, and the `application/wasm` content type
+the server needed for them, went with it.
+
+Measured on a local Postgres with a database service shaped like the customer's export (78,005
+rows: 1 database, 4 schemas, 2,100 tables of 36 columns, 300 stored procedures), through
+`importAsync`, before this change:
+
+| | `main` | v1 (DuckDB) |
+| --- | ---: | ---: |
+| Full file, 12,000 column rows edited: dry run | 66 s | 10 s |
+| Full file, 12,000 column rows edited: import | 287 s | 40 s |
+| Only the 12,000 changed rows: import | 61 s | 60 s |
+| The export imported back unchanged: import | 271 s | 10 s |
+
+Given only the changed rows, `main` drops to 61 s and DuckDB is no faster; the gain is skipping
+unchanged rows, which needs no database.

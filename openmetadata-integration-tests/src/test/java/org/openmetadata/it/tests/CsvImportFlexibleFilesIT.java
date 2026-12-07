@@ -86,7 +86,7 @@ import org.openmetadata.service.Entity;
  * CSV imports of the files people actually upload: saved by a spreadsheet (semicolons, a generated
  * header row, retitled headers), carrying only the key and the columns being changed, in any column
  * order — for a database service, for services without a database hierarchy, and for a glossary.
- * See ADR:2026-12-03-csv-import-runs-through-duckdb.
+ * See ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)

@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.csv.DuckDbCsv;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -52,7 +51,7 @@ public final class CsvAsyncJobManager {
   /** Exports that are not scoped to a single entity tree. */
   private static final String ALL_TARGETS = "*";
 
-  // Uploads are stored compressed in background_job_payload and parsed by DuckDB from a file, so
+  // Uploads are stored compressed in background_job_payload and parsed from a file, so
   // their size is bounded by configuration (csvImportExport.maxImportBytes) rather than by the
   // jobs table. Oversized imports are rejected up front with a 400 instead of failing mid-job.
   private static volatile long maxImportBytes =
@@ -105,8 +104,6 @@ public final class CsvAsyncJobManager {
             config.getMaxImportBytes(), Runtime.getRuntime().maxMemory());
     LOG.info("CSV imports are limited to {} bytes per upload", maxImportBytes);
     skipUnchangedRows = config.isSkipUnchangedRows();
-    DuckDbCsv.configure(
-        new DuckDbCsv.Limits(config.getDuckdbMemoryLimit(), config.getDuckdbThreads()));
   }
 
   public static boolean isSkipUnchangedRows() {
