@@ -344,6 +344,8 @@ class TestGetColumnsFromSamples:
         frame = pd.DataFrame.from_records([{"id": 1, "name": "a"}])
 
         def read_first_chunk(file_fqn, **_):
+            if file_fqn.key.endswith(".corrupt.json"):
+                raise ValueError("Expected object or value")
             return (iter([frame]), None) if file_fqn.key in readable_keys else (None, None)
 
         with patch(
@@ -370,6 +372,16 @@ class TestGetColumnsFromSamples:
 
         assert columns == []
         assert list(status.warnings[0]) == ["bucket/dim_branch"]
+
+    def test_falls_back_to_next_sample_when_first_raises(self):
+        columns, status = self._columns(["dim_branch/a.corrupt.json", "dim_branch/full.json"], {"dim_branch/full.json"})
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+
+    def test_raises_when_every_sample_raises(self):
+        with pytest.raises(ValueError, match="Expected object or value"):
+            self._columns(["dim_branch/a.corrupt.json", "dim_branch/b.corrupt.json"], set())
 
 
 class TestGetBucketRegion:

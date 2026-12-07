@@ -65,7 +65,6 @@ from metadata.ingestion.source.connections import (
     run_test_connection,
     test_connection_common,
 )
-from metadata.ingestion.source.database.glue.models import Column
 from metadata.readers.dataframe.models import DatalakeTableSchemaWrapper
 from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
@@ -513,7 +512,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         *,
         limits: InferenceLimits = NO_LIMITS,
         report: InferenceReport | None = None,
-    ) -> list[Column]:
+    ) -> list[TableColumn]:
         """Extract Column related metadata from s3"""
         data_structure_details, raw_data = fetch_dataframe_first_chunk(
             config_source=config_source,
@@ -565,7 +564,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> list[Column] | None:
+    ) -> list[TableColumn] | None:
         """Single-sample entry point, still called by the Collate ADLS connector"""
         return self._get_columns_from_samples(
             container_name, [sample_key], metadata_entry, config_source, client, session
@@ -579,27 +578,37 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> list[Column] | None:
+    ) -> list[TableColumn] | None:
         """Partition columns plus the columns of the first sample file that yields any"""
-        extracted_cols: list[Column] = []
+        extracted_cols: list[TableColumn] = []
+        read_errors: list[Exception] = []
         for sample_key in sample_keys:
             inference_report = InferenceReport()
-            extracted_cols = (
-                self.extract_column_definitions(
-                    container_name,
-                    sample_key,
-                    config_source,
-                    client,
-                    metadata_entry,
-                    session,
-                    limits=self.inference_limits,
-                    report=inference_report,
+            try:
+                extracted_cols = (
+                    self.extract_column_definitions(
+                        container_name,
+                        sample_key,
+                        config_source,
+                        client,
+                        metadata_entry,
+                        session,
+                        limits=self.inference_limits,
+                        report=inference_report,
+                    )
+                    or []
                 )
-                or []
-            )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not infer columns from [%s/%s]: %s", container_name, sample_key, exc)
+                read_errors.append(exc)
+                extracted_cols = []
             inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
             if extracted_cols:
                 break
+        if read_errors and len(read_errors) == len(sample_keys):
+            # every sample failed to parse: surface it the way a single-file read failure always was
+            raise read_errors[-1]
         if not extracted_cols:
             self.status.warning(
                 f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
