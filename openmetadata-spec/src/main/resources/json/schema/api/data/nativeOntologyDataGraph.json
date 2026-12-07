@@ -29,6 +29,10 @@
         "property": {
           "description": "The declared property, when this ontology declares one for the IRI and the caller may view it.",
           "$ref": "../../type/entityReference.json"
+        },
+        "links": {
+          "description": "How many links the relation has from the records of the first concept, from the stored profiles of its identity table. Absent when the page does not hold the first concept.",
+          "$ref": "nativeOntologyCount.json"
         }
       },
       "required": ["fromConceptId", "toConceptId", "propertyIri", "label"],

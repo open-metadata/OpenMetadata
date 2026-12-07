@@ -1116,6 +1116,11 @@ public class RdfIndexApp extends AbstractNativeApplication {
 
   @Override
   protected void validateConfig(Map<String, Object> appConfig) {
+    validateConfigForSave(appConfig);
+  }
+
+  @Override
+  public void validateConfigForSave(Map<String, Object> appConfig) {
     try {
       JsonUtils.convertValue(appConfig, EventPublisherJob.class);
     } catch (IllegalArgumentException e) {
