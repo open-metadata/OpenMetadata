@@ -562,14 +562,14 @@ class GcsSource(StorageServiceSource):
                 candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
                 if candidate_keys:
                     result_keys = pick_sample_keys(candidate_keys)
-                    logger.info(f"Files {result_keys} were picked to infer data structure from.")
+                    logger.info("Files %s were picked to infer data structure from.", result_keys)
                     return result_keys
-                logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
+                logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
             return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
-            logger.warning(f"Error when trying to list objects in GCS bucket {bucket.name} at prefix {prefix}")
+            logger.warning("Error when trying to list objects in GCS bucket %s at prefix %s", bucket.name, prefix)
             return []
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:

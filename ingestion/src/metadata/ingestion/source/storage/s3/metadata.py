@@ -800,14 +800,14 @@ class S3Source(StorageServiceSource):
 
             if candidate_keys:
                 result_keys = pick_sample_keys(candidate_keys)
-                logger.info(f"Files {result_keys} were picked to infer data structure from.")
+                logger.info("Files %s were picked to infer data structure from.", result_keys)
                 return result_keys
-            logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
+            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
             return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
-            logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
+            logger.warning("Error when trying to list objects in S3 bucket %s at prefix %s", bucket_name, prefix)
             return []
 
     def get_aws_bucket_region(self, bucket_name: str) -> str:
