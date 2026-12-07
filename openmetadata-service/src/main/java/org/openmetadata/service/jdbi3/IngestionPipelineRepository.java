@@ -105,10 +105,12 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.TimezoneUtil;
@@ -1157,6 +1159,58 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             deleted.getFullyQualifiedName(),
             e.getMessage());
       }
+    }
+  }
+
+  /**
+   * A deployed agent keeps the bot token of its last deploy (e.g. in a CronWorkflow or a ConfigMap),
+   * so a token issued to its bot reaches it only through a redeploy. Runs after the token is
+   * committed and off the request thread (ADR:2026-12-07-a-new-bot-token-redeploys-the-bots-agents).
+   */
+  public void redeployPipelinesOfBot(String botName) {
+    if (pipelineServiceClient != null) {
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              AsyncService.getInstance()
+                  .getExecutorService()
+                  .execute(() -> redeployDeployedPipelinesOf(botName)));
+    }
+  }
+
+  void redeployDeployedPipelinesOf(String botName) {
+    Set<String> bots = listBotNames();
+    listAll(new Fields(Set.of(Entity.FIELD_SERVICE)), new ListFilter(Include.NON_DELETED)).stream()
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()))
+        .filter(pipeline -> botName.equals(botOf(pipeline, bots)))
+        .forEach(this::redeployWithCurrentToken);
+  }
+
+  private static Set<String> listBotNames() {
+    return Entity.getEntityRepository(Entity.BOT)
+        .listAll(Fields.EMPTY_FIELDS, new ListFilter(Include.NON_DELETED))
+        .stream()
+        .map(EntityInterface::getName)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  // As OpenMetadataConnectionBuilder does, a pipeline type without a bot of its own runs as the
+  // ingestion bot
+  private static String botOf(IngestionPipeline pipeline, Set<String> bots) {
+    String typeBot = OpenMetadataConnectionBuilder.getBotFromPipeline(pipeline);
+    return bots.contains(typeBot) ? typeBot : Entity.INGESTION_BOT_NAME;
+  }
+
+  // One agent's failure must not keep the others on the old token. The reason is cut down by
+  // extractErrorContext, so a runner echoing the config cannot put the token in the log.
+  private void redeployWithCurrentToken(IngestionPipeline pipeline) {
+    try {
+      deployPipelineBeforeUpdate(pipeline);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy '{}' with the new token of its bot; redeploy it by hand: {} ({})",
+          pipeline.getFullyQualifiedName(),
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
     }
   }
 
