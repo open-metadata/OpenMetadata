@@ -62,9 +62,19 @@ public class LineageUtil {
   // landing, and its own sync writes the newer row.
   private static final int MAX_EDGE_SYNC_WRITES = 3;
 
-  /** Source fields a lineage root lookup reads: the root's identity and the FQN keying the hits. */
+  /** Source fields a lineage root lookup reads: the root's identity and whether it is deleted. */
   public static final List<String> ROOT_SOURCE_FIELDS =
-      List.of(ROOT_ID_FIELD, Entity.FIELD_ENTITY_TYPE, Entity.FIELD_FULLY_QUALIFIED_NAME);
+      List.of(
+          ROOT_ID_FIELD,
+          Entity.FIELD_ENTITY_TYPE,
+          Entity.FIELD_FULLY_QUALIFIED_NAME,
+          Entity.FIELD_DELETED);
+
+  /**
+   * How many indexed documents a lineage root lookup reads for one FQN: two are enough to tell a
+   * single root from an FQN that two entity types share.
+   */
+  public static final int ROOT_CANDIDATES = 2;
 
   /**
    * A captured lineage-ES write plus the entity whose search document carries the edge. The {@code
@@ -605,16 +615,38 @@ public class LineageUtil {
     }
   }
 
+  /** A query filter keeping the documents of one entity type, or none when no type is given. */
+  public static String entityTypeFilter(String entityType) {
+    return nullOrEmpty(entityType)
+        ? null
+        : JsonUtils.pojoToJson(Map.of("term", Map.of(Entity.FIELD_ENTITY_TYPE, entityType)));
+  }
+
+  /** The entity behind {@link #selectLineageRoot}, or empty when nothing is indexed under the FQN. */
+  public static Optional<EntityReference> lineageRoot(List<Map<String, Object>> candidates) {
+    return selectLineageRoot(candidates).map(LineageUtil::rootReference);
+  }
+
   /**
-   * The entity behind the single document a lineage root lookup returns, or empty when nothing is
-   * indexed under the FQN. The hits are keyed by FQN, which is why {@link #ROOT_SOURCE_FIELDS}
-   * carries it.
+   * The lineage root among the indexed documents sharing one FQN: the live one, or the deleted one
+   * when none is live (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id). Two candidates
+   * left means two entity types share the FQN, so the caller has to name the type.
    */
-  @SuppressWarnings("unchecked")
-  public static Optional<EntityReference> lineageRoot(Map<String, Object> hitsByFqn) {
-    return hitsByFqn.values().stream()
-        .findFirst()
-        .map(doc -> rootReference((Map<String, Object>) doc));
+  public static Optional<Map<String, Object>> selectLineageRoot(
+      List<Map<String, Object>> candidates) {
+    List<Map<String, Object>> live =
+        candidates.stream()
+            .filter(doc -> !Boolean.TRUE.equals(doc.get(Entity.FIELD_DELETED)))
+            .toList();
+    List<Map<String, Object>> roots = live.isEmpty() ? candidates : live;
+    if (roots.size() > 1) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Lineage root '%s' matches entity types %s; specify its entity type",
+              roots.getFirst().get(Entity.FIELD_FULLY_QUALIFIED_NAME),
+              roots.stream().map(doc -> doc.get(Entity.FIELD_ENTITY_TYPE)).toList()));
+    }
+    return roots.stream().findFirst();
   }
 
   private static EntityReference rootReference(Map<String, Object> doc) {

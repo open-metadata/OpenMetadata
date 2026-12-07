@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -41,6 +42,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
 import org.openmetadata.service.search.LineagePathPreserver;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageUtil;
 import os.org.opensearch.client.json.JsonData;
@@ -130,7 +133,12 @@ public class OSLineageGraphBuilder
 
     Map<String, String> hasToFqnMapForLayer = new HashMap<>();
     Map<String, Set<String>> directionKeyAndValues =
-        buildDirectionToFqnSet(lineageRequest.getDirectionValue(), hasToFqnMap.keySet());
+        hopTerms(
+            lineageRequest.getDirectionValue(),
+            hasToFqnMap.keySet(),
+            remainingDepth == lineageRequest.getUpstreamDepth()
+                ? lineageRequest.getRootId()
+                : null);
     SearchRequest searchRequest =
         getSearchRequest(
             lineageRequest.getDirection(),
@@ -220,8 +228,10 @@ public class OSLineageGraphBuilder
     validateLayerParameters(lineageRequest);
 
     Map<String, String> hasToFqnMapForLayer = new HashMap<>();
+    UUID hopRootId =
+        remainingDepth == lineageRequest.getDownstreamDepth() ? lineageRequest.getRootId() : null;
     Map<String, Set<String>> directionKeyAndValues =
-        buildDirectionToFqnSet(lineageRequest.getDirectionValue(), hasToFqnMap.keySet());
+        hopTerms(lineageRequest.getDirectionValue(), hasToFqnMap.keySet(), hopRootId);
     SearchRequest searchRequest =
         getSearchRequest(
             lineageRequest.getDirection(),
@@ -269,6 +279,7 @@ public class OSLineageGraphBuilder
               getMatchingUpstreamLineageData(
                   entityMap,
                   hasToFqnMap.keySet(),
+                  hopRootId,
                   lineageRequest.getStartTime(),
                   lineageRequest.getEndTime());
           // Time-window hard prune (point-in-time semantics): a candidate node is kept only when
@@ -386,11 +397,11 @@ public class OSLineageGraphBuilder
             .withDownstreamEdges(new HashMap<>());
 
     // First, fetch and add the root entity with proper paging counts
-    addRootEntityWithPagingCounts(lineageRequest, result, false);
+    UUID rootId = addRootEntityWithPagingCounts(lineageRequest, result, false);
 
     // Deep copy to avoid mutating the caller's request object
     SearchLineageRequest internalRequest =
-        JsonUtils.deepCopy(lineageRequest, SearchLineageRequest.class);
+        JsonUtils.deepCopy(lineageRequest, SearchLineageRequest.class).withRootId(rootId);
 
     // Then fetch upstream lineage if upstreamDepth > 0
     if (internalRequest.getUpstreamDepth() > 0) {
@@ -495,11 +506,11 @@ public class OSLineageGraphBuilder
             .withDownstreamEdges(new HashMap<>());
 
     // First, fetch and add the root entity with proper paging counts
-    addRootEntityWithPagingCounts(lineageRequest, result, true);
+    UUID rootId = addRootEntityWithPagingCounts(lineageRequest, result, true);
 
     // Deep copy to avoid mutating the caller's request object
     SearchLineageRequest internalRequest =
-        JsonUtils.deepCopy(lineageRequest, SearchLineageRequest.class);
+        JsonUtils.deepCopy(lineageRequest, SearchLineageRequest.class).withRootId(rootId);
 
     // Based on direction, fetch only the requested lineage direction
     if (lineageRequest.getDirection() == null
@@ -542,30 +553,19 @@ public class OSLineageGraphBuilder
   }
 
   /**
-   * The entity the search lineage endpoints root a graph on for {@code fqn}: the single hit of the
-   * FQN-hash lookup {@link #addRootEntityWithPagingCounts} runs, whatever entity type the caller
-   * named. Empty when nothing is indexed under the FQN.
+   * The entity search lineage roots a request without an entity type on: the single live indexed
+   * entity named {@code fqn}. Empty when nothing is indexed under the FQN.
    */
   public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {
-    return LineageUtil.lineageRoot(
-        OsUtils.searchEntitiesByKey(
-            esClient,
-            null,
-            GLOBAL_SEARCH_ALIAS,
-            FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
-            Set.of(FullyQualifiedName.buildHash(fqn)),
-            0,
-            1,
-            LineageUtil.ROOT_SOURCE_FIELDS,
-            null,
-            null));
+    return LineageUtil.lineageRoot(rootCandidates(fqn, null, LineageUtil.ROOT_SOURCE_FIELDS));
   }
 
-  private void addRootEntityWithPagingCounts(
+  private UUID addRootEntityWithPagingCounts(
       SearchLineageRequest lineageRequest, SearchLineageResult result, boolean isDirectionBased)
       throws IOException {
     final Map<String, Object> rootEntityMap =
-        loadRootEntity(lineageRequest.getFqn(), this::fetchRootEntity);
+        loadRootEntity(lineageRequest.getFqn(), ignored -> fetchRootEntity(lineageRequest));
+    final UUID rootId = rootIdOf(rootEntityMap);
 
     if (!rootEntityMap.isEmpty()) {
       String rootFqn = rootEntityMap.get(FQN_FIELD).toString();
@@ -580,7 +580,7 @@ public class OSLineageGraphBuilder
 
       Integer downstreamCount = null;
       if (isDirectionBased && lineageRequest.getDirection().equals(LineageDirection.DOWNSTREAM)) {
-        downstreamCount = countDownstreamEntities(lineageRequest.getFqn(), lineageRequest);
+        downstreamCount = countDownstreamEntities(lineageRequest.getFqn(), rootId, lineageRequest);
       }
 
       NodeInformation rootNode =
@@ -588,25 +588,67 @@ public class OSLineageGraphBuilder
 
       result.getNodes().put(rootFqn, rootNode);
     }
+    return rootId;
   }
 
-  private Map<String, Object> fetchRootEntity(final String fqn) throws IOException {
+  /**
+   * The root by the id the caller resolved; else among the entities sharing its FQN, the one of the
+   * entity type it named; else the entity indexed under its FQN.
+   */
+  private Map<String, Object> fetchRootEntity(final SearchLineageRequest request)
+      throws IOException {
+    boolean typedLookup = request.getRootId() == null && !nullOrEmpty(request.getEntityType());
+    return typedLookup
+        ? LineageUtil.selectLineageRoot(
+                rootCandidates(request.getFqn(), request.getEntityType(), null))
+            .orElseThrow(() -> new MissingLineageEntityException(request.getFqn()))
+        : fetchRootByKey(request);
+  }
+
+  private Map<String, Object> fetchRootByKey(final SearchLineageRequest request)
+      throws IOException {
+    boolean byId = request.getRootId() != null;
+    String fqn = request.getFqn();
     return OsUtils.searchEntityByKey(
         esClient,
         null,
         GLOBAL_SEARCH_ALIAS,
-        FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
-        Pair.of(FullyQualifiedName.buildHash(fqn), fqn),
+        byId ? "_id" : FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
+        Pair.of(byId ? request.getRootId().toString() : FullyQualifiedName.buildHash(fqn), fqn),
         SOURCE_FIELDS_TO_EXCLUDE);
   }
 
-  private int countDownstreamEntities(String fqn, SearchLineageRequest lineageRequest)
+  private List<Map<String, Object>> rootCandidates(
+      String fqn, String entityType, List<String> fields) throws IOException {
+    SearchRequest request =
+        getSearchRequest(
+            (LineageDirection) null,
+            GLOBAL_SEARCH_ALIAS,
+            LineageUtil.entityTypeFilter(entityType),
+            null,
+            Map.of(
+                FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, Set.of(FullyQualifiedName.buildHash(fqn))),
+            0,
+            LineageUtil.ROOT_CANDIDATES,
+            null,
+            fields,
+            SOURCE_FIELDS_TO_EXCLUDE);
+    SearchResponse<JsonData> response = esClient.search(request, JsonData.class);
+    LineageUtil.rejectTimedOutSearch(response.timedOut(), GLOBAL_SEARCH_ALIAS);
+    return response.hits().hits().stream()
+        .filter(hit -> hit.source() != null)
+        .map(hit -> OsUtils.jsonDataToMap(hit.source()))
+        .toList();
+  }
+
+  private int countDownstreamEntities(String fqn, UUID rootId, SearchLineageRequest lineageRequest)
       throws IOException {
     Map<String, String> hasToFqnMap = Map.of(FullyQualifiedName.buildHash(fqn), fqn);
     Map<String, Set<String>> directionKeyAndValues =
-        buildDirectionToFqnSet(
+        hopTerms(
             getLineageDirection(LineageDirection.DOWNSTREAM, lineageRequest.getIsConnectedVia()),
-            hasToFqnMap.keySet());
+            hasToFqnMap.keySet(),
+            rootId);
 
     SearchRequest searchRequest =
         getSearchRequest(
@@ -671,12 +713,18 @@ public class OSLineageGraphBuilder
 
     boolean hasNodeFilter = hasNodeLevelFilters(queryFilter);
     String countFilter = getStructuralFilterOnly(queryFilter);
+    UUID rootId =
+        LineageUtil.selectLineageRoot(
+                rootCandidates(fqn, entityType, LineageUtil.ROOT_SOURCE_FIELDS))
+            .map(AbstractLineageGraphBuilder::rootIdOf)
+            .orElse(null);
 
     if (hasNodeFilter) {
       if (upstreamDepth > 0) {
         upstreamDepthCounts.putAll(
             getFilteredDepthCounts(
                 fqn,
+                rootId,
                 LineageDirection.UPSTREAM,
                 upstreamDepth,
                 queryFilter,
@@ -689,6 +737,7 @@ public class OSLineageGraphBuilder
         downstreamDepthCounts.putAll(
             getFilteredDepthCounts(
                 fqn,
+                rootId,
                 LineageDirection.DOWNSTREAM,
                 downstreamDepth,
                 queryFilter,
@@ -702,11 +751,12 @@ public class OSLineageGraphBuilder
         upstreamDepthCounts.putAll(
             getDepthWiseEntityCounts(
                 fqn,
+                rootId,
                 LineageDirection.UPSTREAM,
                 upstreamDepth,
                 countFilter,
                 includeDeleted,
-                entityType,
+                isConnectedVia(entityType),
                 startTime,
                 endTime));
       }
@@ -714,11 +764,12 @@ public class OSLineageGraphBuilder
         downstreamDepthCounts.putAll(
             getDepthWiseEntityCounts(
                 fqn,
+                rootId,
                 LineageDirection.DOWNSTREAM,
                 downstreamDepth,
                 countFilter,
                 includeDeleted,
-                entityType,
+                isConnectedVia(entityType),
                 startTime,
                 endTime));
       }
@@ -729,6 +780,7 @@ public class OSLineageGraphBuilder
 
   private Map<Integer, Integer> getFilteredDepthCounts(
       String fqn,
+      UUID rootId,
       LineageDirection direction,
       int maxDepth,
       String queryFilter,
@@ -739,7 +791,7 @@ public class OSLineageGraphBuilder
       throws IOException {
     Map<Integer, List<String>> entitiesByDepth =
         getAllEntitiesByDepth(
-            fqn, direction, maxDepth, structuralFilter, includeDeleted, startTime, endTime);
+            fqn, rootId, direction, maxDepth, structuralFilter, includeDeleted, startTime, endTime);
 
     Set<String> allFqnHashes = new HashSet<>();
     for (List<String> fqns : entitiesByDepth.values()) {
@@ -804,26 +856,34 @@ public class OSLineageGraphBuilder
 
   private SearchLineageResult searchLineageByEntityCountInternal(EntityCountLineageRequest request)
       throws IOException {
-    boolean hasNodeLevelQueryFilter = hasNodeLevelFilters(request.getQueryFilter());
-    String structuralQueryFilter = getStructuralFilterOnly(request.getQueryFilter());
-    int traversalDepth = getTraversalDepth(request.getNodeDepth(), request.getMaxDepth());
-    Map<Integer, Integer> currentDirectionDepthCounts = new LinkedHashMap<>();
-
     SearchLineageResult result =
         new SearchLineageResult()
             .withNodes(new HashMap<>())
             .withUpstreamEdges(new HashMap<>())
             .withDownstreamEdges(new HashMap<>());
 
-    addRootEntityWithPagingCounts(
-        new SearchLineageRequest()
-            .withFqn(request.getFqn())
-            .withQueryFilter(request.getQueryFilter())
-            .withIncludeDeleted(request.getIncludeDeleted())
-            .withIsConnectedVia(request.getIsConnectedVia())
-            .withIncludeSourceFields(request.getIncludeSourceFields()),
-        result,
-        false);
+    UUID rootId =
+        addRootEntityWithPagingCounts(
+            new SearchLineageRequest()
+                .withFqn(request.getFqn())
+                .withEntityType(request.getEntityType())
+                .withRootId(request.getRootId())
+                .withQueryFilter(request.getQueryFilter())
+                .withIncludeDeleted(request.getIncludeDeleted())
+                .withIsConnectedVia(request.getIsConnectedVia())
+                .withIncludeSourceFields(request.getIncludeSourceFields()),
+            result,
+            false);
+    return searchLineageByEntityCountFromRoot(
+        JsonUtils.deepCopy(request, EntityCountLineageRequest.class).withRootId(rootId), result);
+  }
+
+  private SearchLineageResult searchLineageByEntityCountFromRoot(
+      EntityCountLineageRequest request, SearchLineageResult result) throws IOException {
+    boolean hasNodeLevelQueryFilter = hasNodeLevelFilters(request.getQueryFilter());
+    String structuralQueryFilter = getStructuralFilterOnly(request.getQueryFilter());
+    int traversalDepth = getTraversalDepth(request.getNodeDepth(), request.getMaxDepth());
+    Map<Integer, Integer> currentDirectionDepthCounts = new LinkedHashMap<>();
 
     if (request.getNodeDepth() != null && request.getNodeDepth() == 0) {
       if (Boolean.TRUE.equals(request.getIncludePaginationInfo())) {
@@ -844,6 +904,7 @@ public class OSLineageGraphBuilder
           dedupeEntitiesByDepth(
               getAllEntitiesByDepth(
                   request.getFqn(),
+                  request.getRootId(),
                   request.getDirection(),
                   traversalDepth,
                   hasNodeLevelQueryFilter ? structuralQueryFilter : request.getQueryFilter(),
@@ -1010,6 +1071,8 @@ public class OSLineageGraphBuilder
       EntityCountLineageRequest request) {
     return new org.openmetadata.service.search.lineage.LineageCacheKey(
         request.getFqn() != null ? request.getFqn() : "",
+        request.getEntityType() != null ? request.getEntityType() : "",
+        request.getRootId(),
         request.getDirection() == LineageDirection.UPSTREAM ? request.getMaxDepth() : 0,
         request.getDirection() == LineageDirection.DOWNSTREAM ? request.getMaxDepth() : 0,
         request.getQueryFilter() != null ? request.getQueryFilter() : "",
@@ -1035,27 +1098,7 @@ public class OSLineageGraphBuilder
 
   private Map<Integer, Integer> getDepthWiseEntityCounts(
       String fqn,
-      LineageDirection direction,
-      int maxDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime)
-      throws IOException {
-    return getDepthWiseEntityCounts(
-        fqn,
-        direction,
-        maxDepth,
-        queryFilter,
-        includeDeleted,
-        isConnectedVia(entityType),
-        startTime,
-        endTime);
-  }
-
-  private Map<Integer, Integer> getDepthWiseEntityCounts(
-      String fqn,
+      UUID rootId,
       LineageDirection direction,
       int maxDepth,
       String queryFilter,
@@ -1071,14 +1114,14 @@ public class OSLineageGraphBuilder
 
     Map<Integer, Integer> depthCounts = new LinkedHashMap<>();
     Map<String, String> currentLevel = Map.of(FullyQualifiedName.buildHash(fqn), fqn);
+    UUID hopRootId = rootId;
 
     for (int depth = startingOffset; depth < maxDepth; depth++) {
       if (currentLevel.isEmpty()) break;
       visitedFqns.addAll(currentLevel.values());
 
       Map<String, Set<String>> directionKeyAndValues =
-          buildDirectionToFqnSet(
-              getLineageDirection(direction, connectedVia), currentLevel.keySet());
+          hopTerms(getLineageDirection(direction, connectedVia), currentLevel.keySet(), hopRootId);
 
       SearchRequest searchRequest =
           getSearchRequest(
@@ -1104,7 +1147,8 @@ public class OSLineageGraphBuilder
           if (!esDoc.isEmpty()) {
             String entityFqn = esDoc.get(FQN_FIELD).toString();
             if (direction.equals(LineageDirection.DOWNSTREAM)) {
-              if (getMatchingUpstreamLineageData(esDoc, currentLevel.keySet(), startTime, endTime)
+              if (getMatchingUpstreamLineageData(
+                      esDoc, currentLevel.keySet(), hopRootId, startTime, endTime)
                   .isEmpty()) {
                 continue;
               }
@@ -1135,6 +1179,7 @@ public class OSLineageGraphBuilder
       }
       depthCounts.put(depth, entitiesAtDepth.size());
       currentLevel = nextLevel;
+      hopRootId = null;
     }
 
     return depthCounts;
@@ -1142,6 +1187,7 @@ public class OSLineageGraphBuilder
 
   private Map<Integer, List<String>> getAllEntitiesByDepth(
       String fqn,
+      UUID rootId,
       LineageDirection direction,
       int maxDepth,
       String queryFilter,
@@ -1153,13 +1199,14 @@ public class OSLineageGraphBuilder
     visitedFqns.add(fqn);
     Map<Integer, List<String>> entitiesByDepth = new LinkedHashMap<>();
     Map<String, String> currentLevel = Map.of(FullyQualifiedName.buildHash(fqn), fqn);
+    UUID hopRootId = rootId;
 
     for (int depth = 1; depth <= maxDepth; depth++) {
       if (currentLevel.isEmpty()) break;
       visitedFqns.addAll(currentLevel.values());
 
       Map<String, Set<String>> directionKeyAndValues =
-          buildDirectionToFqnSet(getLineageDirection(direction, false), currentLevel.keySet());
+          hopTerms(getLineageDirection(direction, false), currentLevel.keySet(), hopRootId);
 
       SearchRequest searchRequest =
           getSearchRequest(
@@ -1185,7 +1232,8 @@ public class OSLineageGraphBuilder
           if (!esDoc.isEmpty()) {
             if (direction.equals(LineageDirection.DOWNSTREAM)) {
               String entityFqn = esDoc.get(FQN_FIELD).toString();
-              if (getMatchingUpstreamLineageData(esDoc, currentLevel.keySet(), startTime, endTime)
+              if (getMatchingUpstreamLineageData(
+                      esDoc, currentLevel.keySet(), hopRootId, startTime, endTime)
                   .isEmpty()) {
                 continue;
               }
@@ -1212,16 +1260,21 @@ public class OSLineageGraphBuilder
 
       entitiesByDepth.put(depth, new ArrayList<>(entitiesAtDepth));
       currentLevel = nextLevel;
+      hopRootId = null;
     }
 
     return entitiesByDepth;
   }
 
   private static List<EsLineageData> getMatchingUpstreamLineageData(
-      Map<String, Object> esDoc, Set<String> currentLevelHashes, Long startTime, Long endTime) {
+      Map<String, Object> esDoc,
+      Set<String> currentLevelHashes,
+      UUID rootId,
+      Long startTime,
+      Long endTime) {
     return getUpstreamLineageListIfExist(esDoc, startTime, endTime).stream()
         .filter(data -> data.getFromEntity() != null)
-        .filter(data -> currentLevelHashes.contains(data.getFromEntity().getFqnHash()))
+        .filter(data -> startsInFrontier(data.getFromEntity(), currentLevelHashes, rootId))
         .toList();
   }
 
@@ -1320,6 +1373,7 @@ public class OSLineageGraphBuilder
     int targetDepth = request.getNodeDepth();
     Map<String, String> currentLevel =
         Map.of(FullyQualifiedName.buildHash(request.getFqn()), request.getFqn());
+    UUID hopRootId = request.getRootId();
     Set<String> visitedFqns = new HashSet<>();
     visitedFqns.add(request.getFqn());
 
@@ -1339,8 +1393,8 @@ public class OSLineageGraphBuilder
       visitedFqns.addAll(currentLevel.values());
 
       Map<String, Set<String>> directionKeyAndValues =
-          buildDirectionToFqnSet(
-              getLineageDirection(request.getDirection(), false), currentLevel.keySet());
+          hopTerms(
+              getLineageDirection(request.getDirection(), false), currentLevel.keySet(), hopRootId);
 
       SearchRequest searchRequest =
           getSearchRequest(
@@ -1365,7 +1419,11 @@ public class OSLineageGraphBuilder
             String entityFqn = esDoc.get(FQN_FIELD).toString();
             if (request.getDirection().equals(LineageDirection.DOWNSTREAM)) {
               if (getMatchingUpstreamLineageData(
-                      esDoc, currentLevel.keySet(), request.getStartTime(), request.getEndTime())
+                      esDoc,
+                      currentLevel.keySet(),
+                      hopRootId,
+                      request.getStartTime(),
+                      request.getEndTime())
                   .isEmpty()) {
                 continue;
               }
@@ -1390,6 +1448,7 @@ public class OSLineageGraphBuilder
       }
 
       currentLevel = nextLevel;
+      hopRootId = null;
     }
 
     // Apply pagination to all collected entities
@@ -1530,6 +1589,7 @@ public class OSLineageGraphBuilder
     if (hasNodeLevelQueryFilter) {
       return getFilteredDepthCounts(
           request.getFqn(),
+          request.getRootId(),
           direction,
           depth,
           request.getQueryFilter(),
@@ -1541,6 +1601,7 @@ public class OSLineageGraphBuilder
 
     return getDepthWiseEntityCounts(
         request.getFqn(),
+        request.getRootId(),
         direction,
         depth,
         structuralQueryFilter,

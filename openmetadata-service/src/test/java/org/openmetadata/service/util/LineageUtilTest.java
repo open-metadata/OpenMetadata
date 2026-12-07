@@ -3,6 +3,7 @@ package org.openmetadata.service.util;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
@@ -951,5 +953,48 @@ class LineageUtilTest {
         .fromId(ref.getId().toString())
         .fromEntity(ref.getType())
         .build();
+  }
+
+  @Test
+  void lineageRootPrefersTheLiveEntityAmongThoseSharingAnFqn() {
+    Map<String, Object> deletedChart = rootDoc("chart", true);
+    Map<String, Object> dashboard = rootDoc("dashboard", false);
+
+    assertEquals(
+        Optional.of(dashboard), LineageUtil.selectLineageRoot(List.of(deletedChart, dashboard)));
+    assertEquals(Optional.of(deletedChart), LineageUtil.selectLineageRoot(List.of(deletedChart)));
+    assertEquals(Optional.empty(), LineageUtil.selectLineageRoot(List.of()));
+  }
+
+  @Test
+  void lineageRootRejectsTwoLiveEntityTypesSharingAnFqn() {
+    List<Map<String, Object>> candidates =
+        List.of(rootDoc("chart", false), rootDoc("dashboard", false));
+
+    IllegalArgumentException error =
+        assertThrows(
+            IllegalArgumentException.class, () -> LineageUtil.selectLineageRoot(candidates));
+
+    assertTrue(error.getMessage().contains("[chart, dashboard]"));
+  }
+
+  @Test
+  void entityTypeFilterTermsOnTheEntityType() {
+    assertNull(LineageUtil.entityTypeFilter(null));
+    assertEquals(
+        Map.of("term", Map.of("entityType", "chart")),
+        JsonUtils.readValue(LineageUtil.entityTypeFilter("chart"), Map.class));
+  }
+
+  private static Map<String, Object> rootDoc(String entityType, boolean deleted) {
+    return Map.of(
+        "id",
+        UUID.randomUUID().toString(),
+        "entityType",
+        entityType,
+        "fullyQualifiedName",
+        "metabase.1",
+        "deleted",
+        deleted);
   }
 }

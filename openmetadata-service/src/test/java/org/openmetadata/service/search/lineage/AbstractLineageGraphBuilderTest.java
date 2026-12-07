@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -1034,5 +1037,39 @@ class AbstractLineageGraphBuilderTest {
 
     assertTrue(
         builder.checkCacheForTest(request).isPresent(), "Same request must produce a cache hit");
+  }
+
+  @Test
+  void firstHopFromAResolvedRootMatchesItsIdNotItsFqn() {
+    UUID rootId = UUID.randomUUID();
+    Set<String> hashes = Set.of("root-hash");
+    Set<String> keys =
+        Set.of(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, DOWNSTREAM_NODE_KEY, PIPELINE_AS_EDGE_KEY);
+
+    assertEquals(
+        Map.of(
+            "_id", Set.of(rootId.toString()),
+            "upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString()),
+            "upstreamLineage.pipeline.id.keyword", Set.of(rootId.toString())),
+        AbstractLineageGraphBuilder.hopTerms(keys, hashes, rootId));
+    assertEquals(
+        Map.of(DOWNSTREAM_NODE_KEY, hashes),
+        AbstractLineageGraphBuilder.hopTerms(Set.of(DOWNSTREAM_NODE_KEY), hashes, null));
+  }
+
+  @Test
+  void edgeStartsInFrontierByRootIdWhenTheRootIsResolved() {
+    UUID rootId = UUID.randomUUID();
+    RelationshipRef sameFqnOtherEntity =
+        new RelationshipRef().withId(UUID.randomUUID()).withFqnHash("root-hash");
+    RelationshipRef root = new RelationshipRef().withId(rootId).withFqnHash("root-hash");
+
+    assertFalse(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), rootId));
+    assertTrue(AbstractLineageGraphBuilder.startsInFrontier(root, Set.of("root-hash"), rootId));
+    assertTrue(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), null));
   }
 }

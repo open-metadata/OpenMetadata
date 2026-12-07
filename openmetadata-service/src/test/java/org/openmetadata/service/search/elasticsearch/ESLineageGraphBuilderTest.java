@@ -10,7 +10,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -18,6 +20,7 @@ import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 
+import com.nimbusds.jose.util.Pair;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch.core.SearchRequest;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -29,6 +32,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -72,7 +76,7 @@ class ESLineageGraphBuilderTest {
         .when(
             () ->
                 EsUtils.getSearchRequest(
-                    any(LineageDirection.class),
+                    nullable(LineageDirection.class),
                     anyString(),
                     any(),
                     any(),
@@ -473,7 +477,7 @@ class ESLineageGraphBuilderTest {
 
   private Map<String, Object> entityDoc(String fqn, List<EsLineageData> upstreamLineage) {
     Map<String, Object> entityDoc = new HashMap<>();
-    entityDoc.put("id", java.util.UUID.randomUUID().toString());
+    entityDoc.put("id", idOf(fqn).toString());
     entityDoc.put("fullyQualifiedName", fqn);
     entityDoc.put("entityType", "table");
     entityDoc.put("upstreamLineage", upstreamLineage);
@@ -496,16 +500,22 @@ class ESLineageGraphBuilderTest {
     return walkDoc;
   }
 
+  private static java.util.UUID idOf(String fqn) {
+    return java.util.UUID.nameUUIDFromBytes(fqn.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
   private EsLineageData lineageEdge(String fromFqn, String toFqn) {
     return new EsLineageData()
         .withDocId(fromFqn + "->" + toFqn)
         .withFromEntity(
             new RelationshipRef()
+                .withId(idOf(fromFqn))
                 .withFullyQualifiedName(fromFqn)
                 .withFqnHash(FullyQualifiedName.buildHash(fromFqn))
                 .withType("table"))
         .withToEntity(
             new RelationshipRef()
+                .withId(idOf(toFqn))
                 .withFullyQualifiedName(toFqn)
                 .withFqnHash(FullyQualifiedName.buildHash(toFqn))
                 .withType("table"));
@@ -660,8 +670,12 @@ class ESLineageGraphBuilderTest {
 
   @Test
   void getLineagePaginationInfo_withNodeFilter_zeroDepths_skipsFilteredCounts() throws IOException {
-    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubEsUtilsGetSearchRequest(utilsMock);
+      stubEsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(List.of());
 
       ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
 
@@ -1330,6 +1344,81 @@ class ESLineageGraphBuilderTest {
       assertEquals(1, result.getPaginationInfo().getTotalUpstreamEntities());
       assertEquals(2, result.getPaginationInfo().getDownstreamDepthInfo().size());
       assertEquals(2, result.getPaginationInfo().getDownstreamDepthInfo().get(1).getEntityCount());
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  void executeInMemory_withRootIdLoadsTheRootByIdAndKeysItsFirstHopById() throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<EsUtils> utilsMock = mockStatic(EsUtils.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubEsUtilsGetSearchRequest(utilsMock);
+      UUID rootId = idOf(ROOT_FQN);
+      String sameFqnDownstream = "service.database.schema.same_fqn_downstream";
+      EsLineageData edgeFromSameFqn = lineageEdge(ROOT_FQN, sameFqnDownstream);
+      edgeFromSameFqn.getFromEntity().setId(UUID.randomUUID());
+      utilsMock
+          .when(
+              () ->
+                  EsUtils.searchEntityByKey(
+                      any(ElasticsearchClient.class),
+                      any(),
+                      anyString(),
+                      eq("_id"),
+                      argThat(
+                          (Pair<String, String> key) -> rootId.toString().equals(key.getLeft())),
+                      anyList()))
+          .thenReturn(entityDoc(ROOT_FQN, List.of()));
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      List<Hit<JsonData>> hits =
+          List.of(
+              hitFor(
+                  docs, entityDoc(DOWNSTREAM_FQN, List.of(lineageEdge(ROOT_FQN, DOWNSTREAM_FQN)))),
+              hitFor(docs, entityDoc(sameFqnDownstream, List.of(edgeFromSameFqn))));
+      utilsMock
+          .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
+      stubEsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(hits);
+
+      SearchLineageResult result =
+          new ESLineageGraphBuilder(esClient)
+              .executeInMemory(
+                  LineageQueryContext.builder()
+                      .request(
+                          new org.openmetadata.schema.api.lineage.SearchLineageRequest()
+                              .withFqn(ROOT_FQN)
+                              .withRootId(rootId)
+                              .withUpstreamDepth(0)
+                              .withDownstreamDepth(1)
+                              .withIncludeDeleted(false)
+                              .withIncludeSourceFields(Set.of())
+                              .withIsConnectedVia(false))
+                      .estimatedNodeCount(2)
+                      .build(),
+                  1000);
+
+      assertTrue(result.getNodes().containsKey(ROOT_FQN));
+      assertTrue(result.getNodes().containsKey(DOWNSTREAM_FQN));
+      assertFalse(result.getNodes().containsKey(sameFqnDownstream));
+      ArgumentCaptor<Map<String, Set<String>>> keys = ArgumentCaptor.forClass(Map.class);
+      utilsMock.verify(
+          () ->
+              EsUtils.getSearchRequest(
+                  eq(LineageDirection.DOWNSTREAM),
+                  anyString(),
+                  any(),
+                  any(),
+                  keys.capture(),
+                  anyInt(),
+                  anyInt(),
+                  any(),
+                  any(),
+                  any()));
+      assertEquals(
+          Map.of("upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString())),
+          keys.getValue());
     }
   }
 }
