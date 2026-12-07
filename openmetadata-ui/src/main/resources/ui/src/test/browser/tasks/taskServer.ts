@@ -72,6 +72,8 @@ export const taskOf = (
 
 export interface TaskServer {
   current: (id: string) => Task;
+  /** Stores `task` as though filed elsewhere; later reads return it. */
+  add: (task: Task) => void;
   created: CreateTask[];
   resolved: { id: string; body: ResolveTask }[];
   closed: { id: string; comment: string | null }[];
@@ -98,6 +100,9 @@ export const serveTasks = (
   let next = tasks.length;
   const server: TaskServer = {
     current: (id) => store.get(id) as Task,
+    add: (task) => {
+      store.set(task.id, deepClone(task) as Task);
+    },
     created: [],
     resolved: [],
     closed: [],

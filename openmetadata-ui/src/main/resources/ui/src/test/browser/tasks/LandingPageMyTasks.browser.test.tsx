@@ -25,11 +25,14 @@ import {
   TaskType,
 } from '../../../generated/entity/tasks/task';
 import { serveLandingPage, widgetCell, openLandingPage } from '../landing-page/landingPage';
+import { EntityType } from '../../../enums/entity.enum';
+import { getEntityTasksPath } from '../../../utils/TaskNavigationUtils';
+import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
-import { serveTasks, taskOf, userRef } from './taskServer';
+import { serveTasks, tableRef, taskOf, userRef } from './taskServer';
 
 const MY_TASKS = 'KnowledgePanel.MyTask';
 
@@ -138,6 +141,23 @@ describe('Landing page My Tasks', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByText('#1', { exact: true }).first())
       .toBeVisible();
+  });
+
+  test('a task about a table links to that table’s Tasks tab, not to the task id', async () => {
+    const fqn = 'sample_data.ecommerce_db.shopify.orders';
+    const task = taskOf(2, tableRef(fqn, uid('7d3e4f5e', 1)), {
+      assignees: [userRef(ADMIN_USER)],
+    });
+    const { widget } = await openMyTasks([task]);
+
+    const link = widget
+      .getByTestId(`my-task-row-${task.id}`)
+      .getByRole('link')
+      .first();
+
+    await expect
+      .element(link)
+      .toHaveAttribute('href', getEntityTasksPath(EntityType.TABLE, fqn));
   });
 
   test('the footer sends the viewer to their tasks', async () => {

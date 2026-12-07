@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { ACTION_TIMEOUT } from '../../../constant/common';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -82,7 +83,7 @@ test.describe('Task Navigation - Activity Feed Widget', () => {
     await adminUser.signIn(page);
   });
 
-  test('clicking task in home feed widget should navigate to entity page', async ({
+  test('clicking task in home feed widget should navigate to entity page', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
     page,
   }) => {
     await redirectToHomePage(page);
@@ -129,7 +130,7 @@ test.describe('Task Navigation - Activity Feed Widget', () => {
     }
   });
 
-  test('task link should contain correct entity FQN, not task ID', async ({
+  test('task link should contain correct entity FQN, not task ID', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
@@ -223,7 +224,7 @@ test.describe('Task Navigation - Entity Page', () => {
     await adminUser.signIn(page);
   });
 
-  test('should display tasks in entity activity feed tab', async ({ page }) => {
+  test('should display tasks in entity activity feed tab', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({ page }) => {
     await table.visitEntityPage(page);
 
     // Click on activity feed tab
@@ -254,7 +255,7 @@ test.describe('Task Navigation - Entity Page', () => {
       .toBeGreaterThanOrEqual(0);
   });
 
-  test('clicking task card should open task detail drawer', async ({
+  test('clicking task card should open task detail drawer', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
@@ -288,7 +289,7 @@ test.describe('Task Navigation - Entity Page', () => {
     }
   });
 
-  test('task count badge should match actual task count', async ({ page }) => {
+  test('task count badge should match actual task count', migratedTo.split('src/test/browser/tasks/TaskNavigation.browser.test.tsx', 'TaskResourceIT#testGetCountByAboutEntity'), async ({ page }) => {
     await table.visitEntityPage(page);
 
     // Get count from tab badge
@@ -359,7 +360,7 @@ test.describe('Task Navigation - Notification Box', () => {
     }
   });
 
-  test('assignee should see task in notification box', async ({ page }) => {
+  test('assignee should see task in notification box', migratedTo.split('src/test/browser/tasks/TaskNavigation.browser.test.tsx', 'TaskResourceIT#testAssignedEndpointSupportsStatusFilter'), async ({ page }) => {
     await assigneeUser.signIn(page);
     await redirectToHomePage(page);
     await waitForPageLoaded(page);
@@ -391,7 +392,7 @@ test.describe('Task Navigation - Notification Box', () => {
     }
   });
 
-  test('clicking task notification should navigate correctly', async ({
+  test('clicking task notification should navigate correctly', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     page,
   }) => {
     await assigneeUser.signIn(page);
@@ -459,7 +460,7 @@ test.describe('Task Navigation - URL Validation', () => {
     }
   });
 
-  test('navigating to /table/TASK-XXXXX should show 404 (invalid URL pattern)', async ({
+  test('navigating to /table/TASK-XXXXX should show 404 (invalid URL pattern)', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     page,
   }) => {
     await adminUser.signIn(page);
@@ -484,7 +485,7 @@ test.describe('Task Navigation - URL Validation', () => {
     ).toBeVisible();
   });
 
-  test('task detail page with valid task ID should work', async ({
+  test('task detail page with valid task ID should work', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -579,7 +580,7 @@ test.describe('Task Notification - activity-feed tab refreshes after clicking no
     }
   );
 
-  test('clicking task notification while on entity task tab refreshes the task list', async ({
+  test('clicking task notification while on entity task tab refreshes the task list', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
     page,
   }) => {
     test.setTimeout(test.info().timeout * 3);
@@ -660,6 +661,8 @@ test.describe('Task Notification - activity-feed tab refreshes after clicking no
       expect(page.url()).not.toMatch(/\/table\/TASK-/);
     });
   });
+
+  // Stays in Playwright: two signed-in users: one files the task while the other, on the asset's Tasks tab, sees it arrive through the real server
 
   test('two sessions: admin on Columns tab creates task, assignee sees refresh on notification click', async ({
     browser,

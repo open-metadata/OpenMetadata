@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { ToastProvider } from '@openmetadata/ui-core-components';
-import { createElement, Fragment } from 'react';
+import { createElement, Fragment, ReactNode } from 'react';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Task } from '../../../generated/entity/tasks/task';
@@ -69,7 +69,9 @@ export const refOf = (persona: Persona) =>
 export const openTasksTab = async (
   persona: Persona,
   tasks: Task[],
-  owners: EntityReference[] = []
+  owners: EntityReference[] = [],
+  /** The router to mount instead of the app's, e.g. with the navbar above it. */
+  router?: ReactNode
 ): Promise<TaskServer> => {
   queryClient.clear();
   const tasksServer = serveTasks(tasks, refOf(persona));
@@ -77,7 +79,11 @@ export const openTasksTab = async (
     { ...TABLE, make: () => ({ ...base, owners } as EntityLike) },
     persona,
     // The app's toast host, for the panel's success and error messages.
-    { wrap: (app) => createElement(Fragment, null, createElement(ToastProvider), app) }
+    {
+      router,
+      wrap: (app) =>
+        createElement(Fragment, null, createElement(ToastProvider), app),
+    }
   );
   await userEvent.click(page.getByTestId('activity_feed'));
   const tasksButton = page
@@ -94,9 +100,9 @@ export const openTasksTab = async (
 
 /** The card of `task` in the list, found by its accessible name. */
 export const taskCard = (task: Task) =>
-  page
-    .getByTestId('task-feed-card')
-    .filter({ hasText: getTaskDisplayId(task.taskId) });
+  page.getByTestId('task-feed-card').filter({
+    has: page.getByText(`#${getTaskDisplayId(task.taskId)}`, { exact: true }),
+  });
 
 /** Opens `task` in the side panel. */
 export const openTask = async (task: Task) => {

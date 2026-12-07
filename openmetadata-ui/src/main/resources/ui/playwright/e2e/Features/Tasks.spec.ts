@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { TeamClass } from '../../support/team/TeamClass';
@@ -84,7 +85,7 @@ test.describe('Task Workflow Tests', () => {
       await adminUser.signIn(page);
     });
 
-    test('should create request description task from entity page', async ({
+    test('should create request description task from entity page', migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
       page,
     }) => {
       await tableWithOwner.visitEntityPage(page);
@@ -113,7 +114,7 @@ test.describe('Task Workflow Tests', () => {
       await waitForPageLoaded(page);
     });
 
-    test('should allow manual assignee selection when entity has no owner', async ({
+    test('should allow manual assignee selection when entity has no owner', migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
       page,
     }) => {
       await tableWithoutOwner.visitEntityPage(page);
@@ -139,7 +140,7 @@ test.describe('Task Workflow Tests', () => {
       await waitForPageLoaded(page);
     });
 
-    test('should create suggest tags task', async ({ page }) => {
+    test('should create suggest tags task', migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({ page }) => {
       await tableWithOwner.visitEntityPage(page);
 
       // Navigate to tags section and click request tags
@@ -180,7 +181,7 @@ test.describe('Task Workflow Tests', () => {
       await adminUser.signIn(page);
     });
 
-    test('clicking task in activity feed should navigate to entity page with task tab', async ({
+    test('clicking task in activity feed should navigate to entity page with task tab', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -226,7 +227,7 @@ test.describe('Task Workflow Tests', () => {
       }
     });
 
-    test('task link should NOT navigate to wrong URL like /table/TASK-xxxxx', async ({
+    test('task link should NOT navigate to wrong URL like /table/TASK-xxxxx', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
       page,
     }) => {
       await tableWithOwner.visitEntityPage(page);
@@ -251,7 +252,7 @@ test.describe('Task Workflow Tests', () => {
   });
 
   test.describe('Task Resolution and Permissions', () => {
-    test('assignee should be able to approve task', async ({ browser }) => {
+    test('assignee should be able to approve task', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testAssigneeCanResolveTask'), async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
 
       try {
@@ -295,7 +296,7 @@ test.describe('Task Workflow Tests', () => {
       }
     });
 
-    test('non-assignee without edit permissions should NOT see approve button', async ({
+    test('non-assignee without edit permissions should NOT see approve button', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({
       browser,
     }) => {
       // Create a new user who is NOT the assignee
@@ -330,7 +331,7 @@ test.describe('Task Workflow Tests', () => {
       }
     });
 
-    test('accepting task without edit permission should be rejected by backend', async ({
+    test('accepting task without edit permission should be rejected by backend', migratedTo.javaIT('TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -374,7 +375,7 @@ test.describe('Task Workflow Tests', () => {
   });
 
   test.describe('Task Count Accuracy', () => {
-    test('task count in Activity Feed tab should match actual tasks', async ({
+    test('task count in Activity Feed tab should match actual tasks', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
       page,
     }) => {
       await adminUser.signIn(page);
@@ -401,7 +402,7 @@ test.describe('Task Workflow Tests', () => {
       expect(actualCount).toBeGreaterThanOrEqual(0);
     });
 
-    test('/tasks/count API should return correct counts for aboutEntity filter', async ({
+    test('/tasks/count API should return correct counts for aboutEntity filter', migratedTo.javaIT('TaskResourceIT#testGetCountByAboutEntity'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -432,7 +433,7 @@ test.describe('Task Workflow Tests', () => {
   });
 
   test.describe('Activity Feed Integration', () => {
-    test('creating a task should appear in entity activity feed', async ({
+    test('creating a task should appear in entity activity feed', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -484,7 +485,7 @@ test.describe('Task Workflow Tests', () => {
       }
     });
 
-    test('task should appear in "My Tasks" filter for assignee', async ({
+    test('task should appear in "My Tasks" filter for assignee', migratedTo.browser('src/test/browser/tasks/TaskNavigation.browser.test.tsx'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -521,7 +522,7 @@ test.describe('Task Workflow Tests', () => {
   });
 
   test.describe('Domain Filtering', () => {
-    test('tasks should respect domain filter when domain is selected', async ({
+    test('tasks should respect domain filter when domain is selected', migratedTo.javaIT('TaskResourceIT#testListTasksSupportsDomainFilter'), async ({
       browser,
     }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
