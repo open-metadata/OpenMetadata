@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import type { TFunction } from 'i18next';
 import { ALERT_AI_DEFAULT_DOWNSTREAM_DEPTH } from '../../../constants/Alerts.constants';
 import {
   ArgumentsInput,
@@ -39,6 +40,7 @@ import {
   getRulesWithName,
   getRulesWithoutIndex,
   getRuntimeArguments,
+  getTextArgumentCopy,
   hasExternalDestinationConfig,
   setValueAtPath,
   updateAlertAiValue,
@@ -362,6 +364,16 @@ describe('AlertAiFormFieldsPureUtils', () => {
     ).toEqual([
       { id: 'filterByOwner', isDisabled: true, label: 'filterByOwner' },
     ]);
+  });
+
+  it('prompts for a data product when configuring a selected-product filter', () => {
+    const translate = ((key: string, options?: { type: string }) =>
+      options?.type ? `${key}: ${options.type}` : key) as TFunction;
+
+    expect(getTextArgumentCopy('dataProductIdList', translate)).toEqual({
+      label: 'label.data-product',
+      placeholder: 'label.search-by-type: label.data-product-lowercase',
+    });
   });
 
   it('uses descriptor arguments for runtime rules', () => {

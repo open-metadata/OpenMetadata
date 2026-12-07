@@ -14,9 +14,13 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Reads the membership delta as recorded on the asset, without re-reading its current state. */
 final class DataProductMembershipChanges {
+  private static final Logger LOG = LoggerFactory.getLogger(DataProductMembershipChanges.class);
+
   private DataProductMembershipChanges() {}
 
   static boolean matches(ChangeEvent event, Predicate<Set<String>> matchesIds) {
@@ -43,8 +47,12 @@ final class DataProductMembershipChanges {
         Set<String> after = readNew ? productIds(field.getNewValue()) : Set.of();
         before.stream().filter(id -> !after.contains(id)).forEach(ids::add);
         after.stream().filter(id -> !before.contains(id)).forEach(ids::add);
-      } catch (IllegalArgumentException | JsonParsingException ignored) {
-        // A malformed list is not an empty list: treating it as one would invent departures.
+      } catch (IllegalArgumentException | JsonParsingException e) {
+        // Treating malformed data as empty would invent a departure. Avoid logging field values.
+        LOG.warn(
+            "Skipping unreadable '{}' membership change ({})",
+            field.getName(),
+            e.getClass().getSimpleName());
       }
     }
   }
