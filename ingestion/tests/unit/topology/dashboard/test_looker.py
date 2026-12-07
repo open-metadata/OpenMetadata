@@ -44,6 +44,7 @@ from metadata.generated.schema.entity.services.dashboardService import (
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
+from metadata.generated.schema.security.credentials.githubCredentials import GitHubCredentials
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityLineage import EntitiesEdge, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
@@ -462,6 +463,55 @@ class LookerUnitTest(TestCase):
             ),
             "SELECT * FROM prod_dataset.@{unknown_schema}.my_table",
         )
+
+    def test_sql_table_name_with_a_constant_rendering_empty_keeps_a_parsable_name(self):
+        """A constant whose Liquid renders empty outside Looker left `.Table`, which no FQN parser splits"""
+        self.looker._lookml_constants_map = {
+            "workspace": "{% if _user_attributes['env'] == 'prod' %}proj.analytics{% endif %}",
+        }
+
+        table_name = self.looker._resolve_sql_table_name("@{workspace}.Kim_Model_Scoring", "model", view_name="kim")
+
+        assert table_name == "Kim_Model_Scoring"
+        assert fqn.split_table_name(self.looker._clean_table_name(table_name))["table"] == "kim_model_scoring"
+
+    def test_sql_table_name_keeps_the_dot_after_a_quoted_constant(self):
+        self.looker._lookml_constants_map = {"project": "proj"}
+
+        assert self.looker._resolve_sql_table_name("`@{project}`.ds.orders", "model") == "`proj`.ds.orders"
+        assert self.looker._resolve_sql_table_name("`@{unknown}`.ds.orders", "model") == "ds.orders"
+
+    @patch("metadata.ingestion.source.dashboard.looker.metadata._clone_repo")
+    def test_a_repository_that_fails_to_clone_deletes_no_data_model(self, clone_repo):
+        """Every view of a repository that failed to clone goes unseen, so deleting the unseen
+        data models would delete all of them"""
+        clone_repo.side_effect = [True, False]
+        self.looker.service_connection.gitCredentials = GitHubCredentials(
+            repositoryOwner="org", repositoryName="core,finance", token="token"
+        )
+        self.looker.source_config.markDeletedDataModels = True
+        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+
+        self.looker.prepare()
+        with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
+            list(self.looker.mark_datamodels_as_deleted())
+
+        delete_stale.assert_not_called()
+
+    @patch("metadata.ingestion.source.dashboard.looker.metadata._clone_repo")
+    def test_every_repository_cloned_deletes_the_unseen_data_models(self, clone_repo):
+        clone_repo.return_value = True
+        self.looker.service_connection.gitCredentials = GitHubCredentials(
+            repositoryOwner="org", repositoryName="core,finance", token="token"
+        )
+        self.looker.source_config.markDeletedDataModels = True
+        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+
+        self.looker.prepare()
+        with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
+            list(self.looker.mark_datamodels_as_deleted())
+
+        assert delete_stale.call_args.kwargs["live_fqns"] == {"test_looker.model.orders_view"}
 
     def test_get_dashboard_sources(self):
         """

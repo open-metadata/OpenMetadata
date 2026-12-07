@@ -106,6 +106,7 @@ from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Diale
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -365,13 +366,13 @@ class LookerSource(DashboardServiceSource):
                 single_repo_creds = copy.deepcopy(credentials)
                 single_repo_creds.repositoryName.root = repo_name_only
 
-                _clone_repo(
+                cloned = _clone_repo(
                     repo_name,
                     repo_path,
                     single_repo_creds,
                     overwrite=True,
                 )
-                repos.append(LookMLRepo(name=repo_name, path=repo_path))
+                repos.append(LookMLRepo(name=repo_name, path=repo_path, cloned=cloned))
         else:
             # For NoGitCredentials or other unsupported types
             raise ValueError(f"Unsupported credential type: {type(credentials)}")  # noqa: TRY004
@@ -414,11 +415,12 @@ class LookerSource(DashboardServiceSource):
                 else:
                     # For remote repositories, clone the dependency as before
                     url_parsed = giturlparse.parse(remote_git_url)
-                    _clone_repo(
+                    if not _clone_repo(
                         f"{url_parsed.owner}/{url_parsed.repo}",  # type: ignore
                         f"{repo.path}/{IMPORTED_PROJECTS_DIR}/{remote_name}",
                         credentials,
-                    )
+                    ):
+                        self.datamodel_listing.mark_failed()
 
             return manifest
 
@@ -426,6 +428,8 @@ class LookerSource(DashboardServiceSource):
         if self.service_connection.gitCredentials:
             credentials = self.service_connection.gitCredentials
             self._main_lookml_repos = self.__init_repo(credentials)
+            if not all(repo.cloned for repo in self._main_lookml_repos):
+                self.datamodel_listing.mark_failed()
             if self._main_lookml_repos:
                 # Read manifest from the first repository (primary repository)
                 self._main__lookml_manifest = self.__read_manifest(credentials, self._main_lookml_repos[0])
@@ -1362,8 +1366,7 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(sql_table_name, model_name, view_name=view.name)
+                sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
@@ -1403,7 +1406,7 @@ class LookerSource(DashboardServiceSource):
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error yielding lineage for standalone view [{view.name}]: {err}",
+                    error=f"Error yielding lineage for standalone view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
@@ -1485,9 +1488,8 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(
-                    sql_table_name,
+                sql_table_name = self._resolve_sql_table_name(
+                    view.sql_table_name,
                     explore.model_name,
                     explore_name=explore.name,
                     view_name=view.name,
@@ -1531,7 +1533,7 @@ class LookerSource(DashboardServiceSource):
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error to yield lineage details for view [{view.name}]: {err}",
+                    error=f"Error to yield lineage details for view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
@@ -1760,17 +1762,38 @@ class LookerSource(DashboardServiceSource):
         # Match LookML constant syntax: @{constant_name} where names are ASCII alphanumeric + underscore
         resolved = re.sub(r"@\{([a-zA-Z0-9_]+)\}", replace_constant, text)
 
-        if strip_unresolved:
-            # Collapse consecutive dots left after stripping constants (e.g., "a..b" -> "a.b")
-            resolved = re.sub(r"\.{2,}", ".", resolved)
-            # Remove dots immediately after opening backtick (e.g., "`.table" -> "`table")
-            resolved = re.sub(r"(`)\.+", r"\1", resolved)
-            # Remove dots immediately before closing backtick (e.g., "table.`" -> "table`")
-            resolved = re.sub(r"\.+(`)", r"\1", resolved)
-            # Remove any remaining leading/trailing dots
-            resolved = resolved.strip(".")
+        return self._strip_dangling_dots(resolved) if strip_unresolved else resolved
 
-        return resolved
+    def _resolve_sql_table_name(
+        self,
+        sql_table_name: str,
+        model_name: str | None = None,
+        explore_name: str | None = None,
+        view_name: str | None = None,
+    ) -> str:
+        """Resolve constants and Liquid in a `sql_table_name`, then tidy the dots left behind.
+
+        A constant's value may itself be Liquid, e.g. a branch on `_user_attributes` that renders
+        empty outside Looker, so `@{dataset}.orders` only becomes `.orders` once rendered.
+        """
+        rendered = self._render_table_name(
+            self._resolve_lookml_constants(sql_table_name),
+            model_name,
+            explore_name=explore_name,
+            view_name=view_name,
+        )
+        return self._strip_dangling_dots(rendered)
+
+    @staticmethod
+    def _strip_dangling_dots(table_name: str) -> str:
+        """Drop the dots an empty constant leaves next to its neighbours: `.orders`, `ds..orders`,
+        `` `.orders` ``, `` ``.ds.orders ``. A backtick only counts as opening a quoted part at the
+        start or after a dot, so the dot in `` `proj`.ds `` stays."""
+        name = re.sub(r"(^|\.)``\.?", r"\1", table_name.strip())
+        name = re.sub(r"\.{2,}", ".", name)
+        name = re.sub(r"(^|\.)`\.+", r"\1`", name)
+        name = re.sub(r"\.+`($|\.)", r"`\1", name)
+        return name.strip(".")
 
     @staticmethod
     def _render_table_name(
@@ -2252,6 +2275,19 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        """
+        Views are only seen in the LookML repositories, so when one fails to clone every view it
+        holds goes unseen and would be deleted. Such a run deletes no data model.
+        See ADR:2026-12-07-a-looker-run-that-could-not-clone-every-repository-deletes-no-data-models.
+        """
+        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
+            logger.warning(
+                "A LookML repository could not be cloned, so data models missing from this run are not marked deleted."
+            )
+        else:
+            yield from super().mark_datamodels_as_deleted()
 
     def close(self):
         self.metadata.compute_percentile(Dashboard, self.today)
