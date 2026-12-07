@@ -19,9 +19,11 @@
  * labels come from the served aggregate buckets (labels keep the casing of
  * the bucket's `top_hits` `_source`); a quick filter survives the global
  * search, a tree selection survives a quick filter, and the sort order
- * survives a tree click. Real page; only the network is mocked. Which
- * documents a filter matches, and which values the aggregation buckets, is
- * the search server's concern (ExploreQuickFilterIT).
+ * survives a tree click. Real page; only the network is mocked: results are
+ * narrowed by the `query_filter` each search sends (`matchesQueryFilter`),
+ * so a card only goes when the page sent a filter that drops it. How the real
+ * index matches documents, and which values the aggregation buckets, is the
+ * search server's concern (ExploreQuickFilterIT).
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -41,15 +43,6 @@ import { worker } from '../msw';
 import { currentUrl, RenderAppOptions } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-const TABLE_FQN = 'pw_qf_service.pw_db.pw_schema.pw_qf_table';
-const TABLE = {
-  id: uid('3e4f5a6b', 1),
-  name: 'pw_qf_table',
-  displayName: 'pw_qf_table',
-  fullyQualifiedName: TABLE_FQN,
-  entityType: 'table',
-};
-
 const DOMAIN = 'PW QF Domain';
 const DATA_PRODUCT = 'PW QF Data Product';
 const TAG = 'PersonalData.Personal';
@@ -57,6 +50,28 @@ const TIER = 'Tier.PwQfTier';
 const TIER_WITHOUT_ASSET = 'Tier.PwQfTierNoAsset';
 const OWNER = 'Aaron QF Johnson';
 const SERVICE = 'PW QF Mixed Service';
+
+const TABLE_FQN = 'pw_qf_service.pw_db.pw_schema.pw_qf_table';
+/** In the data product and the tier the tests pick. */
+const TABLE = {
+  id: uid('3e4f5a6b', 1),
+  name: 'pw_qf_table',
+  displayName: 'pw_qf_table',
+  fullyQualifiedName: TABLE_FQN,
+  entityType: 'table',
+  tier: { tagFQN: TIER },
+  dataProducts: [{ displayName: DATA_PRODUCT }],
+};
+const OTHER_FQN = 'pw_qf_service.pw_db.pw_schema.pw_qf_other_table';
+/** In neither: each of those filters must drop it. */
+const OTHER_TABLE = {
+  id: uid('3e4f5a6b', 2),
+  name: 'pw_qf_other_table',
+  displayName: 'pw_qf_other_table',
+  fullyQualifiedName: OTHER_FQN,
+  entityType: 'table',
+  tier: { tagFQN: 'Tier.Tier1' },
+};
 
 /** Aggregation buckets are lowercase keys; `_source` keeps the original casing. */
 const BUCKETS: Record<string, FieldBucket[]> = {
@@ -104,7 +119,8 @@ const BUCKETS: Record<string, FieldBucket[]> = {
 
 const serve = () =>
   serveExplore({
-    corpus: { dataAsset: [TABLE] },
+    corpus: { dataAsset: [TABLE, OTHER_TABLE] },
+    applyQueryFilter: true,
     buckets: BUCKETS,
     // The tree shows a category only when the estate holds its types.
     aggregations: () => ({ entityType: [{ key: 'table', doc_count: 1 }] }),
@@ -112,6 +128,7 @@ const serve = () =>
 
 const menu = () => page.getByTestId('drop-down-menu');
 const card = () => page.getByTestId(`table-data-card_${TABLE_FQN}`);
+const otherCard = () => page.getByTestId(`table-data-card_${OTHER_FQN}`);
 const badge = () => page.getByTestId('filter-count-badge');
 
 const open = async (options?: RenderAppOptions) => {
@@ -119,6 +136,7 @@ const open = async (options?: RenderAppOptions) => {
   await openExplore('/explore', undefined, options);
 
   await expect.element(card(), { timeout: scaled(30_000) }).toBeVisible();
+  await expect.element(otherCard()).toBeVisible();
 
   return explore;
 };
@@ -296,6 +314,7 @@ describe('Explore quick filters', suiteTimeout(120_000), () => {
 
     await expect.element(badge()).toHaveTextContent('1');
     await expect.element(card()).toBeVisible();
+    await expect.element(otherCard()).not.toBeInTheDocument();
   });
 
   test('a quick filter persists through the global search', async () => {
@@ -321,6 +340,10 @@ describe('Explore quick filters', suiteTimeout(120_000), () => {
     await closeDropdown();
     const from = explore.searches.length;
     await userEvent.fill(page.getByTestId('searchBox'), TABLE_FQN);
+
+    // Typing alone must not drop the quick filter; only the search applies.
+    await expect.element(badge()).toHaveTextContent('1');
+
     await userEvent.keyboard('{Enter}');
 
     await expect
@@ -387,6 +410,7 @@ describe('Explore quick filters', suiteTimeout(120_000), () => {
     await closeDropdown();
 
     await expect.element(card()).toBeVisible();
+    await expect.element(otherCard()).not.toBeInTheDocument();
   });
 
   const selectedTreeRow = () =>

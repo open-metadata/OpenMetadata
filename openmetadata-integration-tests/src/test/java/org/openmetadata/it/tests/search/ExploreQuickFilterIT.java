@@ -1,9 +1,15 @@
 package org.openmetadata.it.tests.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.AGGREGATIONS;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.BUCKETS;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.DATA_ASSET_INDEX;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.DELETED;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.KEY;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.addAsset;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitExactIds;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitIds;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitIndexed;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitResult;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.certificationOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.classification;
@@ -13,17 +19,22 @@ import static org.openmetadata.it.tests.search.SearchAssetFixtures.createDomain;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.createOwner;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.displayNameOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.domainOp;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.hits;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.idsQuery;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.label;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.must;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.ownerOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.patched;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.pinned;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.query;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.should;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.tagsOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.term;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.termsBuckets;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -33,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -63,6 +75,7 @@ import org.openmetadata.schema.type.TagLabel.TagSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.EntityBuilderConstant;
 
 /**
  * What the search server decides for Explore's quick filters, sort, highlight and aliases. Every
@@ -84,22 +97,21 @@ class ExploreQuickFilterIT {
   private static final String FQN_FIELD = "fullyQualifiedName";
   private static final String TIER1 = "Tier.Tier1";
   private static final String TIER2 = "Tier.Tier2";
-  private static final String UNASSIGNED_TIER = "Tier.Tier3";
+  private static final String TIER3 = "Tier.Tier3";
   private static final String PERSONAL = "PersonalData.Personal";
   private static final String GOLD = "Certification.Gold";
   private static final String SILVER = "Certification.Silver";
   private static final String TABLE_COLUMN_INDEX = "tableColumn";
   private static final String METRIC_INDEX = "metric";
-  private static final String ENTITY_TYPE_AGGREGATION = "sterms#entityType";
+  private static final String ENTITY_TYPE_AGGREGATION = "entityType";
   private static final String TOP_HITS = "top_hits#top";
   private static final String MATCH_ALL_VALUE = ".*";
   private static final Set<String> NAME_HIGHLIGHT_FIELDS = Set.of("name", "displayName");
-
-  /** The pre-tag the UI styles as a highlight; see EntityBuilderConstant.PRE_TAG. */
-  private static final String HIGHLIGHT_PRE_TAG = "<span class=\"text-highlighter\">";
+  private static final Duration CERTIFICATION_VALIDITY = Duration.ofDays(30);
+  private static final Map<String, String> NOT_DELETED = Map.of(DELETED, "false");
 
   private static final Map<String, String> NAME_SORT =
-      Map.of("sort_field", "displayName.keyword", "sort_order", "asc", "deleted", "false");
+      Map.of("sort_field", "displayName.keyword", "sort_order", "asc", DELETED, "false");
 
   private static TestNamespace seedNamespace;
   private static Map<String, Object> everyTypeFilter;
@@ -153,8 +165,7 @@ class ExploreQuickFilterIT {
             .map(asset -> idOf(asset.create(seedNamespace)))
             .toList();
     String columnFqn = createTable(seedNamespace).getColumns().getFirst().getFullyQualifiedName();
-    everyTypeFilter =
-        Map.of("query", should(List.of(idsClause(ids), term(FQN_FIELD, lower(columnFqn)))));
+    everyTypeFilter = query(should(List.of(idsQuery(ids), term(FQN_FIELD, lower(columnFqn)))));
     everyTypeBucket =
         new ArrayList<>(Arrays.stream(ExploreAsset.values()).map(a -> a.entityType).toList());
     everyTypeBucket.add(Entity.TABLE_COLUMN);
@@ -165,9 +176,14 @@ class ExploreQuickFilterIT {
     NamespaceCleanup.deleteRoots(seedNamespace.drainTrackedRoots());
   }
 
+  /**
+   * The first expectation keeps every patched doc, so once it passes all of them are indexed with
+   * their tags, domain and owner, and each later exact set also proves its exclusions.
+   */
   @Test
   void oneFieldOrsItsValuesAndFieldsAndTogether(TestNamespace ns) {
     Composition seeded = seedComposition(ns);
+    awaitIndexed(seeded.ids());
     compositionExpectations(seeded)
         .forEach(
             expectation ->
@@ -186,6 +202,7 @@ class ExploreQuickFilterIT {
         patched("topics", SearchAssetFixtures.createTopic(ns), certificationOp(GOLD));
     String uncertified = idOf(createTable(ns));
     List<String> ids = List.of(idOf(goldTable), silverDashboard, goldTopic, uncertified);
+    awaitIndexed(List.of(uncertified));
 
     awaitExactIds(
         "gold OR silver",
@@ -205,6 +222,7 @@ class ExploreQuickFilterIT {
     Table inProduct = createDomainTable(ns, domain);
     Table outsideProduct = createDomainTable(ns, domain);
     addAsset(product, inProduct);
+    awaitIndexed(List.of(idOf(outsideProduct)));
 
     awaitExactIds(
         "data product " + product.getDisplayName(),
@@ -218,12 +236,13 @@ class ExploreQuickFilterIT {
   void aggregateBucketsOnlyAssignedValuesInTheirOriginalCasing(TestNamespace ns) {
     MixedCaseTable seeded = seedMixedCaseTable(ns);
     List<String> ids = List.of(seeded.id());
+    seedIndexedTier3Table(ns);
 
     seeded.originals().forEach((facet, original) -> assertBucketKeepsCasing(facet, original, ids));
     assertThat(bucketKeys(aggregate(CasedFacet.TIER, ids)))
-        .as("a tier assigned to nothing has no bucket")
+        .as("an indexed Tier3 doc outside the filter has no bucket")
         .contains(lower(TIER1))
-        .doesNotContain(lower(UNASSIGNED_TIER));
+        .doesNotContain(lower(TIER3));
   }
 
   @ParameterizedTest
@@ -258,8 +277,7 @@ class ExploreQuickFilterIT {
             .map(column -> term(FQN_FIELD, lower(column.getFullyQualifiedName())))
             .toList();
     Map<String, Object> filter =
-        Map.of(
-            "query", must(List.of(anyOf(ENTITY_TYPE_FIELD, Entity.TABLE_COLUMN), should(columns))));
+        query(must(List.of(anyOf(ENTITY_TYPE_FIELD, Entity.TABLE_COLUMN), should(columns))));
     List<String> expected = displayNames.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
 
     awaitResult(
@@ -279,7 +297,7 @@ class ExploreQuickFilterIT {
 
     assertThat(fragments)
         .as("name or displayName highlight uses the server's pre-tag")
-        .anyMatch(fragment -> fragment.contains(HIGHLIGHT_PRE_TAG));
+        .anyMatch(fragment -> fragment.contains(EntityBuilderConstant.PRE_TAG));
   }
 
   @ParameterizedTest
@@ -321,7 +339,17 @@ class ExploreQuickFilterIT {
   }
 
   private static List<Expectation> compositionExpectations(Composition seeded) {
-    Map<String, Object> tables = anyOf(ENTITY_TYPE_FIELD, Entity.TABLE);
+    return Stream.of(
+            tierExpectations(seeded),
+            tierCombinationExpectations(seeded),
+            glossaryExpectations(seeded),
+            membershipExpectations("domain", anyOf(DOMAIN_FIELD, seeded.domainName()), seeded),
+            membershipExpectations("owner", anyOf(OWNER_FIELD, seeded.ownerName()), seeded))
+        .flatMap(List::stream)
+        .toList();
+  }
+
+  private static List<Expectation> tierExpectations(Composition seeded) {
     return List.of(
         new Expectation(
             "tier1 OR tier2",
@@ -334,7 +362,11 @@ class ExploreQuickFilterIT {
         new Expectation(
             "tier2",
             List.of(anyOf(TIER_FIELD, TIER2)),
-            List.of(seeded.tier2Table(), seeded.tier2Topic())),
+            List.of(seeded.tier2Table(), seeded.tier2Topic())));
+  }
+
+  private static List<Expectation> tierCombinationExpectations(Composition seeded) {
+    return List.of(
         new Expectation(
             "tier1 AND PersonalData.Personal",
             List.of(anyOf(TIER_FIELD, TIER1), anyOf(TAGS_FIELD, PERSONAL)),
@@ -344,7 +376,11 @@ class ExploreQuickFilterIT {
             List.of(
                 anyOf(ENTITY_TYPE_FIELD, Entity.TABLE, Entity.TOPIC),
                 anyOf(TIER_FIELD, TIER1, TIER2)),
-            List.of(seeded.tier1Table(), seeded.tier2Table(), seeded.tier2Topic())),
+            List.of(seeded.tier1Table(), seeded.tier2Table(), seeded.tier2Topic())));
+  }
+
+  private static List<Expectation> glossaryExpectations(Composition seeded) {
+    return List.of(
         new Expectation(
             "glossary term",
             List.of(anyOf(TAGS_FIELD, seeded.termFqn())),
@@ -352,23 +388,24 @@ class ExploreQuickFilterIT {
         new Expectation(
             "glossary term AND tier2",
             List.of(anyOf(TAGS_FIELD, seeded.termFqn()), anyOf(TIER_FIELD, TIER2)),
-            List.of(seeded.tier2Table())),
+            List.of(seeded.tier2Table())));
+  }
+
+  /** The domain and the owner were both given to the tier1 table and the tier2 topic. */
+  private static List<Expectation> membershipExpectations(
+      String label, Map<String, Object> member, Composition seeded) {
+    return List.of(
+        new Expectation(label, List.of(member), List.of(seeded.tier1Table(), seeded.tier2Topic())),
         new Expectation(
-            "domain",
-            List.of(anyOf(DOMAIN_FIELD, seeded.domainName())),
-            List.of(seeded.tier1Table(), seeded.tier2Topic())),
-        new Expectation(
-            "domain AND table",
-            List.of(anyOf(DOMAIN_FIELD, seeded.domainName()), tables),
-            List.of(seeded.tier1Table())),
-        new Expectation(
-            "owner",
-            List.of(anyOf(OWNER_FIELD, seeded.ownerName())),
-            List.of(seeded.tier1Table(), seeded.tier2Topic())),
-        new Expectation(
-            "owner AND table",
-            List.of(anyOf(OWNER_FIELD, seeded.ownerName()), tables),
+            label + " AND table",
+            List.of(member, anyOf(ENTITY_TYPE_FIELD, Entity.TABLE)),
             List.of(seeded.tier1Table())));
+  }
+
+  /** A Tier3 table outside every pinned filter, seeded and awaited until its tier is searchable. */
+  private static void seedIndexedTier3Table(TestNamespace ns) {
+    String id = patched("tables", createTable(ns), tagsOp(classification(TIER3)));
+    awaitIds(pinned(anyOf(TIER_FIELD, TIER3), List.of(id)), found -> found.contains(id));
   }
 
   private static MixedCaseTable seedMixedCaseTable(TestNamespace ns) {
@@ -415,7 +452,7 @@ class ExploreQuickFilterIT {
             .withIndex(DATA_ASSET_INDEX)
             .withFieldName(facet.field)
             .withFieldValue(MATCH_ALL_VALUE)
-            .withQuery(JsonUtils.pojoToJson(Map.of("query", idsClause(ids))))
+            .withQuery(JsonUtils.pojoToJson(query(idsQuery(ids))))
             .withSize(10)
             .withSourceFields(List.of(facet.sourceField))
             .withTopHits(new TopHits().withSize(1));
@@ -426,49 +463,41 @@ class ExploreQuickFilterIT {
 
   private static List<JsonNode> buckets(JsonNode response) {
     List<JsonNode> buckets = new ArrayList<>();
-    response.path("aggregations").forEach(agg -> agg.path("buckets").forEach(buckets::add));
+    response.path(AGGREGATIONS).forEach(agg -> agg.path(BUCKETS).forEach(buckets::add));
     return buckets;
   }
 
   private static List<String> bucketKeys(JsonNode response) {
-    return buckets(response).stream().map(bucket -> bucket.path("key").asText()).toList();
+    return buckets(response).stream().map(bucket -> bucket.path(KEY).asText()).toList();
   }
 
   private static JsonNode findBucket(JsonNode response, String key) {
     return buckets(response).stream()
-        .filter(bucket -> key.equals(bucket.path("key").asText()))
+        .filter(bucket -> key.equals(bucket.path(KEY).asText()))
         .findFirst()
         .orElse(MissingNode.getInstance());
   }
 
   private static List<String> entityTypeBuckets(String alias) {
     JsonNode response =
-        SearchAssetFixtures.search(
-            alias, "", JsonUtils.pojoToJson(everyTypeFilter), Map.of("deleted", "false"));
+        SearchAssetFixtures.search(alias, "", JsonUtils.pojoToJson(everyTypeFilter), NOT_DELETED);
     List<String> keys = new ArrayList<>();
-    response
-        .path("aggregations")
-        .path(ENTITY_TYPE_AGGREGATION)
-        .path("buckets")
-        .forEach(bucket -> keys.add(bucket.path("key").asText()));
+    termsBuckets(response, ENTITY_TYPE_AGGREGATION)
+        .forEach(bucket -> keys.add(bucket.path(KEY).asText()));
     return keys;
   }
 
   /** Each hit as {@code id=displayName}, in the order the server ranked them. */
   private static List<String> rankedHits(Map<String, Object> filter) {
     List<String> hits = new ArrayList<>();
-    SearchAssetFixtures.search(DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(filter), NAME_SORT)
-        .path("hits")
-        .path("hits")
+    hits(SearchAssetFixtures.search(DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(filter), NAME_SORT))
         .forEach(hit -> hits.add(hit.path("_id").asText() + "=" + displayNameOf(hit)));
     return hits;
   }
 
   private static List<String> rankedDisplayNames(Map<String, Object> filter) {
     List<String> names = new ArrayList<>();
-    SearchAssetFixtures.search(DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(filter), NAME_SORT)
-        .path("hits")
-        .path("hits")
+    hits(SearchAssetFixtures.search(DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(filter), NAME_SORT))
         .forEach(hit -> names.add(displayNameOf(hit)));
     return names;
   }
@@ -478,11 +507,9 @@ class ExploreQuickFilterIT {
   }
 
   private static List<String> nameHighlights(String id, String name) {
-    String filter = JsonUtils.pojoToJson(Map.of("query", idsClause(List.of(id))));
+    String filter = JsonUtils.pojoToJson(query(idsQuery(List.of(id))));
     List<String> fragments = new ArrayList<>();
-    SearchAssetFixtures.search(METRIC_INDEX, name, filter, Map.of())
-        .path("hits")
-        .path("hits")
+    hits(SearchAssetFixtures.search(METRIC_INDEX, name, filter, Map.of()))
         .forEach(hit -> fragments.addAll(nameFragments(hit.path("highlight"))));
     return fragments;
   }
@@ -495,7 +522,7 @@ class ExploreQuickFilterIT {
   }
 
   private static String columnCertification(String columnFqn) {
-    String filter = JsonUtils.pojoToJson(Map.of("query", term(FQN_FIELD, lower(columnFqn))));
+    String filter = JsonUtils.pojoToJson(query(term(FQN_FIELD, lower(columnFqn))));
     return SearchAssetFixtures.search(TABLE_COLUMN_INDEX, "", filter, Map.of())
         .at("/hits/hits/0/_source/certification/tagLabel/tagFQN")
         .asText();
@@ -508,10 +535,6 @@ class ExploreQuickFilterIT {
   /** One Explore quick-filter field: its values ORed, lowercased as the keyword fields index them. */
   private static Map<String, Object> anyOf(String field, String... values) {
     return should(Arrays.stream(values).map(value -> term(field, lower(value))).toList());
-  }
-
-  private static Map<String, Object> idsClause(Collection<String> ids) {
-    return Map.of("ids", Map.of("values", List.copyOf(ids)));
   }
 
   private static Table createTable(TestNamespace ns) {
@@ -534,7 +557,7 @@ class ExploreQuickFilterIT {
                     new AssetCertification()
                         .withTagLabel(classification(GOLD))
                         .withAppliedDate(now)
-                        .withExpiryDate(now)));
+                        .withExpiryDate(now + CERTIFICATION_VALIDITY.toMillis())));
   }
 
   private static Table createDomainTable(TestNamespace ns, Domain domain) {

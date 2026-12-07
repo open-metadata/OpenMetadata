@@ -15,7 +15,8 @@
  * playwright/e2e/Features/ExploreSortOrderFilter.spec.ts: for every Data
  * Assets type, filtering by it and sorting Name "A to Z" sends the sort with
  * the type's filter, labels the sort "Name" and shows the cards in the order
- * served. playwright/e2e/Features/ExploreColumnsSortLabel.spec.ts: the Columns
+ * the server returned them; the documents are served out of A-to-Z order, so
+ * a page that re-sorted them itself would fail. playwright/e2e/Features/ExploreColumnsSortLabel.spec.ts: the Columns
  * tab replaces the default sort it cannot offer with its own, and keeps a
  * valid one from the URL, in the request and in the label alike. Real page;
  * only the network is mocked. That the server sorts by `displayName.keyword`
@@ -52,7 +53,7 @@ const DATA_ASSETS_SORT = [
   { name: 'Metrics', filter: 'metric' },
 ];
 
-/** Documents of one type, already in the case-insensitive order the server sorts them. */
+/** Documents of one type, in the order given. */
 const docsOf = (entityType: string, prefix: string, names: string[]) =>
   names.map((name, i) => ({
     id: uid(prefix, i + 1),
@@ -85,14 +86,16 @@ const shown = () =>
 
 describe('Explore sort', suiteTimeout(90_000), () => {
   test.each(DATA_ASSETS_SORT)(
-    '$name: Name A to Z sorts the filtered results',
+    '$name: Name A to Z sends the sort with the type filter and shows the served order',
     async ({ filter }) => {
       // The search index lower-cases entityType.keyword terms.
       const key = filter.toLowerCase();
+      // Out of A-to-Z order on purpose: the cards must follow the server's
+      // order, not one the page computes.
       const docs = docsOf(filter, '8d9e0f1a', [
+        `gamma_${key}`,
         `alpha_${key}`,
         `Beta_${key}`,
-        `gamma_${key}`,
       ]);
       serveDocs(docs);
       const explore = serveExplore({

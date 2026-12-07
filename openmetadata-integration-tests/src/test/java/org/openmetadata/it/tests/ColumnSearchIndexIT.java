@@ -23,7 +23,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -31,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.tests.search.SearchAssetFixtures;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -412,15 +412,12 @@ public class ColumnSearchIndexIT {
     return count;
   }
 
-  private static int columnDocCount(OpenMetadataClient client, String tableFqn) throws Exception {
+  private static int columnDocCount(OpenMetadataClient client, String tableFqn) {
     String byTable =
         JsonUtils.pojoToJson(
-            Map.of(
-                "query",
-                Map.of(
-                    "term",
-                    Map.of(
-                        "table.fullyQualifiedName.keyword", tableFqn.toLowerCase(Locale.ROOT)))));
+            SearchAssetFixtures.query(
+                SearchAssetFixtures.term(
+                    "table.fullyQualifiedName.keyword", tableFqn.toLowerCase(Locale.ROOT))));
     String response =
         client
             .search()
@@ -430,7 +427,11 @@ public class ColumnSearchIndexIT {
             .size(0)
             .deleted(false)
             .execute();
-    return OBJECT_MAPPER.readTree(response).path("hits").path("total").path("value").asInt();
+    return JsonUtils.readTree(response)
+        .path(SearchAssetFixtures.HITS)
+        .path("total")
+        .path("value")
+        .asInt();
   }
 
   // ===================================================================

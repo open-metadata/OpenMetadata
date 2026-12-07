@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1813,19 +1814,16 @@ public class SearchResourceIT {
 
   /** The Explore {@code query_filter}: a schema should-clause when given, pinned to {@code ids}. */
   private static String schemaFilter(List<String> ids, List<String> schemaKeys) {
-    List<Map<String, Object>> must = new ArrayList<>();
-    must.add(Map.of("ids", Map.of("values", ids)));
-    if (!schemaKeys.isEmpty()) {
-      must.add(
-          Map.of(
-              "bool",
-              Map.of(
-                  "should",
-                  schemaKeys.stream()
-                      .map(key -> Map.of("term", Map.of(SCHEMA_AGGREGATION_FIELD, key)))
-                      .toList())));
-    }
-    return JsonUtils.pojoToJson(Map.of("query", Map.of("bool", Map.of("must", must))));
+    Map<String, Object> filter =
+        nullOrEmpty(schemaKeys)
+            ? SearchAssetFixtures.query(SearchAssetFixtures.idsQuery(ids))
+            : SearchAssetFixtures.pinned(
+                SearchAssetFixtures.should(
+                    schemaKeys.stream()
+                        .map(key -> SearchAssetFixtures.term(SCHEMA_AGGREGATION_FIELD, key))
+                        .toList()),
+                ids);
+    return JsonUtils.pojoToJson(filter);
   }
 
   private static void awaitSchemaBuckets(String queryFilter, Map<String, Integer> expected) {
@@ -1841,13 +1839,15 @@ public class SearchResourceIT {
    */
   private static Map<String, Integer> schemaBucketCounts(String queryFilter) {
     Map<String, Integer> counts = new HashMap<>();
-    SearchAssetFixtures.search(
-            SearchAssetFixtures.DATA_ASSET_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"))
-        .path("aggregations")
-        .path("sterms#" + TREE_SCHEMA_AGGREGATION)
-        .path("buckets")
+    JsonNode response =
+        SearchAssetFixtures.search(
+            SearchAssetFixtures.DATA_ASSET_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"));
+    SearchAssetFixtures.termsBuckets(response, TREE_SCHEMA_AGGREGATION)
         .forEach(
-            bucket -> counts.put(bucket.path("key").asText(), bucket.path("doc_count").asInt()));
+            bucket ->
+                counts.put(
+                    bucket.path(SearchAssetFixtures.KEY).asText(),
+                    bucket.path("doc_count").asInt()));
     return counts;
   }
 

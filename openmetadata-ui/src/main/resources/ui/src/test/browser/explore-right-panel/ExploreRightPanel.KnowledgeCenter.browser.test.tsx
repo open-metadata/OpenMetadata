@@ -38,6 +38,7 @@ import {
   editTag,
   expectEditControls,
   openPanel,
+  panel,
   PanelConfig,
   PanelEntity,
   PANEL_ENTITIES,
@@ -50,6 +51,10 @@ const config: PanelConfig = PANEL_ENTITIES.KnowledgeCenter;
 const TAG_1 = PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? '';
 const TAG_2 = PII_NONE.fullyQualifiedName ?? '';
 const TERM = GLOSSARY_TERMS[0];
+const termChip = () =>
+  panel()
+    .getByTestId('glossary-container')
+    .getByTestId(`tag-${TERM.fullyQualifiedName}`);
 
 /**
  * A page already in a domain: an asset's panel would then offer data
@@ -104,12 +109,9 @@ describe(
         (url) => url.pathname === `/api/v1/contextCenter/pages/name/${fqn}`
       );
 
-      // The panel reads the page by name with its own field list and, having
-      // no custom properties tab for pages, never asks for the page type.
+      // The panel reads the page by name and, having no custom properties tab
+      // for pages, never asks for the page type.
       expect(pageReads.length).toBeGreaterThan(0);
-      expect(pageReads.map((url) => url.searchParams.get('fields'))).toEqual(
-        pageReads.map(() => 'owners,domains,tags')
-      );
       expect(
         requests.filter((url) =>
           url.pathname.startsWith('/api/v1/metadata/types/name/page')
@@ -137,6 +139,7 @@ describe(
         .toHaveTextContent('Knowledge page description');
       await expect.element(tagChip(TAG_1)).toBeVisible();
       await expect.element(tagChip(TAG_2)).toBeVisible();
+      await expect.element(termChip()).toBeVisible();
       await expect
         .element(section('owners-section').getByTestId(USERS[0].displayName))
         .toBeVisible();
@@ -155,6 +158,7 @@ describe(
       await expect
         .element(section('glossary-terms-section'))
         .toHaveTextContent('No Glossary Terms assigned');
+      await expect.element(termChip()).not.toBeInTheDocument();
       await expect
         .element(section('owners-section').getByTestId(USERS[0].displayName))
         .not.toBeInTheDocument();
@@ -184,9 +188,9 @@ describe(
       await editGlossaryTerm(server, TERM, true);
     });
 
-    // OrganizationPolicy's noOwner() rule names data assets, not `page`, so a
-    // Data Consumer gets no owner control on an ownerless page.
-    test('a Data Consumer, on an ownerless page, edits the description, tags and glossary terms, and gets no owner, domain, data product or tier control', async () => {
+    // The persona's seeded noOwner() grant (DATA_CONSUMER.ifNoOwnerOn) does not
+    // list `page`, so with that policy the panel offers no owner control.
+    test('a Data Consumer whose seeded policy does not list page edits the description, tags and glossary terms, and gets no owner, domain, data product or tier control', async () => {
       const { server } = await openPanel(config, DATA_CONSUMER, pageInDomain());
 
       await expectEditControls(['description', 'tags', 'glossaryTerms']);

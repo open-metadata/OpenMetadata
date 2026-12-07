@@ -42,19 +42,19 @@ import {
   serveExplore,
 } from '../advanced-search/queryBuilder';
 import { uid } from '../fixtures/entities';
-import { TermsBucket } from '../fixtures/search';
+import { matchesQueryFilter, TermsBucket, valuesAt } from '../fixtures/search';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-/** One indexed document, or (with `count`) that many alike. */
+/** One indexed document, shaped like the index's, or (with `count`) that many alike. */
 interface Asset {
   entityType: string;
-  serviceType: string;
-  service: string;
-  database?: string;
-  schema?: string;
+  serviceType?: string;
+  service?: { displayName: string };
+  database?: { displayName: string };
+  databaseSchema?: { displayName: string };
   count?: number;
 }
 
@@ -79,7 +79,11 @@ const CHART = {
   },
 };
 
-/** Columns, nested ones included, as the column index holds them one per document. */
+/**
+ * Columns, nested ones included. The column index holds one document per
+ * column (ColumnSearchIndexIT#nestedColumnsAreIndexedOneDocEach), so the mock
+ * serves the flat count as the Columns bucket.
+ */
 const COLUMN_TREE = [
   { name: 'id' },
   { name: 'address', children: [{ name: 'street' }, { name: 'city' }] },
@@ -100,29 +104,39 @@ const inSchema = (
   service: string,
   database: string,
   schema: string
-): Asset[] => [
-  { entityType: 'databaseSchema', serviceType: 'mysql', service, database },
-  { entityType: 'table', serviceType: 'mysql', service, database, schema },
-  {
-    entityType: 'tableColumn',
+): Asset[] => {
+  const at = {
     serviceType: 'mysql',
-    service,
-    database,
-    schema,
-    count: COLUMN_COUNT,
-  },
-];
+    service: { displayName: service },
+    database: { displayName: database },
+  };
 
-const other = (entityType: string, serviceType: string, service: string) => ({
+  return [
+    { entityType: 'databaseSchema', ...at },
+    { entityType: 'table', ...at, databaseSchema: { displayName: schema } },
+    {
+      entityType: 'tableColumn',
+      ...at,
+      databaseSchema: { displayName: schema },
+      count: COLUMN_COUNT,
+    },
+  ];
+};
+
+const other = (
+  entityType: string,
+  serviceType?: string,
+  service?: string
+): Asset => ({
   entityType,
-  serviceType,
-  service,
+  ...(serviceType && { serviceType }),
+  ...(service && { service: { displayName: service } }),
 });
 
 const ASSETS: Asset[] = [
-  { entityType: 'database', serviceType: 'mysql', service: DB_SERVICE },
+  other('database', 'mysql', DB_SERVICE),
   ...inSchema(DB_SERVICE, DB, SCHEMA),
-  { entityType: 'database', serviceType: 'mysql', service: DB_SERVICE_2 },
+  other('database', 'mysql', DB_SERVICE_2),
   ...inSchema(DB_SERVICE_2, DB_2, SCHEMA_2),
   other('dashboard', 'superset', DASHBOARD_SERVICE),
   other('chart', 'superset', DASHBOARD_SERVICE),
@@ -131,65 +145,31 @@ const ASSETS: Asset[] = [
   other('mlmodel', 'mlflow', 'pw_mlmodel_service'),
   other('container', 's3', 'pw_storage_service'),
   other('searchIndex', 'elasticsearch', 'pw_search_service'),
-  other('tag', '', ''),
-  other('glossaryTerm', '', ''),
-  other('metric', '', ''),
+  other('tag'),
+  other('glossaryTerm'),
+  other('metric'),
 ];
 
-/** Bucketed fields: the tree's level field → the asset key it reads. */
-const FIELDS: Record<string, (asset: Asset) => string | undefined> = {
-  entityType: (a) => a.entityType,
-  serviceType: (a) => a.serviceType || undefined,
-  'service.displayName.keyword': (a) => a.service || undefined,
-  'database.displayName': (a) => a.database,
-  'databaseSchema.displayName': (a) => a.schema,
-};
+/** The tree's bucketed level fields. */
+const FIELDS = [
+  'entityType',
+  'serviceType',
+  'service.displayName.keyword',
+  'database.displayName',
+  'databaseSchema.displayName',
+];
 
-const valueOf = (asset: Asset, field: string) =>
-  FIELDS[field.replace(/\.keyword$/, '')]?.(asset) ??
-  FIELDS[field]?.(asset) ??
-  '';
-
-const asList = (clause: unknown): unknown[] =>
-  clause === undefined ? [] : Array.isArray(clause) ? clause : [clause];
-
-/** Evaluates the term/bool clauses the tree and quick filters send. */
-const holds = (asset: Asset, clause: unknown): boolean => {
-  const { term, bool } = (clause ?? {}) as {
-    term?: Record<string, unknown>;
-    bool?: { must?: unknown; should?: unknown; must_not?: unknown };
-  };
-  if (term) {
-    return Object.entries(term).every(
-      ([field, value]) =>
-        valueOf(asset, field).toLowerCase() === String(value).toLowerCase()
-    );
-  }
-  if (bool) {
-    const should = asList(bool.should);
-
-    return (
-      asList(bool.must).every((c) => holds(asset, c)) &&
-      (should.length === 0 || should.some((c) => holds(asset, c))) &&
-      !asList(bool.must_not).some((c) => holds(asset, c))
-    );
-  }
-
-  return true;
-};
-
-/** A request's filter: `query_filter` on a search, `query` on the tree's aggregate. */
-const filterOf = (params: URLSearchParams) =>
-  JSON.parse(params.get('query_filter') ?? params.get('query') ?? '{}');
-
+// A search carries its filter in `query_filter`, the tree's aggregate in `query`.
 const aggregations = (params: URLSearchParams) => {
-  const hits = ASSETS.filter((asset) => holds(asset, filterOf(params).query));
+  const hits = ASSETS.filter((asset) =>
+    matchesQueryFilter(asset, params.get('query_filter') ?? params.get('query'))
+  );
 
   return Object.fromEntries(
-    Object.entries(FIELDS).map(([field, read]) => {
+    FIELDS.map((field) => {
       const counts = new Map<string, number>();
       hits.forEach((asset) => {
-        const key = read(asset);
+        const [key] = valuesAt(asset, field);
         if (key) {
           counts.set(key, (counts.get(key) ?? 0) + (asset.count ?? 1));
         }
@@ -239,17 +219,31 @@ const open = async (
   return explore;
 };
 
-/** Expands a node and waits for its children to load. */
+/**
+ * Expands a collapsed node and waits for its children to load. A filter change
+ * rebuilds the tree behind a spinner, so wait for the network to settle first:
+ * a click on the row about to be replaced would be lost.
+ */
 const expand = async (id: string, child: string) => {
-  // A filter change rebuilds the tree behind a spinner and a root may expand
-  // itself after the counts land; read the row's state only once settled.
-  await expect.element(row(id)).toBeVisible();
-
   await networkIdle();
-  if (row(id).element().getAttribute('aria-expanded') !== 'true') {
-    await userEvent.click(row(id).getByTestId('tree-expand-btn'));
-  }
 
+  await expect.element(row(id)).toBeVisible();
+  // A collapsed row whose children are not loaded yet carries no
+  // aria-expanded at all, so assert it is not expanded rather than "false".
+  await expect.element(row(id)).not.toHaveAttribute('aria-expanded', 'true');
+
+  await userEvent.click(row(id).getByTestId('tree-expand-btn'));
+
+  await expect.element(row(id)).toHaveAttribute('aria-expanded', 'true');
+  await expect.element(title(child)).toBeVisible();
+};
+
+/**
+ * A node already expanded: Databases, the Tables tab's default category (it
+ * stays expanded through a filter rebuild), or one this test expanded.
+ */
+const expectExpanded = async (id: string, child: string) => {
+  await expect.element(row(id)).toHaveAttribute('aria-expanded', 'true');
   await expect.element(title(child)).toBeVisible();
 };
 
@@ -258,7 +252,7 @@ const drillToSchema = async (
   db = DB,
   schema = SCHEMA
 ) => {
-  await expand('Databases', 'mysql');
+  await expectExpanded('Databases', 'mysql');
   await expand('mysql', service);
   await expand(service, db);
   await expand(db, schema);
@@ -312,13 +306,13 @@ const resultsFilterWith = async (explore: Explore, clause: object) => {
 const typeTerm = (key: string) => ({ term: { 'entityType.keyword': key } });
 
 describe('Explore tree', suiteTimeout(120_000), () => {
-  test('drills the database hierarchy to the Tables and Columns leaves; the Columns count is the flat column count', async () => {
+  test('drills the database hierarchy to the Tables and Columns leaves, each showing its served count', async () => {
     await open();
     await drillToSchema();
 
     await expect.element(badge('table')).toHaveTextContent('1');
-    // Nested columns are indexed one document each, so the badge shows the
-    // served flat count, not the top-level column count.
+    // The badge shows the served bucket count; that nested columns count one
+    // each is the index's concern (ColumnSearchIndexIT).
     await expect
       .element(badge('tableColumn'))
       .toHaveTextContent(String(COLUMN_COUNT));
@@ -327,7 +321,7 @@ describe('Explore tree', suiteTimeout(120_000), () => {
   test('database and schema of two services appear in the tree', async () => {
     await open();
     await drillToSchema();
-    await expand('mysql', DB_SERVICE_2);
+    await expectExpanded('mysql', DB_SERVICE_2);
     await expand(DB_SERVICE_2, DB_2);
     await expand(DB_2, SCHEMA_2);
 
@@ -355,7 +349,7 @@ describe('Explore tree', suiteTimeout(120_000), () => {
 
   test('a non-leaf count follows the Data Assets filter', async () => {
     const explore = await open();
-    await expand('Databases', 'mysql');
+    await expectExpanded('Databases', 'mysql');
     await expand('mysql', DB_SERVICE);
     await expand(DB_SERVICE, DB);
     await expand(DB, SCHEMA);
@@ -366,7 +360,7 @@ describe('Explore tree', suiteTimeout(120_000), () => {
 
     await pickDataAsset('table');
     const from = explore.searches.length;
-    await expand('Databases', 'mysql');
+    await expectExpanded('Databases', 'mysql');
     await expand('mysql', DB_SERVICE);
     await expand(DB_SERVICE, DB);
     await expand(DB, SCHEMA);
@@ -391,7 +385,7 @@ describe('Explore tree', suiteTimeout(120_000), () => {
 
   test('selecting a service adds browse chips and browsePath; removing the chip clears them', async () => {
     await open();
-    await expand('Databases', 'mysql');
+    await expectExpanded('Databases', 'mysql');
     await expand('mysql', DB_SERVICE);
     await userEvent.click(title(DB_SERVICE));
 
@@ -410,7 +404,7 @@ describe('Explore tree', suiteTimeout(120_000), () => {
 
   test('the service type drill-down disables unrelated roots and Clear resets it', async () => {
     await open();
-    await expand('Databases', 'mysql');
+    await expectExpanded('Databases', 'mysql');
     await userEvent.click(title('mysql'));
 
     await expect

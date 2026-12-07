@@ -16,7 +16,7 @@
  * its state in the URL. Composed quick filters and a browse location survive
  * a remount at the same URL, an asset type grays out the tree categories that
  * cannot hold it, an impossible deep-linked filter shows the empty state and
- * Clear All recovers it, and a tree click keeps the paging params. Real page;
+ * Clear All brings the results back, and a tree click keeps the paging params. Real page;
  * only the network is mocked. Which documents a filter matches is the search
  * server's concern (ExploreQuickFilterIT).
  */
@@ -249,6 +249,12 @@ describe('Explore URL state', suiteTimeout(90_000), () => {
     await expect
       .element(page.getByTestId('no-search-results'))
       .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('table-data-card_svc.db.schema.orders_1'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('explore-query-filter-chips'))
+      .toBeVisible();
     await expect
       .element(page.getByTestId('query-bar-empty-text'))
       .toBeVisible();

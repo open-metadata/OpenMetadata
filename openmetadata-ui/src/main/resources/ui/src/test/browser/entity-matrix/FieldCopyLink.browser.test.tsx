@@ -89,7 +89,6 @@ describe.each(CASES)(
       expect(url.protocol).toMatch(/^https?:$/);
       expect(url.host).toBe(location.host);
       expect(url.pathname).toBe(`/${route}/${fieldFqn}`);
-      expect(url.pathname).toContain(fqn);
     });
 
     test('opening the copied link shows the field panel; closing it returns the URL to the entity', async () => {
@@ -107,6 +106,8 @@ describe.each(CASES)(
 
       await closePanel();
 
+      // `.column-detail-panel`, the element Playwright checked was gone.
+      await expect.element(panel()).not.toBeInTheDocument();
       await expect.poll(() => location.pathname).toBe(`/${route}/${fqn}`);
       await expect
         .element(page.getByTestId('data-assets-header'))

@@ -200,6 +200,7 @@ export const serveExplore = ({
   suggestFrom,
   buckets = {},
   aggregations,
+  applyQueryFilter,
 }: {
   corpus?: SearchCorpus;
   values?: string[];
@@ -210,9 +211,11 @@ export const serveExplore = ({
   beforeCounts?: () => boolean | Promise<boolean>;
   buckets?: Record<string, FieldBucket[]>;
   aggregations?: (params: URLSearchParams) => Record<string, TermsBucket[]>;
+  /** Narrow search hits by each request's `query_filter` (see `serveSearch`). */
+  applyQueryFilter?: boolean;
 } = {}): Explore => {
   const explore: Explore = {
-    searches: serveSearch(corpus, aggregations),
+    searches: serveSearch(corpus, aggregations, { applyQueryFilter }),
     aggregates: [],
     counts: [],
   };
