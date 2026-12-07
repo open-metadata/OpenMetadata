@@ -14,6 +14,11 @@ import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { first, isEmpty, isUndefined, last } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
+import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
+import {
+  OperationPermission,
+  ResourceEntity,
+} from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../../enums/entity.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import {
@@ -143,6 +148,36 @@ export const useTestCaseIncidentHeader = ({
     () => getEntityFQN(testCaseData?.entityLink ?? ''),
     [testCaseData]
   );
+
+  // The incident APIs also accept EditTests/EditAll on the table under test
+  // (TestCaseResolutionStatusResource.buildEditAuthRequests), a grant the test
+  // case permission never reflects. Kept with its fqn so a previous table's
+  // answer never applies to the next test case's table.
+  const { getEntityPermissionByFqn } = usePermissionProvider();
+  const [tablePermission, setTablePermission] = useState<{
+    fqn: string;
+    permission: OperationPermission;
+  }>();
+
+  useEffect(() => {
+    if (!tableFqn || isVersionPage || isDeleted) {
+      setTablePermission(undefined);
+
+      return;
+    }
+
+    let active = true;
+    getEntityPermissionByFqn(ResourceEntity.TABLE, tableFqn)
+      .then(
+        (permission) =>
+          active && setTablePermission({ fqn: tableFqn, permission })
+      )
+      .catch(() => active && setTablePermission(undefined));
+
+    return () => {
+      active = false;
+    };
+  }, [tableFqn, isVersionPage, isDeleted, getEntityPermissionByFqn]);
 
   const handleSeverityUpdate = async (severity?: Severities) => {
     if (isDeleted || isUndefined(testCaseStatusData)) {
@@ -328,10 +363,16 @@ export const useTestCaseIncidentHeader = ({
         }
       : {
           hasEditStatusPermission:
-            testCasePermission &&
+            (testCasePermission &&
+              getPrioritizedEditPermission(
+                testCasePermission,
+                Operation.EditStatus
+              )) ||
             getPrioritizedEditPermission(
-              testCasePermission,
-              Operation.EditStatus
+              tablePermission && tablePermission.fqn === tableFqn
+                ? tablePermission.permission
+                : undefined,
+              Operation.EditTests
             ),
           hasEditOwnerPermission:
             testCasePermission &&
@@ -340,7 +381,7 @@ export const useTestCaseIncidentHeader = ({
               Operation.EditOwners
             ),
         };
-  }, [testCasePermission, isVersionPage, isDeleted]);
+  }, [testCasePermission, tablePermission, tableFqn, isVersionPage, isDeleted]);
 
   const taskLinkInfo = useMemo(
     () =>

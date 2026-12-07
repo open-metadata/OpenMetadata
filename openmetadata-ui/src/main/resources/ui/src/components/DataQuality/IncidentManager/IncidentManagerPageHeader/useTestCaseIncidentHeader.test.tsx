@@ -12,6 +12,7 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
+import { ResourceEntity } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   Severities,
   TestCaseResolutionStatus,
@@ -109,7 +110,7 @@ const mockUseTestCaseStore = {
         incidentStatus?: TestCaseResolutionStatus;
       })
     | undefined,
-  testCasePermission: mockEntityPermissions,
+  testCasePermission: mockEntityPermissions as Record<string, boolean>,
   setTestCase: jest.fn(),
 };
 jest.mock(
@@ -118,6 +119,14 @@ jest.mock(
     useTestCaseStore: jest.fn().mockImplementation(() => mockUseTestCaseStore),
   })
 );
+
+const mockGetEntityPermissionByFqn = jest.fn();
+
+jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
+  usePermissionProvider: jest.fn(() => ({
+    getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+  })),
+}));
 
 jest.mock('../../../../hooks/useEntityRules', () => ({
   useEntityRules: jest.fn().mockImplementation(() => ({
@@ -129,7 +138,9 @@ jest.mock('../../../../hooks/useEntityRules', () => ({
 }));
 
 jest.mock('../../../../utils/PermissionsUtils', () => ({
-  getPrioritizedEditPermission: jest.fn().mockReturnValue(true),
+  getPrioritizedEditPermission: jest.requireActual(
+    '../../../../utils/PermissionsUtils'
+  ).getPrioritizedEditPermission,
 }));
 
 jest.mock('../../../../utils/TaskNavigationUtils', () => ({
@@ -163,6 +174,11 @@ describe('useTestCaseIncidentHeader', () => {
       ...MOCK_TEST_CASE_DATA,
       incidentId: '123',
     };
+    mockUseTestCaseStore.testCasePermission = mockEntityPermissions;
+    mockGetEntityPermissionByFqn.mockResolvedValue({
+      EditAll: false,
+      EditTests: false,
+    });
   });
 
   it('should fetch the incident task and resolution status on mount', async () => {
@@ -348,6 +364,77 @@ describe('useTestCaseIncidentHeader', () => {
     expect(result.current.hasEditDomainPermission).toBe(true);
     expect(result.current.canAddMultipleUserOwners).toBe(true);
     expect(result.current.canAddMultipleTeamOwner).toBe(false);
+  });
+
+  it('should grant hasEditStatusPermission from table EditTests when the test case permission denies it', async () => {
+    mockUseTestCaseStore.testCasePermission = {
+      ...mockEntityPermissions,
+      EditAll: false,
+      EditStatus: false,
+    };
+    mockGetEntityPermissionByFqn.mockResolvedValue({
+      EditAll: false,
+      EditTests: true,
+    });
+
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() =>
+      expect(result.current.hasEditStatusPermission).toBe(true)
+    );
+
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+      ResourceEntity.TABLE,
+      'sample_data.ecommerce_db.shopify.dim_address'
+    );
+    expect(result.current.hasEditOwnerPermission).toBe(false);
+  });
+
+  it('should grant hasEditStatusPermission from table EditAll when the test case permission denies it', async () => {
+    mockUseTestCaseStore.testCasePermission = {
+      ...mockEntityPermissions,
+      EditAll: false,
+    };
+    mockGetEntityPermissionByFqn.mockResolvedValue({ EditAll: true });
+
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() =>
+      expect(result.current.hasEditStatusPermission).toBe(true)
+    );
+  });
+
+  it('should deny hasEditStatusPermission when neither the test case nor the table grants edit', async () => {
+    mockUseTestCaseStore.testCasePermission = {
+      ...mockEntityPermissions,
+      EditAll: false,
+    };
+
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() =>
+      expect(mockGetEntityPermissionByFqn).toHaveBeenCalled()
+    );
+
+    expect(result.current.hasEditStatusPermission).toBe(false);
+  });
+
+  it('should keep table EditTests from granting edit on version pages and deleted test cases', async () => {
+    mockGetEntityPermissionByFqn.mockResolvedValue({ EditTests: true });
+    const { result: versionResult } = renderIncidentHeaderHook(true);
+
+    await waitFor(() => expect(versionResult.current.isLoading).toBe(false));
+
+    expect(versionResult.current.hasEditStatusPermission).toBe(false);
+
+    mockUseTestCaseStore.testCase = { ...MOCK_TEST_CASE_DATA, deleted: true };
+    const { result: deletedResult } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(deletedResult.current.isLoading).toBe(false));
+
+    expect(deletedResult.current.hasEditStatusPermission).toBe(false);
+    expect(mockGetEntityPermissionByFqn).not.toHaveBeenCalled();
   });
 
   it('should disable edit permissions on version pages', async () => {
