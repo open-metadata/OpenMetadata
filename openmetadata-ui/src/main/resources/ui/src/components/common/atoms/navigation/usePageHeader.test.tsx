@@ -31,6 +31,18 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
   })),
 }));
 
+const markTranslation = (key: string, params?: Record<string, string>) =>
+  params ? `${key}(${params.entity})` : `[${key}]`;
+
+jest.unmock('../../../../utils/i18next/LocalUtil');
+
+jest.mock('i18next', () => ({
+  __esModule: true,
+  default: jest.requireActual('i18next'),
+  t: (key: string, params?: Record<string, string>) =>
+    markTranslation(key, params),
+}));
+
 type HarnessProps = Parameters<typeof usePageHeader>[0];
 
 const Harness = (props: HarnessProps): ReactElement => {
@@ -45,12 +57,39 @@ const baseConfig: HarnessProps = {
 };
 
 describe('usePageHeader', () => {
+  it('translates each key once, its parameters included', () => {
+    const { useTranslation } = jest.requireMock('react-i18next');
+    useTranslation.mockReturnValueOnce({ t: markTranslation });
+
+    render(
+      <Harness
+        createPermission
+        addButtonLabelKey="label.add-entity"
+        addButtonLabelParams={{ entity: 'label.property' }}
+        descriptionMessageKey="message.define-custom-property-for-entity"
+        descriptionMessageParams={{ entity: 'label.table-plural' }}
+        titleKey="label.table-plural"
+        onAddClick={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('[label.table-plural]')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'message.define-custom-property-for-entity([label.table-plural])'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('label.add-entity([label.property])')
+    ).toBeInTheDocument();
+  });
+
   it('renders the default variant with title and description', () => {
     render(<Harness {...baseConfig} />);
 
     expect(screen.getByText('label.data-product-plural')).toBeInTheDocument();
     expect(
-      screen.getByText('message.data-product-description')
+      screen.getByText('[message.data-product-description]')
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId('page-header-container')

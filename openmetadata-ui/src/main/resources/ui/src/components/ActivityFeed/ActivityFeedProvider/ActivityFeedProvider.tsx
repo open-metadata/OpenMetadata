@@ -42,7 +42,6 @@ import {
   createActivityReply,
   getEntityActivityByFqn,
   getUserActivity,
-  listActivityReplies,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
 import {
@@ -52,7 +51,6 @@ import {
   deleteConversation,
   deleteConversationReply,
   getConversation,
-  listConversationReplies,
   patchConversation,
   patchConversationReply,
   removeConversationReaction,
@@ -61,6 +59,7 @@ import {
 import { addTaskComment, getTaskById, Task } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import { listAllThreadReplies } from '../../discovery/personal-space/InboxPage/useActivityReplies';
 import { withReply } from './ActivityFeedProvider.utils';
 import { ActivityFeedProviderContextType } from './ActivityFeedProviderContext.interface';
 import { updateCachedConversations, updateCachedTasks } from './useFeedLists';
@@ -121,11 +120,11 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ) {
       setIsPostsLoading(true);
       try {
-        const { data } = await listConversationReplies(active.id, {
-          limit: 100,
+        const replies = await listAllThreadReplies({
+          conversationId: active.id,
         });
         setSelectedThread((pre) =>
-          pre?.id === active.id ? { ...active, replies: data } : pre
+          pre?.id === active.id ? { ...active, replies } : pre
         );
       } finally {
         setIsPostsLoading(false);
@@ -446,13 +445,13 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
 
     setIsPostsLoading(true);
     try {
-      const response = await listActivityReplies(activity.id, { limit: 100 });
+      const replies = await listAllThreadReplies({ activityId: activity.id });
       if (activityReplyRequest.current === requestId) {
         setActivityReplies((current) => {
           const currentIds = new Set(current.map((reply) => reply.id));
 
           return [
-            ...response.data.filter((reply) => !currentIds.has(reply.id)),
+            ...replies.filter((reply) => !currentIds.has(reply.id)),
             ...current,
           ];
         });
