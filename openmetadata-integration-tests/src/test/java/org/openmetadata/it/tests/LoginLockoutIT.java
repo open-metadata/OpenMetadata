@@ -87,7 +87,8 @@ class LoginLockoutIT {
 
     assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(unknownAccount), unknownAccount.body());
     assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(wrongPassword), wrongPassword.body());
-    // The status still differs (400 for an unknown address, 401 for a wrong password).
+    // TODO(#39930): an unknown address still gets 400, a wrong password 401, so the status leaks
+    // which addresses are registered. Assert 401 for both once that is fixed.
     assertEquals(4, unknownAccount.statusCode() / 100, unknownAccount.body());
     assertEquals(401, wrongPassword.statusCode());
   }
