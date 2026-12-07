@@ -613,3 +613,35 @@ describe('GlossaryPage refused entity', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
+
+describe('GlossaryPage readable term without a readable glossary', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'OtherDomain.Term' });
+    (getGlossariesList as jest.Mock).mockResolvedValueOnce({
+      data: [],
+      paging: { total: 0 },
+    });
+    (
+      useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
+    ).mockImplementation(() => ({
+      glossaries: [],
+      setGlossaries: mockSetGlossaries,
+      activeGlossary: MOCK_GLOSSARY,
+      setActiveGlossary: mockSetActiveGlossary,
+      updateActiveGlossary: mockUpdateActiveGlossary,
+    }));
+  });
+
+  it('opens the term instead of the first-run empty state', async () => {
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(screen.getByText(/Glossary.component/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.build-your-business-dictionary')
+    ).not.toBeInTheDocument();
+  });
+});

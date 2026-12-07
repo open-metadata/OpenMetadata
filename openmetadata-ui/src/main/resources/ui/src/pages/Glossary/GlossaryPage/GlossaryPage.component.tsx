@@ -387,7 +387,8 @@ const GlossaryPage = () => {
     if (isGlossaryNotFound || isTermNotFound || isEntityRefused) {
       return false;
     }
-    if (!glossaries.length) {
+    // A term page does not show the glossary list, so it does not wait for it.
+    if (!glossaries.length && !isTermView) {
       return true;
     }
     if (isTermView) {
@@ -600,7 +601,7 @@ const GlossaryPage = () => {
     );
   };
 
-  if (glossaries.length === 0 && !isLoading) {
+  if (glossaries.length === 0 && !isLoading && !isTermView) {
     return (
       <div className="content-height-with-resizable-panel tw:relative tw:overflow-hidden tw:rounded-lg tw:bg-primary">
         {addGlossaryDrawer}
