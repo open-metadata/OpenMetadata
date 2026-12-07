@@ -367,6 +367,12 @@ public class SessionService implements Managed {
       SessionCookieUtil.clearSessionCookie(request, response, authConfig);
       return Optional.empty();
     }
+    if (isFromAnotherProvider(userSession)) {
+      // The login shortcut would mint a token for it that every request rejects, and the browser
+      // would come back to log in with the same cookie until the session expires a week later.
+      endSessionOfAnotherProvider(userSession, request, response);
+      return Optional.empty();
+    }
     return Optional.of(userSession);
   }
 
@@ -380,6 +386,13 @@ public class SessionService implements Managed {
     }
 
     UserSession current = maybeSession.get();
+    if (isFromAnotherProvider(current)) {
+      // Renewing it would mint a token the next request rejects as issued by a provider that is
+      // no longer configured, and the browser would refresh again in a loop. Ending it sends the
+      // user to sign in with the current provider.
+      endSessionOfAnotherProvider(current, request, response);
+      return Optional.empty();
+    }
 
     int maxAttempts = 5;
     for (int attempt = 0; attempt < maxAttempts && current != null; attempt++) {
@@ -493,6 +506,28 @@ public class SessionService implements Managed {
     if (repository.updateIfVersion(released, expectedVersion)) {
       cache.put(released.getId(), released);
     }
+  }
+
+  /**
+   * Judged against the configuration this server runs now, so a reload applies at the next check.
+   */
+  public boolean isFromAnotherProvider(UserSession session) {
+    AuthenticationConfiguration current = authConfig;
+    return current != null
+        && SessionProviders.isFromAnotherProvider(session.getProvider(), current.getProvider());
+  }
+
+  private void endSessionOfAnotherProvider(
+      UserSession session,
+      jakarta.servlet.http.HttpServletRequest request,
+      jakarta.servlet.http.HttpServletResponse response) {
+    LOG.info(
+        "Ending session {} issued by provider {}: the configured provider is now {}",
+        truncateId(session.getId()),
+        session.getProvider(),
+        authConfig.getProvider());
+    revokeSession(session.getId());
+    SessionCookieUtil.clearSessionCookie(request, response, authConfig);
   }
 
   public void revokeSession(
