@@ -76,7 +76,9 @@ const UserHoverCardContent: FC<{
         title={
           <Link
             data-card-control
-            className="tw:text-inherit tw:hover:underline"
+            // `!` beats the legacy `.prose-typography a` rule (fonts.less),
+            // which would draw the title in link blue at medium weight.
+            className="tw:[font:inherit]! tw:text-inherit! tw:no-underline! tw:hover:underline!"
             data-testid={isTeam ? 'team-name' : 'user-name'}
             to={getUserPopoverPath(isTeam, userName)}
             onClick={getTitleClickHandler(onTitleClick)}>
