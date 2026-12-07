@@ -13,6 +13,7 @@
 import test, { expect, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../../constant/common';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import {
   getApiContext,
   redirectToHomePage,
@@ -81,51 +82,46 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('should navigate to Test Library page', async ({ page }) => {
-      // Navigate directly to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+    test(
+      'should open a test definition from its name and list its test cases',
+      migratedTo.split(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx',
+        'TestCaseResourceIT#test_searchListFiltersByTestDefinition'
+      ),
+      async ({ page }) => {
+        await withTestDefinitionAndTestCase(
+          page,
+          ({ definitionFqn, testCaseName }) =>
+            openTestDefinitionDetailsFromLibrary(
+              page,
+              '/test-library',
+              definitionFqn,
+              testCaseName
+            )
+        );
+      }
+    );
 
-      // Wait for page to load
-      await page.getByTestId('test-definition-table').waitFor({
-        state: 'visible',
-        timeout: ACTION_TIMEOUT,
-      });
+    test(
+      'should display test definitions table with columns',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // Navigate to Test Library and wait for response
+        const responsePromise = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'GET'
+        );
 
-      // Verify URL
-      await expect(page).toHaveURL(/.*\/test-library/);
-    });
+        await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+        await responsePromise;
 
-    test('should open a test definition from its name and list its test cases', async ({
-      page,
-    }) => {
-      await withTestDefinitionAndTestCase(
-        page,
-        ({ definitionFqn, testCaseName }) =>
-          openTestDefinitionDetailsFromLibrary(
-            page,
-            '/test-library',
-            definitionFqn,
-            testCaseName
-          )
-      );
-    });
-
-    test('should display test definitions table with columns', async ({
-      page,
-    }) => {
-      // Navigate to Test Library and wait for response
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      await responsePromise;
-
-      // Verify table is displayed
-      await expect(page.getByTestId('test-definition-table')).toBeVisible();
-    });
+        // Verify table is displayed
+        await expect(page.getByTestId('test-definition-table')).toBeVisible();
+      }
+    );
 
     test('should display system test definitions', async ({ page }) => {
       // Wait for API response before navigation
@@ -453,45 +449,55 @@ test.describe(
       ).not.toBeVisible();
     });
 
-    test('should display pagination when test definitions exceed page size', async ({
-      page,
-    }) => {
-      // Wait for API response promise before navigation
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
+    test(
+      'should display pagination when test definitions exceed page size',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // Wait for API response promise before navigation
+        const responsePromise = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'GET'
+        );
 
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      const response = await responsePromise;
-      const data = await response.json();
+        await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+        const response = await responsePromise;
+        const data = await response.json();
 
-      // Check if pagination component exists (NextPrevious component)
-      const hasMultiplePages = data.paging && data.paging.total > 15;
+        // Check if pagination component exists (NextPrevious component)
+        const hasMultiplePages = data.paging && data.paging.total > 15;
 
-      if (!hasMultiplePages) {
-        // Skip test if there aren't enough test definitions for pagination
-        return;
+        if (!hasMultiplePages) {
+          // Skip test if there aren't enough test definitions for pagination
+          return;
+        }
+
+        // Pagination uses NextPrevious component, not ant-pagination
+        await expect(page.getByTestId('next')).toBeVisible();
+        await expect(page.getByTestId('previous')).toBeVisible();
       }
+    );
 
-      // Pagination uses NextPrevious component, not ant-pagination
-      await expect(page.getByTestId('next')).toBeVisible();
-      await expect(page.getByTestId('previous')).toBeVisible();
-    });
+    test(
+      'should display test platform badges correctly',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // Navigate to Test Library
+        await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
 
-    test('should display test platform badges correctly', async ({ page }) => {
-      // Navigate to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+        // The table is visible with skeleton rows while the first page loads, so
+        // only a retrying assertion waits for the real rows.
+        const platformCells = page
+          .getByTestId('test-definition-table')
+          .getByRole('gridcell', { name: /OpenMetadata/ });
 
-      // The table is visible with skeleton rows while the first page loads, so
-      // only a retrying assertion waits for the real rows.
-      const platformCells = page
-        .getByTestId('test-definition-table')
-        .getByRole('gridcell', { name: /OpenMetadata/ });
-
-      await expect(platformCells).not.toHaveCount(0);
-    });
+        await expect(platformCells).not.toHaveCount(0);
+      }
+    );
 
     test('should keep system test definitions editable but not deletable', async ({
       page,
@@ -538,43 +544,48 @@ test.describe(
       await expect(enabledSwitch).toBeVisible();
     });
 
-    test('should allow enabling/disabling system test definitions', async ({
-      page,
-    }) => {
-      const systemTestDef = await findSystemTestDefinition(page);
+    test(
+      'should allow enabling/disabling system test definitions',
+      migratedTo.split(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx',
+        'TestDefinitionResourceIT#patch_systemTestDefinitionEnabled_200_OK'
+      ),
+      async ({ page }) => {
+        const systemTestDef = await findSystemTestDefinition(page);
 
-      const enabledSwitch = page.getByTestId(
-        `enable-switch-${systemTestDef.name}`
-      );
+        const enabledSwitch = page.getByTestId(
+          `enable-switch-${systemTestDef.name}`
+        );
 
-      // Wait for API call and verify success
-      const patchResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
-      // Toggle the switch
-      await enabledSwitch.click();
+        // Wait for API call and verify success
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'PATCH'
+        );
+        // Toggle the switch
+        await enabledSwitch.click();
 
-      const disableResponse = await patchResponse;
+        const disableResponse = await patchResponse;
 
-      expect(disableResponse.status()).toBe(200);
+        expect(disableResponse.status()).toBe(200);
 
-      // Verify switch state changed
-      await expect(enabledSwitch.getByRole('switch')).not.toBeChecked();
+        // Verify switch state changed
+        await expect(enabledSwitch.getByRole('switch')).not.toBeChecked();
 
-      const patchResponse2 = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
+        const patchResponse2 = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'PATCH'
+        );
 
-      // Toggle back to original state
-      await enabledSwitch.click();
-      const enableResponse = await patchResponse2;
+        // Toggle back to original state
+        await enabledSwitch.click();
+        const enableResponse = await patchResponse2;
 
-      expect(enableResponse.status()).toBe(200);
-    });
+        expect(enableResponse.status()).toBe(200);
+      }
+    );
 
     test('should disable toggle for external test definitions', async ({
       page,
@@ -1154,191 +1165,201 @@ test.describe(
       });
     });
 
-    test('should maintain page on edit and reset to first page on delete', async ({
-      page,
-    }) => {
-      test.slow();
-      const PAGINATION_TEST_NAME = `zzzzPaginationTest${uuid()}`;
-      const PAGINATION_TEST_DISPLAY_NAME = `Zzzz Pagination Test ${uuid()}`;
-      const UPDATED_DISPLAY_NAME = `Updated ${PAGINATION_TEST_DISPLAY_NAME}`;
+    test(
+      'should maintain page on edit and reset to first page on delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        const PAGINATION_TEST_NAME = `zzzzPaginationTest${uuid()}`;
+        const PAGINATION_TEST_DISPLAY_NAME = `Zzzz Pagination Test ${uuid()}`;
+        const UPDATED_DISPLAY_NAME = `Updated ${PAGINATION_TEST_DISPLAY_NAME}`;
 
-      await test.step('Create a test definition starting with "z"', async () => {
-        await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-        await page.getByTestId('add-test-definition-button').click();
-        await expect(
-          page.getByTestId('test-definition-form-body')
-        ).toBeVisible();
+        await test.step('Create a test definition starting with "z"', async () => {
+          await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+          await page.getByTestId('add-test-definition-button').click();
+          await expect(
+            page.getByTestId('test-definition-form-body')
+          ).toBeVisible();
 
-        await page
-          .getByTestId('test-definition-name')
-          .locator('input')
-          .fill(PAGINATION_TEST_NAME);
-        await page
-          .getByTestId('display-name')
-          .locator('input')
-          .fill(PAGINATION_TEST_DISPLAY_NAME);
-        await page
-          .getByTestId('description')
-          .locator('textarea')
-          .fill('Test definition for pagination behavior testing');
+          await page
+            .getByTestId('test-definition-name')
+            .locator('input')
+            .fill(PAGINATION_TEST_NAME);
+          await page
+            .getByTestId('display-name')
+            .locator('input')
+            .fill(PAGINATION_TEST_DISPLAY_NAME);
+          await page
+            .getByTestId('description')
+            .locator('textarea')
+            .fill('Test definition for pagination behavior testing');
 
-        await selectEntityType(page, 'TABLE');
+          await selectEntityType(page, 'TABLE');
 
-        // Select supported data types (required when OpenMetadata platform is selected)
-        await page.getByTestId('supported-data-types').click();
-        await page
-          .getByTestId('supported-data-types')
-          .locator('input')
-          .fill('NUMBER');
-        await page.getByRole('option', { name: 'NUMBER', exact: true }).click();
-        await page.keyboard.press('Escape');
+          // Select supported data types (required when OpenMetadata platform is selected)
+          await page.getByTestId('supported-data-types').click();
+          await page
+            .getByTestId('supported-data-types')
+            .locator('input')
+            .fill('NUMBER');
+          await page
+            .getByRole('option', { name: 'NUMBER', exact: true })
+            .click();
+          await page.keyboard.press('Escape');
 
-        const createResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-            response.request().method() === 'POST'
-        );
+          const createResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+              response.request().method() === 'POST'
+          );
 
-        await page.getByTestId('save-test-definition').click();
+          await page.getByTestId('save-test-definition').click();
 
-        const responseData = await createResponse;
-        expect(responseData.status()).toBe(201);
-        await toastNotification(page, /created successfully/i);
-      });
+          const responseData = await createResponse;
+          expect(responseData.status()).toBe(201);
+          await toastNotification(page, /created successfully/i);
+        });
 
-      await test.step('Change page size to 25', async () => {
-        const pageSizeDropdown = page.getByTestId(
-          'page-size-selection-dropdown'
-        );
-        await expect(pageSizeDropdown).toBeVisible();
-        await pageSizeDropdown.click();
+        await test.step('Change page size to 25', async () => {
+          const pageSizeDropdown = page.getByTestId(
+            'page-size-selection-dropdown'
+          );
+          await expect(pageSizeDropdown).toBeVisible();
+          await pageSizeDropdown.click();
 
-        const pageChangeResponse = page.waitForResponse(
-          // Wait for pagination response
-          (response) =>
-            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-            response.request().method() === 'GET'
-        );
-        // Wait for dropdown to open and select 25
-        await page.getByRole('menuitem', { name: /^25 \// }).click();
-        await pageChangeResponse;
-      });
-
-      await test.step('Navigate until we find our test definition or reach last page', async () => {
-        const nextButton = page.getByTestId('next');
-        const testDefLocator = page.getByTestId(PAGINATION_TEST_NAME);
-        // The GET resolves before React renders its rows; isVisible() is a
-        // one-shot read, so wait for the table to settle before each check.
-        const tableContainer = page.getByTestId(
-          'test-definition-table-container'
-        );
-
-        await expect(tableContainer).toHaveAttribute('aria-busy', 'false');
-        let isItemVisible = await testDefLocator.isVisible();
-
-        // Navigate until we find our test definition or reach the last page
-        while (!isItemVisible && (await nextButton.isEnabled())) {
-          const fetchResponse = page.waitForResponse(
+          const pageChangeResponse = page.waitForResponse(
+            // Wait for pagination response
             (response) =>
               response.url().includes('/api/v1/dataQuality/testDefinitions') &&
               response.request().method() === 'GET'
           );
-          await nextButton.click();
-          await fetchResponse;
+          // Wait for dropdown to open and select 25
+          await page.getByRole('menuitem', { name: /^25 \// }).click();
+          await pageChangeResponse;
+        });
+
+        await test.step('Navigate until we find our test definition or reach last page', async () => {
+          const nextButton = page.getByTestId('next');
+          const testDefLocator = page.getByTestId(PAGINATION_TEST_NAME);
+          // The GET resolves before React renders its rows; isVisible() is a
+          // one-shot read, so wait for the table to settle before each check.
+          const tableContainer = page.getByTestId(
+            'test-definition-table-container'
+          );
 
           await expect(tableContainer).toHaveAttribute('aria-busy', 'false');
-          isItemVisible = await testDefLocator.isVisible();
-        }
+          let isItemVisible = await testDefLocator.isVisible();
 
-        // Verify our test definition is now visible
-        await expect(testDefLocator).toBeVisible({
-          timeout: 10000,
+          // Navigate until we find our test definition or reach the last page
+          while (!isItemVisible && (await nextButton.isEnabled())) {
+            const fetchResponse = page.waitForResponse(
+              (response) =>
+                response
+                  .url()
+                  .includes('/api/v1/dataQuality/testDefinitions') &&
+                response.request().method() === 'GET'
+            );
+            await nextButton.click();
+            await fetchResponse;
+
+            await expect(tableContainer).toHaveAttribute('aria-busy', 'false');
+            isItemVisible = await testDefLocator.isVisible();
+          }
+
+          // Verify our test definition is now visible
+          await expect(testDefLocator).toBeVisible({
+            timeout: 10000,
+          });
         });
-      });
 
-      await test.step('Edit the test definition and verify we stay on the same page', async () => {
-        // Verify our test definition is visible on this page
-        await expect(page.getByTestId(PAGINATION_TEST_NAME)).toBeVisible();
+        await test.step('Edit the test definition and verify we stay on the same page', async () => {
+          // Verify our test definition is visible on this page
+          await expect(page.getByTestId(PAGINATION_TEST_NAME)).toBeVisible();
 
-        // Get current page indicator before edit
-        const previousButton = page.getByTestId('previous');
-        const prevDisabledBefore = await previousButton.isDisabled();
+          // Get current page indicator before edit
+          const previousButton = page.getByTestId('previous');
+          const prevDisabledBefore = await previousButton.isDisabled();
 
-        // Edit the test definition
-        await page
-          .getByTestId(`edit-test-definition-${PAGINATION_TEST_NAME}`)
-          .click();
-        await expect(
-          page.getByTestId('test-definition-form-body')
-        ).toBeVisible();
+          // Edit the test definition
+          await page
+            .getByTestId(`edit-test-definition-${PAGINATION_TEST_NAME}`)
+            .click();
+          await expect(
+            page.getByTestId('test-definition-form-body')
+          ).toBeVisible();
 
-        const displayNameInput = page
-          .getByTestId('display-name')
-          .locator('input');
-        await displayNameInput.clear();
-        await displayNameInput.fill(UPDATED_DISPLAY_NAME);
+          const displayNameInput = page
+            .getByTestId('display-name')
+            .locator('input');
+          await displayNameInput.clear();
+          await displayNameInput.fill(UPDATED_DISPLAY_NAME);
 
-        const patchResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-            response.request().method() === 'PATCH'
-        );
+          const patchResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+              response.request().method() === 'PATCH'
+          );
 
-        await page.getByTestId('save-test-definition').click();
-        const updateResponse = await patchResponse;
-        expect(updateResponse.status()).toBe(200);
+          await page.getByTestId('save-test-definition').click();
+          const updateResponse = await patchResponse;
+          expect(updateResponse.status()).toBe(200);
 
-        await toastNotification(page, /updated successfully/i);
+          await toastNotification(page, /updated successfully/i);
 
-        // Verify we stayed on the same page (previous button state should be unchanged)
-        if (prevDisabledBefore) {
+          // Verify we stayed on the same page (previous button state should be unchanged)
+          if (prevDisabledBefore) {
+            await expect(previousButton).toBeDisabled();
+          } else {
+            await expect(previousButton).toBeEnabled();
+          }
+
+          // Verify the updated test definition is still visible
+          await expect(page.getByTestId(PAGINATION_TEST_NAME)).toBeVisible();
+        });
+
+        await test.step('Delete the test definition and verify redirect to first page', async () => {
+          await page
+            .getByTestId(`delete-test-definition-${PAGINATION_TEST_NAME}`)
+            .click();
+
+          await expect(page.getByTestId('delete-modal')).toBeVisible();
+
+          // Set up both DELETE and the subsequent GET response waits BEFORE clicking
+          const deleteResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+              response.request().method() === 'DELETE'
+          );
+
+          const getResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+              response.request().method() === 'GET'
+          );
+
+          await fillDeleteConfirmationIfPresent(page);
+          await page.getByTestId('confirm-button').click();
+
+          const deleteResult = await deleteResponse;
+          expect(deleteResult.status()).toBe(200);
+
+          // Wait for the GET that happens after delete (page reset + fetch)
+          await getResponse;
+
+          await toastNotification(page, /deleted successfully/i);
+
+          // Previous button should be disabled on first page
+          const previousButton = page.getByTestId('previous');
           await expect(previousButton).toBeDisabled();
-        } else {
-          await expect(previousButton).toBeEnabled();
-        }
 
-        // Verify the updated test definition is still visible
-        await expect(page.getByTestId(PAGINATION_TEST_NAME)).toBeVisible();
-      });
-
-      await test.step('Delete the test definition and verify redirect to first page', async () => {
-        await page
-          .getByTestId(`delete-test-definition-${PAGINATION_TEST_NAME}`)
-          .click();
-
-        await expect(page.getByTestId('delete-modal')).toBeVisible();
-
-        // Set up both DELETE and the subsequent GET response waits BEFORE clicking
-        const deleteResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-            response.request().method() === 'DELETE'
-        );
-
-        const getResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-            response.request().method() === 'GET'
-        );
-
-        await fillDeleteConfirmationIfPresent(page);
-        await page.getByTestId('confirm-button').click();
-
-        const deleteResult = await deleteResponse;
-        expect(deleteResult.status()).toBe(200);
-
-        // Wait for the GET that happens after delete (page reset + fetch)
-        await getResponse;
-
-        await toastNotification(page, /deleted successfully/i);
-
-        // Previous button should be disabled on first page
-        const previousButton = page.getByTestId('previous');
-        await expect(previousButton).toBeDisabled();
-
-        // Verify the deleted test definition is no longer visible
-        await expect(page.getByTestId(PAGINATION_TEST_NAME)).not.toBeVisible();
-      });
-    });
+          // Verify the deleted test definition is no longer visible
+          await expect(
+            page.getByTestId(PAGINATION_TEST_NAME)
+          ).not.toBeVisible();
+        });
+      }
+    );
   }
 );

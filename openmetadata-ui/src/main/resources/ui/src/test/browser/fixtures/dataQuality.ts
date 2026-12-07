@@ -332,7 +332,7 @@ export const serveDataQualityReport = (
  * (`AuthenticatedAppRouter.tsx`), so a test that opens them with a test case
  * persona adds `testSuite: [ViewBasic]`.
  */
-const persona = (
+export const persona = (
   name: string,
   i: number,
   allowedOn: Persona['allowedOn']
