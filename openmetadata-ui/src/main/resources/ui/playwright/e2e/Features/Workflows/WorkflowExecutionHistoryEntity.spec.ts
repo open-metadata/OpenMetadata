@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { type Page } from '@playwright/test';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { performAdminLogin } from '../../../utils/admin';
@@ -136,44 +137,55 @@ test.describe('Workflow Execution History — Entity column', () => {
     await redirectToHomePage(page);
   });
 
-  test('renders a clickable entity link for instances with a related entity', async ({
-    page,
-    workflowName,
-  }) => {
-    await openExecutionHistory(page, workflowName);
+  test(
+    'renders a clickable entity link for instances with a related entity',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page, workflowName }) => {
+      await openExecutionHistory(page, workflowName);
 
-    const entityLink = page
-      .getByTestId('workflow-execution-history-table')
-      .getByTestId('related-entity-link');
+      const entityLink = page
+        .getByTestId('workflow-execution-history-table')
+        .getByTestId('related-entity-link');
 
-    await expect(entityLink).toBeVisible();
-    await expect(entityLink).toHaveText(ENTITY_NAME);
-    await expect(entityLink).toHaveAttribute(
-      'href',
-      new RegExp(`/table/.*${ENTITY_NAME}`)
-    );
-  });
+      await expect(entityLink).toBeVisible();
+      await expect(entityLink).toHaveText(ENTITY_NAME);
+      await expect(entityLink).toHaveAttribute(
+        'href',
+        new RegExp(`/table/.*${ENTITY_NAME}`)
+      );
+    }
+  );
 
-  test('navigates to the entity detail page when the link is clicked', async ({
-    page,
-    workflowName,
-  }) => {
-    await openExecutionHistory(page, workflowName);
+  test(
+    'navigates to the entity detail page when the link is clicked',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page, workflowName }) => {
+      await openExecutionHistory(page, workflowName);
 
-    await page
-      .getByTestId('workflow-execution-history-table')
-      .getByTestId('related-entity-link')
-      .click();
+      await page
+        .getByTestId('workflow-execution-history-table')
+        .getByTestId('related-entity-link')
+        .click();
 
-    await expect(page).toHaveURL(new RegExp(`/table/.*${ENTITY_NAME}`));
-  });
+      await expect(page).toHaveURL(new RegExp(`/table/.*${ENTITY_NAME}`));
+    }
+  );
 
-  test('shows the no-data placeholder for instances without a related entity', async ({
-    page,
-    workflowName,
-  }) => {
-    await openExecutionHistory(page, workflowName);
+  test(
+    'shows the no-data placeholder for instances without a related entity',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page, workflowName }) => {
+      await openExecutionHistory(page, workflowName);
 
-    await expect(page.getByTestId('related-entity-placeholder')).toBeVisible();
-  });
+      await expect(
+        page.getByTestId('related-entity-placeholder')
+      ).toBeVisible();
+    }
+  );
 });

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { type Page } from '@playwright/test';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { performAdminLogin } from '../../../utils/admin';
@@ -121,34 +122,40 @@ async function openNodeConfigSidebar(page: Page) {
 }
 
 test.describe('No-Op Workflow — schema-based node config', () => {
-  test('schema fields for runAppTask node render with correct labels and values', async ({
-    page,
-    workflowName,
-  }) => {
-    await redirectToHomePage(page);
-    await navigateToWorkflowDetailPage(page, workflowName);
+  test(
+    'schema fields for runAppTask node render with correct labels and values',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page, workflowName }) => {
+      await redirectToHomePage(page);
+      await navigateToWorkflowDetailPage(page, workflowName);
 
-    const sidebar = await openNodeConfigSidebar(page);
+      const sidebar = await openNodeConfigSidebar(page);
 
-    await expect(sidebar.getByTestId('metadata-form-section')).toBeVisible();
-    await expect(sidebar.getByText('App Name')).toBeVisible();
-    await expect(sidebar.getByText('Wait for Completion')).toBeVisible();
-    await expect(
-      sidebar.locator('input[value="DataInsightsApplication"]')
-    ).toBeVisible();
-  });
+      await expect(sidebar.getByTestId('metadata-form-section')).toBeVisible();
+      await expect(sidebar.getByText('App Name')).toBeVisible();
+      await expect(sidebar.getByText('Wait for Completion')).toBeVisible();
+      await expect(
+        sidebar.locator('input[value="DataInsightsApplication"]')
+      ).toBeVisible();
+    }
+  );
 
-  test('schema fields for runAppTask node are read-only', async ({
-    page,
-    workflowName,
-  }) => {
-    await redirectToHomePage(page);
-    await navigateToWorkflowDetailPage(page, workflowName);
+  test(
+    'schema fields for runAppTask node are read-only',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page, workflowName }) => {
+      await redirectToHomePage(page);
+      await navigateToWorkflowDetailPage(page, workflowName);
 
-    const sidebar = await openNodeConfigSidebar(page);
+      const sidebar = await openNodeConfigSidebar(page);
 
-    await expect(
-      sidebar.locator('input[value="DataInsightsApplication"]')
-    ).toBeDisabled();
-  });
+      await expect(
+        sidebar.locator('input[value="DataInsightsApplication"]')
+      ).toBeDisabled();
+    }
+  );
 });
