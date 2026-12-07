@@ -17,6 +17,7 @@ import {
   fetchTestCaseSummary,
   fetchTotalEntityCount,
 } from '../../rest/dataQualityDashboardAPI';
+import { showErrorToast } from '../../utils/ToastUtils';
 import { DataQualityPageTabs } from './DataQualityPage.interface';
 import DataQualityProvider, {
   useDataQualityProvider,
@@ -68,6 +69,9 @@ jest.mock('../../rest/dataQualityDashboardAPI', () => ({
     data: [{ fullyQualifiedName: '29' }],
   }),
 }));
+jest.mock('../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+}));
 jest.mock('../../utils/DataQuality/DataQualityUtils', () => ({
   transformToTestCaseStatusObject: jest.fn().mockImplementation((data) => data),
 }));
@@ -108,6 +112,21 @@ describe('DataQualityProvider', () => {
 
     expect(await screen.findByText('test-cases component')).toBeInTheDocument();
     expect(fetchTestCaseSummary).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
+  it('still reports a summary failure that is not a refusal', async () => {
+    const error = new Error('Data quality report request failed');
+    (fetchTestCaseSummary as jest.Mock).mockRejectedValueOnce(error);
+
+    render(
+      <DataQualityProvider>
+        <MockComponent />
+      </DataQualityProvider>
+    );
+
+    expect(await screen.findByText('test-cases component')).toBeInTheDocument();
+    expect(showErrorToast).toHaveBeenCalledWith(error);
   });
 
   it('renders children without crashing', async () => {

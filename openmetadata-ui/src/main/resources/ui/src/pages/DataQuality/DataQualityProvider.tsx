@@ -16,6 +16,7 @@ import QueryString from 'qs';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { DataQualityPageParams } from '../../components/DataQuality/DataQuality.interface';
 import { INITIAL_TEST_SUMMARY } from '../../constants/TestSuite.constant';
+import { ClientErrors } from '../../enums/Axios.enum';
 import { TestSummary } from '../../generated/tests/testCase';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import {
@@ -156,7 +157,11 @@ const DataQualityProvider = ({
         });
       }
     } catch (error) {
-      if (!shouldIgnore()) {
+      // The summary is a POST, which ToastUtils does not silence on 403; a refused
+      // summary just leaves the counts empty, like a refused list.
+      const isRefused =
+        (error as AxiosError).response?.status === ClientErrors.FORBIDDEN;
+      if (!shouldIgnore() && !isRefused) {
         showErrorToast(error as AxiosError);
       }
     } finally {

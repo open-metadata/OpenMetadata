@@ -39,11 +39,7 @@ import {
 } from '../../../components/Glossary/useGlossary.store';
 import SuggestionsProvider from '../../../components/Suggestions/SuggestionsProvider/SuggestionsProvider';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
-import {
-  PAGE_SIZE_LARGE,
-  pagingObject,
-  ROUTES,
-} from '../../../constants/constants';
+import { PAGE_SIZE_LARGE, pagingObject } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
 import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
@@ -330,15 +326,6 @@ const GlossaryPage = () => {
     [queryClient, glossaryTermCacheKey]
   );
 
-  useEffect(() => {
-    const status = (
-      (glossaryTermError ?? glossaryError) as AxiosError | undefined
-    )?.response?.status;
-    if (status === ClientErrors.FORBIDDEN) {
-      navigate(ROUTES.FORBIDDEN, { replace: true });
-    }
-  }, [glossaryTermError, glossaryError, navigate]);
-
   // Sync the fetched term into the Zustand store consumed by {@code GlossaryV1}. The
   // store is also written to by the glossary-list code path below, so the two writers
   // share a single sink rather than the component branching on isGlossaryActive twice.
@@ -382,10 +369,22 @@ const GlossaryPage = () => {
     [isGlossaryView, glossaryError]
   );
 
+  // A refused glossary or term renders the page's empty state, not a permission
+  // screen: the backend decides what the caller may read.
+  const isEntityRefused = useMemo(
+    () =>
+      (
+        (isTermView ? glossaryTermError : isGlossaryView && glossaryError) as
+          | AxiosError
+          | undefined
+      )?.response?.status === ClientErrors.FORBIDDEN,
+    [isTermView, isGlossaryView, glossaryTermError, glossaryError]
+  );
+
   const isRightPanelLoading = useMemo(() => {
-    // A confirmed 404 must surface immediately — do not keep the right panel
-    // in a loading state while the sidebar list is still paginating.
-    if (isGlossaryNotFound || isTermNotFound) {
+    // A confirmed 404 or 403 must surface immediately — do not keep the right
+    // panel in a loading state while the sidebar list is still paginating.
+    if (isGlossaryNotFound || isTermNotFound || isEntityRefused) {
       return false;
     }
     if (!glossaries.length) {
@@ -404,6 +403,7 @@ const GlossaryPage = () => {
   }, [
     isGlossaryNotFound,
     isTermNotFound,
+    isEntityRefused,
     glossaries.length,
     isTermView,
     glossaryTermFetching,
@@ -413,8 +413,9 @@ const GlossaryPage = () => {
   ]);
 
   const showFullPageLoader = useMemo(
-    () => isLoading && !isGlossaryNotFound && !isTermNotFound,
-    [isLoading, isGlossaryNotFound, isTermNotFound]
+    () =>
+      isLoading && !isGlossaryNotFound && !isTermNotFound && !isEntityRefused,
+    [isLoading, isGlossaryNotFound, isTermNotFound, isEntityRefused]
   );
 
   const updateGlossary = useCallback(
@@ -635,6 +636,13 @@ const GlossaryPage = () => {
   const renderGlossaryElement = () => {
     if (isRightPanelLoading) {
       return <Loader />;
+    }
+    if (isEntityRefused) {
+      return (
+        <div className="content-height-with-resizable-panel tw:relative">
+          <NoDataPlaceholder />
+        </div>
+      );
     }
     if (isTermNotFound || isGlossaryNotFound) {
       return (

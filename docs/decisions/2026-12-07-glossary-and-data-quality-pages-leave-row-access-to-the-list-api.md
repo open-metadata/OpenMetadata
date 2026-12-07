@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Rohit0301
-- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant"), `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases)
+- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityProvider.test.tsx`, `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases)
 - **Related:** #33834; #31783; #39936; ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api
 
 ## Context
@@ -18,11 +18,13 @@ backend serves exactly that user's rows.
   always go out, and the API decides which rows come back. This is the Services rule
   (ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api) applied to these pages.
 - A 403 from a list API renders the page's normal empty state, not `PermissionPlaceholder`, and no
-  toast (GET 403 toasts are suppressed in `ToastUtils`).
-- A detail page (a glossary, a term, a test case, a test case version) relies on its entity: the
-  entity GET or the entity-level `/permissions/{type}/name/{fqn}` answer, which the backend
-  evaluates against that entity. A refused entity shows the forbidden page or `PermissionPlaceholder`;
-  its data is never shown.
+  toast. GET 403 toasts are suppressed in `ToastUtils`; the Data Quality summary is a `POST`
+  (`dataQualityReport/batch`), so `DataQualityProvider` skips the toast for its 403 itself.
+- A detail page relies on its entity, which the backend evaluates against that entity. A glossary or
+  term whose GET is refused stays on its URL and shows the page's empty state (`NoDataPlaceholder`),
+  not the forbidden page. A test case or test case version page reads the entity-level
+  `/permissions/testCase/name/{fqn}` answer and shows `PermissionPlaceholder` when refused. Refused
+  data is never shown.
 - `resourceLevelConditionalAllow` stays `'strict'`. Create, edit and delete affordances and the
   Settings menu cards keep their permission checks.
 
