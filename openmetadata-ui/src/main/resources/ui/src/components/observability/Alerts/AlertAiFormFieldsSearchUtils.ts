@@ -54,14 +54,15 @@ export const getAlertAiTeamOptions = (
 
 const toSearchSelectItems = (
   hits: AlertAiSearchHit[],
-  showDisplayNameAsLabel: boolean
+  showDisplayNameAsLabel: boolean,
+  valueField: AlertAiArgumentConfig['valueField'] = 'fullyQualifiedName'
 ): SelectItemType[] =>
   uniqBy(
     hits.map(({ _source: source }) => {
-      const fqn = source.fullyQualifiedName ?? '';
-      const label = showDisplayNameAsLabel ? getEntityName(source) : fqn;
+      const id = source[valueField] ?? '';
+      const label = showDisplayNameAsLabel ? getEntityName(source) : id;
 
-      return { id: fqn, label: label || fqn };
+      return { id, label: label || id };
     }),
     'id'
   ).filter((item) => Boolean(item.id));
@@ -70,11 +71,16 @@ type AlertAiArgumentConfig = {
   searchIndex: SearchIndex | SearchIndex[];
   queryFilter?: Record<string, unknown>;
   showDisplayNameAsLabel?: boolean;
+  valueField?: 'id' | 'fullyQualifiedName';
 };
 
 // The arguments that search what the chosen sources hold go through the source search instead.
 const ALERT_AI_ARGUMENT_CONFIGS: Record<string, AlertAiArgumentConfig> = {
   domainList: { searchIndex: SearchIndex.DOMAIN },
+  dataProductIdList: {
+    searchIndex: SearchIndex.DATA_PRODUCT,
+    valueField: 'id',
+  },
   tableNameList: {
     searchIndex: SearchIndex.TABLE,
     showDisplayNameAsLabel: false,
@@ -117,6 +123,7 @@ const searchIndexedOptions = async (
     searchIndex,
     queryFilter,
     showDisplayNameAsLabel = true,
+    valueField,
   }: AlertAiArgumentConfig,
   searchText: string
 ): Promise<SelectItemType[]> => {
@@ -130,7 +137,8 @@ const searchIndexedOptions = async (
 
   return toSearchSelectItems(
     response.hits.hits as AlertAiSearchHit[],
-    showDisplayNameAsLabel
+    showDisplayNameAsLabel,
+    valueField
   );
 };
 
@@ -177,8 +185,12 @@ export const resolveAlertAiArgumentLabels = async (
   try {
     return await searchIndexedOptions(
       {
-        searchIndex: config.searchIndex,
-        queryFilter: getTermQuery({ fullyQualifiedName: values }, 'should', 1),
+        ...config,
+        queryFilter: getTermQuery(
+          { [config.valueField ?? 'fullyQualifiedName']: values },
+          'should',
+          1
+        ),
       },
       ''
     );

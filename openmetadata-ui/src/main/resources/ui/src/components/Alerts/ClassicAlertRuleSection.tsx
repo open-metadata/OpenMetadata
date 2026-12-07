@@ -45,6 +45,7 @@ import { useAlertRuleKeys } from './useAlertRuleKeys';
 const ARGUMENT_TEST_IDS: Record<string, string> = {
   fqnList: 'fqn-list-select',
   domainList: 'domain-select',
+  dataProductIdList: 'data-product-select',
   tableNameList: 'table-name-select',
   entityNameList: 'entity-name-select',
   ownerNameList: 'owner-name-select',

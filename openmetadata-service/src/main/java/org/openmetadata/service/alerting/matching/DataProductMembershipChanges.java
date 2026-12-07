@@ -1,0 +1,70 @@
+package org.openmetadata.service.alerting.matching;
+
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Predicate;
+import org.openmetadata.schema.exception.JsonParsingException;
+import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+
+/** Reads the membership delta as recorded on the asset, without re-reading its current state. */
+final class DataProductMembershipChanges {
+  private DataProductMembershipChanges() {}
+
+  static boolean matches(ChangeEvent event, Predicate<Set<String>> matchesIds) {
+    return event != null
+        && event.getEventType() == EventType.ENTITY_UPDATED
+        && !Entity.DATA_PRODUCT.equals(event.getEntityType())
+        && event.getChangeDescription() != null
+        && matchesIds.test(changedIds(event.getChangeDescription()));
+  }
+
+  private static Set<String> changedIds(ChangeDescription change) {
+    Set<String> ids = new HashSet<>();
+    listOrEmpty(change.getFieldsAdded()).forEach(field -> collect(ids, field, false, true));
+    listOrEmpty(change.getFieldsDeleted()).forEach(field -> collect(ids, field, true, false));
+    listOrEmpty(change.getFieldsUpdated()).forEach(field -> collect(ids, field, true, true));
+    return ids;
+  }
+
+  private static void collect(
+      Set<String> ids, FieldChange field, boolean readOld, boolean readNew) {
+    if (field != null && FIELD_DATA_PRODUCTS.equals(field.getName())) {
+      try {
+        Set<String> before = readOld ? productIds(field.getOldValue()) : Set.of();
+        Set<String> after = readNew ? productIds(field.getNewValue()) : Set.of();
+        before.stream().filter(id -> !after.contains(id)).forEach(ids::add);
+        after.stream().filter(id -> !before.contains(id)).forEach(ids::add);
+      } catch (IllegalArgumentException | JsonParsingException ignored) {
+        // A malformed list is not an empty list: treating it as one would invent departures.
+      }
+    }
+  }
+
+  private static Set<String> productIds(Object value) {
+    Set<String> ids = new HashSet<>();
+    if (value != null) {
+      JsonNode list = JsonUtils.readOrConvertValue(value, JsonNode.class);
+      if (list != null && !list.isNull() && !list.isArray()) {
+        throw new IllegalArgumentException("Expected a list of data product references");
+      }
+      if (list != null && list.isArray()) {
+        for (JsonNode ref : list) {
+          JsonNode id = ref.path("id");
+          if (id.isTextual() && !id.textValue().isBlank()) {
+            ids.add(id.textValue());
+          }
+        }
+      }
+    }
+    return ids;
+  }
+}

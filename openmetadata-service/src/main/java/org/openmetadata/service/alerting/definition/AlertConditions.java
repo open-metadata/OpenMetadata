@@ -156,7 +156,7 @@ public final class AlertConditions {
   }
 
   private static Map<String, List<String>> buildInputArgumentsMap(ArgumentsInput filter) {
-    return filter.getArguments().stream()
+    return listOrEmpty(filter.getArguments()).stream()
         .collect(Collectors.toMap(Argument::getName, Argument::getInput));
   }
 

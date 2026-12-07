@@ -85,6 +85,28 @@
       "inputType": "runtime"
     },
     {
+      "name": "filterByAnyDataProductMembershipChange",
+      "fullyQualifiedName": "eventSubscription.filterByAnyDataProductMembershipChange",
+      "displayName": "Data Product Membership Changed (All Data Products)",
+      "description": "An asset joins or leaves any data product.",
+      "effect": "include",
+      "condition": "matchDataProductMembershipChange()",
+      "arguments": [],
+      "inputType": "none"
+    },
+    {
+      "name": "filterBySelectedDataProductMembershipChange",
+      "fullyQualifiedName": "eventSubscription.filterBySelectedDataProductMembershipChange",
+      "displayName": "Data Product Membership Changed (Selected Data Products)",
+      "description": "An asset joins or leaves one of the selected data products.",
+      "effect": "include",
+      "condition": "matchDataProductMembershipChangeFor(${dataProductIdList})",
+      "arguments": [
+        "dataProductIdList"
+      ],
+      "inputType": "runtime"
+    },
+    {
       "name": "filterByDomain",
       "fullyQualifiedName": "eventSubscription.filterByDomain",
       "displayName": "Domain",
@@ -313,7 +335,9 @@
         "filterByUpdaterName",
         "filterByDomain",
         "filterByGeneralMetadataEvents",
-        "filterByUpdaterIsBot"
+        "filterByUpdaterIsBot",
+        "filterByAnyDataProductMembershipChange",
+        "filterBySelectedDataProductMembershipChange"
       ]
     },
     {
