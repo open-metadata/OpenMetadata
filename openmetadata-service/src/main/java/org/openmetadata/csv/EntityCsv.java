@@ -2469,6 +2469,16 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
   }
 
+  // Whether this batch has queued the creation of the table named fqn.
+  private boolean isQueuedCreate(String fqn) {
+    return pendingEntityOperations.stream()
+        .anyMatch(
+            op ->
+                op.isCreate
+                    && TABLE.equals(op.entityType)
+                    && fqn.equals(op.entity.getFullyQualifiedName()));
+  }
+
   protected void createColumnEntity(CSVPrinter printer, CSVRecord csvRecord, String entityFQN) {
     if (entityFQN == null) {
       LOG.error("Column entry is missing table reference in fullyQualifiedName");
@@ -2478,9 +2488,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     String tableFQN = FullyQualifiedName.getTableFQN(entityFQN);
     String schemaFQN = FullyQualifiedName.getParentFQN(tableFQN);
 
-    // Check if table is in the current batch's pending operations (not yet persisted)
-    // If so, we add columns directly to the cached object - they'll be persisted with the table
-    if (pendingEntityFQNs.contains(tableFQN)) {
+    // A table this batch creates (not yet persisted) takes its columns with it. A table it only
+    // updates does not: its column rows are one PATCH after the update, like any other column
+    // edit, so they keep their change events and the approval gate.
+    if (pendingEntityFQNs.contains(tableFQN) && isQueuedCreate(tableFQN)) {
       EntityInterface<?> cachedEntity = dryRunCreatedEntities.get(tableFQN);
       if (cachedEntity instanceof Table cachedTable) {
         updateColumnsFromCsvRecursive(cachedTable, csvRecord, printer);

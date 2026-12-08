@@ -67,3 +67,9 @@ rows. A table's rows are therefore adjacent however the file is sorted, and deci
 table once: the same sorted file imports in 12 s. A file in export order keeps its order, apart
 from such a stored procedure. The record numbers the blanked-row check uses count rows in this
 order, and the results return to file order, matched by their values.
+
+Tree order puts a table's row before its column rows, and the pipeline folded column rows into a
+table the batch had queued, so for a table the file both updates and edits columns of, the column
+edits were written with the queued update: without decision 1's approval gate or the columns'
+change events. A column row now folds into its table only when the batch creates that table; a
+table it only updates takes the column rows as one PATCH after the update, as decision 1 states.

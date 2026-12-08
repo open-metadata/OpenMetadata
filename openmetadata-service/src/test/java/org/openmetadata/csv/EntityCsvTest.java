@@ -2039,6 +2039,8 @@ public class EntityCsvTest {
             .withColumns(new ArrayList<>());
     testCsv.dryRunCreatedEntities.put(pendingTable.getFullyQualifiedName(), pendingTable);
     testCsv.pendingEntityFQNs.add(pendingTable.getFullyQualifiedName());
+    testCsv.pendingEntityOperations.add(
+        new EntityCsv.PendingEntityOperation(pendingTable, null, null, Entity.TABLE, true));
 
     CSVRecord record =
         columnRecord(
@@ -2060,6 +2062,43 @@ public class EntityCsvTest {
     assertEquals("customer_id", column.getName());
     assertEquals(ENTITY_UPDATED, testCsv.pendingCsvResults.get(record));
     assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+  }
+
+  @Test
+  void test_createColumnEntityDoesNotFoldIntoAQueuedTableUpdate() {
+    // A table the batch only updates is written without the approval gate and without column
+    // change events, so its column rows are a PATCH of their own instead.
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(false);
+    Table queuedTable =
+        new Table()
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(new ArrayList<>());
+    testCsv.dryRunCreatedEntities.put(queuedTable.getFullyQualifiedName(), queuedTable);
+    testCsv.pendingEntityFQNs.add(queuedTable.getFullyQualifiedName());
+    testCsv.pendingEntityOperations.add(
+        new EntityCsv.PendingEntityOperation(queuedTable, queuedTable, null, Entity.TABLE, false));
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "Customer Id",
+            "Customer identifier",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    // It goes on to load the table for its PATCH, as any column edit does; there is no catalog
+    // here.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            testCsv.createColumnEntity(
+                mock(CSVPrinter.class), record, "service.db.schema.orders.customer_id"));
+    assertTrue(queuedTable.getColumns().isEmpty(), "nothing was folded into the queued update");
   }
 
   @Test
