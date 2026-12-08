@@ -255,11 +255,11 @@ const ProfileSectionUserDetailsCard = ({
           isOpen={isPopoverVisible}
           onOpenChange={setisPopoverVisible}>
           <ButtonUtility
-            className="tw:absolute tw:top-2.5 tw:right-2.5"
+            className="tw:absolute tw:top-4 tw:right-4"
             color="primary"
             data-testid="user-profile-manage-btn"
             icon={DotsVertical}
-            size="lg"
+            size="xs"
             tooltip={t('label.manage-entity', {
               entity: t('label.profile'),
             })}
