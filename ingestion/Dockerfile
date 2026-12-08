@@ -43,12 +43,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 # cannot be installed. Pinning just those old-suffix packages to dhi.io at 1001, for this step
 # only, lets apt move them to the builds the repo serves. The base's MariaDB and PGDG pins
 # still win for every other package.
-# dhi.io can also lag Debian security: it served a curl rebuild needing libssl3t64 >= 3.5.10
-# while its own newest OpenSSL was 3.5.9, so librdkafka-dev could not be installed. OpenSSL is
-# pinned to Debian's archives for this step too, so the image takes Debian's security build.
+# dhi.io and Debian security also take turns being ahead on OpenSSL: dhi.io served a curl
+# rebuild needing libssl3t64 >= 3.5.10 while its own newest OpenSSL was 3.5.9. Every
+# src:openssl package is pinned at 1001 from both archives for this step, so apt takes the
+# newest build of the whole set from whichever one has it. Pinning it to Debian alone breaks
+# once dhi.io catches up: libssl3t64 matches the old-suffix pattern above (its version has
+# ~deb13uN) and would follow dhi.io, while libssl-dev, which needs the exact same version,
+# stayed on Debian.
 RUN apt-get -qq update \
   && dhi_old="$(dpkg-query -W -f '${Package} ${Version}\n' | awk '$2 ~ /[+]dhi[0-9]+$/ && $2 !~ /[+]deb[0-9]+u[0-9]+[+]dhi[0-9]+$/ {print $1}' | xargs)" \
-  && printf 'Package: src:openssl\nPin: release o=Debian\nPin-Priority: 1001\n\n' > /etc/apt/preferences.d/zz-dhi-resync \
+  && printf 'Package: src:openssl\nPin: release o=Debian\nPin-Priority: 1001\n\nPackage: src:openssl\nPin: origin "dhi.io"\nPin-Priority: 1001\n\n' > /etc/apt/preferences.d/zz-dhi-resync \
   && if [ -n "$dhi_old" ]; then printf 'Package: %s\nPin: origin "dhi.io"\nPin-Priority: 1001\n' "$dhi_old" >> /etc/apt/preferences.d/zz-dhi-resync; fi \
   && apt-get -qq install -y --allow-downgrades \
   build-essential \
