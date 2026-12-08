@@ -177,7 +177,7 @@ export interface DataAssetViewParts {
 
 /**
  * A data asset's card: the shared header, a Tier pill before the type's own
- * pills, and the Owner row that data assets always show ("—" when empty).
+ * pills, and the Owner row that data assets always show ("--" when empty).
  * Deleted wins over the type's status.
  */
 export const getDataAssetHoverCardView = (

@@ -267,6 +267,41 @@ describe('ContextCard.Header', () => {
     expect(screen.getByRole('img', { name: 'User' })).toHaveTextContent('AJ');
   });
 
+  it('draws a logo in the family tile in place of the glyph', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/snowflake.svg"
+        title="snowflake_prod"
+        typeLabel="Database Service"
+      />
+    );
+    const tile = screen.getByRole('img', { name: 'Database Service' });
+
+    expect(within(tile).getByTestId('context-card-icon-logo')).toHaveAttribute(
+      'src',
+      '/logos/snowflake.svg'
+    );
+    expect(tile.querySelector('svg')).toBeNull();
+  });
+
+  it('falls back to the glyph when the logo fails to load', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/missing.svg"
+        title="snowflake_prod"
+      />
+    );
+
+    fireEvent.error(screen.getByTestId('context-card-icon-logo'));
+
+    expect(screen.queryByTestId('context-card-icon-logo')).toBeNull();
+    expect(
+      screen.getByTestId('context-card-icon-tile').querySelector('svg')
+    ).not.toBeNull();
+  });
+
   it('draws a node icon (an avatar) without the family tile', () => {
     render(
       <ContextCard.Header
@@ -873,7 +908,9 @@ describe('ContextCard edge cases', () => {
   it('no owner: the owner row stays with a dash', () => {
     tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
 
-    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '--'
+    );
   });
 
   it('many owners: three avatars then +N', () => {
