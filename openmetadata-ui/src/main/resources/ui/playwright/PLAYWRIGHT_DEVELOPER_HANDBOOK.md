@@ -652,7 +652,7 @@ its own and focusing a hidden element is a silent no-op.
 Only for controls the browser activates with Enter (buttons, links, menu items). A checkbox needs
 Space; a custom widget may need its own key. Check the target is a real `<button>` before switching.
 
-### ⚠️ CRITICAL: The :visible Selector Chain Pattern
+### ⚠️ CRITICAL: Resolve Popup Options at Click Time
 
 **This is the #1 cause of dropdown flakiness!**
 
@@ -673,7 +673,7 @@ await option.click();
 await expect(page.getByRole("listbox")).toBeHidden();
 ```
 
-**Why**: Stored `:visible` locators become stale when re-queried. Always chain them inline!
+**Why**: A stored popup locator goes stale when the popup re-renders. Resolve the option by role at click time instead of keeping a handle to the popup.
 
 ### Assert the Post-Click State
 

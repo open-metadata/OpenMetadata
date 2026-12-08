@@ -25,7 +25,7 @@ const onClick = jest.fn();
 describe('ApplicationCard', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders the title, plain-text description and no antd markup', () => {
+  it('renders the title and plain-text description', () => {
     render(
       <ApplicationCard
         appName="SearchIndexingApplication"

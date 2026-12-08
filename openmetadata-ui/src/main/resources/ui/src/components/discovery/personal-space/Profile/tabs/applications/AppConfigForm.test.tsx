@@ -72,7 +72,7 @@ const renderForm = (showHint = false) =>
 describe('AppConfigForm', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders a boolean as a toggle card with core-ui only', () => {
+  it('renders a boolean as a toggle card', () => {
     renderForm();
     const card = screen.getByTestId('toggle-card-active');
 

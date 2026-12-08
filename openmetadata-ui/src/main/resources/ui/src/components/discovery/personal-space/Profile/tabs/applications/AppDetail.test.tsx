@@ -206,7 +206,7 @@ describe('AppDetail', () => {
     mockPlugins = [];
   });
 
-  it('shows schedule, configuration and runs tabs with core-ui only', async () => {
+  it('shows schedule, configuration and runs tabs', async () => {
     await renderDetail();
 
     expect(tabNames()).toEqual([

@@ -83,7 +83,7 @@ describe('ApplicationsList', () => {
     });
   });
 
-  it('renders installed app cards with core-ui only', async () => {
+  it('renders installed app cards', async () => {
     await renderList();
 
     expect(

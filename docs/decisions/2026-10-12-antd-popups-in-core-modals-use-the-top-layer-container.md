@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR:2026-12-08-ant-design-is-removed-and-ui-core-components-replace-it
 - **Revisions:** v1 2026-10-12 (initial) · v2 2026-12-08 (superseded: antd is removed)
 - **Deciders:** Harshit Shah
-- **Guard:** `openmetadata-ui/src/main/resources/ui/src/components/common/DrawerPopupContainerProvider/DrawerPopupContainerProvider.tsx`
+- **Guard:** retired in v2: `DrawerPopupContainerProvider` (`openmetadata-ui/src/main/resources/ui/src/components/common/DrawerPopupContainerProvider/DrawerPopupContainerProvider.tsx`) was removed with antd
 - **Related:** open-metadata/openmetadata-collate#6895, ADR:2026-10-11-antd-imports-are-frozen-by-eslint-suppressions
 
 ## Context

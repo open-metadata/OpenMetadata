@@ -131,7 +131,7 @@ describe('AppInstall', () => {
     applicationsClassBase.appPluginRegistry = {};
   });
 
-  it('starts on the authorize step with core-ui only', async () => {
+  it('starts on the authorize step', async () => {
     await renderInstall();
 
     expect(screen.getByTestId('authorize-card')).toBeInTheDocument();

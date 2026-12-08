@@ -90,7 +90,7 @@ describe('MarketplaceAppDetail', () => {
     (getApplicationByName as jest.Mock).mockRejectedValue(new Error('404'));
   });
 
-  it('renders overview, publisher and resources with core-ui only', async () => {
+  it('renders overview, publisher and resources', async () => {
     await renderDetail();
 
     expect(screen.getByTestId('markdown')).toHaveTextContent(
