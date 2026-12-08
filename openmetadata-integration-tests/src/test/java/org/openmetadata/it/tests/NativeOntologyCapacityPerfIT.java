@@ -32,7 +32,8 @@ import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -80,7 +81,7 @@ import org.openmetadata.service.rdf.SafeRdfModelParser;
  * then fails in cleanup: deleting its hub concept exceeds
  * {@code OntologyWriteClosureLimits.CONCEPT_DELETION_IMPACT}, which this test does not raise.
  */
-@Isolated
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyCapacityPerfIT extends BaseOntologyApprovalIT {
   private static final int MEMBERS = Integer.getInteger("ontology.capacity.members", 2_000);

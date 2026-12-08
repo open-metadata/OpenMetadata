@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -60,7 +59,6 @@ import org.quartz.TriggerKey;
  * alone, as {@link AppsResourceIT} does.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class AppConfigurationSaveCheckIT {
   @Test

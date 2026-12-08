@@ -21,7 +21,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -29,7 +30,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.IdBatches;
 import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigration;
 
-@Isolated("migrates current data contracts and their version history")
+@Execution(ExecutionMode.SAME_THREAD)
 class ODCSCustomPropertiesMigrationIT {
   private static final String LEGACY_RULES =
       """

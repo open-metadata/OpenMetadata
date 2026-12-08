@@ -33,7 +33,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -67,10 +68,10 @@ import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
  * The class runs only under the RDF test profile and initializes the in-process Fuseki-backed
  * repository, mirroring {@code RdfResourceIT}.
  *
- * <p>Test isolation: {@link TestNamespace} for unique entity naming; {@link Isolated} because the
- * class toggles the process-wide RDF repository singleton via {@link RdfUpdater}.
+ * <p>Test isolation: {@link TestNamespace} for unique entity naming. The rdf lane starts the server
+ * with RDF on, so enabling it through {@link RdfUpdater} changes no shared state.
  */
-@Isolated
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfSemanticSearchIT {
 

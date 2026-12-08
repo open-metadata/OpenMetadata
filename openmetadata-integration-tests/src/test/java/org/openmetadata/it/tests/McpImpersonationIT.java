@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
@@ -45,7 +44,6 @@ import org.openmetadata.service.Entity;
 // The held-write test deploys an Enforce workflow, which receives the signals of every glossary
 // event, so the class runs alone, as ChangeRequestAdmissionIT does.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class McpImpersonationIT extends McpTestBase {
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
