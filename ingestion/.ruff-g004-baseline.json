@@ -2830,13 +2830,8 @@
       "62bdcd7e35f895d61be28df08b79d9dd521f449505007d32a7853f2e21dc936b": 1,
       "ad9b7f50a9826fa69dbb0dfc2a95e4577bd14dfd0165f24a32171f8d2f10f4c4": 1
     },
-    "ingestion/src/metadata/utils/secrets/azure_kv_secrets_manager.py": {
-      "2a48db7187ecb8e8d195f7d6544a391c30790d281bc24c559a0e8af451049890": 1,
-      "317ab75d5a2f313ff2b0b878d8a964fe2ad71f51d16783b873f9863acc2f58c7": 1
-    },
     "ingestion/src/metadata/utils/secrets/kubernetes_secrets_manager.py": {
       "6f5300a33087efdbc2b216d525d9cd8b433b8c533f3cf70c8a7645699d51f6bd": 1,
-      "cd1106f9b724caa9b9be248d4626f480c6cb6b5d7bc306690a616a2daa0701c7": 2,
       "f76bea071d3cb96174b2712761b159d247af02cbc3ca4e4fb15de0c4c9549831": 1
     },
     "ingestion/src/metadata/utils/source_hash.py": {

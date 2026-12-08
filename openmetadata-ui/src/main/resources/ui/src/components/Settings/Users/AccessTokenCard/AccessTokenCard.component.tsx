@@ -40,7 +40,6 @@ import Loader from '../../../common/Loader/Loader';
 import ConfirmationModal from '../../../Modals/ConfirmationModal/ConfirmationModal';
 import AuthMechanism from '../../Bot/BotDetails/AuthMechanism';
 import AuthMechanismForm from '../../Bot/BotDetails/AuthMechanismForm';
-import './access-token-card.less';
 import { MockProps } from './AccessTokenCard.interfaces';
 
 interface AccessTokenRevokeModalProps {
@@ -324,8 +323,11 @@ const AccessTokenCard: FC<MockProps> = ({
     <Card
       className={classNames(
         'access-token-card',
-        isBot ? 'page-layout-v1-left-panel mt-2 ' : '',
-        { disabled },
+        isBot ? 'mt-2' : '',
+        {
+          'disabled tw:select-none tw:cursor-not-allowed tw:opacity-50 tw:*:pointer-events-none':
+            disabled,
+        },
         isSCIMBot && 'scim-token-card'
       )}
       data-testid="center-panel">

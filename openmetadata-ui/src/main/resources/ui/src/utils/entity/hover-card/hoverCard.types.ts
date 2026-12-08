@@ -44,7 +44,7 @@ export type HoverCardRow =
       id: string;
       label: string;
       people: EntityReference[];
-      /** The owner row of a data asset stays and shows "—". */
+      /** The owner row of a data asset stays and shows "--". */
       showWhenEmpty?: boolean;
     }
   | {
@@ -66,6 +66,13 @@ export type HoverCardRow =
       metrics: EntityReference[];
     }
   | {
+      /** Plain name chips, such as a person's roles or persona. */
+      kind: 'refs';
+      id: string;
+      label: string;
+      refs: EntityReference[];
+    }
+  | {
       /** A single value such as a storage path. Omit the row when there is no value. */
       kind: 'text';
       id: string;
@@ -80,14 +87,22 @@ export type HoverCardRow =
 export interface HoverCardView {
   /** Picks the icon in the tile; the card component owns the type → icon map. */
   entityType: string;
+  /** A logo in the icon tile in place of the type glyph, such as a service's connector. */
+  iconSrc?: string;
+  /** A person's login: the card shows their avatar in place of the icon tile. */
+  avatarName?: string;
   typeLabel: string;
   title: string;
+  /** Beside the title, such as a user's "Admin". */
+  titleBadge?: HoverCardBadge;
   path: string[];
   status?: HoverCardStatus;
   description?: string;
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
   visualText?: string;
+  /** Tag chips beside the badges, such as a tag card's own chip in its colour. */
+  visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
   pills: ContextCardPill[];

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { HelpCircle } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Avatar } from '../components/base/avatar/avatar';
 import {
   Badge,

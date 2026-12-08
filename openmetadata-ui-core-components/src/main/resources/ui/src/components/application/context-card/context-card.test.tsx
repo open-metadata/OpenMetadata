@@ -267,6 +267,78 @@ describe('ContextCard.Header', () => {
     expect(screen.getByRole('img', { name: 'User' })).toHaveTextContent('AJ');
   });
 
+  it('draws a logo in the family tile in place of the glyph', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/snowflake.svg"
+        title="snowflake_prod"
+        typeLabel="Database Service"
+      />
+    );
+    const tile = screen.getByRole('img', { name: 'Database Service' });
+
+    expect(within(tile).getByTestId('context-card-icon-logo')).toHaveAttribute(
+      'src',
+      '/logos/snowflake.svg'
+    );
+    expect(tile.querySelector('svg')).toBeNull();
+  });
+
+  it('falls back to the glyph when the logo fails to load', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/missing.svg"
+        title="snowflake_prod"
+      />
+    );
+
+    fireEvent.error(screen.getByTestId('context-card-icon-logo'));
+
+    expect(screen.queryByTestId('context-card-icon-logo')).toBeNull();
+    expect(
+      screen.getByTestId('context-card-icon-tile').querySelector('svg')
+    ).not.toBeNull();
+  });
+
+  it('draws a badge beside the title, and none without one', () => {
+    const { rerender } = render(
+      <ContextCard.Header
+        title="Aaron Johnson"
+        titleBadge={<span>Admin</span>}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      'Aaron Johnson'
+    );
+    expect(screen.getByTestId('context-card-title-badge')).toHaveTextContent(
+      'Admin'
+    );
+
+    rerender(<ContextCard.Header title="Aaron Johnson" />);
+
+    expect(screen.queryByTestId('context-card-title-badge')).toBeNull();
+  });
+
+  it('takes a control as its title, such as a link to a profile', () => {
+    render(
+      <ContextCard.Header
+        title={
+          <a data-card-control href="/users/aaron">
+            Aaron Johnson
+          </a>
+        }
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'Aaron Johnson' })).toHaveAttribute(
+      'href',
+      '/users/aaron'
+    );
+  });
+
   it('draws a node icon (an avatar) without the family tile', () => {
     render(
       <ContextCard.Header
@@ -873,7 +945,9 @@ describe('ContextCard edge cases', () => {
   it('no owner: the owner row stays with a dash', () => {
     tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
 
-    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '--'
+    );
   });
 
   it('many owners: three avatars then +N', () => {
