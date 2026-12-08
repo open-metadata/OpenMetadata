@@ -328,6 +328,19 @@ describe('SearchClassBase', () => {
     expect(result).toBe(expected);
   });
 
+  it('links a document to its preview in the documents list', () => {
+    const result = searchClassBase.getEntityLink({
+      id: 'b1f3c2d4-0000-4000-8000-000000000001',
+      fullyQualifiedName: 'drive.folder.report.pdf',
+      entityType: EntityType.CONTEXT_FILE,
+      name: 'report.pdf',
+    } as Parameters<typeof searchClassBase.getEntityLink>[0]);
+
+    expect(result).toBe(
+      '/context-center/documents?document=b1f3c2d4-0000-4000-8000-000000000001'
+    );
+  });
+
   it('should not call getTestSuiteDetailsPath if entity type is not TestSuite', () => {
     searchClassBase.getEntityLink({
       fullyQualifiedName: 'test.testSuite',
