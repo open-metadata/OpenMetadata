@@ -50,6 +50,7 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -1327,6 +1328,44 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    String name = ns.prefix("csv_editor_import");
+    String fqn = table.getFullyQualifiedName() + "." + name;
+    OpenMetadataClient editor =
+        clientGrantedOnTestCase(
+            ns.shortPrefix("csvedit"), MetadataOperation.CREATE, MetadataOperation.EDIT_ALL);
+    String missingTestDefinition =
+        String.join(",", ns.prefix("csv_editor_missing"), "", "", "", table.getFullyQualifiedName())
+            + ",".repeat(7)
+            + "\n";
+
+    CsvImportResult created =
+        importAsyncForTable(
+            editor, table, displayNameCsv(table, name, "Created") + missingTestDefinition);
+
+    List<String> createdRows = importRows(created);
+    assertTrue(
+        createdRows.getFirst().startsWith(EntityCsv.IMPORT_SUCCESS + ",")
+            && createdRows.getFirst().contains(EntityCsv.ENTITY_CREATED),
+        created.getImportResultsCsv());
+    assertTrue(
+        createdRows.get(1).startsWith(EntityCsv.IMPORT_FAILED + ",")
+            && createdRows.get(1).contains(EntityCsv.fieldRequired(3)),
+        created.getImportResultsCsv());
+    assertEquals("Created", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+
+    CsvImportResult updated =
+        importAsyncForTable(editor, table, displayNameCsv(table, name, "Updated"));
+
+    assertAllRowsPassed(updated);
+    assertTrue(
+        importRows(updated).getFirst().contains(EntityCsv.ENTITY_UPDATED),
+        updated.getImportResultsCsv());
+    assertEquals("Updated", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+  }
+
+  @Test
   void csvImport_dryRunMatchesRealImportRowResults(TestNamespace ns) {
     Table table = createTable(ns);
     TestDefinition disabled = disableDefinition(createTableDefinition(ns, "csv_match_disabled"));
@@ -1458,6 +1497,37 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             "",
             "")
         + "\n";
+  }
+
+  private static String displayNameCsv(Table table, String name, String displayName) {
+    return CSV_HEADER
+        + String.join(
+            ",",
+            name,
+            displayName,
+            "",
+            "tableRowCountToEqual",
+            table.getFullyQualifiedName(),
+            "",
+            ROW_COUNT_100,
+            "",
+            "",
+            "",
+            "",
+            "")
+        + "\n";
+  }
+
+  private static CsvImportResult importAsyncForTable(
+      OpenMetadataClient client, Table table, String csv) throws Exception {
+    String submitted =
+        client.testCases().importCsvAsync(table.getFullyQualifiedName(), csv, false, "table");
+    String jobId = JsonUtils.readTree(submitted).path("jobId").asText();
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    String result =
+        jobs.request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null).body();
+    return JsonUtils.readValue(result, CsvImportResult.class);
   }
 
   private static final String CSV_HEADER =
@@ -3554,12 +3624,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             version ->
                 assertMaskedTestCase(
                     JsonUtils.readOrConvertValue(version, TestCase.class), testCase));
-    List<TestCaseResult> results =
-        JsonUtils.convertObjects(
-            readerClient.testCaseResults().get(testCase.getFullyQualifiedName()).getData(),
-            TestCaseResult.class);
-    assertEquals(1, results.size());
-    assertNull(results.getFirst().getResult());
+    ListResponse<TestCaseResult> resultsResponse =
+        readerClient.testCaseResults().get(testCase.getFullyQualifiedName());
+    assertEquals(1, resultsResponse.getData().size());
+    for (TestCaseResult item : resultsResponse.getData()) {
+      assertEquals(testCase.getFullyQualifiedName(), item.getTestCaseFQN());
+      assertNull(item.getResult());
+    }
 
     Awaitility.await("all test case read paths mask PII")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
@@ -3669,18 +3740,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                                 .path("_source")
                                 .has("result")),
                     () -> {
-                      List<TestCaseResult> searchedResults =
-                          JsonUtils.convertObjects(
-                              readerClient
-                                  .testCaseResults()
-                                  .searchList(
-                                      new ListParams()
-                                          .addFilter(
-                                              "testCaseFQN", testCase.getFullyQualifiedName()))
-                                  .getData(),
-                              TestCaseResult.class);
-                      assertEquals(1, searchedResults.size());
-                      assertNull(searchedResults.getFirst().getResult());
+                      ListResponse<TestCaseResult> searchedResults =
+                          readerClient
+                              .testCaseResults()
+                              .searchList(
+                                  new ListParams()
+                                      .addFilter("testCaseFQN", testCase.getFullyQualifiedName()));
+                      assertEquals(1, searchedResults.getData().size());
+                      for (TestCaseResult item : searchedResults.getData()) {
+                        assertEquals(testCase.getFullyQualifiedName(), item.getTestCaseFQN());
+                        assertNull(item.getResult());
+                      }
                     },
                     () -> {
                       TestCaseResult latest =
@@ -4700,6 +4770,22 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertFalse(
                   latest.path("testDefinition").path("id").asText().isEmpty(),
                   "the requested `testDefinition` field must be resolved, got: " + response);
+
+              ListResponse<TestCaseResult> sdkLatest =
+                  client
+                      .testCaseResults()
+                      .searchLatest(
+                          new ListParams()
+                              .addFilter("testCaseFQN", testCaseFQN)
+                              .setFields(TEST_CASE_RESULT_FIELDS));
+              assertEquals(1, sdkLatest.getData().size());
+              for (TestCaseResult item : sdkLatest.getData()) {
+                assertEquals(testCaseFQN, item.getTestCaseFQN());
+                assertNotNull(item.getTestCase());
+                assertEquals(testCase.getId(), item.getTestCase().getId());
+                assertNotNull(item.getTestDefinition());
+                assertNotNull(item.getTestDefinition().getId());
+              }
             });
   }
 
@@ -5042,13 +5128,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   private static OpenMetadataClient clientGrantedOnTestCase(
-      String uniquePrefix, MetadataOperation operation) {
+      String uniquePrefix, MetadataOperation... operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Rule allow =
         new Rule()
             .withName(uniquePrefix + "_allow")
             .withResources(List.of(Entity.TEST_CASE))
-            .withOperations(List.of(operation))
+            .withOperations(List.of(operations))
             .withEffect(Rule.Effect.ALLOW);
     Policy policy =
         admin
@@ -5056,7 +5142,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .create(
                 new CreatePolicy()
                     .withName(uniquePrefix + "_policy")
-                    .withDescription("Grants one test case operation for a permission IT")
+                    .withDescription("Grants test case operations for a permission IT")
                     .withRules(List.of(allow)));
     Role role =
         admin
@@ -5627,6 +5713,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             });
   }
 
+  /** The Explore panel's incidents tab lists a table's latest incidents by origin. */
+  @Test
+  void test_failedResultOpensANewIncidentListedForItsTable(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("incident_by_origin"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "10")
+            .create();
+    client
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Failed)
+                .withResult("Row count 15 exceeded maximum 10"));
+
+    Awaitility.await("the table's latest incidents list the failure as New")
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(TestCaseResolutionStatusTypes.New),
+                    latestIncidentTypesOf(client, table, testCase)));
+  }
+
+  private List<TestCaseResolutionStatusTypes> latestIncidentTypesOf(
+      OpenMetadataClient client, Table table, TestCase testCase) {
+    final ListParams params =
+        new ListParams()
+            .withLatest(true)
+            .withLimit(100)
+            .addFilter("originEntityFQN", table.getFullyQualifiedName());
+    return client.testCaseResolutionStatuses().list(params).getData().stream()
+        .filter(status -> testCase.getId().equals(status.getTestCaseReference().getId()))
+        .map(TestCaseResolutionStatus::getTestCaseResolutionStatusType)
+        .toList();
+  }
+
   @Test
   void test_incidentReopensAsNewAfterResolveAndNewFailure(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -5937,15 +6067,14 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .orElse(null);
   }
 
-  private org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestIncidentStatus(
+  private TestCaseResolutionStatus latestIncidentStatus(
       OpenMetadataClient client, String testCaseFqn) {
     ListParams params =
         new ListParams().withLatest(true).withLimit(10).addFilter("testCaseFQN", testCaseFqn);
-    ListResponse<?> response = client.testCaseResolutionStatuses().searchList(params);
+    ListResponse<TestCaseResolutionStatus> response =
+        client.testCaseResolutionStatuses().searchList(params);
     assertEquals(1, response.getData().size());
-    return JsonUtils.convertValue(
-        response.getData().get(0),
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatus.class);
+    return response.getData().getFirst();
   }
 
   @Test
@@ -8305,6 +8434,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(
         singleStatus.contains(failedTestCase.getName()),
         "A single status must keep filtering on that status only");
+  }
+
+  /**
+   * The landing page's Data Quality card, scoped to "My data", lists failing tests with {@code
+   * owner=<user>&testCaseStatus=Failed}. A test inherits its table's owner, so a failing test on a
+   * table the user owns is listed, and one on a table they do not own is not.
+   */
+  @Test
+  void test_searchListByOwnerAndFailedStatus_listsFailingTestsOnOwnedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table owned = createTable(ns);
+    Table fetched = client.tables().get(owned.getId().toString(), "owners");
+    fetched.setOwners(List.of(shared.USER1_REF));
+    client.tables().update(fetched.getId().toString(), fetched);
+    Table unowned = createTable(ns);
+
+    TestCase ownedFailure =
+        createTestCaseWithStatus(client, ns, owned, "owned_failed", TestCaseStatus.Failed);
+    TestCase unownedFailure =
+        createTestCaseWithStatus(client, ns, unowned, "unowned_failed", TestCaseStatus.Failed);
+    String mine = "owner=" + shared.USER1.getName() + "&testCaseStatus=Failed";
+
+    String ownedLink = String.format("<#E::table::%s>", owned.getFullyQualifiedName());
+    String unownedLink = String.format("<#E::table::%s>", unowned.getFullyQualifiedName());
+
+    Awaitility.await("search/list scoped to an owner lists the failing test on their table")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, ownedLink, mine)
+                      .contains(ownedFailure.getName()));
+              // Indexed: without the owner filter the other table's failure is listed.
+              assertTrue(
+                  searchListTestCaseNames(client, unownedLink, "testCaseStatus=Failed")
+                      .contains(unownedFailure.getName()));
+            });
+
+    assertFalse(
+        searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
+        "a failing test on a table the user does not own is not theirs");
   }
 
   @Test

@@ -73,6 +73,7 @@ import {
 } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
@@ -80,7 +81,6 @@ import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import '../../MyData/Widgets/FeedsWidget/feeds-widget.less';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
@@ -107,11 +107,6 @@ const TaskTabNew = withSuspenseFallback(
     }))
   )
 );
-
-const componentsVisibility = {
-  showThreadIcon: false,
-  showRepliesContainer: true,
-};
 
 /**
  * The three task-count scopes: my own profile counts every task visible to me,
@@ -383,22 +378,18 @@ const ActivityFeedTabList = ({
 
   return (
     <ActivityFeedListV1New
-      hidePopover
       activeFeedId={selectedActivity?.id ?? selectedThread?.id}
       activityList={isAllTab ? activityEvents : undefined}
-      componentsVisibility={componentsVisibility}
       emptyPlaceholderDescription={emptyPlaceholderDescription}
       emptyPlaceholderText={emptyPlaceholderText}
       feedList={entityThread}
       handlePanelResize={onPanelResize}
       isForFeedTab={false}
-      isFullWidth={isFullWidth}
       isLoading={isReplacingList || (isAllTab && Boolean(isActivityLoading))}
       selectedActivity={selectedActivity}
       selectedThread={selectedThread}
       showThread={false}
       onActivityClick={onActivityClick}
-      onAfterClose={onAfterClose}
       onFeedClick={onFeedClick}
     />
   );
@@ -485,6 +476,7 @@ const ActivityFeedTabRightPanel = ({
 };
 
 const ClassicActivityFeedTab = ({
+  bordered = true,
   owners = [],
   columns,
   entityType,
@@ -556,7 +548,7 @@ const ClassicActivityFeedTab = ({
   );
 
   const entityTypeTask = useMemo(
-    () => (selectedTask?.about?.type as EntityType) ?? EntityType.TABLE,
+    () => (selectedTask && getTaskEntityType(selectedTask)) ?? EntityType.TABLE,
     [selectedTask]
   );
 
@@ -1079,11 +1071,6 @@ const ClassicActivityFeedTab = ({
             showActivityFeedEditor
             showThread
             feed={selectedThread}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
           />
         </div>
       );
@@ -1093,15 +1080,7 @@ const ClassicActivityFeedTab = ({
       // Activities are read-only change events — no comment editor / replies.
       return (
         <div id="activity-panel">
-          <FeedPanelBodyV1New
-            isOpenInDrawer
-            activity={selectedActivity}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
-          />
+          <FeedPanelBodyV1New isOpenInDrawer activity={selectedActivity} />
         </div>
       );
     }
@@ -1123,6 +1102,7 @@ const ClassicActivityFeedTab = ({
   return (
     <div
       className={classNames('activity-feed-tab', {
+        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
         'two-panel-layout-container':
           layoutType === ActivityFeedLayoutType.TWO_PANEL,
       })}>

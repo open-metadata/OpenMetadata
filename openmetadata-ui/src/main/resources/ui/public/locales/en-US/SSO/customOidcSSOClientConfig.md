@@ -41,6 +41,11 @@ $$section
   - **This field is read-only** - it cannot be edited
   - **Copy this exact URL** and add it to your OIDC provider's allowed redirect URIs list
   - Format is always: `{your-domain}/callback`
+
+**MCP sign-in**
+
+- Enable the authorization code grant for this client. MCP requests `response_type=code`. Keep the existing browser redirect and its response type (the public web app defaults to `id_token`).
+- Add `<om-url>/mcp/callback` to your provider’s allowed redirect URIs. Use the external address where users reach the OpenMetadata MCP server, for example `https://catalog.example.com/mcp/callback`.
 $$
 
 $$section
@@ -159,7 +164,10 @@ $$section
 - **Definition:** List of user principals who should have admin access.
 - **Example:** ["admin", "sysadmin", "john.doe"]
 - **Why it matters:** Grants administrative privileges to specific users.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 - **Security:** Ensure these users are trusted administrators.
 $$
 

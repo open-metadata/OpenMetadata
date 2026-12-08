@@ -35,7 +35,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.service.search.opensearch.SafeResponseConsumer;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -70,8 +70,8 @@ import os.org.opensearch.client.transport.httpclient5.HttpAsyncResponseConsumerF
 class OpensearchHC5ReactorReproIT {
 
   @Container
-  static OpensearchContainer<?> opensearch =
-      new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+  static OpenSearchContainer<?> opensearch =
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")
           .withEnv("DISABLE_SECURITY_PLUGIN", "true")

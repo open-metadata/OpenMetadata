@@ -12,7 +12,6 @@
  */
 
 import classNames from 'classnames';
-import { noop } from 'lodash';
 import {
   forwardRef,
   HTMLAttributes,
@@ -20,13 +19,10 @@ import {
   LegacyRef,
   useImperativeHandle,
   useRef,
-  useState,
 } from 'react';
 import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFallback';
 import { getBackendFormat, HTMLToMarkdown } from '../../../utils/FeedUtilsPure';
 import { EditorContentRef } from '../../common/RichTextEditor/RichTextEditor.interface';
-import { KeyHelp } from './KeyHelp';
-import { SendButton } from './SendButton';
 const FeedEditor = withSuspenseFallback(
   lazy(() =>
     import('../FeedEditor/FeedEditor').then((m) => ({
@@ -62,18 +58,15 @@ const ActivityFeedEditor = forwardRef<EditorContentRef, ActivityFeedEditorProp>(
     ref
   ) => {
     const editorRef = useRef<EditorContentRef>();
-    const [editorValue, setEditorValue] = useState<string>('');
 
     const onChangeHandler = (value: string) => {
       const markdown = HTMLToMarkdown.turndown(value);
       const backendFormat = getBackendFormat(markdown);
-      setEditorValue(markdown);
       onTextChange && onTextChange(backendFormat);
     };
 
     const onSaveHandler = () => {
       if (editorRef.current && editorRef.current?.getEditorContent()) {
-        setEditorValue('');
         editorRef.current?.clearEditorContent();
         const message = getBackendFormat(editorRef.current?.getEditorContent());
         onSave && onSave(message);
@@ -84,9 +77,10 @@ const ActivityFeedEditor = forwardRef<EditorContentRef, ActivityFeedEditorProp>(
      * Handle forward ref logic and provide method access to parent component
      */
     useImperativeHandle(ref, () => ({
-      getEditorContent: editorRef.current?.getEditorContent ?? (() => ''),
-      clearEditorContent: editorRef.current?.clearEditorContent ?? noop,
-      setEditorContent: editorRef.current?.setEditorContent ?? noop,
+      getEditorContent: () => editorRef.current?.getEditorContent() ?? '',
+      clearEditorContent: () => editorRef.current?.clearEditorContent(),
+      setEditorContent: (content: string) =>
+        editorRef.current?.setEditorContent(content),
     }));
 
     return (
@@ -105,16 +99,7 @@ const ActivityFeedEditor = forwardRef<EditorContentRef, ActivityFeedEditorProp>(
           onChangeHandler={onChangeHandler}
           onSave={onSaveHandler}
         />
-        {editAction ?? (
-          <>
-            <SendButton
-              className="activity-feed-editor-send-btn"
-              editorValue={editorValue}
-              onSaveHandler={onSaveHandler}
-            />
-            <KeyHelp editorValue={editorValue} />
-          </>
-        )}
+        {editAction}
       </div>
     );
   }

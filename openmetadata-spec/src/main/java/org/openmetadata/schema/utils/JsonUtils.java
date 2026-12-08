@@ -148,6 +148,7 @@ public final class JsonUtils {
     // "+05:30", etc.) and 0..9 fractional second digits, as well as epoch milliseconds, while
     // keeping serialization on the millisecond UTC format above.
     OBJECT_MAPPER.registerModule(lenientDateModule());
+    OBJECT_MAPPER.registerModule(RefreshFrequencyDeserializer.module());
 
     JSONP_MAPPER = OBJECT_MAPPER.copy().registerModule(new JSONPModule());
 

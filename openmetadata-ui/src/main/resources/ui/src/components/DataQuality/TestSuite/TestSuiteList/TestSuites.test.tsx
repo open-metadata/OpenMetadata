@@ -603,14 +603,19 @@ describe('TestSuites component', () => {
     });
   });
 
-  it('should render no data placeholder, if there is no permission', async () => {
+  it('should render the empty state, not a permission screen, when the list API refuses a caller without a view grant', async () => {
     testSuitePermission[Operation.ViewAll] = false;
+    (getListTestSuitesBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
 
     render(<TestSuites />, { wrapper: MemoryRouter });
 
+    expect(await screen.findByTestId('empty-placeholder')).toBeInTheDocument();
+    expect(getListTestSuitesBySearch).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByTestId('permission-error-placeholder')
-    ).toBeInTheDocument();
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 
   it('should render table rows with name, tests, success and owner cells', async () => {

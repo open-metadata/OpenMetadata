@@ -95,9 +95,12 @@ describe('ExploreTree', () => {
         <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
       );
 
-      await waitFor(() => {
-        expect(queryByTestId('loader')).not.toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(queryByTestId('loader')).not.toBeInTheDocument();
+        },
+        { timeout: 5000 }
+      );
 
       expect(Boolean(queryByTestId('no-data-placeholder'))).toBe(
         hasPlaceholder
@@ -111,9 +114,14 @@ describe('ExploreTree', () => {
     );
 
     // Wait for loader to disappear
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     expect(getByText('label.database-plural')).toBeInTheDocument();
     expect(getByText('label.dashboard-plural')).toBeInTheDocument();
@@ -134,9 +142,14 @@ describe('ExploreTree', () => {
       />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     const databaseNode = getTreeRow(getByText('label.database-plural'));
     const dashboardNode = getTreeRow(getByText('label.dashboard-plural'));
@@ -155,9 +168,14 @@ describe('ExploreTree', () => {
       />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(getByText('label.database-plural'));
 
@@ -185,9 +203,14 @@ describe('ExploreTree', () => {
       />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(getExpandButton(getByText('label.governance')));
 
@@ -212,9 +235,14 @@ describe('ExploreTree', () => {
       />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(getExpandButton(getByText('label.governance')));
     fireEvent.click(getByText('label.glossary-plural'));
@@ -265,9 +293,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     const filteredCall = searchQuerySpy.mock.calls.find(
       ([arg]) => mustLength(arg) > 0
@@ -328,9 +361,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     const filteredCall = searchQuerySpy.mock.calls.find(
       ([arg]) =>
@@ -376,9 +414,14 @@ describe('ExploreTree', () => {
       />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     const filteredCall = searchQuerySpy.mock.calls.find(
       ([arg]) =>
@@ -421,9 +464,14 @@ describe('ExploreTree', () => {
     const { queryByTestId, rerender } = render(
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     window.history.pushState(
       {},
@@ -507,9 +555,14 @@ describe('ExploreTree', () => {
       tierResolvers.Tier1();
     });
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(getExpandButton(getByText('label.governance')));
 
@@ -531,9 +584,14 @@ describe('ExploreTree', () => {
 
     // The spinner clears (no hang) and the categories still render, so the user
     // can keep browsing even though counts could not be fetched.
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     expect(getByText('label.database-plural')).toBeInTheDocument();
     expect(getByText('label.governance')).toBeInTheDocument();
@@ -642,9 +700,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(getExpandButton(await findByText('BigQuery')));
 
@@ -675,9 +738,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     await drillToServiceNode(findByText);
 
@@ -713,9 +781,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     await drillToServiceNode(findByText);
 
@@ -773,9 +846,14 @@ describe('ExploreTree', () => {
         <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
       );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     await drillToServiceNode(findByText);
 
@@ -852,9 +930,14 @@ describe('ExploreTree', () => {
       <ExploreTree onFieldValueSelect={jest.fn()} onTreeSelect={jest.fn()} />
     );
 
-    await waitFor(() => {
-      expect(queryByTestId('loader')).not.toBeInTheDocument();
-    });
+    // The tree loads asynchronously; on a busy runner that can outlast
+    // waitFor's 1s default, which made this suite flaky in CI.
+    await waitFor(
+      () => {
+        expect(queryByTestId('loader')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     // Selecting a category root is a browse click; reflect its browsePath so the
     // browse refresh fires without rebuilding (and so without the spinner).

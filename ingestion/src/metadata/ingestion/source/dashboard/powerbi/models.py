@@ -157,6 +157,7 @@ class PowerBITableSource(BaseModel):
     """
 
     expression: str | list[str] | None = None
+    schemaName: str | None = None  # noqa: N815
 
     @field_validator("expression", mode="before")
     @classmethod
@@ -183,6 +184,7 @@ class PowerBiTable(BaseModel):
     """
 
     name: str | None = None
+    isHidden: bool | None = False  # noqa: N815
     columns: list[PowerBiColumns] | None = None
     measures: list[PowerBiMeasures] | None = None
     description: str | None = None

@@ -1,5 +1,5 @@
 ---
-description: Component library — prefer openmetadata-ui-core-components; do not add Ant Design for new work
+description: Component library — use openmetadata-ui-core-components (UntitledUI), which replaced the removed Ant Design
 paths: "openmetadata-ui/src/main/resources/ui/**/*.{ts,tsx}"
 ---
 
@@ -13,7 +13,7 @@ Applies to UI `*.{ts,tsx}`. Consumed via the bare package name
   Design or MUI, and do not introduce new UI component-library dependencies.**
 - **Read the design-system spec before building a component.** The machine-readable specs live in
   `openmetadata-ui/src/main/resources/ui/specs/`: start at `specs/README.md` (it declares the two
-  stacks — go-forward **UntitledUI + Tailwind (`tw:`)** vs legacy **Ant Design + Less**, deprecated),
+  stacks — go-forward **UntitledUI + Tailwind (`tw:`)** vs legacy **Less**, deprecated),
   then read `specs/untitled/<component>.md` for the component you touch. `yarn tw-guard` blocks new
   `assets/svg/` raw-SVG files/imports and reports new `.less` files. `antd` is not installed.
 - Available components (all under
@@ -93,6 +93,6 @@ Applies to UI `*.{ts,tsx}`. Consumed via the bare package name
   Aria component to uncontrolled and can loop until "Maximum update depth exceeded". Enforced by
   `openmetadata-ui-patterns/no-undefined-controlled-prop`
   (ADR:2026-11-13-react-aria-controlled-props-are-cleared-with-null-not-undefined).
-- **Legacy**: Ant Design components remain in existing code but should be replaced with
-  `openmetadata-ui-core-components` equivalents when refactoring. For forms, do not use the legacy
-  Ant Design `getField`/`generateFormFields` (see `frontend-react.md` → Forms).
+- **Legacy**: Ant Design has been removed; UntitledUI through `openmetadata-ui-core-components`
+  replaced it. Remaining legacy is `.less` styling: move it to `tw:` utilities on core components
+  when refactoring.

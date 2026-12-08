@@ -11,18 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Button, Card, Skeleton } from '@openmetadata/ui-core-components';
+import { Box, Card, Skeleton } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import withSuspenseFallback from '../../../../components/AppRouter/withSuspenseFallback';
 import { FEED_MESSAGE_RENDERED_CONTENT_SELECTOR } from '../../../../constants/Feeds.constants';
 import { ActivityEventType } from '../../../../generated/entity/activity/activityEvent';
-import {
-  getFrontEndFormat,
-  MarkdownToHTMLConverter,
-} from '../../../../utils/FeedUtilsPure';
+import { getFrontEndFormat } from '../../../../utils/FeedUtilsPure';
 import { stripMarkdown } from '../../../../utils/RichTextStringUtils';
 import DeferredWidget from '../../../common/DeferredWidget/DeferredWidget.component';
 import { INBOX_RECESSED_SURFACE_CLASS } from '../../../discovery/personal-space/InboxPage/inbox.utils';
@@ -47,9 +43,6 @@ const ActivityOwnersFeed = withSuspenseFallback(
   )
 );
 
-const ActivityFeedEditor = withSuspenseFallback(
-  lazy(() => import('../../ActivityFeedEditor/ActivityFeedEditor'))
-);
 const CommentEditForm = withSuspenseFallback(
   lazy(() =>
     import('../../../common/CommentComposer/CommentComposer').then(
@@ -149,20 +142,9 @@ const FeedCardBodyNew = ({
   onEditCancel,
   showThread,
   isForFeedTab,
-  isFeedWidget,
   isThreadPanel,
 }: FeedCardBodyV1Props) => {
-  const { t } = useTranslation();
-  const [postMessage, setPostMessage] = useState<string>(message);
   const isActivityEvent = !isUndefined(activity);
-
-  const handleSave = useCallback(() => {
-    onUpdate?.(postMessage ?? '');
-  }, [onUpdate, postMessage]);
-
-  const getDefaultValue = (defaultMessage: string) => {
-    return MarkdownToHTMLConverter.makeHtml(getFrontEndFormat(defaultMessage));
-  };
 
   const feedBodyStyleCardsRender = useMemo(() => {
     if (isActivityEvent && activity) {
@@ -206,50 +188,7 @@ const FeedCardBodyNew = ({
     );
   }, [message, feed, isActivityEvent, activity, isForFeedTab, showThread]);
 
-  const feedBodyRender = useMemo(() => {
-    if (isEditPost) {
-      return (
-        <ActivityFeedEditor
-          focused
-          className="mb-8"
-          defaultValue={getDefaultValue(message)}
-          editAction={
-            <div className="d-flex justify-end gap-2 m-r-xss">
-              <Button
-                color="secondary-brand"
-                data-testid="cancel-button"
-                size="xs"
-                onPress={onEditCancel}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                data-testid="save-button"
-                isDisabled={!message.length}
-                size="xs"
-                onPress={handleSave}>
-                {t('label.save')}
-              </Button>
-            </div>
-          }
-          editorClass="is_edit_post"
-          onSave={handleSave}
-          onTextChange={(message) => setPostMessage(message)}
-        />
-      );
-    }
-
-    return feedBodyStyleCardsRender;
-  }, [
-    isEditPost,
-    message,
-    feedBodyStyleCardsRender,
-    handleSave,
-    onEditCancel,
-    t,
-  ]);
-
-  if (isEditPost && isThreadPanel) {
+  if (isEditPost) {
     return (
       <Box className="tw:mt-3 tw:min-w-0" direction="col">
         <CommentEditForm
@@ -267,10 +206,7 @@ const FeedCardBodyNew = ({
       className={classNames(
         'tw:overflow-y-auto',
         showThread
-          ? [
-              'tw:max-h-100',
-              isFeedWidget ? 'tw:mt-2.5 tw:px-4 tw:py-3' : 'tw:mt-5 tw:p-5',
-            ]
+          ? 'tw:mt-5 tw:max-h-100 tw:p-5'
           : 'tw:mt-0.5 tw:max-h-50 tw:p-5 tw:scrollbar-hide',
         // In the thread panels the card shares the drawer's surface, so the
         // message sits recessed into it, as the Inbox's does. Elsewhere it does
@@ -281,7 +217,7 @@ const FeedCardBodyNew = ({
           ? ['tw:border-transparent', INBOX_RECESSED_SURFACE_CLASS]
           : 'tw:dark:border-transparent tw:dark:bg-primary'
       )}>
-      {feedBodyRender}
+      {feedBodyStyleCardsRender}
     </Card>
   );
 };

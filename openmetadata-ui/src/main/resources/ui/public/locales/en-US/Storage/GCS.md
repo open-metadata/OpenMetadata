@@ -16,6 +16,8 @@ For all the buckets that we want to ingest, we need to provide the following:
 - `storage.objects.get`
 - `storage.objects.list`
 
+Bucket size and object counts are read from Cloud Monitoring, so also grant `monitoring.timeSeries.list` (included in `roles/monitoring.viewer`) on the bucket's project. Without it those values show as 0.
+
 ## Connection Details
 
 $$section

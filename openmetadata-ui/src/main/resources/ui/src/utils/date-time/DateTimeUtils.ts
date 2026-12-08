@@ -589,7 +589,31 @@ export const getSevenDaysStartGMTArrayInMillis = () => {
   return sevenDaysStartGMTArrayInMillis;
 };
 
-export const getScheduleDescriptionTexts = (scheduleInterval: string) => {
+/**
+ * A schedule as one phrase ("At 06:00", "At 00:00, only on Monday"). Falls
+ * back to the raw value when it is not a cron expression or cronstrue has not
+ * loaded yet (call `ensureCronstrueLoaded` first).
+ */
+export const getCronDescription = (cron: string): string => {
+  let description = cron;
+
+  try {
+    description =
+      cronstrueModule?.default.toString(cron, {
+        use24HourTimeFormat: getActiveTimeFormat() === '24h',
+        locale: getCurrentLocaleForConstrue(),
+      }) ?? cron;
+  } catch {
+    description = cron;
+  }
+
+  return description;
+};
+
+export const getScheduleDescriptionTexts = (
+  scheduleInterval: string,
+  timezone?: string
+) => {
   if (!cronstrueModule) {
     loadCronstrue();
 
@@ -605,9 +629,11 @@ export const getScheduleDescriptionTexts = (scheduleInterval: string) => {
       }
     );
     const firstSentenceEndIndex = scheduleDescription.indexOf(',');
-    const descriptionFirstPart = scheduleDescription
+    const scheduleTime = scheduleDescription
       .slice(0, firstSentenceEndIndex)
       .trim();
+    const descriptionFirstPart =
+      scheduleTime && timezone ? `${scheduleTime} (${timezone})` : scheduleTime;
     const descriptionSecondPart = capitalize(
       scheduleDescription.slice(firstSentenceEndIndex + 1).trim()
     );

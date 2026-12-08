@@ -33,6 +33,7 @@ import {
   Container,
   ContextCenter,
   CpuChip01,
+  Cube01,
   Dashboard,
   DashboardDataModel,
   DashboardService,
@@ -94,7 +95,6 @@ import {
   Topic,
   User01,
 } from '@openmetadata/ui-core-components/icons';
-import React from 'react';
 import { AssetsUnion } from '../components/DataAssets/AssetsSelectionModal/AssetSelectionModal.interface';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
@@ -346,7 +346,7 @@ export const ENTITY_ICON_MAPPER: Record<
     iconClass: string;
     bgClass: string;
     borderClass: string;
-    icon: React.ElementType;
+    icon: SvgComponent;
   }
 > = {
   [EntityType.TABLE]: {
@@ -408,6 +408,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_GRAY_BLUE_50,
     borderClass: BORDER_UTILITY_GRAY_BLUE_200,
     icon: GlossaryTerm,
+  },
+  [EntityType.ONTOLOGY_CONCEPT]: {
+    iconClass: TEXT_UTILITY_GRAY_BLUE_500,
+    bgClass: BG_UTILITY_GRAY_BLUE_50,
+    borderClass: BORDER_UTILITY_GRAY_BLUE_200,
+    icon: Cube01,
   },
   [EntityType.STORAGE_SERVICE]: {
     iconClass: TEXT_UTILITY_WARNING_600,
@@ -859,4 +865,15 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_GRAY_200,
     icon: SlashDivider,
   },
+};
+
+// Settings-card tile (glyph + tinted background) for an entity type.
+export const getEntitySettingIcon = (entityType: string) => {
+  const { icon, bgClass, iconClass } =
+    ENTITY_ICON_MAPPER[entityType] ?? ENTITY_ICON_MAPPER.default;
+
+  return {
+    icon,
+    iconClassName: `${bgClass} ${iconClass}`,
+  };
 };
