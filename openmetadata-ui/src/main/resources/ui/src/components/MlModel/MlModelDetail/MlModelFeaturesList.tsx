@@ -211,7 +211,7 @@ const MlModelFeaturesList = () => {
                           onClick={(event) =>
                             handleColumnClick(feature, event)
                           }>
-                          {feature.name}
+                          {getEntityName(feature)}
                         </Typography>
                       </Grid.Item>
                       <Grid.Item className="layout-column" span={24}>

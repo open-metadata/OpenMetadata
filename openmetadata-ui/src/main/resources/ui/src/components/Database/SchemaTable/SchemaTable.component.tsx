@@ -92,6 +92,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
+import { toChildFieldSortBy } from '../../../utils/EntitySortUtils';
 import { getEntityColumnFQN } from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
@@ -327,7 +328,7 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
           ...(tagsParam ? { tags: tagsParam } : {}),
           ...(glossaryTermsParam ? { glossaryTerms: glossaryTermsParam } : {}),
@@ -391,7 +392,7 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
         });
         if (!isLatest()) {
@@ -843,7 +844,21 @@ const SchemaTable = () => {
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
-      const { displayName } = record;
+      const hasDisplayName = !isEmpty(record.displayName);
+      const primaryLabelClassName =
+        'm-b-0 d-block break-word cursor-pointer text-link-color';
+      // The display name leads when set; the column name stays as a secondary line.
+      const nameLabel = (
+        <Typography
+          className={
+            hasDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
+          }
+          color={hasDisplayName ? 'secondary' : undefined}
+          data-testid="column-name"
+          size={hasDisplayName ? 'text-xs' : undefined}>
+          {renderHighlightedText(highlightSearchText(name, searchText))}
+        </Typography>
+      );
 
       return (
         <div className="d-inline-flex flex-column hover-icon-group tw:max-w-full">
@@ -854,13 +869,17 @@ const SchemaTable = () => {
                 columnConstraint: record.constraint,
                 tableConstraints,
               })}
-              <Typography
-                className={classNames(
-                  'm-b-0 d-block break-word cursor-pointer text-link-color'
-                )}
-                data-testid="column-name">
-                {renderHighlightedText(highlightSearchText(name, searchText))}
-              </Typography>
+              {hasDisplayName ? (
+                <Typography
+                  className={primaryLabelClassName}
+                  data-testid="column-display-name">
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
+                </Typography>
+              ) : (
+                nameLabel
+              )}
             </div>
             <div className="d-flex items-center gap-2">
               {editDisplayNamePermission && (
@@ -887,15 +906,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {isEmpty(displayName) ? null : (
-            <Typography
-              className="m-b-0 d-block break-word"
-              data-testid="column-display-name">
-              {renderHighlightedText(
-                highlightSearchText(getEntityName(record), searchText)
-              )}
-            </Typography>
-          )}
+          {hasDisplayName ? nameLabel : null}
         </div>
       );
     },

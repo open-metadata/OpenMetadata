@@ -153,11 +153,12 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @DefaultValue("non-deleted")
           Include include,
       @Parameter(
-              description = "Sort tasks by. Supported values: 'name' (default), 'ordinalPosition'",
+              description =
+                  "Sort tasks by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,

@@ -29,6 +29,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { File } from '../../../../generated/entity/data/file';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
+import { useNameSort } from '../../../../hooks/useNameSort';
 import { useTableFilters } from '../../../../hooks/useTableFilters';
 import { searchQuery } from '../../../../rest/searchAPI';
 import { buildSchemaQueryFilter } from '../../../../utils/DatabaseSchemaDetailsUtils';
@@ -37,7 +38,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  FILE_SORT_URL_KEY,
+} from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import {
   descriptionTableObject,
@@ -74,6 +78,20 @@ function FilesTable({
     return searchData.file as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      paging.handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [paging.handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } = useNameSort(
+    resetToFirstPage,
+    FILE_SORT_URL_KEY
+  );
+  const isSearchPaged = Boolean(searchValue || nameSort);
+
   const searchFiles = useCallback(
     async (searchValue: string, pageNumber = INITIAL_PAGING_VALUE) => {
       setIsLoading(true);
@@ -90,6 +108,8 @@ function FilesTable({
           searchIndex: SearchIndex.FILE,
           includeDeleted: showDeleted,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((file) => file._source);
         const total = response.hits.total.value;
@@ -101,7 +121,7 @@ function FilesTable({
         setIsLoading(false);
       }
     },
-    [serviceFqn, showDeleted, paging, setFiles, setIsLoading]
+    [serviceFqn, showDeleted, paging, setFiles, setIsLoading, nameSort]
   );
 
   const onFileSearch = useCallback(
@@ -122,7 +142,8 @@ function FilesTable({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 300,
-        sorter: getColumnSorter<File, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: File) => {
           const fileDisplayName = getEntityName(record);
 
@@ -146,7 +167,7 @@ function FilesTable({
       ...descriptionTableObject<File>({ width: 400 }),
       ...tagTableObject<File>(),
     ],
-    [searchValue, t]
+    [searchValue, t, nameColumnSortOrder]
   );
 
   const handleShowDeletedChange = (checked: boolean) => {
@@ -170,10 +191,16 @@ function FilesTable({
   );
 
   useEffect(() => {
-    if (searchValue) {
-      searchFiles(searchValue, paging.currentPage);
+    if (isSearchPaged) {
+      searchFiles(searchValue ?? '', paging.currentPage);
     }
-  }, [searchValue, paging?.currentPage, paging?.pageSize, showDeleted]);
+  }, [
+    searchValue,
+    nameSort,
+    paging?.currentPage,
+    paging?.pageSize,
+    showDeleted,
+  ]);
 
   return (
     <Table
@@ -181,7 +208,7 @@ function FilesTable({
       customPaginationProps={{
         currentPage: paging.currentPage,
         isLoading,
-        isNumberBased: Boolean(searchValue),
+        isNumberBased: isSearchPaged,
         pageSize: paging.pageSize,
         paging: paging.paging,
         pagingHandler: handlePageChange,
@@ -230,6 +257,7 @@ function FilesTable({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 }

@@ -157,6 +157,11 @@ import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
+import {
+  FILE_SORT_URL_KEY,
+  NAME_SORT_URL_KEY,
+  SPREADSHEET_SORT_URL_KEY,
+} from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import {
   EXTENSION_POINTS,
@@ -409,7 +414,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [CollateAIAgentsWidget]
   );
 
-  const { searchValue, fileSearchValue, spreadSheetSearchValue } =
+  const { searchValue, nameSort, isFileSearchPaged, isSpreadsheetSearchPaged } =
     useMemo(() => {
       const param = location.search;
       const searchData = QueryString.parse(
@@ -418,8 +423,15 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
       return {
         searchValue: searchData.schema,
-        fileSearchValue: searchData.file,
-        spreadSheetSearchValue: searchData.spreadsheet,
+        // A Name sort reads pages from search (ServiceMainTabContent), so REST stays idle.
+        nameSort: searchData[NAME_SORT_URL_KEY],
+        // FilesTable / SpreadsheetsTable read sorted pages from search, like a search does.
+        isFileSearchPaged: Boolean(
+          searchData.file || searchData[FILE_SORT_URL_KEY]
+        ),
+        isSpreadsheetSearchPaged: Boolean(
+          searchData.spreadsheet || searchData[SPREADSHEET_SORT_URL_KEY]
+        ),
       };
     }, [location.search]);
 
@@ -1466,7 +1478,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const onFilesPageChange = useCallback(
     ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (fileSearchValue) {
+      if (isFileSearchPaged) {
         handleFilesPageChange(currentPage);
       } else if (cursorType) {
         handleFilesPageChange(
@@ -1476,12 +1488,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
         );
       }
     },
-    [filesPaging, handleFilesPageChange, fileSearchValue, filesPageSize]
+    [filesPaging, handleFilesPageChange, isFileSearchPaged, filesPageSize]
   );
 
   const onSpreadsheetsPageChange = useCallback(
     ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (spreadSheetSearchValue) {
+      if (isSpreadsheetSearchPaged) {
         handleSpreadsheetsPageChange(currentPage);
       } else if (cursorType) {
         handleSpreadsheetsPageChange(
@@ -1494,7 +1506,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [
       spreadsheetsPaging,
       handleSpreadsheetsPageChange,
-      spreadSheetSearchValue,
+      isSpreadsheetSearchPaged,
       spreadsheetsPageSize,
     ]
   );
@@ -1600,17 +1612,26 @@ const ServiceDetailsPage: FunctionComponent = () => {
   useEffect(() => {
     if (
       !searchValue &&
+      !nameSort &&
       isInitialPaginationLoadRef.current &&
       activeTab !== getCountLabel(serviceCategory).toLowerCase()
     ) {
       getOtherDetails({ limit: pageSize });
       isInitialPaginationLoadRef.current = false;
     }
-  }, [searchValue, activeTab, serviceCategory, pageSize, getOtherDetails]);
+  }, [
+    searchValue,
+    nameSort,
+    activeTab,
+    serviceCategory,
+    pageSize,
+    getOtherDetails,
+  ]);
 
   useEffect(() => {
     if (
       searchValue ||
+      nameSort ||
       activeTab !== getCountLabel(serviceCategory).toLowerCase()
     ) {
       return;
@@ -1628,6 +1649,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     deleted,
     pageSize,
     searchValue,
+    nameSort,
     pagingInfo?.pagingCursor,
     activeTab,
     serviceCategory,
@@ -1635,7 +1657,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   useEffect(() => {
     const loadInitialFiles = () => {
-      if (!isEmpty(fileSearchValue)) {
+      if (isFileSearchPaged) {
         return;
       }
       const { cursorType: fileCursorType, cursorValue: fileCursorValue } =
@@ -1650,7 +1672,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     };
 
     const loadInitialSpreadsheets = () => {
-      if (!isEmpty(spreadSheetSearchValue)) {
+      if (isSpreadsheetSearchPaged) {
         return;
       }
       const {
@@ -1693,7 +1715,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     if (
       serviceCategory === ServiceCategory.DRIVE_SERVICES &&
       !isInitialLoadRef.current &&
-      isEmpty(fileSearchValue) &&
+      !isFileSearchPaged &&
       activeTab === EntityTabs.FILES
     ) {
       const { cursorType: fileCursorType, cursorValue: fileCursorValue } =
@@ -1706,7 +1728,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, [
     filesPagingInfo?.pagingCursor,
     filesPageSize,
-    fileSearchValue,
+    isFileSearchPaged,
     activeTab,
     serviceCategory,
     fetchFiles,
@@ -1716,7 +1738,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     if (
       serviceCategory === ServiceCategory.DRIVE_SERVICES &&
       !isInitialLoadRef.current &&
-      isEmpty(spreadSheetSearchValue) &&
+      !isSpreadsheetSearchPaged &&
       activeTab === EntityTabs.SPREADSHEETS
     ) {
       const {
@@ -1733,7 +1755,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, [
     spreadsheetsPagingInfo?.pagingCursor,
     spreadsheetsPageSize,
-    spreadSheetSearchValue,
+    isSpreadsheetSearchPaged,
     activeTab,
     serviceCategory,
     fetchSpreadsheets,

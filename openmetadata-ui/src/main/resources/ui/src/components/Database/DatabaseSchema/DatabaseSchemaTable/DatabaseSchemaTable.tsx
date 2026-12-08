@@ -45,6 +45,7 @@ import { Paging } from '../../../../generated/type/paging';
 import { usePaging } from '../../../../hooks/paging/usePaging';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../../hooks/useFqn';
+import { useNameSort } from '../../../../hooks/useNameSort';
 import { useTableFilters } from '../../../../hooks/useTableFilters';
 import {
   getDatabaseSchemas,
@@ -59,7 +60,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import { DISPLAY_NAME_SORT_FIELD } from '../../../../utils/EntitySortUtils';
 import { t } from '../../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
@@ -137,6 +138,18 @@ export const DatabaseSchemaTable = ({
     pagingCursor,
   } = usePaging();
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+  const isSearchPaged = Boolean(searchValue || nameSort);
+
   const fetchDatabaseSchema = useCallback(
     async (params?: Partial<Paging>) => {
       if (isEmpty(decodedDatabaseFQN)) {
@@ -184,6 +197,8 @@ export const DatabaseSchemaTable = ({
           searchIndex: SearchIndex.DATABASE_SCHEMA,
           includeDeleted: showDeletedSchemas,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((schema) => schema._source);
         const total = response.hits.total.value;
@@ -195,7 +210,7 @@ export const DatabaseSchemaTable = ({
         setIsLoading(false);
       }
     },
-    [decodedDatabaseFQN, showDeletedSchemas, handlePagingChange]
+    [decodedDatabaseFQN, showDeletedSchemas, handlePagingChange, nameSort]
   );
 
   const handleShowDeletedSchemas = useCallback((value: boolean) => {
@@ -208,7 +223,7 @@ export const DatabaseSchemaTable = ({
 
   const handleSchemaPageChange = useCallback(
     ({ currentPage, cursorType }: PagingHandlerParams) => {
-      if (searchValue) {
+      if (isSearchPaged) {
         handlePageChange(currentPage);
       } else if (cursorType) {
         handlePageChange(
@@ -218,7 +233,7 @@ export const DatabaseSchemaTable = ({
         );
       }
     },
-    [paging, handlePageChange, pageSize, searchValue]
+    [paging, handlePageChange, pageSize, isSearchPaged]
   );
 
   const onSchemaSearch = useCallback(
@@ -265,7 +280,8 @@ export const DatabaseSchemaTable = ({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 250,
-        sorter: getColumnSorter<DatabaseSchema, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: DatabaseSchema) => (
           <DisplayName
             displayName={renderHighlightedText(
@@ -317,6 +333,7 @@ export const DatabaseSchemaTable = ({
       handleDisplayNameUpdate,
       allowEditDisplayNamePermission,
       viewUsagePermission,
+      nameColumnSortOrder,
     ]
   );
 
@@ -325,13 +342,13 @@ export const DatabaseSchemaTable = ({
   };
 
   useEffect(() => {
-    if (searchValue) {
-      searchSchema(searchValue, currentPage);
+    if (isSearchPaged) {
+      searchSchema(searchValue ?? '', currentPage);
     }
-  }, [searchValue, currentPage, searchSchema]);
+  }, [isSearchPaged, searchValue, currentPage, searchSchema]);
 
   useEffect(() => {
-    if (searchValue) {
+    if (isSearchPaged) {
       return;
     }
     if (isCustomizationPage) {
@@ -356,7 +373,7 @@ export const DatabaseSchemaTable = ({
     isDatabaseDeleted,
     isCustomizationPage,
     pagingCursor,
-    searchValue,
+    isSearchPaged,
   ]);
 
   const searchProps = useMemo(
@@ -378,7 +395,7 @@ export const DatabaseSchemaTable = ({
         currentPage,
         showPagination,
         isLoading,
-        isNumberBased: Boolean(searchValue),
+        isNumberBased: isSearchPaged,
         pageSize,
         paging,
         pagingHandler: handleSchemaPageChange,
@@ -434,6 +451,7 @@ export const DatabaseSchemaTable = ({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 };

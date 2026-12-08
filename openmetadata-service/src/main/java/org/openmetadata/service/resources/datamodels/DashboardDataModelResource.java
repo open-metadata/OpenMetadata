@@ -60,6 +60,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkDeleteStaleRequest;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ChildFieldPageReader;
 import org.openmetadata.service.jdbi3.DashboardDataModelRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -747,13 +748,39 @@ public class DashboardDataModelResource
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @Parameter(
+              description =
+                  "Sort columns by field. Supported values: 'name', 'displayName' (the display"
+                      + " name, falling back to name), 'ordinalPosition'. Omit to keep the stored"
+                      + " column order.",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
+          @QueryParam("sortBy")
+          String sortBy,
+      @Parameter(
+              description = "Sort order. Supported values: 'asc' (default), 'desc'",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"asc", "desc"}))
+          @QueryParam("sortOrder")
+          @DefaultValue("asc")
+          String sortOrder) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
 
     ResultList<org.openmetadata.schema.type.Column> result =
-        repository.getDataModelColumns(id, limitParam, offsetParam, fieldsParam, include);
+        repository.getDataModelColumns(
+            id,
+            limitParam,
+            offsetParam,
+            fieldsParam,
+            include,
+            new ChildFieldPageReader.ChildSort(sortBy, sortOrder));
     DataModelColumnList dataModelColumnList = new DataModelColumnList();
     dataModelColumnList.setData(result.getData());
     dataModelColumnList.setPaging(result.getPaging());
@@ -805,14 +832,40 @@ public class DashboardDataModelResource
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @Parameter(
+              description =
+                  "Sort columns by field. Supported values: 'name', 'displayName' (the display"
+                      + " name, falling back to name), 'ordinalPosition'. Omit to keep the stored"
+                      + " column order.",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
+          @QueryParam("sortBy")
+          String sortBy,
+      @Parameter(
+              description = "Sort order. Supported values: 'asc' (default), 'desc'",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"asc", "desc"}))
+          @QueryParam("sortOrder")
+          @DefaultValue("asc")
+          String sortOrder) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     // JAX-RS automatically URL-decodes path parameters, so fqn is already decoded
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
 
     ResultList<org.openmetadata.schema.type.Column> result =
-        repository.getDataModelColumnsByFQN(fqn, limitParam, offsetParam, fieldsParam, include);
+        repository.getDataModelColumnsByFQN(
+            fqn,
+            limitParam,
+            offsetParam,
+            fieldsParam,
+            include,
+            new ChildFieldPageReader.ChildSort(sortBy, sortOrder));
     DataModelColumnList dataModelColumnList = new DataModelColumnList();
     dataModelColumnList.setData(result.getData());
     dataModelColumnList.setPaging(result.getPaging());
@@ -865,13 +918,40 @@ public class DashboardDataModelResource
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @Parameter(
+              description =
+                  "Sort columns by field. Supported values: 'name', 'displayName' (the display"
+                      + " name, falling back to name), 'ordinalPosition'. Omit to keep the stored"
+                      + " column order.",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
+          @QueryParam("sortBy")
+          String sortBy,
+      @Parameter(
+              description = "Sort order. Supported values: 'asc' (default), 'desc'",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"asc", "desc"}))
+          @QueryParam("sortOrder")
+          @DefaultValue("asc")
+          String sortOrder) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     ResultList<Column> result =
         repository.searchDataModelColumnsById(
-            id, query, limitParam, offsetParam, fieldsParam, include);
+            id,
+            new DashboardDataModelRepository.ColumnSearch(
+                query,
+                limitParam,
+                offsetParam,
+                fieldsParam,
+                new ChildFieldPageReader.ChildSort(sortBy, sortOrder)),
+            include);
     DataModelColumnList dataModelColumnList = new DataModelColumnList();
     dataModelColumnList.setData(result.getData());
     dataModelColumnList.setPaging(result.getPaging());
@@ -926,13 +1006,40 @@ public class DashboardDataModelResource
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @Parameter(
+              description =
+                  "Sort columns by field. Supported values: 'name', 'displayName' (the display"
+                      + " name, falling back to name), 'ordinalPosition'. Omit to keep the stored"
+                      + " column order.",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
+          @QueryParam("sortBy")
+          String sortBy,
+      @Parameter(
+              description = "Sort order. Supported values: 'asc' (default), 'desc'",
+              schema =
+                  @Schema(
+                      type = "string",
+                      allowableValues = {"asc", "desc"}))
+          @QueryParam("sortOrder")
+          @DefaultValue("asc")
+          String sortOrder) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
     ResultList<org.openmetadata.schema.type.Column> result =
         repository.searchDataModelColumnsByFQN(
-            fqn, query, limitParam, offsetParam, fieldsParam, include);
+            fqn,
+            new DashboardDataModelRepository.ColumnSearch(
+                query,
+                limitParam,
+                offsetParam,
+                fieldsParam,
+                new ChildFieldPageReader.ChildSort(sortBy, sortOrder)),
+            include);
     DataModelColumnList dataModelColumnList = new DataModelColumnList();
     dataModelColumnList.setData(result.getData());
     dataModelColumnList.setPaging(result.getPaging());

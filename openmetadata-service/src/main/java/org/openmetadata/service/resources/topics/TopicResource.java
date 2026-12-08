@@ -159,12 +159,12 @@ public class TopicResource extends EntityResource<Topic, TopicRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort fields by. Supported values: 'name' (default), 'ordinalPosition', "
+                  "Sort fields by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition', "
                       + "'schema' (the order the fields are stored in the message schema)",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition", SCHEMA_ORDER}))
+                      allowableValues = {"name", "displayName", "ordinalPosition", SCHEMA_ORDER}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,

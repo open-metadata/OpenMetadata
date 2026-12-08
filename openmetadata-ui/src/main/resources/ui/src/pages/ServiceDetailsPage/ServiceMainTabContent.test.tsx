@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { ComponentProps, ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
@@ -18,8 +18,10 @@ import Table from '../../components/common/Table/TableV2';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../enums/entity.enum';
+import { SearchIndex } from '../../enums/search.enum';
 import { UsePagingInterface } from '../../hooks/paging/usePaging';
 import { ServicesType } from '../../interface/service.interface';
+import { searchQuery } from '../../rest/searchAPI';
 import { getServiceMainTabColumns } from '../../utils/ServiceMainTabContentUtils';
 import {
   getEntityTypeFromServiceCategory,
@@ -332,7 +334,8 @@ describe('ServiceMainTabContent permission wiring', () => {
       true,
       expect.any(Function),
       undefined,
-      true
+      true,
+      null
     );
   });
 
@@ -357,7 +360,8 @@ describe('ServiceMainTabContent permission wiring', () => {
       false,
       expect.any(Function),
       undefined,
-      true
+      true,
+      null
     );
   });
 
@@ -444,6 +448,48 @@ describe('ServiceMainTabContent permission wiring', () => {
       });
 
       expect(lastProps().hideSecondPanel).toBe(true);
+    });
+  });
+
+  describe('Name column sort', () => {
+    const renderAt = (url: string) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <ServiceMainTabContent
+            {...defaultProps}
+            servicePermission={FULL_PERMISSION}
+          />
+        </MemoryRouter>
+      );
+
+    beforeEach(() => {
+      (getSearchIndexForService as jest.Mock).mockReturnValue(
+        SearchIndex.DATABASE
+      );
+      (searchQuery as jest.Mock).mockResolvedValue({
+        hits: { hits: [], total: { value: 0 } },
+      });
+    });
+
+    it('reads each page from search ordered by the label shown', async () => {
+      renderAt('/service?nameSort=desc');
+
+      await waitFor(() =>
+        expect(searchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pageNumber: 1,
+            searchIndex: SearchIndex.DATABASE,
+            sortField: 'displayName.keyword',
+            sortOrder: 'desc',
+          })
+        )
+      );
+    });
+
+    it('keeps the REST page when the Name column is not sorted', () => {
+      renderAt('/service');
+
+      expect(searchQuery).not.toHaveBeenCalled();
     });
   });
 });

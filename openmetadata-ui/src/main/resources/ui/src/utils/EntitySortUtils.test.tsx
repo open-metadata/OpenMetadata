@@ -10,7 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { columnSorter, getColumnSorter } from './EntitySortUtils';
+import {
+  columnSorter,
+  DISPLAY_NAME_SORT_BY,
+  fromTableSortOrder,
+  getColumnSorter,
+  parseNameSortOrder,
+  toChildFieldSortBy,
+  toTableSortOrder,
+} from './EntitySortUtils';
 
 describe('EntitySortUtils unit tests', () => {
   describe('columnSorter method', () => {
@@ -60,6 +68,45 @@ describe('EntitySortUtils unit tests', () => {
       const item2 = { name: 'abc20' };
 
       expect(sorter(item2, item1)).toBe(1);
+    });
+  });
+
+  describe('columnSorter by the label shown', () => {
+    it('orders by display name, falling back to name when it is empty', () => {
+      const rows = [
+        { name: '0121e59d', displayName: 'Revenue' },
+        { name: 'alpha' },
+        { name: '77ab', displayName: 'Beta report' },
+      ];
+
+      expect([...rows].sort(columnSorter).map((row) => row.name)).toEqual([
+        'alpha',
+        '77ab',
+        '0121e59d',
+      ]);
+    });
+  });
+
+  describe('Name sort helpers', () => {
+    it('accepts only asc or desc from the URL', () => {
+      expect(parseNameSortOrder('asc')).toBe('asc');
+      expect(parseNameSortOrder('desc')).toBe('desc');
+      expect(parseNameSortOrder('name')).toBeUndefined();
+      expect(parseNameSortOrder(undefined)).toBeUndefined();
+    });
+
+    it('round-trips between the URL order and the table order', () => {
+      expect(toTableSortOrder('asc')).toBe('ascend');
+      expect(toTableSortOrder('desc')).toBe('descend');
+      expect(toTableSortOrder(undefined)).toBeNull();
+      expect(fromTableSortOrder('ascend')).toBe('asc');
+      expect(fromTableSortOrder('descend')).toBe('desc');
+      expect(fromTableSortOrder(null)).toBeUndefined();
+    });
+
+    it('sends the display-name order for an alphabetical child-field sort only', () => {
+      expect(toChildFieldSortBy('name')).toBe(DISPLAY_NAME_SORT_BY);
+      expect(toChildFieldSortBy('ordinalPosition')).toBe('ordinalPosition');
     });
   });
 });

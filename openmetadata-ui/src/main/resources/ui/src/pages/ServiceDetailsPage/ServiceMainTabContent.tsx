@@ -59,12 +59,14 @@ import { EntityType } from '../../enums/entity.enum';
 import { DataProduct } from '../../generated/entity/domains/dataProduct';
 import { Paging } from '../../generated/type/paging';
 import { UsePagingInterface } from '../../hooks/paging/usePaging';
+import { useNameSort } from '../../hooks/useNameSort';
 import { ServicePageData } from '../../interface/platform/service.interface';
 import { ServicesType } from '../../interface/service.interface';
 import { searchQuery } from '../../rest/searchAPI';
 import { buildSchemaQueryFilter } from '../../utils/DatabaseSchemaDetailsUtils';
 import { getBulkEditButton } from '../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getEntityBulkEditPath } from '../../utils/EntityPureUtils';
+import { DISPLAY_NAME_SORT_FIELD } from '../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import {
@@ -179,6 +181,20 @@ function ServiceMainTabContent({
     return searchData.schema as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      pagingInfo.handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [pagingInfo.handlePageChange]
+  );
+
+  // REST lists by name, so a Name sort, like a search, reads its pages from the search index.
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+  const isSearchPaged = Boolean(searchValue || nameSort);
+
   const handleDescriptionUpdate = useCallback(async (updatedHTML: string) => {
     try {
       await onDescriptionUpdate(updatedHTML);
@@ -265,7 +281,8 @@ function ServiceMainTabContent({
         editDisplayNamePermission,
         handleDisplayNameUpdate,
         searchValue,
-        viewUsagePermission
+        viewUsagePermission,
+        nameColumnSortOrder
       ),
     [
       serviceCategory,
@@ -273,6 +290,7 @@ function ServiceMainTabContent({
       editDisplayNamePermission,
       searchValue,
       viewUsagePermission,
+      nameColumnSortOrder,
     ]
   );
 
@@ -301,6 +319,8 @@ function ServiceMainTabContent({
           ),
           includeDeleted: showDeleted,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const items = res.hits.hits.map((h) => h._source as ServicePageData);
         const total = res.hits.total.value;
@@ -318,6 +338,7 @@ function ServiceMainTabContent({
       pagingInfo.handlePagingChange,
       serviceDetails.fullyQualifiedName,
       showDeleted,
+      nameSort,
     ]
   );
 
@@ -334,7 +355,7 @@ function ServiceMainTabContent({
 
   const tablePaginationHandler = useCallback(
     ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (searchValue) {
+      if (isSearchPaged) {
         pagingInfo.handlePageChange(currentPage);
       } else if (cursorType) {
         pagingInfo.handlePageChange(
@@ -344,7 +365,7 @@ function ServiceMainTabContent({
         );
       }
     },
-    [searchValue, pagingInfo]
+    [isSearchPaged, pagingInfo]
   );
 
   const searchProps = useMemo(
@@ -403,10 +424,10 @@ function ServiceMainTabContent({
   }, [data]);
 
   useEffect(() => {
-    if (searchValue) {
-      searchService(searchValue, currentPage);
+    if (isSearchPaged) {
+      searchService(searchValue ?? '', currentPage);
     }
-  }, [searchValue, currentPage, showDeleted]);
+  }, [searchValue, nameSort, currentPage, showDeleted]);
 
   return (
     <Box
@@ -459,7 +480,7 @@ function ServiceMainTabContent({
                       customPaginationProps={{
                         currentPage,
                         isLoading: isServiceLoading,
-                        isNumberBased: Boolean(searchValue),
+                        isNumberBased: isSearchPaged,
                         showPagination:
                           !isUndefined(pagingInfo) && pagingInfo.showPagination,
                         pageSize: pagingInfo.pageSize,
@@ -522,6 +543,7 @@ function ServiceMainTabContent({
                       searchProps={searchProps}
                       size="small"
                       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+                      onChange={handleNameSortChange}
                     />
                   </Box>
                 </Grid.Item>

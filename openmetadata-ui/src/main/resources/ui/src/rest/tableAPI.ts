@@ -283,7 +283,7 @@ export type GetTableColumnsParams = {
   offset?: number;
   fields?: string;
   include?: Include;
-  sortBy?: 'name' | 'ordinalPosition';
+  sortBy?: 'name' | 'displayName' | 'ordinalPosition';
   sortOrder?: 'asc' | 'desc';
 };
 

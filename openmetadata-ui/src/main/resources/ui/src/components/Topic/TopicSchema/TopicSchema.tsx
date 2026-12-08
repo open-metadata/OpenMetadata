@@ -66,7 +66,7 @@ import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getTopicSchemaFieldsByFQN } from '../../../rest/topicsAPI';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { getVersionedSchema } from '../../../utils/SchemaVersionUtils';
@@ -586,7 +586,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
         fixed: 'left',
         width: 220,
         // The live view sorts on the server before paging; the version view sorts the full stored schema.
-        sorter: isVersionView ? getColumnSorter<Field, 'name'>('name') : true,
+        sorter: isVersionView ? columnSorter : true,
         ...(!isVersionView && { sortOrder: nameColumnSortOrder }),
         render: renderSchemaName,
         className: 'cursor-pointer hover:text-link-color',

@@ -20,7 +20,7 @@ import {
   Spreadsheet,
 } from '../../../../generated/entity/data/spreadsheet';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { descriptionTableObject } from '../../../../utils/TableColumn.util';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -39,7 +39,7 @@ function WorkflowsTable() {
         dataIndex: 'name',
         width: 400,
         key: 'name',
-        sorter: getColumnSorter<EntityReference, 'name'>('name'),
+        sorter: columnSorter,
         render: (_, record) => (
           <div className="d-inline-flex w-max-90">
             <Link

@@ -3749,20 +3749,8 @@ public class TableRepository extends EntityRepository<Table> {
   // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
   // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
   private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
-    Comparator<Column> comparator;
-    if ("ordinalPosition".equals(sortBy)) {
-      comparator =
-          Comparator.comparing(
-              Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()));
-    } else {
-      comparator =
-          Comparator.comparing(
-              Column::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
-    }
-    if ("desc".equalsIgnoreCase(sortOrder)) {
-      comparator = comparator.reversed();
-    }
-    return comparator;
+    Comparator<Column> comparator = ChildFieldPageReader.childComparator(sortBy)::compare;
+    return "desc".equalsIgnoreCase(sortOrder) ? comparator.reversed() : comparator;
   }
 
   /**

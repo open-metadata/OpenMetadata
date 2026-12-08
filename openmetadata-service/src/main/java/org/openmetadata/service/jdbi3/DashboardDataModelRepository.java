@@ -335,25 +335,40 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
   }
 
   public ResultList<Column> getDataModelColumns(
-      UUID dataModelId, int limit, int offset, String fieldsParam, Include include) {
+      UUID dataModelId,
+      int limit,
+      int offset,
+      String fieldsParam,
+      Include include,
+      ChildFieldPageReader.ChildSort sort) {
     DashboardDataModel dataModel = find(dataModelId, include);
-    return getDataModelColumnsInternal(dataModel, limit, offset, fieldsParam, include);
+    return getDataModelColumnsInternal(dataModel, limit, offset, fieldsParam, include, sort);
   }
 
   public ResultList<Column> getDataModelColumnsByFQN(
-      String fqn, int limit, int offset, String fieldsParam, Include include) {
+      String fqn,
+      int limit,
+      int offset,
+      String fieldsParam,
+      Include include,
+      ChildFieldPageReader.ChildSort sort) {
     DashboardDataModel dataModel = findByName(fqn, include);
-    return getDataModelColumnsInternal(dataModel, limit, offset, fieldsParam, include);
+    return getDataModelColumnsInternal(dataModel, limit, offset, fieldsParam, include, sort);
   }
 
   private ResultList<Column> getDataModelColumnsInternal(
-      DashboardDataModel dataModel, int limit, int offset, String fieldsParam, Include include) {
+      DashboardDataModel dataModel,
+      int limit,
+      int offset,
+      String fieldsParam,
+      Include include,
+      ChildFieldPageReader.ChildSort sort) {
     // For paginated column access, we need to load the data model with columns
     // but we'll optimize the field loading to only process what we need
     DashboardDataModel fullDataModel =
         get(null, dataModel.getId(), getFields(Set.of("columns")), include, false);
 
-    // A null sortBy keeps the stored column order, which is this endpoint's contract and differs
+    // A null sortBy keeps the stored column order, which is this endpoint's default and differs
     // from the table endpoint's name-ascending default.
     ResultList<FieldInterface> page =
         new ChildFieldPageReader(this, ChildFieldResolver.specFor(Entity.DASHBOARD_DATA_MODEL))
@@ -362,8 +377,8 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
                 limit,
                 offset,
                 fieldsParam,
-                null,
-                null,
+                sort.sortBy(),
+                sort.sortOrder(),
                 (parent, columns, requestedFields) ->
                     addColumnExtensions(dataModel, columns, requestedFields));
 
@@ -404,19 +419,32 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
   }
 
   public ResultList<Column> searchDataModelColumnsById(
-      UUID id, String query, int limit, int offset, String fieldsParam, Include include) {
-    DashboardDataModel dataModel = get(null, id, getFields(fieldsParam), include, false);
-    return searchDataModelColumnsInternal(dataModel, query, limit, offset, fieldsParam);
+      UUID id, ColumnSearch search, Include include) {
+    DashboardDataModel dataModel = get(null, id, getFields(search.fieldsParam()), include, false);
+    return searchDataModelColumnsInternal(dataModel, search);
   }
 
   public ResultList<Column> searchDataModelColumnsByFQN(
-      String fqn, String query, int limit, int offset, String fieldsParam, Include include) {
-    DashboardDataModel dataModel = getByName(null, fqn, getFields(fieldsParam), include, false);
-    return searchDataModelColumnsInternal(dataModel, query, limit, offset, fieldsParam);
+      String fqn, ColumnSearch search, Include include) {
+    DashboardDataModel dataModel =
+        getByName(null, fqn, getFields(search.fieldsParam()), include, false);
+    return searchDataModelColumnsInternal(dataModel, search);
   }
 
+  /** One page of a column search: the query, the page window, the requested fields and order. */
+  public record ColumnSearch(
+      String query,
+      int limit,
+      int offset,
+      String fieldsParam,
+      ChildFieldPageReader.ChildSort sort) {}
+
   private ResultList<Column> searchDataModelColumnsInternal(
-      DashboardDataModel dataModel, String query, int limit, int offset, String fieldsParam) {
+      DashboardDataModel dataModel, ColumnSearch search) {
+    String query = search.query();
+    int limit = search.limit();
+    int offset = search.offset();
+    String fieldsParam = search.fieldsParam();
     List<Column> allColumns = dataModel.getColumns();
     if (allColumns == null || allColumns.isEmpty()) {
       return new ResultList<>(List.of(), null, null, 0);
@@ -445,6 +473,17 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
                     return column.getDescription() != null
                         && column.getDescription().toLowerCase().contains(searchTerm);
                   })
+              .toList();
+    }
+
+    if (search.sort().sortBy() != null) {
+      matchingColumns =
+          ChildFieldPageReader.sortChildFields(
+                  new ArrayList<FieldInterface>(matchingColumns),
+                  search.sort().sortBy(),
+                  search.sort().sortOrder())
+              .stream()
+              .map(Column.class::cast)
               .toList();
     }
 

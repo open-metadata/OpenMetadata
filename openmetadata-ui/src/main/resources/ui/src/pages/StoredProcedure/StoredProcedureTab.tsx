@@ -33,6 +33,7 @@ import { Include } from '../../generated/type/include';
 import { Paging } from '../../generated/type/paging';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useFqn } from '../../hooks/useFqn';
+import { useNameSort } from '../../hooks/useNameSort';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import { ServicePageData } from '../../interface/platform/service.interface';
 import { searchQuery } from '../../rest/searchAPI';
@@ -42,7 +43,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../utils/EntitySortUtils';
+import { DISPLAY_NAME_SORT_FIELD } from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { descriptionTableObject } from '../../utils/TableColumn.util';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -78,6 +79,18 @@ const StoredProcedureTab = () => {
     return searchData.schema as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+  const isSearchPaged = Boolean(searchValue || nameSort);
+
   const searchStoredProcedure = useCallback(
     async (searchValue: string, pageNumber = INITIAL_PAGING_VALUE) => {
       setIsLoading(true);
@@ -94,6 +107,8 @@ const StoredProcedureTab = () => {
           searchIndex: SearchIndex.STORED_PROCEDURE,
           includeDeleted: showDeletedStoredProcedures,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((schema) => schema._source);
         const total = response.hits.total.value;
@@ -105,7 +120,12 @@ const StoredProcedureTab = () => {
         setIsLoading(false);
       }
     },
-    [decodedDatabaseSchemaFQN, showDeletedStoredProcedures, handlePagingChange]
+    [
+      decodedDatabaseSchemaFQN,
+      showDeletedStoredProcedures,
+      handlePagingChange,
+      nameSort,
+    ]
   );
 
   const fetchStoreProcedureDetails = useCallback(
@@ -138,7 +158,7 @@ const StoredProcedureTab = () => {
 
   const storedProcedurePagingHandler = useCallback(
     async ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (searchValue) {
+      if (isSearchPaged) {
         handlePageChange(currentPage);
       } else if (cursorType) {
         handlePageChange(
@@ -148,7 +168,7 @@ const StoredProcedureTab = () => {
         );
       }
     },
-    [paging, handlePageChange, searchValue]
+    [paging, handlePageChange, isSearchPaged]
   );
 
   const handleShowDeletedStoredProcedures = (value: boolean) => {
@@ -166,7 +186,8 @@ const StoredProcedureTab = () => {
         dataIndex: 'name',
         key: 'name',
         width: 350,
-        sorter: getColumnSorter<ServicePageData, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record) => (
           <DisplayName
             displayName={renderHighlightedText(
@@ -186,7 +207,7 @@ const StoredProcedureTab = () => {
       },
       ...descriptionTableObject<ServicePageData>(),
     ],
-    [searchValue]
+    [searchValue, nameColumnSortOrder]
   );
 
   const onStoredProcedureSearch = useCallback(
@@ -201,13 +222,13 @@ const StoredProcedureTab = () => {
   );
 
   useEffect(() => {
-    if (searchValue) {
-      searchStoredProcedure(searchValue, currentPage);
+    if (isSearchPaged) {
+      searchStoredProcedure(searchValue ?? '', currentPage);
     }
-  }, [searchValue, currentPage, showDeletedStoredProcedures]);
+  }, [searchValue, nameSort, currentPage, showDeletedStoredProcedures]);
 
   useEffect(() => {
-    if (searchValue) {
+    if (isSearchPaged) {
       return;
     }
     const { cursorType, cursorValue } = pagingCursor ?? {};
@@ -217,7 +238,7 @@ const StoredProcedureTab = () => {
     } else {
       fetchStoreProcedureDetails();
     }
-  }, [showDeletedStoredProcedures, pageSize, pagingCursor, searchValue]);
+  }, [showDeletedStoredProcedures, pageSize, pagingCursor, isSearchPaged]);
 
   const paginationProps = useMemo(
     () => ({
@@ -226,7 +247,7 @@ const StoredProcedureTab = () => {
       showPagination,
       pageSize,
       paging,
-      isNumberBased: Boolean(searchValue),
+      isNumberBased: isSearchPaged,
       pagingHandler: storedProcedurePagingHandler,
       onShowSizeChange: handlePageSizeChange,
     }),
@@ -236,7 +257,7 @@ const StoredProcedureTab = () => {
       showPagination,
       pageSize,
       paging,
-      searchValue,
+      isSearchPaged,
       storedProcedurePagingHandler,
       handlePageSizeChange,
     ]
@@ -295,6 +316,7 @@ const StoredProcedureTab = () => {
       rowKey="id"
       searchProps={searchProps}
       size="small"
+      onChange={handleNameSortChange}
     />
   );
 };

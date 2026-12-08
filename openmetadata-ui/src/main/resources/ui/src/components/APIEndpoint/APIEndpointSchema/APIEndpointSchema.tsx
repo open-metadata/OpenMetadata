@@ -62,7 +62,7 @@ import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { getVersionedSchema } from '../../../utils/SchemaVersionUtils';
@@ -414,7 +414,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
         key: TABLE_COLUMNS_KEYS.NAME,
         fixed: 'left',
         width: 220,
-        sorter: getColumnSorter<Field, 'name'>('name'),
+        sorter: columnSorter,
         onCell: (record: Field) => ({
           onClick: (event) => handleFieldClick(record, event),
           'data-testid': 'column-name-cell',

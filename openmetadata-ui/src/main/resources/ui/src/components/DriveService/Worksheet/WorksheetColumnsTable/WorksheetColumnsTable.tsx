@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import {
   cloneDeep,
   groupBy,
@@ -180,7 +179,21 @@ function WorksheetColumnsTable() {
           'data-testid': 'column-name-cell',
         }),
         render: (name: Column['name'], record: Column) => {
-          const { displayName } = record;
+          const hasDisplayName = !isEmpty(record.displayName);
+          // The display name leads when set; the column name stays as a secondary line.
+          const nameLabel = (
+            <Typography
+              className={
+                hasDisplayName
+                  ? 'm-b-0 d-block break-word'
+                  : 'm-b-0 d-block break-word text-link-color'
+              }
+              color={hasDisplayName ? 'secondary' : undefined}
+              data-testid="column-name"
+              size={hasDisplayName ? 'text-xs' : undefined}>
+              {name}
+            </Typography>
+          );
 
           return (
             <div
@@ -191,13 +204,15 @@ function WorksheetColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                <Typography
-                  className={classNames(
-                    'm-b-0 d-block break-word text-link-color'
-                  )}
-                  data-testid="column-name">
-                  {name}
-                </Typography>
+                {hasDisplayName ? (
+                  <Typography
+                    className="m-b-0 d-block break-word text-link-color"
+                    data-testid="column-display-name">
+                    {getEntityName(record)}
+                  </Typography>
+                ) : (
+                  nameLabel
+                )}
                 {record.fullyQualifiedName && (
                   <CopyButton
                     className="hover-cell-icon"
@@ -211,13 +226,7 @@ function WorksheetColumnsTable() {
                   />
                 )}
               </div>
-              {isEmpty(displayName) ? null : (
-                <Typography
-                  className="m-b-0 d-block break-word tw:text-primary"
-                  data-testid="column-display-name">
-                  {getEntityName(record)}
-                </Typography>
-              )}
+              {hasDisplayName ? nameLabel : null}
             </div>
           );
         },

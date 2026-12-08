@@ -23,9 +23,6 @@ jest.mock('../../../utils/EntityNameUtils', () => ({
 jest.mock('../../../utils/TableTags/TableTags.utils', () => ({
   getAllTags: jest.fn(() => []),
 }));
-jest.mock('../../../utils/EntitySortUtils', () => ({
-  getColumnSorter: jest.fn(() => undefined),
-}));
 jest.mock('../../../utils/TableColumn.util', () => ({
   columnFilterIcon: jest.fn(() => null),
   ownerTableObject: jest.fn(() => []),
@@ -146,7 +143,7 @@ const renderPipelineTaskTab = (
     ...permissions,
   };
 
-  return render(<PipelineTaskTab />);
+  return render(<PipelineTaskTab />, { wrapper: MemoryRouter });
 };
 
 describe('PipelineTaskTab', () => {
@@ -226,7 +223,7 @@ describe('PipelineTaskTab', () => {
       EditAll: true,
     } as OperationPermission;
 
-    render(<PipelineTaskTab />);
+    render(<PipelineTaskTab />, { wrapper: MemoryRouter });
 
     expect(
       getRenderedProps('description', mockTasks[0]).hasEditPermission
