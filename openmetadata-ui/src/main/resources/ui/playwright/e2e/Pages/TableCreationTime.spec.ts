@@ -114,17 +114,24 @@ test.describe(
         await expect(page.getByRole('tooltip')).toContainText(
           'Jan 02, 2021, 05:15 AM (UTC+05:30)'
         );
+        await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).not.toBeVisible();
         await page.getByTestId('source-updated-at').hover();
         await expect(page.getByRole('tooltip')).toContainText(
           'Feb 02, 2021, 05:40 AM (UTC+05:30)'
         );
-        await page.getByTestId('source-updated-at-help').focus();
+        await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).not.toBeVisible();
+        await expect(
+          page.getByTestId('source-updated-at-help')
+        ).toHaveAccessibleName('Updated at source');
+        await page.getByTestId('source-updated-at-help').hover();
         await expect(page.getByRole('tooltip')).toContainText(
           /committed.*row/i
         );
         await expect(page.getByRole('tooltip')).toContainText(/same.*value/i);
-        await page.getByTestId('source-updated-at-help').blur();
         await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).not.toBeVisible();
       });
 
       const createdText = await page
@@ -227,7 +234,7 @@ test.describe(
       await expect(page.getByTestId('source-updated-at')).toHaveText(
         'Unavailable'
       );
-      await page.getByTestId('source-updated-at-help').focus();
+      await page.getByTestId('source-updated-at-help').hover();
       await expect(page.getByRole('tooltip')).toContainText(/history/i);
       await expect(page.getByRole('tooltip')).toContainText(/unavailable/i);
     });
