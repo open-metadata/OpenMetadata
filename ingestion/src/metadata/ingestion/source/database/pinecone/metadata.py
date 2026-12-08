@@ -26,7 +26,6 @@ the files the records were embedded from to each namespace.
 from __future__ import annotations
 
 import traceback
-from collections import Counter
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -62,11 +61,11 @@ from metadata.ingestion.source.database.common_nosql_source import (
     TableNameAndType,
 )
 from metadata.ingestion.source.database.pinecone.lineage import (
-    MAX_SOURCES_PER_NAMESPACE,
     ContainerResolver,
     NamespaceSources,
     collect_sources,
     connector_edge_sources,
+    drawn_sources,
     is_stale,
     lineage_requests,
 )
@@ -281,8 +280,9 @@ class PineconeSource(CommonNoSQLSource):
             )
         if sources.chunks:
             # The stale check above needed every source; only the most cited become edges.
-            kept = Counter(dict(sources.chunks.most_common(MAX_SOURCES_PER_NAMESPACE)))
-            self._namespace_sources[(database_name, schema_name, table_name)] = NamespaceSources(chunks=kept)
+            self._namespace_sources[(database_name, schema_name, table_name)] = NamespaceSources(
+                chunks=drawn_sources(sources)
+            )
 
     def _table_fqn(self, database_name: str, schema_name: str, table_name: str) -> str:
         return self._fqn(Table, database_name, schema_name, table_name)

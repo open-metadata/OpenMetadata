@@ -129,13 +129,18 @@ class PineconeSampler(DatalakeSampler):
         )
 
     def get_dataframes(self, service_connection_config, client, table) -> DatalakeColumnWrapper:
-        index, namespace = self.locate()
-        limit = self.profile_limit()
         # Resolved here so the table profile records the sample this read is.
         self._sample_config = self._resolve_sample_config
+        return DatalakeColumnWrapper(dataframes=lambda: iter([self._records_frame]), columns=None, raw_data=None)
+
+    @cached_property
+    def _records_frame(self) -> pd.DataFrame:
+        """The records, read once and only when first iterated: a suite of row-count tests never needs them."""
+        index, namespace = self.locate()
+        limit = self.profile_limit()
         frame = self.frame(self.client.sample_records(index, namespace, limit))
         logger.info("Read %d of up to %d records of namespace [%s] to profile it", len(frame), limit, namespace)
-        return DatalakeColumnWrapper(dataframes=lambda: iter([frame]), columns=None, raw_data=None)
+        return frame
 
     @property
     def applies_sampling(self) -> bool:
@@ -146,9 +151,11 @@ class PineconeSampler(DatalakeSampler):
         return bool(self.sample_query) or self._resolve_sample_config is not None
 
     def get_dataset(self, **__) -> Callable:
-        """The read is already sized by the sampling settings, so it is only filtered by a sample query."""
+        """The read is already sized by the sampling settings, so it is only filtered: by a sample query, else a partition."""
         if self.sample_query:
             return self._rdn_sample_from_user_query()
+        if self.partition_details:
+            return self._partitioned_table()
         return self.raw_dataset
 
     def get_columns(self) -> list[SQALikeColumn | None]:

@@ -400,7 +400,8 @@ class ESMixin(Generic[T]):
         """
         query_string = self.fqdn_search.format(
             field_name=field_name,
-            field_value=field_value,
+            # Encoded so a value holding "&", "#", "+" or "%" (a file path, say) reaches the server whole.
+            field_value=quote(field_value),
             from_=from_count,
             size=size,
             index=ES_INDEX_MAP[entity_type.__name__],  # Fail if not exists

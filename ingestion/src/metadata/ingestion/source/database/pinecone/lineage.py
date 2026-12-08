@@ -176,14 +176,21 @@ def connector_edge_sources(lineage: dict[str, Any] | None, table_id: str) -> lis
     return sources
 
 
+def drawn_sources(sources: NamespaceSources) -> Counter[SourceContainer]:
+    """The containers a namespace gets edges from: its most cited, up to the cap."""
+    return Counter(dict(sources.chunks.most_common(MAX_SOURCES_PER_NAMESPACE)))
+
+
 def is_stale(container_id: str, container_path: str | None, sources: NamespaceSources) -> bool:
     """Whether an earlier edge from this container no longer reflects records that were all read.
 
-    It does when nothing the records cite lies under the container, or when everything under it
-    resolves to a more specific container.
+    It does when the container is cited but past the cap, so this run draws no edge from it; when
+    nothing the records cite lies under it; or when everything under it resolves deeper.
     """
-    if any(found.id == container_id for found in sources.chunks):
+    if any(found.id == container_id for found in drawn_sources(sources)):
         return False
+    if any(found.id == container_id for found in sources.chunks):
+        return True
     folder = canonical_path(container_path)
     if folder is None:
         return False
@@ -200,7 +207,7 @@ def is_stale(container_id: str, container_path: str | None, sources: NamespaceSo
 
 def lineage_requests(sources: NamespaceSources, table_id: Any, uri_field: str) -> Iterable[AddLineageRequest]:
     """One edge per container, from the most cited, capped to keep the lineage graph readable."""
-    for container, _ in sources.chunks.most_common(MAX_SOURCES_PER_NAMESPACE):
+    for container in drawn_sources(sources):
         yield AddLineageRequest(
             edge=EntitiesEdge(
                 fromEntity=EntityReference(id=Uuid(UUID(container.id)), type="container"),

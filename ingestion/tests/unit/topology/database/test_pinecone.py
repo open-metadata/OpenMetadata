@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -38,7 +38,14 @@ from metadata.data_quality.validations.runtime_param_setter.evaluation_scope_par
     EvaluationScopeParamsSetter,
 )
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
-from metadata.generated.schema.entity.data.table import Column, ConstraintType, DataType, Table
+from metadata.generated.schema.entity.data.table import (
+    Column,
+    ConstraintType,
+    DataType,
+    PartitionIntervalTypes,
+    PartitionProfilerConfig,
+    Table,
+)
 from metadata.generated.schema.entity.services.connections.database.pineconeConnection import (
     PineconeConnection,
 )
@@ -927,6 +934,18 @@ class TestSampler:
         scope = scope_of(sampler)
         assert (len(frame), scope.is_full_table, scope.profile_sample) == (5, True, None)
 
+    def test_a_partition_set_on_the_table_filters_the_read(self, client):
+        sampler = make_sampler(client)
+        sampler.partition_details = PartitionProfilerConfig(
+            enablePartitioning=True,
+            partitionColumnName="doc_id",
+            partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+            partitionValues=["expenses"],
+        )
+        (frame,) = list(sampler.get_dataset()())
+        assert list(frame["id"]) == ["expenses#0", "expenses#1"]
+        assert scope_of(sampler).is_partitioned
+
     def test_the_row_count_is_the_namespace_record_count(self, client):
         sampler = make_sampler(client)
         sampler.sample_config = static_sampling(ProfileSampleType.ROWS, 1)
@@ -1029,6 +1048,12 @@ class TestDataQuality:
         assert "SQL" not in result.result
         assert result.evaluationScope is not None
         assert result.evaluationScope.sampled is False
+
+    def test_a_suite_of_row_count_tests_reads_no_records(self, client, pinecone):
+        result = suite_test(make_sampler(client), "tableRowCountToEqual", {"value": "5"})
+        assert result.testCaseStatus == TestCaseStatus.Success, result.result
+        assert pinecone.calls_to("GET", "/vectors/list") == []
+        assert pinecone.calls_to("GET", "/vectors/fetch") == []
 
     def test_other_tests_still_say_they_were_measured_on_a_sample(self, client, monkeypatch):
         monkeypatch.setattr("metadata.sampler.pandas.pinecone.sampler.DEFAULT_PROFILE_RECORDS", 2)
@@ -1304,6 +1329,18 @@ class TestLineagePaths:
 
 
 class TestContainerResolver:
+    def test_a_container_path_reaches_the_search_as_written(self, monkeypatch):
+        queries = []
+        monkeypatch.setattr(
+            OpenMetadata,
+            "_search_es_entity",
+            lambda _self, entity_type, query_string, fields=None: queries.append(query_string),
+        )
+        path = "s3://acme-rag-raw/R&D/team#2/a+b c%.pdf"
+        object.__new__(OpenMetadata).es_search_container_by_path(full_path=path)
+        (query,) = queries
+        assert parse_qs(urlsplit(query).query)["fieldValue"] == [path]
+
     def test_the_container_search_raises_only_when_asked(self, monkeypatch):
         def unavailable(_self, **_):
             raise RuntimeError("search unavailable")
@@ -1480,6 +1517,13 @@ class TestStaleLineage:
         bucket_edge = stale_catalog.earlier_edge("hr-policies", BUCKET)
         run_lineage(client, stale_catalog)
         assert stale_catalog.deleted == [bucket_edge]
+
+    def test_an_edge_from_a_container_past_the_cap_is_removed(self, client, stale_catalog, monkeypatch):
+        monkeypatch.setattr(pinecone_lineage, "MAX_SOURCES_PER_NAMESPACE", 1)
+        folder_edge = stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/policies")
+        edges = run_lineage(client, stale_catalog)
+        assert stale_catalog.deleted == [folder_edge]
+        assert list(edges["hr-policies"]) == [f"{BUCKET}/hr/policies/leave-policy.pdf"]
 
     def test_a_current_edge_is_kept(self, client, stale_catalog):
         stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/policies/leave-policy.pdf")

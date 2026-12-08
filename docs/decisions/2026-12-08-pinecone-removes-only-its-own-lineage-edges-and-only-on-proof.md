@@ -28,7 +28,8 @@ index, which can fail or lag behind.
   container strictly inside it.
 - A URI under the container that does not resolve (including a failed search), or that resolves no
   deeper than the container (the search missed it), keeps the edge.
-- A namespace gets edges from at most its 200 most cited containers.
+- A namespace gets edges from at most its 200 most cited containers. After a full read, an earlier
+  edge from a container that is still cited but no longer among those 200 is removed too.
 - A stale edge whose delete fails, whether the server rejects it or the request does not reach the
   server, is reported and left for the next run; the run's other edges are still drawn. An edge
   the server no longer has (404) counts as removed.
