@@ -72,6 +72,7 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -101,6 +102,8 @@ class ContextFileIT {
   private static final String FOLDER_PATH = "v1/contextCenter/drive/folders";
   private static final String MEMORY_PATH = "v1/contextCenter/memories";
   private static final String TASK_PATH = "v1/tasks";
+  private static final String FILE_INDEX = "context_file_search_index";
+  private static final String TIER_1 = "Tier.Tier1";
 
   private ContextFile createFile(RestClient rest, CreateContextFile request)
       throws HttpResponseException {
@@ -1090,6 +1093,68 @@ class ContextFileIT {
             file.getId(),
             indexed -> indexed.path("version").asDouble() == linked.getVersion());
     assertFalse(doc.has("relatedEntities"));
+  }
+
+  @Test
+  void testLinkingKeepsTheSearchDocumentsGovernanceFields(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "doc-owner");
+    Domain domain =
+        new DomainService(SdkClients.adminClient().getHttpClient())
+            .create(aggregateDomain(ns.prefix("indexed-domain")));
+    DataProduct dataProduct =
+        new DataProductService(SdkClients.adminClient().getHttpClient())
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("indexed-dp"))
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withDescription("Data product of an indexed document"));
+    ContextFile file =
+        createFile(
+            rest,
+            uploadedFile(ns.prefix("indexed-link"))
+                .withOwners(List.of(owner.getEntityReference()))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withTags(List.of(classificationTag("PII.Sensitive"), classificationTag(TIER_1))));
+    String original = JsonUtils.pojoToJson(file);
+    file.withDataProducts(List.of(dataProduct.getEntityReference()));
+    rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+    EntityReference table = createTable(ns).getEntityReference();
+    GovernedDoc governed = new GovernedDoc(owner.getId(), domain.getId(), dataProduct.getId());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), governed::isIndexed);
+
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(table));
+    governed.assertKeptAfter("linked", file.getId());
+    changeLinks(HttpMethod.DELETE, file.getId(), List.of(table));
+    governed.assertKeptAfter("unlinked", file.getId());
+  }
+
+  /** What a document's search doc must keep: its owner, domain, data product, tag and tier. */
+  private record GovernedDoc(UUID ownerId, UUID domainId, UUID dataProductId) {
+    boolean isIndexed(JsonNode doc) {
+      return !SearchDocs.refOf(doc.path("owners"), ownerId).isMissingNode()
+          && !SearchDocs.refOf(doc.path("domains"), domainId).isMissingNode()
+          && !SearchDocs.refOf(doc.path("dataProducts"), dataProductId).isMissingNode()
+          && SearchDocs.tagFqns(doc).contains("PII.Sensitive")
+          && TIER_1.equals(doc.path("tier").path("tagFQN").asText());
+    }
+
+    /**
+     * Search indexing runs on the request thread once the write commits, so the document read after
+     * the call returns is the one that call wrote. A later edit is no marker: a versioned write
+     * rebuilds the whole document from a fully loaded entity and would put the fields back.
+     */
+    void assertKeptAfter(String change, UUID fileId) {
+      JsonNode doc = SearchDocs.awaitDoc(FILE_INDEX, fileId, written -> true);
+      assertTrue(isIndexed(doc), "the " + change + " document lost a governance field: " + doc);
+    }
+  }
+
+  private static TagLabel classificationTag(String tagFqn) {
+    return new TagLabel()
+        .withTagFQN(tagFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
   }
 
   private static List<UUID> linkedIds(ContextFile file) {

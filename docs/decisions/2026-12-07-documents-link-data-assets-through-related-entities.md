@@ -12,7 +12,8 @@
   `testRelatedEntitiesRejectKnowledgeEntities`, `testRelatedEntitiesRefuseAnAssetThatDoesNotExist`,
   `testRelatedEntitiesEndpointsNeedEditAllOnTheFile`,
   `testALinkToAnAssetTheCallerMayNotViewIsHiddenAndKept`,
-  `testTheSearchDocumentNeverNamesTheLinkedAssets`), `ContextFileRepositoryTest`,
+  `testTheSearchDocumentNeverNamesTheLinkedAssets`,
+  `testLinkingKeepsTheSearchDocumentsGovernanceFields`), `ContextFileRepositoryTest`,
   `ContextFileIndexTest.theIndexedDocumentNeverNamesTheLinkedAssets`,
   `ListFilterTest.relatedEntityIdKeepsOnlyFilesLinkedToThatAsset`,
   `ListFilterTest.relatedEntityIdFiltersNoListingButTheDocumentsOne`

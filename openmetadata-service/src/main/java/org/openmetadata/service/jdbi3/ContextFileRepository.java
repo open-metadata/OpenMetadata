@@ -625,10 +625,12 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
 
   /**
    * Reindexes the file and records the change event the request would have, timed now: the
-   * response is the file, so the event filter cannot take it from the body.
+   * response is the file, so the event filter cannot take it from the body. The file is loaded with
+   * what its search document carries first, or the full-document rewrite would blank those fields.
    */
   private void recordLinkChange(String updatedBy, ContextFile file, ChangeDescription change) {
     if (!isNullOrEmptyChangeDescription(change)) {
+      hydrateForSearchIndex(List.of(file));
       file.setChangeDescription(change);
       file.setIncrementalChangeDescription(change);
       postUpdate(file, file);
