@@ -20,7 +20,7 @@ HANG_PATTERN = re.compile(
     r"(?:\bfork(?:ed)?(?:\s+(?:process|vm))?\b|\btest process\b|\bcommand\b|\bprocess\b)",
     re.IGNORECASE | re.DOTALL,
 )
-LANE_TARGET_SECONDS = 50 * 60
+LANE_TARGET_SECONDS = 45 * 60
 LANE_WARNING_RATIO = 0.8
 SLOW_CLASS_SECONDS = 10 * 60
 SLOWEST_CLASS_COUNT = 10

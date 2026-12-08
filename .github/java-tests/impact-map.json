@@ -15,21 +15,31 @@
     "lanes": {
       "parallel": {
         "args": [
-          "-DintegrationTests.lane=parallel",
-          "-DintegrationTests.includeNightly=true"
+          "-DintegrationTests.lane=parallel"
         ]
       },
       "global-state": {
         "sourceTags": [
           "serial"
         ],
+        "args": [
+          "-DintegrationTests.lane=global-state"
+        ]
+      },
+      "multi-node": {
         "pomProperties": [
-          "integrationTests.multiNodeTests",
+          "integrationTests.multiNodeTests"
+        ],
+        "args": [
+          "-DintegrationTests.lane=multi-node"
+        ]
+      },
+      "retry-queue": {
+        "pomProperties": [
           "integrationTests.retryQueueTests"
         ],
         "args": [
-          "-DintegrationTests.lane=global-state",
-          "-DintegrationTests.includeNightly=true"
+          "-DintegrationTests.lane=retry-queue"
         ]
       },
       "rdf": {
@@ -37,8 +47,7 @@
           "rdf"
         ],
         "args": [
-          "-DintegrationTests.lane=rdf",
-          "-DintegrationTests.includeNightly=true"
+          "-DintegrationTests.lane=rdf"
         ]
       }
     },
@@ -839,7 +848,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/rdf/NativeOntologyRdfImporter.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackInstall*.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackSlice*.java",
-        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/BundledPacksRoundTripIT.java"
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/ontology/packs/BundledPacksRoundTripIT.java"
       ],
       "tests": [
         "BundledPacks*IT"
