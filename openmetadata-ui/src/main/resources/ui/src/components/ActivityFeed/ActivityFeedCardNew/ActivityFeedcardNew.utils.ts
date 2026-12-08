@@ -12,7 +12,11 @@
  */
 import classNames from 'classnames';
 import { Conversation } from '../../../generated/entity/feed/conversation';
-import { canManageFeedPost } from '../../../utils/FeedUtilsPure';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
+import {
+  canDeleteFeedPost,
+  canManageFeedPost,
+} from '../../../utils/FeedUtilsPure';
 import {
   DEFAULT_HEADER_LAYOUT,
   HEADER_ITEM_CLASS_NAME,
@@ -20,33 +24,6 @@ import {
   OPEN_THREAD_FOOTER_VISIBILITY,
   PANEL_HEADER_LAYOUT,
 } from './ActivityFeedcardNew.constants';
-
-// Shared across both card variants: the top-level Card wrapper always mixes
-// the same "showThread || isPost || isOpenInDrawer" right-panel state with
-// the reply/active-card modifiers, only the base class differs.
-export const getFeedCardClassName = (
-  basePrefix: string,
-  {
-    showThread,
-    isPost,
-    isOpenInDrawer,
-    isActive,
-  }: {
-    showThread?: boolean;
-    isPost: boolean;
-    isOpenInDrawer: boolean;
-    isActive?: boolean;
-  }
-) =>
-  classNames(
-    basePrefix,
-    {
-      'activity-feed-card-new-right-panel m-0 gap-0':
-        showThread || isPost || isOpenInDrawer,
-    },
-    { 'activity-feed-reply-card': isPost },
-    { 'active-card is-active': isActive }
-  );
 
 // The whole feed/task card is clickable but also contains its own links and
 // buttons, so it cannot be a <button> (interactive content may not nest). The
@@ -149,10 +126,14 @@ export const getFullCardBaseClassName = (isThreadPanel?: boolean): string =>
   );
 
 // A root conversation's menu, and the header room kept clear for it, show only
-// when ActivityFeedActions' own rule would render the menu.
+// when ActivityFeedActions' own rules would render the menu.
 export const canManageConversation = (
   currentUser: Parameters<typeof canManageFeedPost>[0],
   feed: Conversation | undefined,
-  isRoot: boolean
+  isRoot: boolean,
+  deleteAccess: Access | undefined
 ): feed is Conversation =>
-  Boolean(feed) && isRoot && canManageFeedPost(currentUser, feed?.createdBy);
+  Boolean(feed) &&
+  isRoot &&
+  (canManageFeedPost(currentUser, feed?.createdBy) ||
+    canDeleteFeedPost(currentUser, deleteAccess, feed?.createdBy));

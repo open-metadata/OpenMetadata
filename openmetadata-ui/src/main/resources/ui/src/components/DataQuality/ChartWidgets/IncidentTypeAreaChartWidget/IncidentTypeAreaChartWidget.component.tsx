@@ -12,14 +12,12 @@
  */
 import { Card, Skeleton, Typography } from '@openmetadata/ui-core-components';
 import { useQuery } from '@tanstack/react-query';
-import classNames from 'classnames';
-import { isUndefined, last } from 'lodash';
+import { last } from 'lodash';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchCountOfIncidentStatusTypeByDays } from '../../../../rest/dataQualityDashboardAPI';
 import CustomAreaChart from '../../../Visualisations/Chart/CustomAreaChart.component';
 import { IncidentTypeAreaChartWidgetProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 import { EMPTY_CHART_DATA } from '../ChartWidgets.constants';
 
 const IncidentTypeAreaChartWidget = ({
@@ -66,7 +64,7 @@ const IncidentTypeAreaChartWidget = ({
         </div>
         <Typography
           as="p"
-          className="chart-widget-link-underline"
+          className="tw:group-hover:underline"
           data-testid="total-value"
           size="text-xl"
           weight="semibold">
@@ -94,26 +92,28 @@ const IncidentTypeAreaChartWidget = ({
   if (isChartLoading) {
     return (
       <Card
-        className={classNames('custom-chart-background', {
-          'chart-widget-link-no-underline': !isUndefined(redirectPath),
-        })}
+        className="custom-chart-background"
         data-testid={`incident-${incidentStatusTypes[0]}-type-area-chart-widget-container`}>
-        <Skeleton height={120} width="100%" />
+        <Card.Content>
+          <Skeleton height={120} width="100%" />
+        </Card.Content>
       </Card>
     );
   }
 
   return (
     <Card
-      className={classNames('custom-chart-background', {
-        'chart-widget-link-no-underline': !isUndefined(redirectPath),
-      })}
+      className="custom-chart-background"
       data-testid={`incident-${incidentStatusTypes[0]}-type-area-chart-widget-container`}>
-      {redirectPath ? (
-        <Link to={redirectPath}>{bodyElement}</Link>
-      ) : (
-        bodyElement
-      )}
+      <Card.Content>
+        {redirectPath ? (
+          <Link className="no-underline tw:group" to={redirectPath}>
+            {bodyElement}
+          </Link>
+        ) : (
+          bodyElement
+        )}
+      </Card.Content>
     </Card>
   );
 };

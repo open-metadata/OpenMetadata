@@ -34,9 +34,12 @@ class McpContextDiscoveryGuidanceTest {
   }
 
   @Test
-  void companyContextDistinguishesSearchFromLookupByName() {
+  void companyContextDescribesNoteLookupAndRoutesBroaderSearch() {
     assertThat(listedTools.get("company_context").path("description").asText())
-        .contains("searches Shared notes visible to the caller", "note the caller can view");
+        .contains(
+            "searches Entity and Shared notes visible to the caller",
+            "note the caller can view",
+            "For glossary definitions, metrics, and articles, use `find_context`.");
   }
 
   @Test

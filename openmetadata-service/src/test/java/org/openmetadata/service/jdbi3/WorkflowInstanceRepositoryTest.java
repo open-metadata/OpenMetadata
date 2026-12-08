@@ -27,8 +27,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.governance.workflows.ApprovalOutcome;
 import org.openmetadata.schema.governance.workflows.ApprovalOutcomeDecision;
+import org.openmetadata.schema.governance.workflows.Stage;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
+import org.openmetadata.schema.governance.workflows.WorkflowInstanceState;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.Workflow;
@@ -307,6 +309,31 @@ class WorkflowInstanceRepositoryTest {
   }
 
   @Test
+  void aStageWhoseHistoryWriteFailedDoesNotFailARunWhoseWorkSucceeded() {
+    storeRunningInstance();
+    when(stateRepository.listAllStatesForInstance(workflowInstanceId))
+        .thenReturn(
+            List.of(
+                stageState("SetGlossaryTermStatusToApproved", WorkflowStatus.RUNNING),
+                stageState("SetGlossaryTermStatusToApproved_failed", WorkflowStatus.EXCEPTION)));
+
+    repository.recordProcessEnd(workflowInstanceId, 42L, Map.of());
+
+    assertEquals(WorkflowStatus.FINISHED, storedInstance().getStatus());
+  }
+
+  @Test
+  void aFailedStageFailsTheRun() {
+    storeRunningInstance();
+    when(stateRepository.listAllStatesForInstance(workflowInstanceId))
+        .thenReturn(List.of(stageState("CheckEntityAttributes", WorkflowStatus.FAILURE)));
+
+    repository.recordProcessEnd(workflowInstanceId, 42L, Map.of());
+
+    assertEquals(WorkflowStatus.FAILURE, storedInstance().getStatus());
+  }
+
+  @Test
   void aDecidedApprovalStepOutlivesTheRunBeingSuperseded() {
     storeRunningInstance();
     repository.recordApproval(
@@ -441,6 +468,13 @@ class WorkflowInstanceRepositoryTest {
                 .withId(workflowInstanceId)
                 .withStatus(status)
                 .withVariables(variables)));
+  }
+
+  private static WorkflowInstanceState stageState(String stageName, WorkflowStatus status) {
+    return new WorkflowInstanceState()
+        .withId(UUID.randomUUID())
+        .withStage(new Stage().withName(stageName))
+        .withStatus(status);
   }
 
   private WorkflowInstance storedInstance() {

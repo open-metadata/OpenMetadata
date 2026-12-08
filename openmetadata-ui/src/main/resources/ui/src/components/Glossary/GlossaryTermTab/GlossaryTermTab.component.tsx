@@ -320,7 +320,7 @@ const renderGlossaryExpandIcon = (
           aria-label={t('label.move-the-entity', {
             entity: t('label.term-lowercase'),
           })}
-          className="glossary-term-drag-handle-hidden"
+          className="glossary-term-drag-handle-hidden tw:hidden"
           slot="drag">
           <span />
         </AriaButton>
@@ -336,7 +336,7 @@ const renderGlossaryExpandIcon = (
       aria-label={t('label.move-the-entity', {
         entity: t('label.term-lowercase'),
       })}
-      className="glossary-term-drag-handle m-r-xs"
+      className="glossary-term-drag-handle m-r-xs tw:inline-flex tw:items-center tw:border-0 tw:bg-transparent tw:p-0 tw:align-baseline tw:leading-none tw:text-inherit"
       slot="drag">
       <Reorder className="drag-icon" size={16} />
     </AriaButton>
@@ -1138,7 +1138,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
 
         showSuccessToast(
           isPendingFurtherApproval
-            ? 'Vote recorded.'
+            ? t('message.vote-recorded')
             : t('server.task-resolved-successfully')
         );
 
@@ -1234,7 +1234,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         title: t('label.term-plural'),
         dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
         key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
-        className: 'glossary-name-column',
+        className: 'glossary-name-column tw:min-w-75 tw:whitespace-nowrap',
         ellipsis: true,
         width: tableColumnsWidth.name,
         render: (_, record) =>
@@ -1568,8 +1568,8 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       <>
         <Input
           autoComplete="off"
-          // min-w-0: w-80 is a hard floor otherwise, pushing Customize out of the row.
-          className="tw:mr-auto tw:w-80 tw:min-w-0"
+          // A narrow persona widget wraps the actions below rather than squeezing the search box.
+          className="tw:mr-auto tw:w-80 tw:min-w-48"
           inputDataTestId="search-glossary-terms-input"
           placeholder={t('label.search-entity', {
             entity: t('label.term-plural'),
@@ -1579,7 +1579,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           onChange={handleSearchChange}
         />
 
-        <div className="tw:flex tw:shrink tw:items-center tw:gap-5">
+        <div className="tw:flex tw:shrink tw:flex-wrap tw:items-center tw:gap-5">
           <PopoverTrigger
             isOpen={isStatusDropdownVisible}
             onOpenChange={setIsStatusDropdownVisible}>
@@ -2102,6 +2102,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading || isExpandingAll}
           pagination={false}
           rowClassName={getRowClassName}
@@ -2161,6 +2162,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading}
           locale={{
             emptyText: (

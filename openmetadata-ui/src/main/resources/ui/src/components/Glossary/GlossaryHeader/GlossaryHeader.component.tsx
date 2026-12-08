@@ -103,7 +103,6 @@ import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicato
 import ImportOntologyModal from '../ImportOntologyModal/ImportOntologyModal.component';
 import { useGlossaryStore } from '../useGlossary.store';
 import { GlossaryHeaderProps } from './GlossaryHeader.interface';
-import './glossery-header.less';
 
 type TranslateFunction = ReturnType<typeof useTranslation>['t'];
 

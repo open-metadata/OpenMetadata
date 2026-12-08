@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -38,6 +40,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.context.review.MemoryEvidenceHolds;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.resources.query.QueryResource;
 import org.openmetadata.service.search.vector.QueryBodyTextContributor;
 import org.openmetadata.service.util.EntityUtil;
@@ -47,6 +50,9 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class QueryRepository extends EntityRepository<Query> {
+  private static final List<StoredParentReference<Query>> STORED_PARENT_REFERENCES =
+      List.of(new StoredParentReference<>(Query::getService, Query::setService));
+
   private static final String QUERY_USED_IN_FIELD = "queryUsedIn";
   private static final String QUERY_USERS_FIELD = "users";
   private static final String QUERY_PATCH_FIELDS = "users,query,queryUsedIn,processedLineage";
@@ -112,7 +118,7 @@ public class QueryRepository extends EntityRepository<Query> {
   @Override
   public void clearFields(Query entity, EntityUtil.Fields fields) {
     entity.withQueryUsedIn(fields.contains(QUERY_USED_IN_FIELD) ? entity.getQueryUsedIn() : null);
-    entity.withUsers(fields.contains("users") ? this.getQueryUsers(entity) : null);
+    entity.withUsers(fields.contains("users") ? entity.getUsers() : null);
   }
 
   @Override
@@ -292,32 +298,44 @@ public class QueryRepository extends EntityRepository<Query> {
         .collect(Collectors.toSet());
   }
 
+  /**
+   * Loads the users of every query with one relationship read and one reference read, under the
+   * rules {@link #getQueryUsers} applies to a single query: users only, and only ones not deleted.
+   * clearFields keeps this list, so a list and a single read return the same users.
+   */
   private void fetchAndSetQueryUsers(List<Query> queries, EntityUtil.Fields fields) {
     if (!fields.contains("users") || queries == null || queries.isEmpty()) {
       return;
     }
-
-    List<String> queryIds = queries.stream().map(q -> q.getId().toString()).toList();
-    List<CollectionDAO.EntityRelationshipObject> relationships =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(queryIds, Entity.QUERY, Relationship.USES.ordinal());
-
-    // Group relationships by query ID
-    Map<UUID, List<EntityReference>> queryUsersMap = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : relationships) {
-      UUID queryId = UUID.fromString(record.getToId());
-      EntityReference entityRef =
-          Entity.getEntityReferenceById(
-              record.getFromEntity(), UUID.fromString(record.getFromId()), Include.ALL);
-      queryUsersMap.computeIfAbsent(queryId, k -> new ArrayList<>()).add(entityRef);
+    Set<String> queryIds =
+        queries.stream().map(q -> q.getId().toString()).collect(Collectors.toSet());
+    Map<UUID, List<UUID>> userIdsByQuery = new HashMap<>();
+    Set<UUID> userIds = new LinkedHashSet<>();
+    for (CollectionDAO.EntityRelationshipObject relationship :
+        findFromRecordsBatch(queryIds, Entity.QUERY, Relationship.USES, USER)) {
+      UUID userId = UUID.fromString(relationship.getFromId());
+      userIdsByQuery
+          .computeIfAbsent(UUID.fromString(relationship.getToId()), k -> new ArrayList<>())
+          .add(userId);
+      userIds.add(userId);
     }
-
+    Map<UUID, EntityReference> usersById =
+        Entity.getEntityRelationshipRepository()
+            .getEntityReferences(
+                userIds.stream()
+                    .map(id -> EntityRelationshipRecord.builder().id(id).type(USER).build())
+                    .toList(),
+                Include.NON_DELETED)
+            .stream()
+            .collect(Collectors.toMap(EntityReference::getId, Function.identity(), (a, b) -> a));
     queries.forEach(
-        query -> {
-          List<EntityReference> users = queryUsersMap.getOrDefault(query.getId(), List.of());
-          query.withUsers(users);
-        });
+        query ->
+            query.withUsers(
+                userIdsByQuery.getOrDefault(query.getId(), List.of()).stream()
+                    .map(usersById::get)
+                    .filter(Objects::nonNull)
+                    .sorted(EntityUtil.compareEntityReference)
+                    .toList()));
   }
 
   public List<EntityReference> getQueryUsage(Query queryEntity) {
@@ -380,6 +398,11 @@ public class QueryRepository extends EntityRepository<Query> {
         .map(UUID::fromString)
         .map(queryId -> new EntityReference().withId(queryId).withType(Entity.QUERY))
         .toList();
+  }
+
+  @Override
+  public EntityInterface<?> getParentEntity(Query entity, String fields) {
+    return Entity.getEntity(entity.getService(), fields, Include.ALL);
   }
 
   @Override
@@ -638,5 +661,10 @@ public class QueryRepository extends EntityRepository<Query> {
             }
           });
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<Query>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }
