@@ -1,7 +1,7 @@
 # Ontology library packs are verbatim pinned upstream releases
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-08 (planned operations pinned; the every-pack IT checks storage only)
+- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-08 (planned operations pinned; the every-pack IT drives only the API)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, BundledPacksRoundTripIT
 - **Related:** ADR:2026-10-19-native-ontology-imports-use-working-drafts
@@ -22,7 +22,7 @@ ISA-95 and HR Open keep an OpenMetadata-authored starter, renamed `<Standard> St
 
 A manifest counts a module's `conceptCount` as the distinct IRIs typed `owl:Class`, `rdfs:Class` or `skos:Concept` in its file, and `relationshipCount` as the distinct IRI-to-IRI `rdfs:subClassOf`, `rdfs:subPropertyOf` and `skos:broader`, `narrower` and `related` statements. They describe the file, so a module that re-declares terms of its dependency counts them again.
 
-Every pack installs through the library install job, whatever its size: there is no per-pack install mode. The preview, review and sample of a pack read its modules through the trusted parser, against their catalogue checksums, and are not held to the 1,000 changed definitions that one interactive native import accepts. The review lists at most 5,000 items. Every pack fits the 50,000-member ontology limit. `BundledOntologyPackImportTest` previews each pack, and `NativeOntologyEveryPackInstallIT` installs each one into a fresh ontology.
+Every pack installs through the library install job, whatever its size: there is no per-pack install mode. The preview, review and sample of a pack read its modules through the trusted parser, against their catalogue checksums, and are not held to the 1,000 changed definitions that one interactive native import accepts. The review lists at most 5,000 items. Every pack fits the 50,000-member ontology limit. `BundledOntologyPackImportTest` previews each pack, and `BundledPacksRoundTripIT` installs each one into a fresh ontology.
 
 The catalogue reads `json/data/ontology/packs/index.json`, which the generator writes, instead of a hard-coded list. A missing index, a missing or malformed manifest, or a manifest whose `id` differs from its file name stops the server at startup.
 
@@ -62,11 +62,12 @@ An installation made before this amendment keeps its names. Reconcile matches a 
 
 `NativeOntologyPackSubclassIT` installs `gs1` and checks that a class of the same ontology can be put under `gs1-Product` with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
 
-## Amendment v7: planned operations are pinned; the every-pack IT checks storage only
+## Amendment v7: planned operations are pinned; the every-pack IT drives only the API
 
 `BundledOntologyPackImportTest` pins the number of operations each bundled pack plans against an
 empty ontology, as a literal per pack. `BundledPacksRoundTripIT` replaces
-`NativeOntologyEveryPackInstallIT`. It drives only the public API: it installs each pack through
-the library install job on a real database, checks that every applied member is stored and that
-installing again applies nothing. The repeated review, sample and catalogue checks are gone; other
+`NativeOntologyEveryPackInstallIT`. It drives only the public API: it previews each pack on a fresh
+ontology, installs it through the library install job on a real database, checks that the install
+applies and stores every member the preview planned, and that installing again applies nothing. Its
+installs fill the shared background job pool for minutes, so it runs in the serial lane. The repeated review, sample and catalogue checks are gone; other
 tests already prove them once.

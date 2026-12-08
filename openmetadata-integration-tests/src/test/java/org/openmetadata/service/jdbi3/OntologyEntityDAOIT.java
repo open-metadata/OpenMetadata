@@ -17,7 +17,6 @@ import static java.util.Comparator.comparing;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.migrate;
@@ -355,17 +354,6 @@ class OntologyEntityDAOIT {
   }
 
   @Test
-  void closingTheReviewFixtureRestoresTheTaskRepository(TestNamespace ns) {
-    EntityRepository<?> previous = registeredTaskRepository();
-    withReviewRepositories(ns, fixture -> assertSame(fixture.tasks(), registeredTaskRepository()));
-    assertSame(previous, registeredTaskRepository());
-  }
-
-  private static EntityRepository<?> registeredTaskRepository() {
-    return Entity.hasEntityRepository(Entity.TASK) ? Entity.getEntityRepository(Entity.TASK) : null;
-  }
-
-  @Test
   void cancellingTheCurrentReviewReturnsTheDefinitionToDraft(TestNamespace ns) {
     withReviewRepositories(
         ns,
@@ -577,13 +565,15 @@ class OntologyEntityDAOIT {
       TestNamespace ns,
       UUID workflowDefinitionId,
       BiConsumer<Handle, OntologyReviewFixture> assertion) {
+    final OntologyReviewFixture fixture =
+        OntologyReviewFixture.create(
+            (TaskRepository) Entity.getEntityRepository(Entity.TASK),
+            ns.prefix("review_" + ns.uniqueShortId()),
+            workflowDefinitionId);
     try (Handle handle = Entity.getJdbi().open()) {
-      assertion.accept(
-          handle,
-          OntologyReviewFixture.create(
-              (TaskRepository) Entity.getEntityRepository(Entity.TASK),
-              ns.prefix("review_" + ns.uniqueShortId()),
-              workflowDefinitionId));
+      assertion.accept(handle, fixture);
+    } finally {
+      fixture.delete();
     }
   }
 

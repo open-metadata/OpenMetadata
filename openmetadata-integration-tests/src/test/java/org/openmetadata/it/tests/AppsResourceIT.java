@@ -53,10 +53,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -83,20 +80,15 @@ import org.openmetadata.schema.entity.applications.configuration.internal.DataIn
 import org.openmetadata.schema.entity.applications.configuration.internal.ModuleConfiguration;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
-import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.Permission;
-import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ConflictException;
-import org.openmetadata.sdk.exceptions.ForbiddenException;
-import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Apps;
 import org.openmetadata.sdk.network.HttpClient;
@@ -124,11 +116,10 @@ import org.quartz.spi.TriggerFiredBundle;
  *
  * <p>Migrated from: org.openmetadata.service.resources.apps.AppsResourceTest
  *
- * <p>Runs in SAME_THREAD mode because its AutoPilot tests take turns on the seeded
- * AutoPilotApplication configuration, which no other class reads. The SearchIndexingApplication
- * triggers reindex one entity type no other test searches, under {@link
- * SharedResourceLocks#SEARCH_INDEX_APP}. The tests that stop the workflow executor or swap the
- * pipeline client are in {@link AppsTriggerAndFailedUninstallIT}.
+ * <p>The SearchIndexingApplication triggers reindex one entity type no other test searches, under
+ * {@link SharedResourceLocks#SEARCH_INDEX_APP}. The tests that stop the workflow executor, swap the
+ * pipeline client or change the seeded AutoPilotApplication configuration are in {@link
+ * AppsTriggerAndFailedUninstallIT}.
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
@@ -140,6 +131,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_scheduledRunIgnoresIncompleteBackfill(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(
@@ -151,6 +145,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunReportsIncompleteBackfillAsFailed(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(ns, ON_DEMAND_JOB, new BackfillConfiguration().withEnabled(true));
@@ -162,6 +159,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunUsesValidBackfill(TestNamespace ns) {
     String date = LocalDate.now(ZoneOffset.UTC).toString();
     RecordingDataInsightsApp app =
@@ -176,6 +176,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunIgnoresDisabledBackfill(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(ns, ON_DEMAND_JOB, new BackfillConfiguration().withEnabled(false));
@@ -1170,219 +1173,6 @@ public class AppsResourceIT {
         Apps.uninstall(appName, true);
       } catch (Exception ignored) {
       }
-    }
-  }
-
-  @Test
-  void test_autopilotSuspendResume(TestNamespace ns) throws Exception {
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
-    String autopilotAppName = "AutoPilotApplication";
-
-    // Get AutoPilot app
-    App autopilotApp = Apps.getByName(autopilotAppName);
-    assertNotNull(autopilotApp, "AutoPilot app should exist");
-    String appId = autopilotApp.getId().toString();
-
-    // Test 1: Set active to false (suspend workflow)
-    String patchRequest1 =
-        "[{\"op\":\"replace\",\"path\":\"/appConfiguration/active\",\"value\":false}]";
-
-    // This should work without throwing FlowableException
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is updated
-    App updatedApp1 = Apps.getByName(autopilotAppName);
-    Map<String, Object> appConfig1 = JsonUtils.getMap(updatedApp1.getAppConfiguration());
-    assertFalse((Boolean) appConfig1.get("active"), "AutoPilot should be inactive");
-
-    // Test 2: Set active to true (resume workflow)
-    String patchRequest2 =
-        "[{\"op\":\"replace\",\"path\":\"/appConfiguration/active\",\"value\":true}]";
-
-    // This should also work without throwing exception
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest2,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is updated
-    App updatedApp2 = Apps.getByName(autopilotAppName);
-    Map<String, Object> appConfig2 = JsonUtils.getMap(updatedApp2.getAppConfiguration());
-    assertTrue((Boolean) appConfig2.get("active"), "AutoPilot should be active");
-
-    // Test 3: Try to suspend again (should be idempotent, no error)
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Test 4: Try to suspend when already suspended (should not throw error)
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Resume/activate the AutoPilot application at the end of the test
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest2,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is active
-    App finalApp = Apps.getByName(autopilotAppName);
-    Map<String, Object> finalConfig = JsonUtils.getMap(finalApp.getAppConfiguration());
-    assertTrue((Boolean) finalConfig.get("active"), "AutoPilot should be active at test end");
-  }
-
-  @Test
-  void test_autopilotInvalidPayloadDoesNotStartWorkflow(TestNamespace ns) {
-    User caller = createAutoPilotTriggerCaller(ns);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    List<String> instancesBefore =
-        autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList();
-    try {
-      setAutoPilotConfig(app, Map.of("active", true));
-      String triggerPath = "/v1/apps/trigger/AutoPilotApplication";
-      assertEquals(
-          400,
-          assertThrows(
-                  InvalidRequestException.class,
-                  () -> client.getHttpClient().executeForString(HttpMethod.POST, triggerPath, null))
-              .getStatusCode());
-      for (String payload :
-          List.of(
-              "{}",
-              "{\"active\":null}",
-              "{\"active\":\"invalid\"}",
-              "{\"entityLink\":null}",
-              "{\"entityLink\":\"\"}",
-              "{\"entityLink\":\" \"}",
-              "{\"entityLink\":\"invalid-link\"}")) {
-        OpenMetadataClient actor = payload.contains("active") ? SdkClients.adminClient() : client;
-        assertEquals(
-            400,
-            assertThrows(
-                    InvalidRequestException.class,
-                    () ->
-                        actor
-                            .getHttpClient()
-                            .executeForString(HttpMethod.POST, triggerPath, payload),
-                    payload)
-                .getStatusCode(),
-            payload);
-      }
-      assertEquals(
-          instancesBefore,
-          autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
-    }
-  }
-
-  @Test
-  void test_autopilotInactiveDoesNotRequireTarget(TestNamespace ns) {
-    User caller = createAutoPilotTriggerCaller(ns);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    List<String> instancesBefore =
-        autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList();
-    try {
-      setAutoPilotConfig(app, Map.of("active", false));
-      client
-          .getHttpClient()
-          .executeForString(HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", null);
-      client
-          .getHttpClient()
-          .executeForString(HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", Map.of());
-      client
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST,
-              "/v1/apps/trigger/AutoPilotApplication",
-              Map.of("entityLink", "invalid-link"));
-      client
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", "{\"entityLink\":null}");
-
-      setAutoPilotConfig(app, Map.of("active", true));
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              client
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.POST,
-                      "/v1/apps/trigger/AutoPilotApplication",
-                      Map.of("active", false)));
-      SdkClients.adminClient()
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", Map.of("active", false));
-      SdkClients.adminClient()
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST,
-              "/v1/apps/trigger/AutoPilotApplication",
-              "{\"active\":false,\"entityLink\":null}");
-      assertEquals(
-          instancesBefore,
-          autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
-    }
-  }
-
-  @ParameterizedTest
-  @CsvSource({"EDIT_ALL,true", "TRIGGER,false"})
-  void test_autopilotRequiresBothTriggerPermissions(
-      MetadataOperation serviceOperation, boolean appTrigger, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    User caller = createAutoPilotTriggerCaller(ns, service.getName(), serviceOperation, appTrigger);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    ResourcePermission permission =
-        client
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                "/v1/permissions/databaseService/" + service.getId(),
-                null,
-                ResourcePermission.class);
-    assertTrue(
-        permission.getPermissions().stream()
-            .anyMatch(
-                p ->
-                    p.getOperation() == serviceOperation
-                        && p.getAccess() == Permission.Access.ALLOW));
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    String link = "<#E::databaseService::" + service.getFullyQualifiedName() + ">";
-    try {
-      setAutoPilotConfig(app, Map.of("active", true, "entityLink", link));
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              client
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", null));
-      assertTrue(autoPilotInstances(link).isEmpty());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
     }
   }
 

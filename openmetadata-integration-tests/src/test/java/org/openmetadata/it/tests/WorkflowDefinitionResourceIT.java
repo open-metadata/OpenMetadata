@@ -166,9 +166,13 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 
 // import org.openmetadata.schema.utils.MessageParser; // Use manual construction
 
@@ -1903,7 +1907,9 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
           case "ML models with a description get a tier" -> mlModelsGetATier(ns, workflowName);
           case "databases and glossaries, then databases only" -> databasesAndGlossaries(
               ns, workflowName);
-          default -> apiEndpointsByDescription(ns, workflowName);
+          case "API endpoints matched by their description" -> apiEndpointsByDescription(
+              ns, workflowName);
+          default -> throw new IllegalArgumentException("No batch named " + batch);
         };
 
     HttpMethod method = HttpMethod.POST;
@@ -7197,7 +7203,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                     client.metrics().get(metric.getId().toString(), "description").getDescription(),
                 patch -> client.metrics().patch(metric.getId(), patch));
       }
-      default -> {
+      case "testCase" -> {
         Table table = approvalSubjectTable(ns, token, null);
         CreateTestDefinition createTestDef =
             new CreateTestDefinition()
@@ -7230,6 +7236,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                         .getDescription(),
                 patch -> client.testCases().patch(testCase.getId(), patch));
       }
+      default -> throw new IllegalArgumentException("No approval subject for " + entityType);
     }
     return subject;
   }
@@ -8142,5 +8149,45 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     return listOrEmpty(task.getAssignees()).stream()
         .map(EntityReference::getName)
         .collect(Collectors.toSet());
+  }
+
+  /**
+   * A stop request lands on an EXCEPTION instance whose process still runs, as a failed job attempt
+   * that Flowable retries leaves it, and is refused once the process itself ended with EXCEPTION,
+   * so terminate cannot answer 202 for a stop nothing would apply.
+   */
+  @Test
+  void test_terminateStopRequestIsRefusedOnceTheProcessEnded(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String workflowName = ns.prefix("stopAfterEnd");
+    trackWorkflowFromJson(
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client, HttpMethod.POST, BASE_PATH, buildMinimalWorkflowRequest(workflowName))));
+    WorkflowInstanceRepository instances =
+        (WorkflowInstanceRepository) Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
+    long now = System.currentTimeMillis();
+    Map<String, Object> sinkException =
+        Map.of(
+            WorkflowVariableHandler.getNamespacedVariableName(
+                Workflow.GLOBAL_NAMESPACE, Workflow.EXCEPTION_VARIABLE),
+            "sink exploded");
+    StopRequest stopRequest = new StopRequest(true, "Terminated by admin: it", "admin", now);
+    UUID endedId = UUID.randomUUID();
+    UUID retriedId = UUID.randomUUID();
+    instances.addNewWorkflowInstance(workflowName, endedId, now, Map.of());
+    instances.addNewWorkflowInstance(workflowName, retriedId, now, Map.of());
+
+    instances.recordProcessEnd(endedId, now, sinkException);
+    instances.updateWorkflowInstance(retriedId, now, sinkException);
+
+    assertFalse(instances.requestStop(endedId, stopRequest), "the process already ended");
+    assertEquals(WorkflowInstance.WorkflowStatus.EXCEPTION, instances.getById(endedId).getStatus());
+    assertTrue(instances.findStopRequest(endedId).isEmpty());
+    assertTrue(instances.requestStop(retriedId, stopRequest), "the failed job is still retried");
+    instances.recordProcessEnd(retriedId, now, Map.of());
+    WorkflowInstance stopped = instances.getById(retriedId);
+    assertEquals(WorkflowInstance.WorkflowStatus.FAILURE, stopped.getStatus());
+    assertEquals(stopRequest.reason(), stopped.getException());
   }
 }

@@ -560,7 +560,9 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
           case "a change request approved only in part" -> approvedOnlyInPart(ns);
           case "a change request that counts votes from two reviewers" -> countedVotes(ns);
           case "an administrator who publishes without review" -> publishedByOverride(ns);
-          default -> approvedWithoutAssignees(ns);
+          case "an approval the workflow gives itself without storing its steps" -> approvedWithoutAssignees(
+              ns);
+          default -> throw new IllegalArgumentException("No run named " + run);
         };
 
     List<ApprovalOutcome> outcomes =
