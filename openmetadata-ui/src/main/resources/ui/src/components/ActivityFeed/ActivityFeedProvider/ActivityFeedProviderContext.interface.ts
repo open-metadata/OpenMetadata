@@ -21,10 +21,7 @@ import { ReactionType } from '../../../generated/type/reaction';
 import { Task } from '../../../rest/tasksAPI';
 
 export interface ActivityFeedProviderContextType {
-  isActivityLoading?: boolean;
   isPostsLoading?: boolean;
-  // For activity events (entity changes)
-  activityEvents: ActivityEvent[];
   selectedActivity: ActivityEvent | undefined;
   activityReplies: ConversationReply[];
   selectedThread: Conversation | undefined;
@@ -63,16 +60,6 @@ export interface ActivityFeedProviderContextType {
     isThread: boolean,
     reactionType: ReactionType,
     reactionOperation: ReactionOperation
-  ) => Promise<void>;
-  // Activity events methods
-  fetchEntityActivity: (
-    entityType: string,
-    fqn: string,
-    params?: { days?: number; limit?: number }
-  ) => Promise<void>;
-  fetchUserActivity: (
-    userId: string,
-    params?: { days?: number; limit?: number }
   ) => Promise<void>;
   updateActivityReaction: (
     activityId: string,

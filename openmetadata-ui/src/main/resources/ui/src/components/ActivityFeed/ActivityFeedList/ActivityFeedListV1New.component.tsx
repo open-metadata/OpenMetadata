@@ -18,6 +18,7 @@ import { Conversation } from '../../../generated/entity/feed/conversation';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
+import { getConversationTimestamp } from '../ActivityFeedTab/ActivityFeedTab.utils';
 
 type MergedFeedItem =
   | { type: 'feed'; id: string; timestamp: number; feed: Conversation }
@@ -28,8 +29,6 @@ type MergedFeedItem =
       activity: ActivityEvent;
     };
 
-const getConversationTimestamp = (feed: Conversation): number =>
-  feed.updatedAt ?? feed.createdAt ?? 0;
 interface ActivityFeedListV1Props {
   feedList?: Conversation[];
   activityList?: ActivityEvent[];

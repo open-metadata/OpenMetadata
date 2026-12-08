@@ -13,8 +13,6 @@
 
 import { Box, FilterSelect, Tabs } from '@openmetadata/ui-core-components';
 import {
-  Calendar,
-  Clock,
   FilterLines,
   LayersTwo01,
   List,
@@ -32,8 +30,8 @@ import {
   ACTIVITY_TYPE_KEYS,
   getInboxTabBadge,
   InboxCount,
-  INBOX_DATE_RANGE_OPTIONS,
 } from '../inbox.utils';
+import ActivityDateFilter from './ActivityDateFilter';
 import ActivityToolbarMenu from './ActivityToolbarMenu';
 
 const FILTER_LABEL_KEY: Record<ActivityFilter, string> = {
@@ -96,16 +94,6 @@ const ActivityToolbar = ({
 }: ActivityToolbarProps) => {
   const { t } = useTranslation();
 
-  const dateOptions = useMemo(
-    () =>
-      Object.entries(INBOX_DATE_RANGE_OPTIONS).map(([value, preset]) => ({
-        value,
-        label: t(preset.title, preset.titleData),
-        // Today reads as a time, a span as dates.
-        icon: preset.days === 0 ? Clock : Calendar,
-      })),
-    [t]
-  );
   const groupingOptions = useMemo(
     () =>
       GROUPING_OPTIONS.map(({ value, labelKey, icon }) => ({
@@ -182,11 +170,7 @@ const ActivityToolbar = ({
           />
         )}
         {onDatePresetChange && (
-          <ActivityToolbarMenu
-            data-testid="activity-date-filter"
-            options={dateOptions}
-            title={t('label.date')}
-            triggerIcon={Calendar}
+          <ActivityDateFilter
             value={datePreset}
             onChange={onDatePresetChange}
           />

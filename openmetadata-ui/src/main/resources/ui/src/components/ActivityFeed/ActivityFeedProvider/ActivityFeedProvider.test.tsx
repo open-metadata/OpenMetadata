@@ -241,46 +241,6 @@ describe('ActivityFeedProvider', () => {
     );
   });
 
-  it('fetches activity without issuing a conversation request', async () => {
-    (getEntityActivityByFqn as jest.Mock).mockResolvedValue({
-      data: [activity],
-      paging: {},
-    });
-
-    renderWithQueryClient(
-      <ActivityFeedProvider>
-        <DummyEntityActivityFeedComponent />
-      </ActivityFeedProvider>
-    );
-
-    expect(
-      await screen.findByTestId('entity-activity-count')
-    ).toHaveTextContent('1');
-    expect(listConversations).not.toHaveBeenCalled();
-  });
-
-  it("does not narrow an asset's own activity by the active domain", async () => {
-    mockUseDomainStore.mockImplementation((selector) =>
-      selector({ activeDomain: 'Engineering' })
-    );
-
-    renderWithQueryClient(
-      <ActivityFeedProvider>
-        <DummyEntityActivityFeedComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() =>
-      expect(getEntityActivityByFqn).toHaveBeenCalledWith(
-        'table',
-        'service.db.schema.table',
-        expect.not.objectContaining({ domain: expect.anything() })
-      )
-    );
-
-    expect(listConversations).not.toHaveBeenCalled();
-  });
-
   it('uses dedicated activity reaction routes', async () => {
     (addActivityReaction as jest.Mock).mockResolvedValue(activity);
     (removeActivityReaction as jest.Mock).mockResolvedValue(activity);
@@ -470,33 +430,39 @@ describe('ActivityFeedProvider', () => {
     });
   });
 
-  describe('Activity requests', () => {
-    it('shows loading while an activity request is pending', () => {
-      (getEntityActivityByFqn as jest.Mock).mockReturnValueOnce(
-        new Promise(() => undefined)
-      );
-
-      renderWithQueryClient(
-        <ActivityFeedProvider>
-          <DummyEntityActivityFeedComponent />
-        </ActivityFeedProvider>
-      );
-
-      expect(screen.getByTestId('entity-activity-loading')).toBeInTheDocument();
+  it('writes a reaction into the cached activity list', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce({
+      data: [activity],
+      paging: {},
+    });
+    (addActivityReaction as jest.Mock).mockResolvedValueOnce({
+      ...activity,
+      reactions: [
+        {
+          reactionType: ReactionType.ThumbsUp,
+          user: { id: 'user-1', type: 'user' },
+        },
+      ],
     });
 
-    it('shows an error toast when an activity request fails', async () => {
-      const error = new Error('activity request failed');
-      (getEntityActivityByFqn as jest.Mock).mockRejectedValueOnce(error);
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyEntityActivityFeedComponent />
+        <DummyActivityReactionComponent />
+      </ActivityFeedProvider>
+    );
 
-      renderWithQueryClient(
-        <ActivityFeedProvider>
-          <DummyEntityActivityFeedComponent />
-        </ActivityFeedProvider>
-      );
+    expect(
+      await screen.findByTestId('entity-activity-reactions')
+    ).toHaveTextContent('0');
 
-      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
-    });
+    fireEvent.click(screen.getByTestId('add-reaction'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('entity-activity-reactions')).toHaveTextContent(
+        '1'
+      )
+    );
   });
 
   it('syncs the selected activity when its reaction changes', async () => {

@@ -12,6 +12,9 @@
  */
 
 import { AxiosError } from 'axios';
+import { max, minBy } from 'lodash';
+import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
+import { Conversation } from '../../../generated/entity/feed/conversation';
 
 // Only a failed load that left nothing listed replaces the list: a failed
 // later page keeps the loaded rows (the provider toasts the failure).
@@ -20,3 +23,51 @@ export const isListLoadFailed = (
   loading: boolean,
   hasRows: boolean
 ) => Boolean(error) && !loading && !hasRows;
+
+// The time a conversation is listed and paged by.
+export const getConversationTimestamp = (feed: Conversation): number =>
+  feed.updatedAt ?? feed.createdAt ?? 0;
+
+const getActivityTimestamp = (event: ActivityEvent): number =>
+  event.timestamp ?? 0;
+
+interface PagedFeedList<T> {
+  items: T[];
+  hasMore: boolean;
+}
+
+const oldestIfMore = <T>(
+  { items, hasMore }: PagedFeedList<T>,
+  getTimestamp: (item: T) => number
+) => {
+  const oldest = minBy(items, getTimestamp);
+
+  return hasMore && oldest ? getTimestamp(oldest) : undefined;
+};
+
+/**
+ * The activity events and conversations the All list shows together. Each is
+ * read a page at a time, so below the oldest item of a list that has more, that
+ * list may still hold items: the merged list stops at the newest such point, and
+ * "Load more" extends it.
+ */
+export const cutMergedFeed = (
+  activity: PagedFeedList<ActivityEvent>,
+  conversations: PagedFeedList<Conversation>
+) => {
+  const cutAt = max([
+    oldestIfMore(activity, getActivityTimestamp),
+    oldestIfMore(conversations, getConversationTimestamp),
+  ]);
+
+  return cutAt === undefined
+    ? { activity: activity.items, conversations: conversations.items }
+    : {
+        activity: activity.items.filter(
+          (event) => getActivityTimestamp(event) >= cutAt
+        ),
+        conversations: conversations.items.filter(
+          (feed) => getConversationTimestamp(feed) >= cutAt
+        ),
+      };
+};

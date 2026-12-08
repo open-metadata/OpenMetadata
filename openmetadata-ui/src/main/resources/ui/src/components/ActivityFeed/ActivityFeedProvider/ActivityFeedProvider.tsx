@@ -26,7 +26,6 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { POST_FEED_PAGE_COUNT } from '../../../constants/Feeds.constants';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
@@ -36,12 +35,9 @@ import {
 } from '../../../generated/entity/feed/conversation';
 import { ReactionType } from '../../../generated/type/reaction';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
-import { useDomainStore } from '../../../hooks/useDomainStore';
 import {
   addActivityReaction,
   createActivityReply,
-  getEntityActivityByFqn,
-  getUserActivity,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
 import {
@@ -62,7 +58,11 @@ import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import { listAllThreadReplies } from '../../discovery/personal-space/InboxPage/useActivityReplies';
 import { withReply } from './ActivityFeedProvider.utils';
 import { ActivityFeedProviderContextType } from './ActivityFeedProviderContext.interface';
-import { updateCachedConversations, updateCachedTasks } from './useFeedLists';
+import {
+  updateCachedActivity,
+  updateCachedConversations,
+  updateCachedTasks,
+} from './useFeedLists';
 const ActivityFeedDrawer = withSuspenseFallback(
   lazy(() => import('../ActivityFeedDrawer/ActivityFeedDrawer'))
 );
@@ -85,13 +85,11 @@ const replaceTaskById = (tasks: Task[], fresh: Task) =>
 const ActivityFeedProvider = ({ children, user }: Props) => {
   const { t } = useTranslation();
   // For activity events (entity changes)
-  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   const [selectedActivity, setSelectedActivity] = useState<ActivityEvent>();
   const [activityReplies, setActivityReplies] = useState<ConversationReply[]>(
     []
   );
   const activityReplyRequest = useRef(0);
-  const [isActivityLoading, setIsActivityLoading] = useState(false);
   const [selectedThread, setSelectedThread] = useState<Conversation>();
   const [selectedTask, setSelectedTask] = useState<Task>();
   // The task and conversation lists live in React Query (useFeedLists); a change
@@ -111,7 +109,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const { currentUser } = useApplicationStore();
-  const activeDomain = useDomainStore((state) => state.activeDomain);
 
   const fetchPostsFeed = useCallback(async (active: Conversation) => {
     if (
@@ -386,39 +383,40 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       reactionOperation: ReactionOperation
     ) => {
       try {
-        let updatedActivity: ActivityEvent;
-        if (reactionOperation === ReactionOperation.ADD) {
-          updatedActivity = await addActivityReaction(activityId, reactionType);
-        } else {
+        const added =
+          reactionOperation === ReactionOperation.ADD
+            ? await addActivityReaction(activityId, reactionType)
+            : undefined;
+        if (!added) {
           await removeActivityReaction(activityId, reactionType);
-          const currentActivity = activityEvents.find(
-            (a) => a.id === activityId
-          );
-          updatedActivity = {
-            ...currentActivity,
-            reactions: (currentActivity?.reactions ?? []).filter(
+        }
+        const update = (event: ActivityEvent): ActivityEvent =>
+          added ?? {
+            ...event,
+            reactions: (event.reactions ?? []).filter(
               (r) =>
                 !(
                   r.reactionType === reactionType &&
                   r.user?.id === currentUser?.id
                 )
             ),
-          } as ActivityEvent;
-        }
+          };
 
-        setActivityEvents((prev) =>
-          prev.map((a) => (a.id === activityId ? updatedActivity : a))
+        updateCachedActivity(queryClient, (events) =>
+          events.map((event) =>
+            event.id === activityId ? update(event) : event
+          )
         );
         // Keep the right-panel copy in sync, else its reactions go stale when
         // toggled from either the list card or the panel itself.
         setSelectedActivity((prev) =>
-          prev?.id === activityId ? updatedActivity : prev
+          prev?.id === activityId ? update(prev) : prev
         );
       } catch (error) {
         showErrorToast(error as AxiosError);
       }
     },
-    [activityEvents, currentUser?.id]
+    [queryClient, currentUser?.id]
   );
 
   const showTaskDrawer = useCallback(
@@ -509,49 +507,11 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setIsDrawerOpen(false);
   }, []);
 
-  const fetchEntityActivityHandler = useCallback(
-    async (
-      entityType: string,
-      fqn: string,
-      params?: { days?: number; limit?: number }
-    ) => {
-      setIsActivityLoading(true);
-      try {
-        // An asset's own activity is not narrowed by the pick, like its tasks.
-        const { data } = await getEntityActivityByFqn(entityType, fqn, params);
-        setActivityEvents(data);
-      } catch (err) {
-        showErrorToast(err as AxiosError);
-      } finally {
-        setIsActivityLoading(false);
-      }
-    },
-    []
-  );
-
-  const fetchUserActivityHandler = useCallback(
-    async (userId: string, params?: { days?: number; limit?: number }) => {
-      setIsActivityLoading(true);
-      try {
-        const domain =
-          activeDomain !== DEFAULT_DOMAIN_VALUE ? activeDomain : undefined;
-        const { data } = await getUserActivity(userId, { ...params, domain });
-        setActivityEvents(data);
-      } catch (err) {
-        showErrorToast(err as AxiosError);
-      } finally {
-        setIsActivityLoading(false);
-      }
-    },
-    [activeDomain]
-  );
-
   const activityFeedContextValues = useMemo(() => {
     return {
       selectedThread,
       selectedTask,
       isDrawerOpen,
-      isActivityLoading,
       isPostsLoading,
       deleteFeed,
       postFeed,
@@ -568,18 +528,14 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       updateTask,
       userId: user ?? currentUser?.id ?? '',
       fetchUpdatedThread,
-      activityEvents,
       selectedActivity,
       activityReplies,
-      fetchEntityActivity: fetchEntityActivityHandler,
-      fetchUserActivity: fetchUserActivityHandler,
       updateActivityReaction,
     };
   }, [
     selectedThread,
     selectedTask,
     isDrawerOpen,
-    isActivityLoading,
     isPostsLoading,
     deleteFeed,
     postFeed,
@@ -597,11 +553,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     user,
     currentUser,
     fetchUpdatedThread,
-    activityEvents,
     selectedActivity,
     activityReplies,
-    fetchEntityActivityHandler,
-    fetchUserActivityHandler,
     updateActivityReaction,
   ]);
 

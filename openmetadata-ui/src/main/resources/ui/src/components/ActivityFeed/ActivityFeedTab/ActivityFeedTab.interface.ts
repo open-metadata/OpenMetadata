@@ -84,7 +84,6 @@ export interface ActivityFeedTabListProps {
   emptyPlaceholderText: ReactNode;
   emptyPlaceholderDescription?: ReactNode;
   entityThread: Conversation[];
-  isActivityLoading?: boolean;
   isAllTab: boolean;
   isFirstLoad: boolean;
   isFullWidth: boolean;

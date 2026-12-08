@@ -18,15 +18,21 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { orderBy } from 'lodash';
+import { minBy, orderBy, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
+import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../hooks/useDomainStore';
+import {
+  getEntityActivityByFqn,
+  getUserActivity,
+} from '../../../rest/activityAPI';
 import {
   listConversations,
   ListConversationsParams,
@@ -40,6 +46,7 @@ import {
   TaskStatusGroup,
 } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import {
   getConversationsEntityLink,
   getConversationsFilterType,
@@ -48,11 +55,14 @@ import {
 
 export const FEED_TASKS_QUERY_KEY = 'feedTasks';
 export const FEED_CONVERSATIONS_QUERY_KEY = 'feedConversations';
+export const FEED_ACTIVITY_QUERY_KEY = 'feedActivity';
+export const ACTIVITY_PAGE_SIZE = 50;
 
 const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
 
+type FeedListItem = { id?: string };
 type FeedListPage<T> = PagingResponse<T[]>;
-type FeedListData<T> = InfiniteData<FeedListPage<T>, string | undefined>;
+type FeedListData<T> = InfiniteData<FeedListPage<T>, unknown>;
 
 type TaskListUser = { fullyQualifiedName?: string; name?: string } | undefined;
 
@@ -154,19 +164,27 @@ export interface FeedList<T> {
   prepend: (item: T) => void;
 }
 
-interface FeedListOptions<T> {
+interface FeedListOptions<T, P, Page extends FeedListPage<T>> {
   queryKey: QueryKey;
-  fetchPage: (after?: string) => Promise<FeedListPage<T>>;
+  fetchPage: (pageParam?: P) => Promise<Page>;
+  getNextPageParam: (page: Page, pageParam?: P) => P | undefined;
   enabled: boolean;
   errorMessage: string;
 }
 
-const useFeedList = <T>({
+const getAfterCursor = <T>(page: FeedListPage<T>) => page.paging?.after;
+
+const useFeedList = <
+  T extends FeedListItem,
+  P,
+  Page extends FeedListPage<T> = FeedListPage<T>
+>({
   queryKey,
   fetchPage,
+  getNextPageParam,
   enabled,
   errorMessage,
-}: FeedListOptions<T>): FeedList<T> => {
+}: FeedListOptions<T, P, Page>): FeedList<T> => {
   const queryClient = useQueryClient();
   const {
     data,
@@ -180,21 +198,23 @@ const useFeedList = <T>({
     queryKey,
     queryFn: async ({ pageParam }) => {
       try {
-        return await fetchPage(pageParam);
+        return await fetchPage(pageParam as P | undefined);
       } catch (fetchError) {
         showErrorToast(fetchError as AxiosError, errorMessage);
 
         throw fetchError;
       }
     },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.paging?.after,
+    initialPageParam: undefined as P | undefined,
+    getNextPageParam: (page, _pages, pageParam) =>
+      getNextPageParam(page, pageParam as P | undefined),
     enabled,
     retry: false,
   });
 
   const items = useMemo(
-    () => data?.pages.flatMap((page) => page.data) ?? [],
+    // A page read by time can repeat the previous page's last items.
+    () => uniqBy(data?.pages.flatMap((page) => page.data) ?? [], 'id'),
     [data]
   );
 
@@ -285,9 +305,10 @@ export const useFeedTasks = ({
     [filterType, entityType, fqn, currentUser, taskStatusGroup]
   );
 
-  return useFeedList<Task>({
+  return useFeedList<Task, string>({
     queryKey,
     fetchPage,
+    getNextPageParam: getAfterCursor,
     // A list about one entity waits for its fqn.
     enabled: enabled && (!entityType || Boolean(fqn)),
     errorMessage: t('server.entity-fetch-error', {
@@ -303,6 +324,8 @@ interface FeedConversationScope {
   // The user whose profile is open, on a user page.
   profileUserId?: string;
   currentUserId?: string;
+  // The window's start: conversations updated since then.
+  startTs?: number;
 }
 
 /** The conversations request an entity or user feed sends. */
@@ -312,6 +335,7 @@ export const getFeedConversationParams = ({
   fqn,
   profileUserId,
   currentUserId,
+  startTs,
 }: FeedConversationScope): ListConversationsParams => {
   const userId = getConversationsUserId(
     entityType,
@@ -325,6 +349,7 @@ export const getFeedConversationParams = ({
     includeFields: true,
     filterType: getConversationsFilterType(filterType, userId),
     userId,
+    startTs,
   };
 };
 
@@ -346,11 +371,113 @@ export const useFeedConversations = (
     [params]
   );
 
-  return useFeedList<Conversation>({
+  return useFeedList<Conversation, string>({
     queryKey,
     fetchPage,
+    getNextPageParam: getAfterCursor,
     enabled,
     errorMessage: t('server.entity-fetch-error', { entity: entityLabel }),
+  });
+};
+
+export type ActivityListPage = FeedListPage<ActivityEvent> & {
+  // Nothing older is left in the window.
+  isLast: boolean;
+};
+
+/**
+ * The page before the oldest event read. `endTs` is exclusive, so the next page
+ * starts one millisecond above it and repeats the events sharing that
+ * millisecond; the list drops them by id.
+ */
+export const getNextActivityEndTs = (
+  page: ActivityListPage,
+  lastEndTs?: number
+): number | undefined => {
+  const oldest = minBy(page.data, 'timestamp')?.timestamp;
+  if (page.isLast || oldest === undefined) {
+    return undefined;
+  }
+  const next = oldest + 1;
+
+  // ponytail: a full page within one millisecond cannot move past it, so the
+  // rest of that millisecond is skipped; a cursor would keep it.
+  return lastEndTs === undefined || next < lastEndTs ? next : oldest;
+};
+
+export interface FeedActivityScope {
+  entityType?: EntityType;
+  fqn?: string;
+  // The user whose activity a user page lists.
+  userId?: string;
+  // The window's start; it runs to now.
+  startTs: number;
+  enabled?: boolean;
+}
+
+/**
+ * An entity's or a user's activity events in the window, newest first, a page
+ * at a time. A user's activity follows the picked domain; an asset's own
+ * activity is not narrowed by it, like its tasks.
+ */
+export const useFeedActivity = ({
+  entityType,
+  fqn,
+  userId,
+  startTs,
+  enabled = true,
+}: FeedActivityScope): FeedList<ActivityEvent> => {
+  const { t } = useTranslation();
+  const activeDomain = useDomainStore((state) => state.activeDomain);
+  const isUser = entityType === EntityType.USER;
+  const domain =
+    isUser && activeDomain !== DEFAULT_DOMAIN_VALUE ? activeDomain : undefined;
+
+  const queryKey = useMemo(
+    () => [
+      FEED_ACTIVITY_QUERY_KEY,
+      { entityType, fqn, userId, startTs, domain },
+    ],
+    [entityType, fqn, userId, startTs, domain]
+  );
+
+  const fetchPage = useCallback(
+    async (endTs?: number) => {
+      const params = {
+        days: getActivityLookbackDays(startTs),
+        limit: ACTIVITY_PAGE_SIZE,
+        endTs,
+      };
+      const page = isUser
+        ? await getUserActivity(userId ?? '', { ...params, domain })
+        : await getEntityActivityByFqn(entityType ?? '', fqn ?? '', params);
+      // `days` rounds up to whole days; the window starts at startTs.
+      const data = page.data.filter(
+        (event) => (event.timestamp ?? 0) >= startTs
+      );
+      // A user's activity drops the events the viewer cannot see after the
+      // page is read, so only an empty page shows it has ended.
+      const isServerEnd = isUser
+        ? page.data.length === 0
+        : page.data.length < ACTIVITY_PAGE_SIZE;
+
+      return {
+        ...page,
+        data,
+        isLast: isServerEnd || data.length < page.data.length,
+      };
+    },
+    [isUser, userId, domain, entityType, fqn, startTs]
+  );
+
+  return useFeedList<ActivityEvent, number, ActivityListPage>({
+    queryKey,
+    fetchPage,
+    getNextPageParam: getNextActivityEndTs,
+    enabled: enabled && Boolean(isUser ? userId : entityType && fqn),
+    errorMessage: t('server.entity-fetch-error', {
+      entity: t('label.activity'),
+    }),
   });
 };
 
@@ -376,6 +503,12 @@ export const updateCachedTasks = (
   queryClient: QueryClient,
   update: (tasks: Task[]) => Task[]
 ) => updateCachedItems(queryClient, FEED_TASKS_QUERY_KEY, update);
+
+/** Applies a change to every cached feed activity list. */
+export const updateCachedActivity = (
+  queryClient: QueryClient,
+  update: (events: ActivityEvent[]) => ActivityEvent[]
+) => updateCachedItems(queryClient, FEED_ACTIVITY_QUERY_KEY, update);
 
 /** Applies a change to every cached feed conversation list. */
 export const updateCachedConversations = (

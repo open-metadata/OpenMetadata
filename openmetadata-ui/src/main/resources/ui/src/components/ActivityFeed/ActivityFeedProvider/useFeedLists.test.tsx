@@ -15,6 +15,10 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
 import { Conversation } from '../../../generated/entity/feed/conversation';
+import {
+  getEntityActivityByFqn,
+  getUserActivity,
+} from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
 import {
   listMyVisibleTasks,
@@ -23,12 +27,17 @@ import {
 } from '../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import {
+  ACTIVITY_PAGE_SIZE,
+  FeedActivityScope,
   FeedList,
   FeedTaskListScope,
   getFeedConversationParams,
+  getNextActivityEndTs,
   updateCachedConversations,
   updateCachedTasks,
+  useFeedActivity,
   useFeedConversations,
   useFeedTasks,
 } from './useFeedLists';
@@ -51,6 +60,11 @@ jest.mock('../../../rest/tasksAPI', () => ({
   listMyVisibleTasks: jest.fn(),
   listMyAssignedTasks: jest.fn(),
   listMyCreatedTasks: jest.fn(),
+}));
+
+jest.mock('../../../rest/activityAPI', () => ({
+  getEntityActivityByFqn: jest.fn(),
+  getUserActivity: jest.fn(),
 }));
 
 jest.mock('../../../rest/conversationsAPI', () => ({
@@ -112,6 +126,10 @@ const ConversationList = ({ entityLink }: { entityLink: string }) => {
     </>
   );
 };
+
+const ActivityList = (scope: FeedActivityScope) => (
+  <ListState list={useFeedActivity(scope)} />
+);
 
 const TasksAndUpdater = () => {
   const queryClient = useQueryClient();
@@ -408,5 +426,229 @@ describe('getFeedConversationParams', () => {
         currentUserId: 'me',
       })
     ).toEqual(expect.objectContaining({ userId: 'me' }));
+  });
+});
+
+// Events newest first, one millisecond apart, ending at `oldest`.
+const activityPage = (count: number, oldest: number, prefix = 'e') => ({
+  data: Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}${index}`,
+    timestamp: oldest + count - 1 - index,
+  })),
+  paging: {},
+});
+
+describe('getNextActivityEndTs', () => {
+  it('ends the paging on the last page', () => {
+    expect(
+      getNextActivityEndTs({
+        ...activityPage(ACTIVITY_PAGE_SIZE, 1000),
+        isLast: true,
+      } as never)
+    ).toBeUndefined();
+  });
+
+  it('reads the page before the oldest event, keeping its millisecond', () => {
+    expect(
+      getNextActivityEndTs({
+        ...activityPage(ACTIVITY_PAGE_SIZE, 1000),
+        isLast: false,
+      } as never)
+    ).toBe(1001);
+  });
+
+  it('moves past a millisecond a whole page shares', () => {
+    const sameMillisecond = {
+      data: Array.from({ length: ACTIVITY_PAGE_SIZE }, (_, index) => ({
+        id: `s${index}`,
+        timestamp: 1000,
+      })),
+      paging: {},
+      isLast: false,
+    };
+
+    expect(getNextActivityEndTs(sameMillisecond as never, 1001)).toBe(1000);
+  });
+});
+
+describe('useFeedActivity', () => {
+  const startTs = Date.now() - 3 * 24 * 60 * 60 * 1000;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseDomainStore.mockImplementation((selector) =>
+      selector({ activeDomain: 'Engineering' })
+    );
+  });
+
+  it("reads an asset's activity in the window, not narrowed by the domain, and loads the page before its oldest event", async () => {
+    const newest = Date.now();
+    (getEntityActivityByFqn as jest.Mock)
+      .mockResolvedValueOnce(activityPage(ACTIVITY_PAGE_SIZE, newest - 100))
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'e49', timestamp: newest - 100 },
+          { id: 'older', timestamp: newest - 200 },
+        ],
+        paging: {},
+      });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('true')
+    );
+
+    expect(getEntityActivityByFqn).toHaveBeenCalledWith(
+      EntityType.TABLE,
+      ENTITY_FQN,
+      {
+        days: getActivityLookbackDays(startTs),
+        limit: ACTIVITY_PAGE_SIZE,
+        endTs: undefined,
+      }
+    );
+
+    fireEvent.click(screen.getByText('more'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('false')
+    );
+
+    expect(getEntityActivityByFqn).toHaveBeenLastCalledWith(
+      EntityType.TABLE,
+      ENTITY_FQN,
+      expect.objectContaining({ endTs: newest - 99 })
+    );
+
+    const rows = screen.getByTestId('rows').textContent?.split(',') ?? [];
+
+    expect(rows).toHaveLength(ACTIVITY_PAGE_SIZE + 1);
+    expect(rows.filter((id) => id === 'e49')).toHaveLength(1);
+    expect(rows.at(-1)).toBe('older');
+  });
+
+  it('drops events older than the window, which ends the paging', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce(
+      activityPage(ACTIVITY_PAGE_SIZE, startTs - 10)
+    );
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('loading')).toHaveTextContent('false')
+    );
+
+    expect(screen.getByTestId('rows').textContent?.split(',')).toHaveLength(
+      ACTIVITY_PAGE_SIZE - 10
+    );
+    expect(screen.getByTestId('has-more')).toHaveTextContent('false');
+  });
+
+  it("reads a user's activity within the picked domain", async () => {
+    (getUserActivity as jest.Mock).mockResolvedValueOnce({
+      data: [],
+      paging: {},
+    });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() =>
+      expect(getUserActivity).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({ domain: 'Engineering' })
+      )
+    );
+
+    expect(getEntityActivityByFqn).not.toHaveBeenCalled();
+  });
+
+  it("keeps paging a user's short page, which the server may have filtered, until a page comes back empty", async () => {
+    const newest = Date.now();
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({
+        data: [{ id: 'u1', timestamp: newest }],
+        paging: {},
+      })
+      .mockResolvedValueOnce({ data: [], paging: {} });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('true')
+    );
+
+    fireEvent.click(screen.getByText('more'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('false')
+    );
+
+    expect(getUserActivity).toHaveBeenLastCalledWith(
+      'user-1',
+      expect.objectContaining({ endTs: newest + 1 })
+    );
+  });
+
+  it('waits for the user a user page lists', () => {
+    renderWithQueryClient(
+      <ActivityList entityType={EntityType.USER} fqn="jane" startTs={startTs} />
+    );
+
+    expect(getUserActivity).not.toHaveBeenCalled();
+  });
+
+  it('shows one toast for a failed read', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockRejectedValueOnce(
+      new Error('failed')
+    );
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('getFeedConversationParams window', () => {
+  it('lists the conversations updated since the window starts', () => {
+    expect(
+      getFeedConversationParams({
+        entityType: EntityType.TABLE,
+        fqn: ENTITY_FQN,
+        startTs: 1000,
+      })
+    ).toEqual(expect.objectContaining({ startTs: 1000 }));
   });
 });

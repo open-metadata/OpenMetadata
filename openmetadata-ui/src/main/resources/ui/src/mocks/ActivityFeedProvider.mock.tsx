@@ -11,10 +11,13 @@
  *  limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityFeedProvider } from '../components/ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
-import { useFeedConversations } from '../components/ActivityFeed/ActivityFeedProvider/useFeedLists';
+import {
+  useFeedActivity,
+  useFeedConversations,
+} from '../components/ActivityFeed/ActivityFeedProvider/useFeedLists';
 import { EntityType } from '../enums/entity.enum';
 import { ReactionOperation } from '../enums/reactions.enum';
 import { ActivityEvent } from '../generated/entity/activity/activityEvent';
@@ -75,25 +78,26 @@ export const DummyChildrenDeletePostComponent = () => {
   );
 };
 
+const MOCK_ACTIVITY_SCOPE = {
+  entityType: EntityType.TABLE,
+  fqn: 'service.db.schema.table',
+  startTs: 0,
+};
+
 export const DummyEntityActivityFeedComponent = () => {
   const { t } = useTranslation();
-  const { fetchEntityActivity, activityEvents, isActivityLoading } =
-    useActivityFeedProvider();
+  const { items, isLoading } = useFeedActivity(MOCK_ACTIVITY_SCOPE);
 
-  useEffect(() => {
-    fetchEntityActivity(EntityType.TABLE, 'service.db.schema.table', {
-      days: 7,
-      limit: 20,
-    });
-  }, [fetchEntityActivity]);
-
-  if (isActivityLoading) {
+  if (isLoading) {
     return <p data-testid="entity-activity-loading">{t(LOADING_LABEL)}</p>;
   }
 
   return (
     <div data-testid="entity-activity-feed">
-      <span data-testid="entity-activity-count">{activityEvents.length}</span>
+      <span data-testid="entity-activity-count">{items.length}</span>
+      <span data-testid="entity-activity-reactions">
+        {items[0]?.reactions?.length ?? 0}
+      </span>
     </div>
   );
 };
@@ -132,25 +136,15 @@ export const DummyActivityReactionComponent = () => {
 
 export const DummyActivityReactionSyncComponent = () => {
   const { t } = useTranslation();
-  const {
-    activityEvents,
-    selectedActivity,
-    setActiveActivity,
-    updateActivityReaction,
-    fetchEntityActivity,
-  } = useActivityFeedProvider();
-
-  useEffect(() => {
-    fetchEntityActivity(EntityType.TABLE, 'service.db.schema.table', {
-      days: 7,
-      limit: 20,
-    });
-  }, [fetchEntityActivity]);
+  const { selectedActivity, setActiveActivity, updateActivityReaction } =
+    useActivityFeedProvider();
+  const { items: activityEvents } = useFeedActivity(MOCK_ACTIVITY_SCOPE);
 
   return (
     <div>
       <button
         data-testid="select-activity"
+        disabled={activityEvents.length === 0}
         onClick={() => setActiveActivity(activityEvents[0])}>
         {t('label.set-active')}
       </button>
