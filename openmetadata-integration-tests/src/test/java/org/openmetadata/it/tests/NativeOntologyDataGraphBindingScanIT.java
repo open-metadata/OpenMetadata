@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
@@ -37,7 +36,6 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyHydratedAssetBinding;
@@ -47,8 +45,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /** The binding scan behind the data graph's clusters: exact counts, cursors, page boundaries. */
-// Counts SQL statements while serving the native data graph over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
   @Test
@@ -88,7 +84,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
         insertMissingBindings(concept, topics.get(index).getId(), 501);
       }
       assertStatus(403, () -> reader.topics().get(topics.getFirst().getId()));
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(ontology.getId());
       final var graph = observed.watch(() -> graph(reader, ontology, "?assetsPerConcept=4"));
       final var visible =
           IntStream.range(0, topics.size())
@@ -161,7 +157,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
     assumeFalse(OssTestServer.isExternalMode(), "Counts exact embedded binding page boundaries");
     final var ontology = createOntology(ns, "bindingBoundaries");
     final var concept = declareClass(ontology, "Customer", CUSTOMER);
-    final var empty = new ScanObservation();
+    final var empty = new ScanObservation(ontology.getId());
     assertEquals(List.of(), empty.watch(() -> graph(admin(), ontology, "")).getClusters());
     assertEquals(List.of(), empty.bindingRows());
     try {
@@ -202,7 +198,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
                     null,
                     null));
       }
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(ontology.getId());
       final var graph = observed.watch(() -> graph(admin(), ontology, ""));
       assertEquals(
           concepts.stream().map(OntologyConcept::getId).toList(),
