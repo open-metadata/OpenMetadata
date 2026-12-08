@@ -1292,4 +1292,25 @@ public class SearchSourceBuilderFactoryTest {
     assertTrue(osQuery.contains("query_string"), osQuery);
     assertTrue(esQuery.contains("query_string"), esQuery);
   }
+
+  @Test
+  void aPastedParagraphIsSearchedByItsFirstTermsOnly() {
+    OpenSearchSourceBuilderFactory factory = new OpenSearchSourceBuilderFactory(searchSettings);
+    String paragraph =
+        "The dimension table contains data about your customers (such as the total amount) "
+            .repeat(4);
+
+    String bounded = factory.boundedSearchText(paragraph);
+
+    assertEquals(SearchSourceBuilderFactory.MAX_QUERY_TERMS, bounded.split(" ").length);
+    assertTrue(paragraph.startsWith(bounded));
+  }
+
+  @Test
+  void aQueryWithinTheBoundIsSearchedUnchanged() {
+    OpenSearchSourceBuilderFactory factory = new OpenSearchSourceBuilderFactory(searchSettings);
+
+    assertEquals("customer orders (draft)", factory.boundedSearchText("customer orders (draft)"));
+    assertNull(factory.boundedSearchText(null));
+  }
 }
