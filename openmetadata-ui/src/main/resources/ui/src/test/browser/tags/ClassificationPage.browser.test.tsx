@@ -33,6 +33,7 @@ import {
   PanelEntity,
   PANEL_ENTITIES,
 } from '../explore-right-panel/exploreRightPanel.contract';
+import { serveEntity } from '../fixtures/entityPage';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
@@ -378,6 +379,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
     test('the usage count opens the tag’s assets', async () => {
       await openUsage();
       serveTagPage(USED, FIRST, ADMIN, [TABLE_HIT]);
+      serveEntity('tables', TABLE);
       await networkIdle();
 
       await userEvent.click(page.getByTestId(`usage-count-${USED.name}`));
@@ -391,6 +393,8 @@ describe('Classification page', suiteTimeout(150_000), () => {
           { timeout: scaled(30_000) }
         )
         .toBeVisible();
+
+      await networkIdle();
     });
   });
 });
