@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,14 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -51,11 +52,10 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * rather than restated here. This class only pins the statement count, so a table cannot be dropped
  * from the migration without one of the two tests noticing.
  *
- * <p>Isolated rather than concurrent: reproducing the pre-upgrade state means parking a row in
- * {@code dbservice_entity} that no longer deserializes, and until the migration runs any other test
- * listing database services would read it and fail.
+ * <p>The shipped statements run against per-test copies of the tables they rewrite, with only the
+ * table names changed, so the rows that no longer deserialize never reach a table another test
+ * reads, and the whole-table rewrites never touch rows other tests own.
  */
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SampleDataStorageMigrationIT {
 
@@ -89,17 +89,38 @@ public class SampleDataStorageMigrationIT {
   private static final String CONFIG = "config";
   private static final String STORAGE_CONFIG = "sampleDataStorageConfig";
   private static final String SERVICE_ENTITY_TYPE = "databaseService";
+  private static final String SERVICE_TABLE = "dbservice_entity";
   private static final String VERSION_EXTENSION = "databaseService.version.0.1";
   private static final String PROFILER_EXTENSION = "database.databaseProfilerConfig";
   private static final String PROFILER_SCHEMA = "databaseProfilerConfig";
   private static final String SAMPLE_DATA_COUNT = "sampleDataCount";
   private static final String USERNAME = "username";
   private static final String CONNECTION_USERNAME = "migration-user";
+  private static final String EXTENSION_TABLE = "entity_extension";
+
+  private final String copySuffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+
+  @BeforeEach
+  void createCopies() {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(handle -> BACKFILLED_TABLES.forEach(table -> handle.execute(copyDdl(table))));
+  }
+
+  @AfterEach
+  void dropCopies() {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                BACKFILLED_TABLES.forEach(
+                    table -> handle.execute("DROP TABLE IF EXISTS " + copyOf(table))));
+  }
 
   @Test
   void migrationRemovesEveryStoredShapeAndTakesNothingElseWithIt(TestNamespace ns) {
     DatabaseService legacy = createSnowflakeService(ns, "legacy");
     DatabaseService hosted = createSnowflakeService(ns, "hosted");
+    copyServiceRow(legacy.getId());
+    copyServiceRow(hosted.getId());
 
     // Direct SQL, because the API would reject the shape it no longer has a schema for — which is
     // exactly how these rows came to exist: they were written before the property was removed.
@@ -142,6 +163,7 @@ public class SampleDataStorageMigrationIT {
   @Test
   void migrationRepairsVersionSnapshotsAndNotOnlyLiveRows(TestNamespace ns) {
     DatabaseService service = createSnowflakeService(ns, "versioned");
+    copyServiceRow(service.getId());
     insertLegacyVersionSnapshot(service.getId());
 
     assertThrows(
@@ -204,8 +226,10 @@ public class SampleDataStorageMigrationIT {
             handle ->
                 handle
                     .createUpdate(
-                        "INSERT INTO entity_extension (id, extension, jsonSchema, json) "
-                            + "VALUES (:id, :extension, :jsonSchema, "
+                        "INSERT INTO "
+                            + copyOf(EXTENSION_TABLE)
+                            + " (id, extension, jsonSchema, json) VALUES (:id, :extension,"
+                            + " :jsonSchema, "
                             + jsonBindExpression()
                             + ")")
                     .bind("id", databaseId.toString())
@@ -222,8 +246,9 @@ public class SampleDataStorageMigrationIT {
                 handle ->
                     handle
                         .createQuery(
-                            "SELECT json FROM entity_extension "
-                                + "WHERE id = :id AND extension = :extension")
+                            "SELECT json FROM "
+                                + copyOf(EXTENSION_TABLE)
+                                + " WHERE id = :id AND extension = :extension")
                         .bind("id", databaseId.toString())
                         .bind("extension", PROFILER_EXTENSION)
                         .mapTo(String.class)
@@ -253,7 +278,9 @@ public class SampleDataStorageMigrationIT {
             handle ->
                 handle
                     .createUpdate(
-                        "UPDATE dbservice_entity SET json = "
+                        "UPDATE "
+                            + copyOf(SERVICE_TABLE)
+                            + " SET json = "
                             + jsonBindExpression()
                             + " WHERE id = :id")
                     .bind("json", json)
@@ -272,8 +299,10 @@ public class SampleDataStorageMigrationIT {
             handle ->
                 handle
                     .createUpdate(
-                        "INSERT INTO entity_extension (id, extension, jsonSchema, json) "
-                            + "VALUES (:id, :extension, :jsonSchema, "
+                        "INSERT INTO "
+                            + copyOf(EXTENSION_TABLE)
+                            + " (id, extension, jsonSchema, json) VALUES (:id, :extension,"
+                            + " :jsonSchema, "
                             + jsonBindExpression()
                             + ")")
                     .bind("id", serviceId.toString())
@@ -291,12 +320,28 @@ public class SampleDataStorageMigrationIT {
     return root;
   }
 
+  /** Copies the service row the API wrote, so the test rewrites the copy and not the live row. */
+  private void copyServiceRow(UUID serviceId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "INSERT INTO "
+                            + copyOf(SERVICE_TABLE)
+                            + " (id, json) SELECT id, json FROM "
+                            + SERVICE_TABLE
+                            + " WHERE id = :id")
+                    .bind("id", serviceId.toString())
+                    .execute());
+  }
+
   private String serviceJson(UUID serviceId) {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(
             handle ->
                 handle
-                    .createQuery("SELECT json FROM dbservice_entity WHERE id = :id")
+                    .createQuery("SELECT json FROM " + copyOf(SERVICE_TABLE) + " WHERE id = :id")
                     .bind("id", serviceId.toString())
                     .mapTo(String.class)
                     .one());
@@ -308,8 +353,9 @@ public class SampleDataStorageMigrationIT {
             handle ->
                 handle
                     .createQuery(
-                        "SELECT json FROM entity_extension "
-                            + "WHERE id = :id AND extension = :extension")
+                        "SELECT json FROM "
+                            + copyOf(EXTENSION_TABLE)
+                            + " WHERE id = :id AND extension = :extension")
                     .bind("id", serviceId.toString())
                     .bind("extension", VERSION_EXTENSION)
                     .mapTo(String.class)
@@ -352,7 +398,36 @@ public class SampleDataStorageMigrationIT {
         BACKFILL_STATEMENTS,
         statements.size(),
         "one statement per table the removed property can reach, plus the live profiler row");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    List<String> onCopies = statements.stream().map(this::onCopies).toList();
+    TestSuiteBootstrap.getJdbi().useHandle(handle -> onCopies.forEach(handle::execute));
+  }
+
+  /** The shipped statement with only its target table renamed to this test's copy. */
+  private String onCopies(String statement) {
+    String retargeted = statement;
+    for (String table : BACKFILLED_TABLES) {
+      retargeted = retargeted.replaceAll("\\bUPDATE " + table + "\\b", "UPDATE " + copyOf(table));
+    }
+    assertNotEquals(statement, retargeted, "every statement runs against a copy: " + statement);
+    return retargeted;
+  }
+
+  private String copyOf(String table) {
+    return "it_" + table + "_" + copySuffix;
+  }
+
+  /** Each copy carries the columns the statements read, filter on and rewrite. */
+  private String copyDdl(String table) {
+    String jsonType =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES ? "JSONB" : "JSON";
+    return EXTENSION_TABLE.equals(table)
+        ? "CREATE TABLE "
+            + copyOf(table)
+            + " (id VARCHAR(36) NOT NULL, extension VARCHAR(256) NOT NULL, jsonSchema"
+            + " VARCHAR(256) NOT NULL, json "
+            + jsonType
+            + " NOT NULL, PRIMARY KEY (id, extension))"
+        : "CREATE TABLE " + copyOf(table) + " (id VARCHAR(36) PRIMARY KEY, json " + jsonType + ")";
   }
 
   private Path migrationFile(String dialect) {

@@ -37,7 +37,9 @@ import org.openmetadata.service.secrets.SecretsManagerUpdateService;
  * A soft-deleted service or Test Connection workflow can be restored, so {@code migrate}
  * re-encrypts the secrets it still holds in plain text.
  */
-// Runs migrate's secrets update over every stored service and workflow
+// Runs migrate's secrets update, which rewrites every stored service, bot user, ingestion
+// pipeline and workflow through the server's own repositories; it has no scoped entry point and
+// no DAO parameter, so it cannot be pointed at copy tables
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class SecretsManagerUpdateSoftDeletedIT {

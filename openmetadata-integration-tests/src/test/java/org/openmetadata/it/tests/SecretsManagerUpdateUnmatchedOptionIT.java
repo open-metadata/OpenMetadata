@@ -46,7 +46,9 @@ import org.slf4j.LoggerFactory;
  * and saving the connection does, so the service can be updated again and its secret is encrypted,
  * and logs the names of the keys it removed. A value it cannot repair stays as it is.
  */
-// Runs migrate's secrets update over every stored service and workflow
+// Runs migrate's secrets update, which rewrites every stored service, bot user, ingestion
+// pipeline and workflow through the server's own repositories; it has no scoped entry point and
+// no DAO parameter, so it cannot be pointed at copy tables
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class SecretsManagerUpdateUnmatchedOptionIT {
