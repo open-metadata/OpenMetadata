@@ -19,7 +19,7 @@
           "-DintegrationTests.includeNightly=true"
         ]
       },
-      "isolated": {
+      "global-state": {
         "sourceTags": [
           "serial"
         ],
@@ -104,7 +104,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
@@ -120,7 +120,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
@@ -136,7 +136,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
