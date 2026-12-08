@@ -15,12 +15,12 @@ import classNames from 'classnames';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
+import './feed-panel-body-v1.less';
 
-interface FeedItemDetailProps {
-  feed?: Conversation;
-  activity?: ActivityEvent;
-  className?: string;
-}
+type FeedItemDetailProps = { className?: string } & (
+  | { feed: Conversation; activity?: never }
+  | { activity: ActivityEvent; feed?: never }
+);
 
 /**
  * An open conversation or activity, with its replies and reply box, as the

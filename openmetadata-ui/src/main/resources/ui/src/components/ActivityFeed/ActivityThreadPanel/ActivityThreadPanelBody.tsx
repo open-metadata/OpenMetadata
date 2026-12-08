@@ -38,6 +38,7 @@ import { useTranslation } from 'react-i18next';
 import { observerOptions } from '../../../constants/Mydata.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
+import { Conversation } from '../../../generated/entity/feed/conversation';
 import { Paging } from '../../../generated/type/paging';
 import { useCloseOnNavigation } from '../../../hooks/useCloseOnNavigation';
 import { useElementInView } from '../../../hooks/useElementInView';
@@ -248,7 +249,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     );
   };
 
-  const renderActiveConversationView = () => (
+  const renderActiveConversationView = (conversation: Conversation) => (
     <Fragment>
       <Button
         className="tw:mb-3"
@@ -259,7 +260,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         onClick={onBack}>
         {t('label.back')}
       </Button>
-      <FeedItemDetail feed={selectedConversation} />
+      <FeedItemDetail feed={conversation} />
     </Fragment>
   );
 
@@ -351,7 +352,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     }
     // A conversation picked for this panel shows only on its own tab.
     if (isConversationType && !isUndefined(selectedConversation)) {
-      return renderActiveConversationView();
+      return renderActiveConversationView(selectedConversation);
     }
 
     return renderListView();

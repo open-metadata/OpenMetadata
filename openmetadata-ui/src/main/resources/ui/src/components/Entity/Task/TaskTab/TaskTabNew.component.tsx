@@ -2043,7 +2043,6 @@ export const TaskTabNew = ({
               <CommentComposer
                 // Revealed by a click on its placeholder, so it takes focus.
                 focused
-                placeHolder={t('label.reply-in-conversation')}
                 onSave={onSave}
               />
             </div>
