@@ -26,6 +26,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
@@ -36,7 +37,10 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ContractExecutionStatus;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.sdk.exceptions.ConflictException;
@@ -344,6 +348,65 @@ public class DataContractValidationAppIT {
     runApp();
 
     assertEquals(stored.getId(), storedContractOf(table).getId());
+  }
+
+  /**
+   * Edits one user makes within a session are merged into one version; when they cancel out, the
+   * table keeps its old updatedAt although a result was recorded in between. The run must still
+   * see that the table no longer has an owner.
+   */
+  @Test
+  void aTableEditedBackWithinOneSessionIsStillReChecked(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    schemaContract(ns, table, EntityStatus.APPROVED);
+    EntityReference admin =
+        SdkClients.adminClient().users().getByName("admin").getEntityReference();
+    setOwners(table, List.of(admin));
+    runApp();
+    DataContract stored = storedContractOf(table);
+    assertEquals(ContractExecutionStatus.Success, latestStatusOf(stored), "one owner passes");
+
+    setOwners(table, List.of());
+    runApp();
+
+    assertEquals(
+        ContractExecutionStatus.Failed,
+        latestStatusOf(stored),
+        "the owner was removed again, so the table no longer passes");
+  }
+
+  @Test
+  void aTableWithAVeryLongNameGetsAContractForItsResults(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table sibling = ShortStackFactory.table(ns);
+    schemaContract(ns, sibling, EntityStatus.APPROVED);
+    Table longNamed =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName("long_%s".formatted("n".repeat(240)))
+                    .withDatabaseSchema(sibling.getDatabaseSchema().getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+
+    runApp();
+
+    assertTrue(storedContractOf(longNamed).getName().length() <= 256, "fits the name column");
+  }
+
+  private static void setOwners(Table table, List<EntityReference> owners) {
+    Table current = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    current.setOwners(owners);
+    SdkClients.adminClient().tables().update(table.getId().toString(), current);
+  }
+
+  private static ContractExecutionStatus latestStatusOf(DataContract stored) {
+    return SdkClients.adminClient()
+        .dataContracts()
+        .getLatestResult(stored.getId())
+        .getContractExecutionStatus();
   }
 
   @Test

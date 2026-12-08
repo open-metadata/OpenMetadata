@@ -1,9 +1,9 @@
 # An inherited data contract carries its approved parent's status
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial); v2 2026-12-08 (results re-checked only on change, removed with their parent, keyset paging, one Run now job per schema contract)
+- **Revisions:** v1 2026-10-30 (initial); v2 2026-12-08 (results re-checked only on change, removed with their parent, keyset paging, one Run now job per schema contract, rules re-evaluated in memory, long names)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `DataContractResourceIT.testRunNowOnASchemaContractSkipsTablesThatDidNotChange`, `DataContractValidationAppIT.aLaterRunLeavesAnUnchangedTablesResultAloneAndReRunsAChangedOne`, `DataContractValidationAppIT.deletingTheSchemaContractRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.movingTheSchemaContractOutOfApprovedRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.aResultsContractGivenRulesOfItsOwnIsKeptWhenTheSchemaContractGoes`, `DataContractValidationAppIT.anAssetRemovedFromItsDataProductLosesItsResultsContractOnTheNextRun`, `ResultsContractFreshnessTest`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`
+- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `DataContractResourceIT.testRunNowOnASchemaContractSkipsTablesThatDidNotChange`, `DataContractValidationAppIT.aTableEditedBackWithinOneSessionIsStillReChecked`, `DataContractValidationAppIT.aTableWithAVeryLongNameGetsAContractForItsResults`, `DataContractResultsContractNameTest`, `DataContractValidationAppIT.aLaterRunLeavesAnUnchangedTablesResultAloneAndReRunsAChangedOne`, `DataContractValidationAppIT.deletingTheSchemaContractRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.movingTheSchemaContractOutOfApprovedRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.aResultsContractGivenRulesOfItsOwnIsKeptWhenTheSchemaContractGoes`, `DataContractValidationAppIT.anAssetRemovedFromItsDataProductLosesItsResultsContractOnTheNextRun`, `ResultsContractFreshnessTest`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`
 - **Related:** #36658, supersedes ADR:2026-10-19-a-table-inherits-its-schemas-approved-data-contract
 
 ## Context
@@ -42,7 +42,11 @@ database schema's contract when it is **Approved**. The two are never merged wit
   whose owners and tags the table inherits. A parent with an SLA is re-checked every run, since
   freshness depends on time, and every result is re-checked once it is older than 7 days, which
   also catches changes those timestamps cannot see (a changed owner team, a changed column
-  profile). An unchanged catalog writes no new results. Run now on a single table always
+  profile). Timestamps can lag the entity: edits one user makes within a session are merged
+  into one version, and when they cancel out the entity keeps its old `updatedAt` although a
+  result was recorded in between. So a result the timestamps call current is also checked
+  against the parent's rules as they evaluate now, in memory, and re-run only when the failing
+  rules differ. An unchanged catalog writes no new results. Run now on a single table always
   validates it. While a Run now job for a schema contract is queued or running, another click on
   that contract does not queue a second one (per server).
 - A contract that only holds an asset's results (unreviewed status, no rules or terms of its own)
@@ -53,6 +57,8 @@ database schema's contract when it is **Approved**. The two are never merged wit
 - The app and the cleanup page contracts and tables by keyset without a total; a count on every
   page grows with the square of the catalog (10k tables in one schema: 110 counts over 1.1M rows
   per run).
+- A results contract is named `<parent contract> - <asset>`, cut to the 256-character name column
+  with a short hash of the full name when longer, so an asset with a long name still gets one.
 - A contract lookup by entity id is indexed (`idx_data_contract_entity_entity_id`, 2.1.2), so the
   per-table work above does not grow with the number of stored contracts.
 - System jobs read a Data Product's assets from search with a system scope

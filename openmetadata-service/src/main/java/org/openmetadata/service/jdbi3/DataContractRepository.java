@@ -149,6 +149,9 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   // stores, Unprocessed for a plain create.
   private static final Set<EntityStatus> UNREVIEWED_STATUSES =
       Set.of(EntityStatus.DRAFT, EntityStatus.UNPROCESSED);
+  // data_contract_entity.name is varchar(256).
+  private static final int MAX_CONTRACT_NAME_LENGTH = 256;
+  private static final int NAME_HASH_LENGTH = 8;
 
   private final TestSuiteMapper testSuiteMapper = new TestSuiteMapper();
   private final IngestionPipelineMapper ingestionPipelineMapper;
@@ -1178,6 +1181,20 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   /**
+   * {@code "<parent contract> - <asset>"}, cut to fit the name column. A hash of the full name keeps
+   * two long names that share a prefix apart.
+   */
+  static String resultsContractName(String parentContractName, String assetName) {
+    String name = "%s - %s".formatted(parentContractName, assetName);
+    return name.length() <= MAX_CONTRACT_NAME_LENGTH ? name : shortenedName(name);
+  }
+
+  private static String shortenedName(String name) {
+    String suffix = " - %s".formatted(EntityUtil.hash(name).substring(0, NAME_HASH_LENGTH));
+    return "%s%s".formatted(name.substring(0, MAX_CONTRACT_NAME_LENGTH - suffix.length()), suffix);
+  }
+
+  /**
    * Materialize an empty contract for an entity that currently only has an inherited contract.
    * This allows the entity to have its own contract to store validation results, while still
    * inheriting properties from the Data Product contract.
@@ -1188,8 +1205,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    */
   public DataContract materializeInheritedContract(
       EntityInterface<?> entity, String dataProductContractName, String user) {
-    // Name format: "<Data Product Contract> - <entity name>"
-    String contractName = dataProductContractName + " - " + entity.getName();
+    String contractName = resultsContractName(dataProductContractName, entity.getName());
     String contractFqn = entity.getFullyQualifiedName() + ".contract";
 
     DataContract newContract =
