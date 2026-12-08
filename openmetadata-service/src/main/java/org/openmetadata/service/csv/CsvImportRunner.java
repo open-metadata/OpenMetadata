@@ -161,7 +161,6 @@ public final class CsvImportRunner {
         };
   }
 
-  // Without the export the import still runs, only without skipping or filling columns.
   /**
    * Plans the import against the target's export. The export is handed over once, so that after the
    * planner has indexed it nothing holds the whole text while the rows import.
@@ -178,9 +177,11 @@ public final class CsvImportRunner {
             new CsvImportPlanner.Importer(
                 repository.getCsvKeyHeaders(request.recursive()),
                 repository.getCsvUpdatableHeadersByRowType()),
-            CsvLayouts.all()));
+            CsvLayouts.all(),
+            CsvAsyncJobManager.maxImportBytes()));
   }
 
+  // Without the export the import still runs, only without skipping or filling columns.
   private String currentExport() {
     String export = null;
     try {

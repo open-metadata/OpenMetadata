@@ -114,11 +114,14 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    file as separate strings. Measured as the smallest heap that completes the in-memory chain
    (plan, the pipeline's parsed rows and results, merge) for database service exports of 8 and 33
    MB, an import needs about 5 bytes of heap per byte of an unchanged file and about 16 when every
-   row changes; main's pipeline alone needs about 14.5 for the same file. Up to three import jobs
-   run at once, so unless set the limit is 1/96 of the heap, at most 1 GB, and three such imports
-   fit in half the heap: about 10.7 MB at the default 1 GB heap, some 120,000 rows of a database
-   service export (main capped an import at 100,000 rows). An operator who raises it sizes the heap
-   to match.
+   row changes; main's pipeline alone needs about 14.5 for the same file. That figure is per byte
+   of the rows the plan builds: a file that leaves columns out is filled from the catalog to the
+   export's width (a three-column file of a database service needs about 24 per uploaded byte), so
+   the planned rows may come to the limit and an eighth (re-encoding a full file changes its size
+   by a few percent), and a file filled past that is refused. Unless set the limit is 1/48 of the
+   heap, at most 1 GB: about 21 MB at the default 1 GB heap, where main capped an upload at 20 MB,
+   so one import that changes every row needs at most about two fifths of that heap. An operator who
+   runs several large imports at once, or raises the limit, sizes the heap to match.
 6. **The browser does the same reading first** (papaparse, with the server's delimiter choice and
    column cap): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
    and blank rows, renames recognisable headers, and lists per-row problems before upload. It never

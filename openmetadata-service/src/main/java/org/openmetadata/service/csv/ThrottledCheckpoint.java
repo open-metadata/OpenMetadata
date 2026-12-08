@@ -32,10 +32,6 @@ final class ThrottledCheckpoint {
   private boolean checked;
   private long nextCheckNanos;
 
-  ThrottledCheckpoint(Runnable check) {
-    this(check, System::nanoTime, INTERVAL);
-  }
-
   ThrottledCheckpoint(Runnable check, LongSupplier nanoTime, Duration interval) {
     this.check = check;
     this.nanoTime = nanoTime;

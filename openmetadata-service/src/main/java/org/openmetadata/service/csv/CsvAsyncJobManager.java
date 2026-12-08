@@ -493,6 +493,11 @@ public final class CsvAsyncJobManager {
     return log;
   }
 
+  /** The upload limit in force (csvImportExport.maxImportBytes, or derived from the heap). */
+  public static long maxImportBytes() {
+    return maxImportBytes;
+  }
+
   public static void validateImportPayload(String csv) {
     long payloadBytes = csv == null ? 0 : utf8Length(csv);
     if (payloadBytes > maxImportBytes) {

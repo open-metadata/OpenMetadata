@@ -53,7 +53,7 @@ export const readCsvRows = async (text: string): Promise<CsvRows> => {
 export interface PreparedCsvUpload {
   content: string;
   rowCount: number;
-  // Absent when the browser could not read the file; it is then sent as read.
+  // Absent when the browser could not read the file; it is then sent as decoded.
   upload?: NormalizedCsvUpload;
 }
 

@@ -61,6 +61,7 @@ public final class CsvImportPlanner {
    * @param importer what the importer declares about its layout
    * @param layouts every documented layout's headers, by name ({@link CsvLayouts}); a file whose
    *     header one of them matches better than {@code expectedHeaders} is refused
+   * @param maxImportBytes the upload limit, which also bounds the rows the plan builds; 0 for none
    */
   public record Request(
       Path upload,
@@ -68,7 +69,8 @@ public final class CsvImportPlanner {
       CurrentState currentState,
       boolean skipUnchanged,
       Importer importer,
-      Map<String, List<String>> layouts) {
+      Map<String, List<String>> layouts,
+      long maxImportBytes) {
     public Request {
       expectedHeaders = List.copyOf(expectedHeaders);
       layouts = Map.copyOf(layouts);
@@ -79,8 +81,35 @@ public final class CsvImportPlanner {
         List<String> expectedHeaders,
         CurrentState currentState,
         boolean skipUnchanged,
+        Importer importer,
+        Map<String, List<String>> layouts) {
+      this(upload, expectedHeaders, currentState, skipUnchanged, importer, layouts, 0);
+    }
+
+    public Request(
+        Path upload,
+        List<String> expectedHeaders,
+        CurrentState currentState,
+        boolean skipUnchanged,
         Importer importer) {
       this(upload, expectedHeaders, currentState, skipUnchanged, importer, Map.of());
+    }
+  }
+
+  /**
+   * The rows the plan builds come to more than the upload limit allows. A file that leaves columns
+   * out is filled with the catalog's values, so its rows are as wide as the export: the heap an
+   * import needs follows those rows, not the upload's size. They may come to the limit and an
+   * eighth, as re-encoding a full file changes its size by a few percent.
+   */
+  public static final class TooLargeWhenFilledException extends IOException {
+    TooLargeWhenFilledException(long limit) {
+      super(
+          String.format(
+              "Filled with the catalog's values for the columns it leaves out, the file comes to"
+                  + " more than the import limit of %,d bytes (csvImportExport.maxImportBytes)."
+                  + " Import it in parts.",
+              limit));
     }
   }
 
@@ -127,7 +156,9 @@ public final class CsvImportPlanner {
           match.isFound()
               ? planMatched(request, match, head.get(match.headerRowIndex()))
               : CsvImportPlan.passThrough(rawRowsAsCsv(request.upload(), head));
-    } catch (CsvRows.TooWideException | CsvRows.UnclosedQuoteException e) {
+    } catch (CsvRows.TooWideException
+        | CsvRows.UnclosedQuoteException
+        | TooLargeWhenFilledException e) {
       plan = CsvImportPlan.refused(e.getMessage());
     }
     return plan;
@@ -319,6 +350,9 @@ public final class CsvImportPlanner {
     private final boolean[] unnamed;
     private final boolean[] unnamedWithValue;
     private final List<CsvImportPlan.Row> rows = new ArrayList<>();
+    private final long maxImportBytes;
+    private final long maxPlannedChars;
+    private long plannedChars;
     private int record = -1;
 
     UploadPass(
@@ -335,6 +369,8 @@ public final class CsvImportPlanner {
       this.ignoringRowTypes =
           IntStream.range(0, headers.size()).mapToObj(i -> ignoringRowTypes(request, i)).toList();
       this.anyAbsent = match.sourceColumns().contains(CsvHeaderMatcher.ABSENT);
+      this.maxImportBytes = request.maxImportBytes();
+      this.maxPlannedChars = maxImportBytes + maxImportBytes / 8;
       this.headerColumns = lastNonEmpty(headerRow) + 1;
       this.unnamed = new boolean[headerColumns];
       this.unnamedWithValue = new boolean[headerColumns];
@@ -359,7 +395,12 @@ public final class CsvImportPlanner {
           }
         }
         if (!empty) {
-          rows.add(planRow(overflow(raw, headerColumns), cells));
+          CsvImportPlan.Row planned = planRow(overflow(raw, headerColumns), cells);
+          plannedChars += planned.line().length() + 2;
+          if (maxImportBytes > 0 && plannedChars > maxPlannedChars) {
+            throw new TooLargeWhenFilledException(maxImportBytes);
+          }
+          rows.add(planned);
         }
       }
       return true;

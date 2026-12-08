@@ -303,6 +303,69 @@ class CsvImportPlannerTest {
   }
 
   @Test
+  void aFileTheCatalogFillsPastTheLimitIsRefused() throws Exception {
+    // Two columns uploaded, under the limit; each planned row is filled to the export's seven.
+    String upload =
+        "FQN,Description\nsvc.db.sch.t.A_BEZ,new\nsvc.db.sch.t.B,new\nsvc.db.sch.t.C,new\n";
+
+    CsvImportPlan plan = plan(upload, () -> CURRENT_EXPORT, true, upload.length());
+
+    assertTrue(plan.refusal().contains("Filled with the catalog's values"), plan.refusal());
+    assertFalse(plan.isPlanned());
+  }
+
+  @Test
+  void aFullFileAtTheLimitIsPlannedThoughItsRowsAreReEncoded() throws Exception {
+    // Line feeds become CRLF and quoting is rewritten; the eighth's allowance covers that.
+    String upload =
+        CURRENT_EXPORT.replace("\r\n", "\n").replace("A_BEZ,,,,column", "A_BEZ,,changed,,column");
+
+    CsvImportPlan plan =
+        plan(
+            upload,
+            () -> CURRENT_EXPORT,
+            true,
+            upload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+
+    assertTrue(plan.isPlanned(), plan.refusal());
+    assertEquals(1, parse(plan.csvToImport()).size() - 1, "only the changed row imports");
+  }
+
+  // Past the rows read for the header, a malformed record is found by the pass over the rows.
+  private static final String FIVE_ROWS = "svc.db.sch.t.A_BEZ,x\n".repeat(5);
+
+  @Test
+  void aQuoteNeverClosedBelowTheHeaderRowsRefusesTheFile() throws Exception {
+    CsvImportPlan plan =
+        plan(
+            "FQN,Description\n" + FIVE_ROWS + "svc.db.sch.t.C,\"opened\nsvc.db.sch.t.B,y\n",
+            () -> CURRENT_EXPORT,
+            true);
+
+    assertTrue(plan.refusal().contains("Record 7 opens a quoted value"), plan.refusal());
+    assertFalse(plan.isPlanned());
+  }
+
+  @Test
+  void aQuoteNeverClosedInAFileWhoseHeaderMatchesNothingRefusesTheFile() throws Exception {
+    CsvImportPlan plan =
+        plan("a,b\n" + "x,y\n".repeat(5) + "z,\"opened\nw,v\n", () -> CURRENT_EXPORT, true);
+
+    assertTrue(plan.refusal().contains("Record 7 opens a quoted value"), plan.refusal());
+  }
+
+  @Test
+  void aTooWideRecordBelowTheHeaderRowsRefusesTheFile() throws Exception {
+    CsvImportPlan plan =
+        plan(
+            "FQN,Description\n" + FIVE_ROWS + "x" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n",
+            () -> CURRENT_EXPORT,
+            true);
+
+    assertTrue(plan.refusal().contains("Record 7 has more than"), plan.refusal());
+  }
+
+  @Test
   void aFileAnotherLayoutClaimsMoreOfIsRefused() throws Exception {
     // A schema's recursive export carries every header of the schema's own layout, and more.
     List<String> schemaHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
@@ -745,9 +808,16 @@ class CsvImportPlannerTest {
   private static CsvImportPlan plan(
       String upload, CsvImportPlanner.CurrentState current, boolean skipUnchanged)
       throws IOException {
+    return plan(upload, current, skipUnchanged, 0);
+  }
+
+  private static CsvImportPlan plan(
+      String upload, CsvImportPlanner.CurrentState current, boolean skipUnchanged, long limit)
+      throws IOException {
     Path file = uploadFile(upload);
     return CsvImportPlanner.plan(
-        new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged, HIERARCHY));
+        new CsvImportPlanner.Request(
+            file, HEADERS, current, skipUnchanged, HIERARCHY, Map.of(), limit));
   }
 
   private static List<CSVRecord> parse(String csv) throws IOException {

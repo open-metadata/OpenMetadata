@@ -43,6 +43,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
  */
 public final class CsvImportPlan {
   private static final String RECORD_SEPARATOR = "\r\n";
+  private static final int FAILED_STATUS_LENGTH = 256;
 
   private final List<Row> rows;
   private final List<String> headers;
@@ -295,12 +296,16 @@ public final class CsvImportPlan {
     return header;
   }
 
-  // Room for the rows the pipeline did not see, so the merged CSV is built without regrowing.
+  // Room for the rows the pipeline did not see and their status, so the merged CSV rarely regrows:
+  // an unchanged row's status is short, a failed row's names the field and how to fix it.
   private int skippedLength() {
+    int unchangedStatus = IMPORT_SUCCESS.length() + ENTITY_UNCHANGED.length() + 4;
     int length = 0;
     for (Row row : rows) {
-      if (row.failsFirst() || (settings.skipUnchanged() && row.unchanged())) {
-        length += row.line().length() + 64;
+      if (row.failsFirst()) {
+        length += row.line().length() + FAILED_STATUS_LENGTH;
+      } else if (settings.skipUnchanged() && row.unchanged()) {
+        length += row.line().length() + unchangedStatus;
       }
     }
     return length;
