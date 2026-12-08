@@ -109,6 +109,7 @@ class ServiceUtilClassBase {
     DatabaseServiceType.ServiceNow,
     DatabaseServiceType.Dremio,
     MetadataServiceType.Collibra,
+    MetadataServiceType.Purview,
     PipelineServiceType.Mulesoft,
     DatabaseServiceType.MicrosoftFabric,
     PipelineServiceType.MicrosoftFabricPipeline,
