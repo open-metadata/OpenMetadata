@@ -214,6 +214,29 @@ def test_a_map_edit_that_breaks_a_rule_is_the_branch_problem() -> None:
     assert PLANNER.branch_map_problems(REPO, impact_map, impact_map, changed, []) == []
 
 
+def test_an_it_package_outside_its_area_context_breaks_a_map_rule() -> None:
+    impact_map = copy.deepcopy(IMPACT_MAP)
+    areas = {area["name"]: area for area in impact_map["areas"]}
+    areas["databases"]["itPackage"] = ["catalog.databases", "governance.tags"]
+    areas["lineage"]["itPackage"] = "lineagex"
+    areas["search"]["itPackage"] = "search.Index"
+    areas["it-harness"]["itPackage"] = "harness"
+
+    problems = PLANNER.map_rule_problems(REPO, impact_map)
+
+    assert [problem for problem in problems if "itPackage" in problem] == [
+        "area 'databases': itPackage 'governance.tags' is not a Java package"
+        " inside its context 'catalog'",
+        "area 'search': itPackage 'search.Index' is not a Java package"
+        " inside its context 'search'",
+        "area 'lineage': itPackage 'lineagex' is not a Java package"
+        " inside its context 'lineage'",
+        "area 'it-harness': itPackage 'harness' needs a context",
+    ]
+    committed = PLANNER.map_rule_problems(REPO, IMPACT_MAP)
+    assert [problem for problem in committed if "itPackage" in problem] == []
+
+
 def test_a_written_file_no_area_owns_is_reported_with_where_it_belongs() -> None:
     stems = {PLANNER.convention_stem(path) for path in REPO.files} - {None}
     relative, name = next(

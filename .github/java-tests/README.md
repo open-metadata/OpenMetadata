@@ -140,6 +140,34 @@ come from the test reports, which can credit a test to the wrong class when clas
 concurrently, and keep only the last run of a nested class that several ITs inherit
 (`BaseEntityIT$…`).
 
+## Kinds and packages
+
+The kinds of test and the rules for each are in `.claude/rules/java-tests.md` and
+`.claude/rules/java-it.md`. In short: a unit test (`*Test`) lives next to the code it tests; an IT
+(`*IT`) lives in `openmetadata-integration-tests`. The merge queue runs every IT, in the lane its
+class-level `TestTags` constant picks, never a method tag; `search-it` stays in its nightly
+workflow as a temporary exception. Benchmark, scale and load tests never gate a merge and run on
+demand (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
+
+Each area names where its ITs live:
+
+- `context`: the bounded context the area belongs to, one of `catalog`, `ingestion`, `lineage`,
+  `search`, `governance`, `observability`, `ontology`, `ai`, `feeds`, `alerts`, `identity` and
+  `platform`.
+- `itPackage`: the area's package below `org.openmetadata.it`, inside its context
+  (`catalog.databases`), or a list when the area spans several entity families
+  (`messaging-pipelines-storage`: `catalog.topics`, `catalog.pipelines`, `catalog.storage`,
+  `catalog.searchindexes`). An area named like its context uses the context's root package
+  (`lineage`, `governance`).
+
+To place a new IT, find the area whose `sources` own the code it tests and use that area's
+`itPackage`. Migration ITs go in `platform.migration` for now, whatever data they migrate.
+`it-harness` has no context and no `itPackage`: its self-tests live next to the harness code.
+Classes under `org.openmetadata.it.tests` are legacy and move one context at a time. Selection
+still comes from each area's `tests` patterns, not from the package, so a pattern must match a
+class in its new package. `--check-map` reports an `itPackage` that is not a Java package inside
+its area's `context`.
+
 ## What the author adds
 
 The plan is a floor. The author, or the agent writing the change, adds what the plan can't know
@@ -180,8 +208,8 @@ these checks, and step aside when `python3` is missing.
 
 - New code in an owned directory, and a new IT whose name matches an area's pattern, need no edit.
 - `make java_affected ARGS=--check-map` and the `java-impact-map` harness check report an IT or a
-  production file (under `ownedRoots`) no area owns, an area that names a single test, patterns
-  that match nothing, engines the IT pom lacks, and `generatedSources` paths that no longer
+  production file (under `ownedRoots`) no area owns, an area that names a single test, an
+  `itPackage` outside its area's `context`, patterns that match nothing, engines the IT pom lacks, and `generatedSources` paths that no longer
   exist. Until someone assigns an unowned file, a change to it runs the full suite.
 - Test patterns without a `/` match the class's simple name (`Search*IT`). Patterns with a `/`
   match its path under `openmetadata-integration-tests/src/test/java`. Source and test globs use
