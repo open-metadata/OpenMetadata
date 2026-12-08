@@ -27,7 +27,8 @@ what was read.
 - Row count and size come from Pinecone's namespace statistics, not from the read, and so do the
   `tableRowCountToBeBetween` and `tableRowCountToEqual` data quality tests, whose results say they
   measured the whole namespace. A table with a partition or a sample query set counts the records
-  that keeps instead, from the read, since the namespace's count is not theirs. A size of 0 for a
+  that keeps instead, from the read, in its profile and its row-count tests alike, since the
+  namespace's count is not theirs. A size of 0 for a
   namespace holding records is left blank: Pinecone has been seen reporting it. Column count is
   the table's catalog columns, vector included.
 - Vector values are never read, so the vector column is empty in every read. The profiler leaves

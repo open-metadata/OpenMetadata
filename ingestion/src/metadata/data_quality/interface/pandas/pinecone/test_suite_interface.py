@@ -114,8 +114,7 @@ class PineconeTestSuiteInterface(PandasTestSuiteInterface):
         builder = super()._get_validator_builder(test_case, entity_type)
         if entity_type == "COLUMN" and self._is_vector_column(get_decoded_column(test_case.entityLink.root)):
             replacement = VectorColumnNotRead
-        elif self.sampler.sample_query or self.sampler.partition_details:
-            # The namespace's count is not the count of the records a partition or query keeps.
+        elif not self.sampler.counts_whole_namespace:
             replacement = None
         else:
             replacement = NAMESPACE_VALIDATORS.get(builder.validator_cls)

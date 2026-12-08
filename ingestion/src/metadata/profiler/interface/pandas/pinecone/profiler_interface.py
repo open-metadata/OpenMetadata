@@ -13,7 +13,8 @@ Pinecone profiler interface.
 
 Columns are profiled over the records the sampler read. The table-level counts
 describe the whole namespace instead: Pinecone reports its record count and
-size, and the vector column counts although its values are never read.
+size, and the vector column counts although its values are never read. A
+partition or sample query narrows the table, so its row count is then the read's.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ class PineconeProfilerInterface(PandasProfilerInterface):
     def _compute_table_metrics(self, metrics, runner, *args, **kwargs) -> dict[str, Any]:
         row = super()._compute_table_metrics(metrics, runner, *args, **kwargs)
         stats = self.sampler.namespace_stats()
-        if stats is not None and ROW_COUNT in row:
+        if stats is not None and ROW_COUNT in row and self.sampler.counts_whole_namespace:
             row[ROW_COUNT] = stats.record_count
         return row
 

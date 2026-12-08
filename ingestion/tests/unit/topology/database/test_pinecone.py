@@ -1005,10 +1005,13 @@ def profile(
     sampling: SampleConfig | None = None,
     namespace: str = "hr-policies",
     columns: list[tuple[str, DataType]] = NAMESPACE_COLUMNS,
+    narrow: dict | None = None,
 ) -> dict:
     sampler = make_sampler(client, namespace, columns)
     if sampling:
         sampler.sample_config = sampling
+    for name, value in (narrow or {}).items():
+        setattr(sampler, name, value)
     table = sampler.entity
     connection = SimpleNamespace(client=SimpleNamespace(_client=None))
     with patch("metadata.profiler.interface.profiler_interface.get_ssl_connection", return_value=connection):
@@ -1033,6 +1036,20 @@ def profile(
         for column in interface.get_columns()
     ]
     return interface.get_all_metrics(funcs)
+
+
+# Settings that narrow hr-policies to the 2 records of the expenses document.
+NARROWED_TABLES = [
+    {"sample_query": "doc_id == 'expenses'"},
+    {
+        "partition_details": PartitionProfilerConfig(
+            enablePartitioning=True,
+            partitionColumnName="doc_id",
+            partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+            partitionValues=["expenses"],
+        )
+    },
+]
 
 
 def suite_test(
@@ -1091,21 +1108,7 @@ class TestDataQuality:
         assert result.evaluationScope is not None
         assert result.evaluationScope.sampled is False
 
-    @pytest.mark.parametrize(
-        "narrow",
-        [
-            {"sample_query": "doc_id == 'expenses'"},
-            {
-                "partition_details": PartitionProfilerConfig(
-                    enablePartitioning=True,
-                    partitionColumnName="doc_id",
-                    partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
-                    partitionValues=["expenses"],
-                )
-            },
-        ],
-        ids=["sample query", "partition"],
-    )
+    @pytest.mark.parametrize("narrow", NARROWED_TABLES, ids=["sample query", "partition"])
     def test_row_count_tests_count_the_records_a_partition_or_query_keeps(self, client, narrow):
         sampler = make_sampler(client)
         for name, value in narrow.items():
@@ -1145,6 +1148,10 @@ class TestProfiler:
         assert results["table"]["rowCount"] == 5
         assert results["table"]["columnCount"] == len(NAMESPACE_COLUMNS)
         assert results["table"]["sizeInBytes"] == 1500
+
+    @pytest.mark.parametrize("narrow", NARROWED_TABLES, ids=["sample query", "partition"])
+    def test_a_partition_or_query_counts_the_records_it_keeps(self, client, narrow):
+        assert profile(client, narrow=narrow)["table"]["rowCount"] == 2
 
     def test_columns_are_profiled_over_the_sampled_records(self, client):
         columns = profile(client)["columns"]

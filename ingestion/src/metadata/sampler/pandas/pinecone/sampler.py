@@ -146,6 +146,14 @@ class PineconeSampler(DatalakeSampler):
         return frame
 
     @property
+    def counts_whole_namespace(self) -> bool:
+        """Whether the table is the whole namespace, so Pinecone's record count is its row count.
+
+        A partition or sample query keeps only some of the records, which only the read can count.
+        """
+        return not (self.sample_query or self.partition_details)
+
+    @property
     def applies_sampling(self) -> bool:
         """A read smaller than the namespace is a sample, whatever the settings say.
 
