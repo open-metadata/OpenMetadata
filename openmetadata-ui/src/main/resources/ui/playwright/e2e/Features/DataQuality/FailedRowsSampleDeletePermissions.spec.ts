@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { DATA_CONSUMER_RULES } from '../../../constant/permission';
 import {
   PolicyClass,
@@ -182,19 +183,23 @@ test.describe(
       }
     });
 
-    test('lets a user granted only DeleteTestCaseFailedRowsSample delete the sample', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
+    test(
+      'lets a user granted only DeleteTestCaseFailedRowsSample delete the sample',
+      migratedTo.javaIT(
+        'TestCaseResourceIT#failedRowsSampleDelete_isAdvertisedOnTestCaseAndEvaluatedPerEntity'
+      ),
+      async ({ freshUserPage: { page, user } }) => {
+        const table = await createFailedTestCaseWithSample();
 
-      try {
-        await assignOnlyRole(user, roles.deleteSampleOnly.role);
-        await openTestCaseResults(page, table);
+        try {
+          await assignOnlyRole(user, roles.deleteSampleOnly.role);
+          await openTestCaseResults(page, table);
 
-        await deleteFailedRowsSample(page);
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
+          await deleteFailedRowsSample(page);
+        } finally {
+          await table.delete(await getWorkerAdminAPIContext());
+        }
       }
-    });
+    );
   }
 );

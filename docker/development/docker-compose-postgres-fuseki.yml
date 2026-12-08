@@ -61,7 +61,7 @@ services:
       retries: 10
 
   opensearch:
-    image: opensearchproject/opensearch:3.4.0
+    image: opensearchproject/opensearch:3.10.1
     container_name: openmetadata_opensearch
     environment:
       - discovery.type=single-node
@@ -608,7 +608,7 @@ services:
   fuseki:
     # The published OpenMetadata Fuseki image (built in open-metadata/jena), pinned to its
     # immutable <version>-<commit> tag. See docs/rdf-fuseki-image-release.md.
-    image: openmetadata/fuseki:6.3.0-9e53975
+    image: openmetadata/fuseki:6.3.0-bae34d7
     container_name: openmetadata-fuseki
     hostname: fuseki
     ports:

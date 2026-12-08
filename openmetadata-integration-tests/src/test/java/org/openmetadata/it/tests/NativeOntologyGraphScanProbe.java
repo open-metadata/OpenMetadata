@@ -256,6 +256,8 @@ final class NativeOntologyGraphScanProbe {
     private static final int PAGE = 500;
     private final List<Long> bindingRows = new CopyOnWriteArrayList<>();
     private final List<Long> axiomRows = new CopyOnWriteArrayList<>();
+    private final List<String> bindingSql = new CopyOnWriteArrayList<>();
+    private final AtomicInteger selects = new AtomicInteger();
     private final AtomicInteger largestInList = new AtomicInteger();
     private final AtomicBoolean boundedRows = new AtomicBoolean(true);
 
@@ -281,6 +283,16 @@ final class NativeOntologyGraphScanProbe {
       return List.copyOf(axiomRows);
     }
 
+    /** The lower-cased text of each binding scan statement, in the order they ran. */
+    List<String> bindingSql() {
+      return List.copyOf(bindingSql);
+    }
+
+    /** Every SELECT statement of the observed requests. */
+    int selects() {
+      return selects.get();
+    }
+
     int largestInList() {
       return largestInList.get();
     }
@@ -290,12 +302,16 @@ final class NativeOntologyGraphScanProbe {
       if (!sql.contains("select")) {
         return false;
       }
+      selects.incrementAndGet();
       final var lists = IN_LIST.matcher(sql);
       while (lists.find()) {
         largestInList.accumulateAndGet(lists.group(1).split(",").length, Math::max);
       }
       final var rows = scanRows(sql);
       if (rows != null) {
+        if (rows == bindingRows) {
+          bindingSql.add(sql);
+        }
         boundedRows.compareAndSet(true, sql.contains(" limit "));
         statement.addCleanable(
             () -> {

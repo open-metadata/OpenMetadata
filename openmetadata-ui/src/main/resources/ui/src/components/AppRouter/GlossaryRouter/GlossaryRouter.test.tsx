@@ -22,20 +22,24 @@ jest.mock('../../../pages/Glossary/GlossaryPage/GlossaryPage.component', () => {
   return jest.fn(() => <div>GlossaryPage</div>);
 });
 
-jest.mock('../../../utils/PermissionsUtils', () => {
-  return {
-    userPermissions: {
-      hasViewPermissions: jest.fn(() => true),
-    },
-  };
-});
-
-jest.mock('../AdminProtectedRoute', () => ({
-  __esModule: true,
-  default: jest.fn().mockImplementation(({ children }) => children),
+jest.mock('../../../hooks/authHooks', () => ({
+  useAuth: jest.fn(() => ({ isAdminUser: false })),
 }));
 
 describe('GlossaryRouter', () => {
+  it('renders the glossary page without a resource-level glossary view grant', async () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <GlossaryRouter />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('GlossaryPage')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
   it('should redirect the retired add glossary route to the glossary page', async () => {
     render(
       <MemoryRouter initialEntries={['/add']}>

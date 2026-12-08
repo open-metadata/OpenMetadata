@@ -259,6 +259,22 @@ public class CsvUtilTest {
   }
 
   @Test
+  void testAddExtensionWritesAHyperlinkAsItsUrlThenItsDisplayText() {
+    LinkedHashMap<String, Object> extension = new LinkedHashMap<>();
+    extension.put("docs", Map.of("url", "https://example.com/docs", "displayText", "Docs"));
+    extension.put("bare", Map.of("url", "https://example.com/bare"));
+    extension.put("blankText", Map.of("url", "https://example.com/blank", "displayText", " "));
+
+    List<String> csvRecord = new ArrayList<>();
+    CsvUtil.addExtension(csvRecord, extension);
+
+    assertEquals(
+        "docs:https://example.com/docs|Docs;bare:https://example.com/bare;"
+            + "blankText:https://example.com/blank",
+        csvRecord.get(0));
+  }
+
+  @Test
   void testAddTermRelationsHandlesNullAndEmptyInputs() {
     List<String> csvRecord = new ArrayList<>();
     CsvUtil.addTermRelations(csvRecord, null);
