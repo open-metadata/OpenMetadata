@@ -33,8 +33,9 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    skipped. Each record keeps its own length (a value past its end reads as empty), so one wide
    record costs only its own values, and a record of more than 4,096 values (`CsvRows.MAX_COLUMNS`)
    refuses the file as soon as it is read: a file of separators cannot exhaust the heap. The browser
-   sends a file it cannot read this way (a quote error, a record past the cap) as read, for the
-   server to refuse with its reason.
+   sends a file it cannot read this way (a quote error, a record past the cap) as decoded, for the
+   server to read: it keeps text after a closing quote, and refuses an unclosed quote or a record
+   past the cap with its reason.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
    any order, below a junk first row. An optional prefixed header may come without its prefix

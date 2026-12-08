@@ -43,4 +43,25 @@ describe('readCsvUpload', () => {
     expect(prepared.upload).toBeUndefined();
     expect(prepared.content).toContain('t2,changed');
   });
+
+  it('sends a Windows-1252 file it cannot read in its own letters, not as replacement characters', async () => {
+    // A German spreadsheet's "CSV" save, with text after a closing quote: name,description and
+    // a,"Größe" (cm). The browser leaves the quote to the server, which reads it leniently.
+    const bytes = new Uint8Array([
+      ...Array.from('name,description\r\na,"Gr', (c) => c.charCodeAt(0)),
+      0xf6,
+      0xdf,
+      ...Array.from('e" (cm)\r\n', (c) => c.charCodeAt(0)),
+    ]);
+
+    const prepared = await readCsvUpload(
+      new TextDecoder('utf-8').decode(bytes),
+      new Blob([bytes]),
+      EXPECTATIONS
+    );
+
+    expect(prepared.upload).toBeUndefined();
+    expect(prepared.content).toContain('Größe');
+    expect(prepared.content).not.toContain('�');
+  });
 });

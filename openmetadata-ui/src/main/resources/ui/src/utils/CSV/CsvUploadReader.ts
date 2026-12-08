@@ -13,6 +13,7 @@
 import { parse } from 'papaparse';
 import { normalizeCsvLineBreaks } from './CSVPureUtils';
 import {
+  CsvEncoding,
   CsvUploadExpectations,
   decodeCsvBytes,
   detectCsvDelimiter,
@@ -41,22 +42,12 @@ export const readCsvRows = async (text: string): Promise<CsvRows> => {
   const result = parse<string[]>(text, { delimiter, skipEmptyLines: false });
   const quoteError = result.errors.find((error) => error.type === 'Quotes');
   if (quoteError) {
-    // A malformed quote is left to the server, which refuses an unclosed one with its reason.
+    // A malformed quote is left to the server: it keeps text after a closing quote in its value,
+    // and refuses a quote that is never closed, naming its record.
     throw new Error(quoteError.message);
   }
 
   return { rows: result.data, delimiter };
-};
-
-/** Reads an uploaded file in whatever encoding and delimiter it came in, ready to send. */
-export const prepareCsvUpload = async (
-  file: Blob,
-  expectations: CsvUploadExpectations
-): Promise<NormalizedCsvUpload> => {
-  const { text, encoding } = decodeCsvBytes(await file.arrayBuffer());
-  const { rows, delimiter } = await readCsvRows(text);
-
-  return normalizeCsvUpload(rows, expectations, { delimiter, encoding });
 };
 
 export interface PreparedCsvUpload {
@@ -71,23 +62,30 @@ const countDataRows = (content: string) =>
     .length;
 
 /**
- * The CSV every import page sends: read and normalized in the browser when possible, else the text
- * as the file reader returned it. The server reads it the same way in either case.
+ * The CSV every import page sends: read and normalized in the browser when possible, else the
+ * file's text for the server to read. The file is decoded first either way, so a Windows-1252 file
+ * the browser cannot read still keeps its accented letters.
  */
 export const readCsvUpload = async (
   text: string,
   file: Blob | undefined,
   expectations: CsvUploadExpectations
 ): Promise<PreparedCsvUpload> => {
+  let decoded: { text: string; encoding: CsvEncoding } = {
+    text,
+    encoding: 'utf-8',
+  };
   try {
-    const upload = await prepareCsvUpload(
-      file ?? new Blob([text]),
-      expectations
-    );
+    decoded = decodeCsvBytes(await (file ?? new Blob([text])).arrayBuffer());
+    const { rows, delimiter } = await readCsvRows(decoded.text);
+    const upload = normalizeCsvUpload(rows, expectations, {
+      delimiter,
+      encoding: decoded.encoding,
+    });
 
     return { content: upload.csv, rowCount: upload.rowCount, upload };
   } catch {
-    const content = normalizeCsvLineBreaks(text);
+    const content = normalizeCsvLineBreaks(decoded.text);
 
     return { content, rowCount: countDataRows(content) };
   }
