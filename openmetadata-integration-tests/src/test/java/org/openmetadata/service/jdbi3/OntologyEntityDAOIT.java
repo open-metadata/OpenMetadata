@@ -81,6 +81,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -695,9 +696,9 @@ class OntologyEntityDAOIT {
       assertEquals("Review", workflow.approvalTaskContext(taskId).nodeName());
       assertTrue(workflow.hasVoted(taskId, "alice"));
       assertFalse(workflow.hasVoted(taskId, "bob"));
-      assertEquals(
-          TaskResolutionOutcome.RESOLUTION_FAILED,
-          workflow.resolveTaskOutcome(taskId, vote("alice")));
+      assertThrows(
+          TaskStateConflictException.class,
+          () -> workflow.resolveTaskOutcome(taskId, vote("alice")));
       assertEquals(List.of("alice"), workflow.approvalTaskContext(taskId).voters());
       assertEquals(
           TaskResolutionOutcome.COMPLETED, workflow.resolveTaskOutcome(taskId, vote("bob")));
