@@ -15,11 +15,11 @@ package org.openmetadata.service.ontology;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Include;
@@ -85,14 +85,15 @@ final class OntologyDeclaredJoins {
   }
 
   private static Set<Pair> pairsOf(final List<OntologyJoinColumnPair> on) {
-    final Set<Pair> pairs = new HashSet<>();
-    for (final OntologyJoinColumnPair pair : listOrEmpty(on)) {
-      if (pair.getChild().size() != 1 || pair.getParent().size() != 1) {
-        return Set.of();
-      }
-      pairs.add(new Pair(pair.getChild().getFirst(), pair.getParent().getFirst()));
-    }
-    return pairs;
+    final List<OntologyJoinColumnPair> pairs = listOrEmpty(on);
+    final boolean allTopLevel =
+        pairs.stream()
+            .allMatch(pair -> pair.getChild().size() == 1 && pair.getParent().size() == 1);
+    return allTopLevel
+        ? pairs.stream()
+            .map(pair -> new Pair(pair.getChild().getFirst(), pair.getParent().getFirst()))
+            .collect(Collectors.toSet())
+        : Set.of();
   }
 
   private static boolean refersOnlyTo(final TableConstraint constraint, final String targetFqn) {
@@ -117,6 +118,6 @@ final class OntologyDeclaredJoins {
                     FullyQualifiedName.unquoteName(
                         FullyQualifiedName.getColumnName(
                             constraint.getReferredColumns().get(index)))))
-        .collect(java.util.stream.Collectors.toSet());
+        .collect(Collectors.toSet());
   }
 }
