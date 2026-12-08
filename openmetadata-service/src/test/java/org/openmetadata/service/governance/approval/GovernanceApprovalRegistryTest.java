@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Nested;
@@ -427,6 +428,54 @@ class GovernanceApprovalRegistryTest {
       String before = GovernanceApprovalRegistry.currentEpoch();
       String after = GovernanceApprovalRegistry.currentEpoch();
       assertFalse(before.equals(after), "Recreating a bot must invalidate the snapshot");
+    }
+  }
+
+  /**
+   * A request rebuilds the rules from the definitions as they were; before it stores them, a
+   * workflow change commits and drops the cached rules. The next request must see the change, not
+   * the rules the earlier rebuild read before it.
+   */
+  @Test
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  void aWorkflowChangeDuringARebuildIsSeenByTheNextRequest() {
+    WorkflowDefinition enforcing =
+        named(workflow(trigger("\"table\"", "\"description\"", "", "{}")));
+    WorkflowDefinition suspended =
+        named(workflow(trigger("\"table\"", "\"description\"", "", "{}"))).withSuspended(true);
+    List<WorkflowDefinition> beforeChange = List.of(enforcing);
+    AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(beforeChange);
+    AtomicReference<String> epoch = new AtomicReference<>("1:100");
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    GovernanceDAOs.ChangeRequestDAO changeRequestDAO = mock(GovernanceDAOs.ChangeRequestDAO.class);
+    EntityRepository workflowRepository = mock(EntityRepository.class);
+    when(collectionDAO.changeRequestDAO()).thenReturn(changeRequestDAO);
+    when(changeRequestDAO.workflowDefinitionEpoch()).thenAnswer(invocation -> epoch.get());
+    when(changeRequestDAO.botEpoch()).thenReturn("0:0");
+    when(workflowRepository.listAll(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              List<WorkflowDefinition> read = stored.get();
+              if (read == beforeChange) {
+                // The workflow is suspended and its change commits while this rebuild is running.
+                stored.set(List.of(suspended));
+                epoch.set("1:200");
+                GovernanceApprovalRegistry.invalidate();
+              }
+              return read;
+            });
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      entity
+          .when(() -> Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+          .thenReturn(workflowRepository);
+      GovernanceApprovalRegistry.invalidate();
+      assertEquals(1, GovernanceApprovalRegistry.gatingRules("table").size());
+      assertTrue(
+          GovernanceApprovalRegistry.gatingRules("table").isEmpty(),
+          "A suspended workflow must stop gating once its change is committed");
+    } finally {
+      GovernanceApprovalRegistry.invalidate();
     }
   }
 
