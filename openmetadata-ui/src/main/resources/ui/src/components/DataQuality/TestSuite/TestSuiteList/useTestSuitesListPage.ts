@@ -65,7 +65,6 @@ export const useTestSuitesListPage = () => {
     owner,
     ownerFilterValue,
     subTab,
-    testSuitePermission,
     currentPage: paging.currentPage,
     pageSize: paging.pageSize,
     handlePageChange: paging.handlePageChange,
