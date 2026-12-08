@@ -38,7 +38,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
@@ -65,6 +68,9 @@ import org.openmetadata.service.Entity;
  * bot an admin created can be listed.
  */
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WorkflowTriggeringBotsIT {
   private static final AtomicInteger SEQUENCE = new AtomicInteger();

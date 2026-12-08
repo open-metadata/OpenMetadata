@@ -13,55 +13,25 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
-import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
-import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.testcontainers.containers.GenericContainer;
 
 /**
  * Integration tests for Glossary Ontology Export API.
  *
  * <p>Tests verify that glossaries can be exported as RDF ontologies in various formats (Turtle,
- * RDF/XML, N-Triples, JSON-LD) with proper SKOS vocabulary mapping.
- *
- * <p>{@link RdfUpdater} is a JVM-wide singleton; {@code @BeforeAll} flips it on and makes every
- * entity create in the same JVM do a synchronous Fuseki write. Running concurrently with other
- * IT classes saturates the Dropwizard thread pool and produces 60s request timeouts (issue
- * #27649).
- *
- * <p>Two layers of isolation, both required:
- *
- * <ul>
- *   <li>The class is in the failsafe {@code sequential-tests} execution group so CI runs it
- *       with {@code parallel.enabled=false}. The group includes a handful of other IT classes
- *       that also need serial execution; those still run in the same JVM, but never
- *       concurrently with each other or with this class — which is what matters for the
- *       RdfUpdater singleton.
- *   <li>{@code @Isolated} + {@code @Execution(SAME_THREAD)} keep the test safe under
- *       {@code junit-platform.properties} defaults (parallel + concurrent classes), which is
- *       what you get when running from an IDE or any future profile that doesn't route through
- *       {@code sequential-tests}.
- * </ul>
+ * RDF/XML, N-Triples, JSON-LD) with proper SKOS vocabulary mapping. The export reads the glossary
+ * from the database, so it needs no RDF store.
  */
-@Tag(TestTags.SERIAL)
-@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryOntologyExportIT {
 
@@ -76,51 +46,6 @@ public class GlossaryOntologyExportIT {
   private static final String INVALID_FORMAT = "invalidformat";
   private static final String UNSUPPORTED_FORMAT_ERROR =
       "Unsupported RDF serialization format: " + INVALID_FORMAT;
-
-  private static final int FUSEKI_PORT = 3030;
-  private static final String FUSEKI_DATASET = "openmetadata";
-  private static final String FUSEKI_ADMIN_PASSWORD = "test-admin";
-
-  private static GenericContainer<?> localFusekiContainer;
-
-  private static boolean enabledServerRdf;
-
-  @BeforeAll
-  static void enableRdf() {
-    String fusekiEndpoint;
-    if (TestSuiteBootstrap.isFusekiEnabled()) {
-      fusekiEndpoint = TestSuiteBootstrap.getFusekiEndpoint();
-    } else {
-      localFusekiContainer = TestSuiteBootstrap.createFusekiContainer();
-      localFusekiContainer.start();
-      fusekiEndpoint =
-          String.format(
-              "http://%s:%d/%s",
-              localFusekiContainer.getHost(),
-              localFusekiContainer.getMappedPort(FUSEKI_PORT),
-              FUSEKI_DATASET);
-      LOG.info("Started local Fuseki container: {}", fusekiEndpoint);
-    }
-
-    RdfConfiguration rdfConfig = new RdfConfiguration();
-    rdfConfig.setEnabled(true);
-    rdfConfig.setBaseUri(java.net.URI.create("https://open-metadata.org/"));
-    rdfConfig.setStorageType(RdfConfiguration.StorageType.FUSEKI);
-    rdfConfig.setRemoteEndpoint(java.net.URI.create(fusekiEndpoint));
-    rdfConfig.setUsername("admin");
-    rdfConfig.setPassword(FUSEKI_ADMIN_PASSWORD);
-    rdfConfig.setDataset(FUSEKI_DATASET);
-    enabledServerRdf = RdfTestUtils.enableServerRdf(rdfConfig);
-  }
-
-  @AfterAll
-  static void disableRdf() {
-    RdfTestUtils.disableServerRdf(enabledServerRdf);
-    if (localFusekiContainer != null) {
-      localFusekiContainer.stop();
-      localFusekiContainer = null;
-    }
-  }
 
   @Test
   void testExportGlossaryAsTurtle(TestNamespace ns) throws Exception {
@@ -422,7 +347,7 @@ public class GlossaryOntologyExportIT {
 
     String url =
         String.format(
-            "%s/v1/rdf/glossary/%s/export?format=%s&includeRelations=%s",
+            "%s/v1/glossaries/%s/exportOntology?format=%s&includeRelations=%s",
             baseUrl, glossaryId, format, includeRelations);
 
     String acceptHeader =

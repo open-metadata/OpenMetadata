@@ -14,8 +14,6 @@ package org.openmetadata.it.tests.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 
 import java.io.IOException;
 import java.net.URI;
@@ -47,7 +45,6 @@ import org.openmetadata.service.dataInsight.DataInsightChartQuery;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
 import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
-import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.testcontainers.containers.GenericContainer;
 
@@ -64,9 +61,11 @@ import org.testcontainers.containers.GenericContainer;
  * documents in the window.
  *
  * <p>The fixture mirrors that shape against a real OpenSearch node and drives the production
- * aggregators end to end through {@link OpenSearchClient#buildDIChart}.
+ * aggregators end to end through {@link OpenSearchClient#buildDIChart}. The fixture lives on a
+ * dedicated OpenSearch node, under the index names the suite's search repository resolves.
  */
-// replaces the static Entity search repository for the class
+// It touches no shared state, but classes under tests/search run only in the nightly search suite;
+// the serial tag keeps it in the merge queue until it moves out of this package.
 @Tag(TestTags.SERIAL)
 class DataAssetChartScopeIT {
 
@@ -156,7 +155,6 @@ class DataAssetChartScopeIT {
   }
 
   private static String baseUrl;
-  private static SearchRepository previousSearchRepository;
 
   @BeforeAll
   static void startOpenSearch() throws Exception {
@@ -165,13 +163,6 @@ class DataAssetChartScopeIT {
         "needs the OpenSearch client");
     GenericContainer<?> opensearch = TestSuiteBootstrap.dedicatedOpenSearch();
     baseUrl = String.format("http://%s:%d", opensearch.getHost(), opensearch.getMappedPort(9200));
-
-    // The suite's repository prefixes index names with its cluster alias; the fixture indices carry
-    // none.
-    previousSearchRepository = Entity.getSearchRepository();
-    SearchRepository searchRepository = mock(SearchRepository.class);
-    lenient().when(searchRepository.getClusterAlias()).thenReturn(null);
-    Entity.setSearchRepository(searchRepository);
 
     osClient =
         new OpenSearchClient(
@@ -190,9 +181,6 @@ class DataAssetChartScopeIT {
 
   @AfterAll
   static void stopOpenSearch() {
-    if (previousSearchRepository != null) {
-      Entity.setSearchRepository(previousSearchRepository);
-    }
     if (osClient != null) {
       osClient.close();
     }
@@ -321,30 +309,45 @@ class DataAssetChartScopeIT {
   }
 
   private static void seedDataInsightsIndices() throws Exception {
-    createIndex("di-data-assets-table", ASSET_MAPPING);
-    createIndex("di-data-assets-dashboard", ASSET_MAPPING);
-    createIndex("di-data-assets-glossaryterm", ASSET_MAPPING);
-    createIndex("di-data-assets-dataproduct", ASSET_MAPPING);
-    createIndex("di-data-assets-testcaseresult", DATA_QUALITY_MAPPING);
-    createIndex("di-data-assets-testcasestamped", STAMPED_TEST_CASE_MAPPING);
-    createIndex("test_case_search_index", TEST_CASE_MAPPING);
+    createIndex(dataAssets("table"), ASSET_MAPPING);
+    createIndex(dataAssets("dashboard"), ASSET_MAPPING);
+    createIndex(dataAssets("glossaryterm"), ASSET_MAPPING);
+    createIndex(dataAssets("dataproduct"), ASSET_MAPPING);
+    createIndex(dataAssets("testcaseresult"), DATA_QUALITY_MAPPING);
+    createIndex(dataAssets("testcasestamped"), STAMPED_TEST_CASE_MAPPING);
+    String testCaseIndex = live("test_case_search_index");
+    createIndex(testCaseIndex, TEST_CASE_MAPPING);
     send(
         "POST",
         "/_aliases",
-        "{\"actions\":[{\"add\":{\"index\":\"test_case_search_index\",\"alias\":\"testCase\"}},"
-            + "{\"add\":{\"index\":\"test_case_search_index\","
-            + "\"alias\":\"di-data-assets-testcase\"}}]}");
-    createIndex("all", ALL_MAPPING);
+        String.format(
+            "{\"actions\":[{\"add\":{\"index\":\"%1$s\",\"alias\":\"%2$s\"}},"
+                + "{\"add\":{\"index\":\"%1$s\",\"alias\":\"%3$s\"}}]}",
+            testCaseIndex, live(Entity.TEST_CASE), dataAssets("testcase")));
+    createIndex(live(DataInsightSystemChartRepository.ALL_SEARCH_INDEX), ALL_MAPPING);
 
     indexTables();
-    indexAssets("di-data-assets-dashboard", "dashboard", DASHBOARD_COUNT);
-    indexAssets("di-data-assets-glossaryterm", "glossaryTerm", GLOSSARY_TERM_COUNT);
-    indexAssets("di-data-assets-dataproduct", "dataProduct", DATA_PRODUCT_COUNT);
-    indexAssets("di-data-assets-testcaseresult", null, TEST_CASE_RESULT_COUNT);
-    indexAssets("di-data-assets-testcasestamped", "testCase", STAMPED_TEST_CASE_COUNT);
+    indexAssets(dataAssets("dashboard"), "dashboard", DASHBOARD_COUNT);
+    indexAssets(dataAssets("glossaryterm"), "glossaryTerm", GLOSSARY_TERM_COUNT);
+    indexAssets(dataAssets("dataproduct"), "dataProduct", DATA_PRODUCT_COUNT);
+    indexAssets(dataAssets("testcaseresult"), null, TEST_CASE_RESULT_COUNT);
+    indexAssets(dataAssets("testcasestamped"), "testCase", STAMPED_TEST_CASE_COUNT);
     indexTestCases();
 
     send("POST", "/_refresh", null);
+  }
+
+  /**
+   * A Data Insights index the non-live charts read: the repository's pattern, {@code
+   * di-data-assets-*} under its cluster alias, with this suffix.
+   */
+  private static String dataAssets(String suffix) {
+    return DataInsightSystemChartRepository.getDataInsightsSearchIndex().replace("*", suffix);
+  }
+
+  /** A live index or alias as the live charts name it, under the repository's cluster alias. */
+  private static String live(String index) {
+    return DataInsightSystemChartRepository.getLiveSearchIndex(index);
   }
 
   private static void createIndex(String index, String mapping) throws Exception {
@@ -367,14 +370,14 @@ class DataAssetChartScopeIT {
       String id = UUID.randomUUID().toString();
       send(
           "POST",
-          "/di-data-assets-table/_doc",
+          "/" + dataAssets("table") + "/_doc",
           String.format(
               "{\"@timestamp\":%d,\"id\":\"%s\",\"entityType\":\"table\","
                   + "\"fullyQualifiedName\":\"%s\"}",
               TIMESTAMP, id, fullyQualifiedName));
       send(
           "POST",
-          "/all/_doc",
+          "/" + live(DataInsightSystemChartRepository.ALL_SEARCH_INDEX) + "/_doc",
           String.format(
               "{\"id\":\"%s\",\"service\":{\"name\":\"svc\"},\"entityType\":\"table\","
                   + "\"fullyQualifiedName\":\"%s\"}",
@@ -390,8 +393,11 @@ class DataAssetChartScopeIT {
               "{\"id\":\"%s\",\"service\":{\"name\":\"svc\"},\"entityType\":\"testCase\","
                   + "\"originEntityFQN\":\"%s\"}",
               UUID.randomUUID(), originEntityFqn);
-      send("POST", "/" + Entity.TEST_CASE + "/_doc", document);
-      send("POST", "/all/_doc", document);
+      send("POST", "/" + live(Entity.TEST_CASE) + "/_doc", document);
+      send(
+          "POST",
+          "/" + live(DataInsightSystemChartRepository.ALL_SEARCH_INDEX) + "/_doc",
+          document);
     }
   }
 

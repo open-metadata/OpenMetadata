@@ -11,5 +11,23 @@ public final class SharedResourceLocks {
   public static final String CUSTOM_PROPERTY_REFERENCE_MIGRATION =
       "migration:customPropertyReferences";
 
+  /**
+   * Approval-holding (Enforce) workflows: each adds a gating rule and a signal subscriber for its
+   * entity type, and the classes that deploy them assert on the rules and requests they own.
+   */
+  public static final String GOVERNANCE_HOOK_WORKFLOWS = "governanceHookWorkflows";
+
+  /** Runs of the seeded SearchIndexingApplication, whose latest run record every trigger reads. */
+  public static final String SEARCH_INDEX_APP = "SEARCH_INDEX_APP";
+
+  /** The static AWSSecretsManager instance, which its LocalStack test resets for each method. */
+  public static final String AWS_SECRETS_MANAGER = "awsSecretsManager";
+
+  /** The static AWSSSMSecretsManager instance, which its LocalStack test resets for each method. */
+  public static final String AWS_SSM_SECRETS_MANAGER = "awsSsmSecretsManager";
+
+  /** The vector embedding handler registered on the server's entity lifecycle dispatcher. */
+  public static final String VECTOR_LIFECYCLE_HANDLER = "vectorLifecycleHandler";
+
   private SharedResourceLocks() {}
 }
