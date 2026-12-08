@@ -25,7 +25,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
@@ -351,6 +355,270 @@ class WorkflowDefinitionGraphValidationTest {
         assertThrows(
             BadRequestException.class, () -> validate("validateConditionalTasks", workflow));
     assertTrue(error.getMessage().contains("'partialApprove'"), error.getMessage());
+  }
+
+  /**
+   * The checks a workflow definition must pass before it is stored or reported valid: one row per
+   * graph shape, with the message of the rule that refuses it, or none when it is accepted.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("graphShapes")
+  void workflowGraphIsAcceptedOrRefusedForTheRuleItBreaks(
+      String shape, String workflowName, List<String> nodes, List<String> edges, String refusal) {
+    WorkflowDefinition workflow = graphWorkflow(workflowName, nodes, edges);
+    if (refusal == null) {
+      assertDoesNotThrow(() -> validateWholeWorkflow(workflow));
+    } else {
+      BadRequestException error =
+          assertThrows(BadRequestException.class, () -> validateWholeWorkflow(workflow));
+      assertTrue(error.getMessage().contains(refusal), error.getMessage());
+    }
+  }
+
+  private static Stream<Arguments> graphShapes() {
+    String start = node("start", "startEvent", "startEvent", "");
+    String end = node("end", "endEvent", "endEvent", "");
+    String check = checkTask("checkTask", true);
+    String task1 = setTask("task1", "description");
+    String task2 = setTask("task2", "tags");
+    return Stream.of(
+        Arguments.of(
+            "a check task with both branches is valid",
+            "validValidationWorkflow",
+            List.of(start, check, end),
+            List.of(
+                edge("start", "checkTask", null),
+                edge("checkTask", "end", "true"),
+                edge("checkTask", "end", "false")),
+            null),
+        Arguments.of(
+            "a cycle of automated tasks is refused",
+            "cyclicWorkflow",
+            List.of(start, checkTask("check1", false), checkTask("check2", false), end),
+            List.of(
+                edge("start", "check1", null),
+                edge("check1", "check2", "true"),
+                edge("check2", "check1", "false"),
+                edge("check2", "end", "true")),
+            "contains a cycle"),
+        Arguments.of(
+            "two nodes with the same id are refused",
+            "duplicateNodeWorkflow",
+            List.of(start, task1, setTask("task1", "tags"), end),
+            List.of(edge("start", "task1", null), edge("task1", "end", null)),
+            "duplicate node ID"),
+        Arguments.of(
+            "a node named like the workflow is refused",
+            "clashingWorkflow",
+            List.of(start, setTask("clashingWorkflow", "description"), end),
+            List.of(edge("start", "clashingWorkflow", null), edge("clashingWorkflow", "end", null)),
+            "clashes with the workflow name"),
+        Arguments.of(
+            "an approval task on any entity type is valid",
+            "validUserTaskWorkflow",
+            List.of(
+                start,
+                node("approval", "userTask", "userApprovalTask", ASSIGNEES),
+                node("endApproved", "endEvent", "endEvent", ""),
+                node("endRejected", "endEvent", "endEvent", "")),
+            List.of(
+                edge("start", "approval", null),
+                edge("approval", "endApproved", "approve"),
+                edge("approval", "endRejected", "reject")),
+            null),
+        Arguments.of(
+            "updatedBy read from the approval task that outputs it is valid",
+            "correctNamespaceWorkflow",
+            List.of(
+                start,
+                node(
+                    "userApproval",
+                    "userTask",
+                    "userApprovalTask",
+                    ASSIGNEES + ", \"output\": [\"updatedBy\"]"),
+                node(
+                    "setTask",
+                    "automatedTask",
+                    "setEntityAttributeTask",
+                    """
+                    , "config": {"fieldName": "description", "fieldValue": "Approved"},
+                    "input": ["relatedEntity", "updatedBy"],
+                    "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "userApproval"}"""),
+                end),
+            List.of(
+                edge("start", "userApproval", null),
+                edge("userApproval", "setTask", "approve"),
+                edge("userApproval", "setTask", "reject"),
+                edge("setTask", "end", null)),
+            null),
+        Arguments.of(
+            "an edge to a node that does not exist is refused",
+            "invalidEdgeWorkflow",
+            List.of(start, end),
+            List.of(edge("start", "nonExistentNode", null), edge("nonExistentNode", "end", null)),
+            "non-existent node"),
+        Arguments.of(
+            "a workflow without a start event is refused",
+            "noStartWorkflow",
+            List.of(setTask("task", "description"), end),
+            List.of(edge("task", "end", null)),
+            "must have exactly one start event"),
+        Arguments.of(
+            "a cycle through parallel gateways is refused",
+            "complexCycleWorkflow",
+            List.of(
+                start,
+                node("fork", "gateway", "parallelGateway", ""),
+                task1,
+                task2,
+                node("join", "gateway", "parallelGateway", ""),
+                end),
+            List.of(
+                edge("start", "fork", null),
+                edge("fork", "task1", null),
+                edge("fork", "task2", null),
+                edge("task1", "join", null),
+                edge("task2", "join", null),
+                edge("join", "fork", null),
+                edge("join", "end", null)),
+            "contains a cycle"),
+        Arguments.of(
+            "a workflow with two start events is refused",
+            "multipleStartWorkflow",
+            List.of(
+                node("start1", "startEvent", "startEvent", ""),
+                node("start2", "startEvent", "startEvent", ""),
+                setTask("task", "description"),
+                end),
+            List.of(
+                edge("start1", "task", null),
+                edge("start2", "task", null),
+                edge("task", "end", null)),
+            "must have exactly one start event"),
+        Arguments.of(
+            "nodes the start event cannot reach are refused",
+            "orphanedNodesWorkflow",
+            List.of(
+                start,
+                task1,
+                setTask("orphanedTask", "tags"),
+                end,
+                node("orphanedEnd", "endEvent", "endEvent", "")),
+            List.of(
+                edge("start", "task1", null),
+                edge("task1", "end", null),
+                edge("orphanedTask", "orphanedEnd", null)),
+            "orphaned nodes not reachable from start"),
+        Arguments.of(
+            "a task that leads nowhere is refused",
+            "noOutgoingEdgeWorkflow",
+            List.of(start, task1, task2, end),
+            List.of(edge("start", "task1", null), edge("task1", "task2", null)),
+            "requires outgoing edges"),
+        Arguments.of(
+            "an end event with an outgoing edge is refused",
+            "endWithOutgoingWorkflow",
+            List.of(
+                start,
+                end,
+                setTask("task", "description"),
+                node("finalEnd", "endEvent", "endEvent", "")),
+            List.of(
+                edge("start", "end", null),
+                edge("end", "task", null),
+                edge("task", "finalEnd", null)),
+            "cannot have outgoing edges"),
+        Arguments.of(
+            "a check task without its false branch is refused",
+            "missingFalseConditionWorkflow",
+            List.of(start, check, end),
+            List.of(edge("start", "checkTask", null), edge("checkTask", "end", "true")),
+            "must have both TRUE and FALSE"),
+        Arguments.of(
+            "an approval task without its approve branch is refused",
+            "missingTrueConditionWorkflow",
+            List.of(
+                start,
+                node(
+                    "approvalTask",
+                    "userTask",
+                    "userApprovalTask",
+                    ASSIGNEES
+                        + """
+                        , "input": ["relatedEntity"],
+                        "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["result"]"""),
+                end),
+            List.of(edge("start", "approvalTask", null), edge("approvalTask", "end", "reject")),
+            "must have both approve and reject"),
+        Arguments.of(
+            "a check task whose branches end apart is valid",
+            "validConditionalWorkflow",
+            List.of(
+                start,
+                check,
+                node("endTrue", "endEvent", "endEvent", ""),
+                node("endFalse", "endEvent", "endEvent", "")),
+            List.of(
+                edge("start", "checkTask", null),
+                edge("checkTask", "endTrue", "true"),
+                edge("checkTask", "endFalse", "false")),
+            null));
+  }
+
+  private static final String ASSIGNEES =
+      """
+      , "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []}}""";
+
+  private static String node(String name, String type, String subType, String rest) {
+    return """
+        {"name": "%s", "displayName": "%s", "type": "%s", "subType": "%s"%s}"""
+        .formatted(name, name, type, subType, rest);
+  }
+
+  private static String setTask(String name, String fieldName) {
+    return node(
+        name,
+        "automatedTask",
+        "setEntityAttributeTask",
+        ", \"config\": {\"fieldName\": \"%s\", \"fieldValue\": \"Test\"}".formatted(fieldName));
+  }
+
+  private static String checkTask(String name, boolean readsTheTriggeringEntity) {
+    String input =
+        readsTheTriggeringEntity
+            ? ", \"input\": [\"relatedEntity\"], \"inputNamespaceMap\": {\"relatedEntity\": \"global\"}"
+            : "";
+    return node(
+        name,
+        "automatedTask",
+        "checkEntityAttributesTask",
+        """
+        , "config": {"rules": "{\\"!!\\":{\\"var\\":\\"description\\"}}"}, "output": ["result"]%s"""
+            .formatted(input));
+  }
+
+  private static WorkflowDefinition graphWorkflow(
+      String name, List<String> nodes, List<String> edges) {
+    String json =
+        """
+        {
+          "name": "%s",
+          "fullyQualifiedName": "%s",
+          "trigger": {"type": "eventBasedEntity",
+                      "config": {"entityTypes": ["table"], "events": ["Created"]},
+                      "output": ["relatedEntity", "updatedBy"]},
+          "nodes": [%s],
+          "edges": [%s]
+        }
+        """
+            .formatted(name, name, String.join(",", nodes), String.join(",", edges));
+    return JsonUtils.readValue(json, WorkflowDefinition.class);
+  }
+
+  private static void validateWholeWorkflow(WorkflowDefinition workflow) {
+    try (MockedStatic<Entity> ignored = mockStatic(Entity.class, RETURNS_DEEP_STUBS)) {
+      new WorkflowDefinitionRepository().validateWorkflow(workflow);
+    }
   }
 
   private static WorkflowDefinition enforceWorkflow(List<String> nodes, List<String> edges) {
