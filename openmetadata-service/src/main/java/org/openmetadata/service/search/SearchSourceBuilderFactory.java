@@ -8,7 +8,6 @@ import static org.openmetadata.service.search.SearchUtils.isTimeSeriesIndex;
 import static org.openmetadata.service.search.SearchUtils.mapEntityTypesToIndexNames;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,9 +27,6 @@ import org.openmetadata.service.Entity;
  * <F> The FunctionScoreQueryBuilder type
  */
 public interface SearchSourceBuilderFactory<S, Q, H, F> {
-  /** Terms of a search query that are searched; the rest of a longer query is dropped. */
-  int MAX_QUERY_TERMS = 24;
-
   Set<String> FUZZY_FIELDS =
       Set.of(
           "name",
@@ -76,7 +72,6 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
       boolean includeExplain,
       boolean includeAggregations) {
     indexName = Entity.getSearchRepository().getIndexNameWithoutAlias(indexName);
-    searchQuery = boundedSearchText(searchQuery);
 
     if (isTimeSeriesIndex(indexName)) {
       return buildTimeSeriesSearchBuilderV2(indexName, searchQuery, fromOffset, size);
@@ -254,22 +249,6 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
    * can parse, or the search fails outright instead of returning results. A partially typed {@code
    * revenue (draft} is the common case. See {@link LuceneQuerySyntax}.
    */
-  /**
-   * The first {@link #MAX_QUERY_TERMS} whitespace-separated terms of {@code query}. Each term expands
-   * into clauses per field and n-gram, so a pasted paragraph passes the engine's clause limit (a
-   * fixed 1024 on OpenSearch) and the whole search fails; a query within the bound is unchanged.
-   */
-  default String boundedSearchText(String query) {
-    String bounded = query;
-    if (query != null) {
-      String[] terms = query.trim().split("\\s+");
-      if (terms.length > MAX_QUERY_TERMS) {
-        bounded = String.join(" ", Arrays.copyOf(terms, MAX_QUERY_TERMS));
-      }
-    }
-    return bounded;
-  }
-
   default boolean shouldParseAsLuceneSyntax(String query) {
     return containsQuerySyntax(query) && LuceneQuerySyntax.isWellFormed(query);
   }
