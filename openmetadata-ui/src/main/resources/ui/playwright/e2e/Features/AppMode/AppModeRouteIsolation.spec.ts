@@ -27,6 +27,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { chooseSelectOption } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { enableAiAppMode } from '../../Utils/appMode';
@@ -60,54 +61,62 @@ test.describe(
   'AppMode — kept-alive route isolation',
   { tag: ['@Observability'] },
   () => {
-    test('a backgrounded route does not fetch when another route changes the URL', async ({
-      page,
-    }) => {
-      await openDataQualityThenTestLibrary(page);
+    test(
+      'a backgrounded route does not fetch when another route changes the URL',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AppModeShell.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openDataQualityThenTestLibrary(page);
 
-      const dataQualityCalls: string[] = [];
-      page.on('request', (request) => {
-        if (request.url().includes(DQ_REPORT_API)) {
-          dataQualityCalls.push(request.url());
-        }
-      });
+        const dataQualityCalls: string[] = [];
+        page.on('request', (request) => {
+          if (request.url().includes(DQ_REPORT_API)) {
+            dataQualityCalls.push(request.url());
+          }
+        });
 
-      const testDefinitionsResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.url().includes('testPlatform=')
-      );
+        const testDefinitionsResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.url().includes('testPlatform=')
+        );
 
-      await chooseSelectOption(
-        page.getByRole('button', { name: 'Test Platforms' }),
-        page.getByRole('option', { name: 'Deequ', exact: true })
-      );
+        await chooseSelectOption(
+          page.getByRole('button', { name: 'Test Platforms' }),
+          page.getByRole('option', { name: 'Deequ', exact: true })
+        );
 
-      await testDefinitionsResponse;
-      await expect(page).toHaveURL(/testPlatforms=Deequ/);
+        await testDefinitionsResponse;
+        await expect(page).toHaveURL(/testPlatforms=Deequ/);
 
-      // A regressed page fetches from the effect that reacts to the URL change,
-      // so it would already have fired by the time the Test Library's own
-      // request resolved — no sleep needed to assert the absence.
-      expect(dataQualityCalls).toEqual([]);
-    });
+        // A regressed page fetches from the effect that reacts to the URL change,
+        // so it would already have fired by the time the Test Library's own
+        // request resolved — no sleep needed to assert the absence.
+        expect(dataQualityCalls).toEqual([]);
+      }
+    );
 
-    test('returning to a backgrounded route revalidates it', async ({
-      page,
-    }) => {
-      await openDataQualityThenTestLibrary(page);
+    test(
+      'returning to a backgrounded route revalidates it',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AppModeShell.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openDataQualityThenTestLibrary(page);
 
-      const dataQualityReport = page.waitForResponse((response) =>
-        response.url().includes(DQ_REPORT_API)
-      );
+        const dataQualityReport = page.waitForResponse((response) =>
+          response.url().includes(DQ_REPORT_API)
+        );
 
-      await page.locator('a[href="/observability/data-quality"]').click();
+        await page.locator('a[href="/observability/data-quality"]').click();
 
-      // Going quiet while hidden must not turn into showing stale data on
-      // return.
-      await dataQualityReport;
+        // Going quiet while hidden must not turn into showing stale data on
+        // return.
+        await dataQualityReport;
 
-      await expect(page.getByTestId('dq-filter-bar')).toBeVisible();
-    });
+        await expect(page.getByTestId('dq-filter-bar')).toBeVisible();
+      }
+    );
   }
 );

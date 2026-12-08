@@ -236,6 +236,8 @@ export interface RequestConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -474,6 +476,9 @@ export interface RequestConnection {
  * Alation Sink Connection Config
  *
  * Collibra Connection Config
+ *
+ * Microsoft Purview curated-metadata migration connection. Only governance objects and
+ * curated fields on existing OpenMetadata assets are processed.
  *
  * S3 Connection.
  *
@@ -901,6 +906,9 @@ export interface AirflowConnectionObject {
      *
      * ClickZetta workspace to ingest.
      *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
+     *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
      * select which Glue database to ingest.
@@ -1230,6 +1238,9 @@ export interface AirflowConnectionObject {
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
      *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
+     *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
      * Ingestion attempts to scan all the databaseSchema.
@@ -1363,6 +1374,11 @@ export interface AirflowConnectionObject {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      *
@@ -1972,6 +1988,10 @@ export interface AirflowConnectionObject {
      * Display Table Name from source instead of renamed table name for datamodel tables
      */
     displayTableNameFromSource?: boolean;
+    /**
+     * Ingest tables, columns and measures that are marked as hidden in Power BI.
+     */
+    includeHiddenFields?: boolean;
     /**
      * Entity Limit set here will be used to paginate the PowerBi APIs
      */
@@ -2623,6 +2643,35 @@ export interface AirflowConnectionObject {
      * Regex to only include/exclude glossaries that match the pattern.
      */
     glossaryFilterPattern?: FilterPattern;
+    accountName?:           string;
+    assetMappings?:         AssetMapping[];
+    /**
+     * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
+     */
+    dataMapEndpoint?: string;
+    /**
+     * Inventory and validate mappings without writing to OpenMetadata.
+     */
+    dryRun?:               boolean;
+    enableClassicCatalog?: boolean;
+    enableUnifiedCatalog?: boolean;
+    /**
+     * Maximum existing users plus teams indexed for deterministic SCIM identity resolution.
+     */
+    identityLimit?: number;
+    /**
+     * Use classic description when userDescription is absent. Disabled by default because scans
+     * can populate description.
+     */
+    includeLegacyDescriptions?: boolean;
+    maxRetries?:                number;
+    /**
+     * Replace existing curated descriptions when true. Existing owners and labels are retained
+     * and merged.
+     */
+    overwriteMetadata?:      boolean;
+    requestTimeoutSeconds?:  number;
+    unifiedCatalogEndpoint?: string;
     /**
      * Bucket Names of the data source.
      */
@@ -2840,6 +2889,54 @@ export interface FilterPattern {
      * List of strings/regex patterns to match and include only database entities that match.
      */
     includes?: string[];
+}
+
+/**
+ * Maps a Purview qualified name to an existing OpenMetadata asset. Captures from
+ * qualifiedNamePattern and the service name are available to targetFqnTemplate.
+ */
+export interface AssetMapping {
+    /**
+     * Optional named regex group containing an existing column name. When set, only curated
+     * column descriptions and labels are patched.
+     */
+    columnNameGroup?: string;
+    /**
+     * Purview Data Map entityType or Unified Catalog source.assetType.
+     */
+    purviewType: string;
+    /**
+     * Python regular expression matched against the complete Purview qualifiedName. Use Python
+     * named groups such as (?P<database>...) for targetFqnTemplate values; the source validates
+     * the pattern.
+     */
+    qualifiedNamePattern: string;
+    /**
+     * Existing OpenMetadata service name used by the target asset.
+     */
+    serviceName:  string;
+    targetEntity: TargetEntity;
+    /**
+     * Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used
+     * for lookup, never for asset creation.
+     */
+    targetFqnTemplate: string;
+}
+
+export enum TargetEntity {
+    APIEndpoint = "APIEndpoint",
+    Chart = "Chart",
+    Container = "Container",
+    Dashboard = "Dashboard",
+    DashboardDataModel = "DashboardDataModel",
+    Database = "Database",
+    DatabaseSchema = "DatabaseSchema",
+    MlModel = "MlModel",
+    Pipeline = "Pipeline",
+    SearchIndex = "SearchIndex",
+    StoredProcedure = "StoredProcedure",
+    Table = "Table",
+    Topic = "Topic",
 }
 
 /**
@@ -5250,6 +5347,7 @@ export enum AirflowConnectionScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -5609,6 +5707,7 @@ export enum AirflowConnectionType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     ElasticSearch = "ElasticSearch",
     Epic = "Epic",
@@ -5661,6 +5760,7 @@ export enum AirflowConnectionType {
     Prefect = "Prefect",
     Presto = "Presto",
     PubSub = "PubSub",
+    Purview = "Purview",
     QlikCloud = "QlikCloud",
     QlikSense = "QlikSense",
     QuestDB = "QuestDB",

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -324,11 +325,12 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
 }));
 
 const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: jest.fn().mockResolvedValue({}),
+      postFeed: mockPostFeed,
       updateTask: jest.fn(),
       fetchUpdatedThread: mockFetchUpdatedThread,
       updateTestCaseIncidentStatus: jest.fn(),
@@ -339,9 +341,11 @@ jest.mock(
 );
 
 const mockShowErrorToast = jest.fn();
+const mockShowSuccessToast = jest.fn();
 jest.mock('../../../../utils/ToastUtils', () => ({
   ...jest.requireActual('../../../../utils/ToastUtils'),
   showErrorToast: (...args: unknown[]) => mockShowErrorToast(...args),
+  showSuccessToast: (...args: unknown[]) => mockShowSuccessToast(...args),
 }));
 
 jest.mock('../../../../rest/tasksAPI', () => ({
@@ -456,12 +460,54 @@ jest.mock(
   }
 );
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew',
-  () => {
-    return jest.fn().mockImplementation(() => <p>ActivityFeedEditorNew</p>);
-  }
+jest.mock('../../../common/CommentComposer/CommentComposer', () =>
+  jest.fn(({ onSave }) => (
+    <button data-testid="comment-composer" onClick={() => onSave('hello')}>
+      CommentComposer
+    </button>
+  ))
 );
+
+// A transition form's data, as a person fills it in. While it is set, the edit
+// modal's form (the one with `onChange`) is one button that submits it; otherwise
+// that form is a plain comment field the tests can type in. The read-only
+// payload details render for real.
+let mockFilledPayload: Record<string, unknown> | undefined;
+jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
+  const Actual = jest.requireActual(
+    '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
+  ).default;
+
+  return {
+    __esModule: true,
+    default: (props: {
+      payload?: Record<string, unknown>;
+      onChange?: (payload: Record<string, unknown>) => void;
+    }) =>
+      mockFilledPayload && props.onChange ? (
+        <button
+          data-testid="fill-payload"
+          onClick={() => props.onChange?.(mockFilledPayload as never)}>
+          fill
+        </button>
+      ) : props.onChange ? (
+        <textarea
+          aria-label="comment"
+          data-testid="transition-comment"
+          value={
+            typeof props.payload?.comment === 'string'
+              ? props.payload.comment
+              : ''
+          }
+          onChange={(event) =>
+            props.onChange?.({ ...props.payload, comment: event.target.value })
+          }
+        />
+      ) : (
+        <Actual {...props} />
+      ),
+  };
+});
 
 jest.mock('../../../common/InlineEdit/InlineEdit.component', () => ({
   __esModule: true,
@@ -949,7 +995,24 @@ describe('TaskTabNew Component', () => {
       commentInput.focus();
     });
 
-    expect(screen.getByText('ActivityFeedEditorNew')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-composer')).toBeInTheDocument();
+  });
+
+  it('posts the comment the composer sends to the task', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    act(() => {
+      screen.getByTestId('comments-input-field').focus();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('comment-composer'));
+    });
+
+    expect(mockPostFeed).toHaveBeenCalledWith('hello', MOCK_TASK.id, true);
   });
 
   it('should only allow reviewers to approve/reject recognizer feedback', async () => {
@@ -1064,6 +1127,316 @@ describe('TaskTabNew Component', () => {
     expect(
       screen.getByText('label.proposed-change-plural')
     ).toBeInTheDocument();
+  });
+
+  it('warns that the proposed changes are incomplete when the task says so', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                synonyms: { added: ['Alias'], removed: [] },
+              },
+              proposedChangesIncomplete: true,
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByTestId('proposed-changes-incomplete')).toHaveTextContent(
+      'message.proposed-changes-incomplete'
+    );
+    expect(screen.getByText('Alias')).toBeInTheDocument();
+  });
+
+  it('shows the incomplete warning even when no listed change remains', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: { proposedChangesIncomplete: true },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.getByText('label.proposed-change-plural')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('proposed-changes-incomplete')
+    ).toBeInTheDocument();
+  });
+
+  it('shows no incomplete warning for a preview that covers the whole cycle', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                synonyms: { added: ['Alias'], removed: [] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByText('Alias')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('proposed-changes-incomplete')
+    ).not.toBeInTheDocument();
+  });
+
+  it('diffs a markdown description against its editor HTML re-save word by word', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                description: {
+                  removed: [
+                    'Ordered **deal → segment** for the "Acquisition" deal\'s team.',
+                  ],
+                  added: [
+                    '<p>Ordered <strong>deal → segment</strong> for the &#34;Acquisition&#34; deal&#39;s team. Test change</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    const diff = screen.getByTestId('proposed-changes-description-diff');
+
+    expect(diff).toHaveTextContent(
+      'Ordered deal → segment for the "Acquisition" deal\'s team. Test change'
+    );
+    expect(diff).not.toHaveTextContent('&#34;');
+    expect(diff).not.toHaveTextContent('**');
+    expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByTestId('diff-added')
+        .map((node) => node.textContent)
+        .join('')
+    ).toBe('Test change');
+  });
+
+  it('keeps a single owner swap as removed and added chips, not a word diff', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                owners: { removed: ['Data Team'], added: ['Data Platform'] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.queryByTestId('proposed-changes-owners-diff')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Data Team')).toHaveClass(
+      'task-proposed-changes-chip--removed'
+    );
+    expect(screen.getByText('Data Platform')).toHaveClass(
+      'task-proposed-changes-chip--added'
+    );
+  });
+
+  it('diffs a display name as plain text without reading it as markdown', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                displayName: { removed: ['Orders'], added: ['# of Orders'] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.getByTestId('proposed-changes-displayName-diff')
+    ).toHaveTextContent('# of Orders');
+  });
+
+  it('shows a rich-text custom property as readable text, not raw editor HTML', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                'extension.notes': {
+                  removed: ['<p>Reviewed by <strong>finance</strong></p>'],
+                  added: ['<p>Reviewed by the team&#39;s lead</p>'],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByText('Reviewed by finance')).toHaveClass(
+      'task-proposed-changes-chip--removed'
+    );
+    expect(screen.getByText("Reviewed by the team's lead")).toHaveClass(
+      'task-proposed-changes-chip--added'
+    );
+  });
+
+  it('reads a nested column description as rich text', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                'columns.customer_id.description': {
+                  removed: ['Customer **id** of the buyer account'],
+                  added: [
+                    '<p>Customer <strong>id</strong> of the buyer&#39;s main account</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    const diff = screen.getByTestId(
+      'proposed-changes-columns.customer_id.description-diff'
+    );
+
+    expect(diff).toHaveTextContent("Customer id of the buyer's main account");
+    expect(diff).not.toHaveTextContent('<strong>');
+    expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+  });
+
+  it('shows a rewritten description as whole removed and added blocks of readable text', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                description: {
+                  removed: [
+                    'The **interest rate** a lender charges on a loan, as an annual percentage.',
+                  ],
+                  added: [
+                    '<p>The annual cost of borrowing on a loan&#39;s outstanding principal.</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.queryByTestId('proposed-changes-description-diff')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'The interest rate a lender charges on a loan, as an annual percentage.'
+      )
+    ).toHaveClass('task-proposed-changes-chip--removed');
+    expect(
+      screen.getByText(
+        "The annual cost of borrowing on a loan's outstanding principal."
+      )
+    ).toHaveClass('task-proposed-changes-chip--added');
   });
 
   it('renders schema-driven payload details for custom tasks', async () => {
@@ -1202,6 +1575,10 @@ describe('TaskTabNew Component', () => {
         },
       });
     });
+
+    expect(mockShowSuccessToast).toHaveBeenCalledWith(
+      'message.vote-recorded-waiting-for-other-approvers'
+    );
   });
 
   it('keeps workflow-driven tasks actionable outside the Open status', async () => {
@@ -1236,6 +1613,113 @@ describe('TaskTabNew Component', () => {
       screen.getByTestId('workflow-task-action-primary')
     ).toBeInTheDocument();
     expect(screen.getByTestId('comments-input-field')).toBeInTheDocument();
+  });
+
+  describe('a transition that needs a comment', () => {
+    const transition = (
+      id: string,
+      resolutionType: TaskResolutionType,
+      targetTaskStatus: TaskEntityStatus
+    ) => ({
+      id,
+      label: id,
+      targetStageId: id,
+      targetTaskStatus,
+      resolutionType,
+      requiresComment: true,
+    });
+    const APPROVE = transition(
+      'approve',
+      TaskResolutionType.Approved,
+      TaskEntityStatus.Approved
+    );
+    const REJECT = transition(
+      'reject',
+      TaskResolutionType.Rejected,
+      TaskEntityStatus.Rejected
+    );
+
+    const renderWorkflowTask = async (
+      availableTransitions: Task['availableTransitions']
+    ) => {
+      const { useAuth } = require('../../../../hooks/authHooks');
+      useAuth.mockReturnValue({ isAdminUser: true });
+
+      await act(async () => {
+        render(
+          <TaskTabNew
+            {...mockProps}
+            task={{ ...MOCK_WORKFLOW_TASK, availableTransitions }}
+          />,
+          { wrapper: MemoryRouter }
+        );
+      });
+    };
+
+    const pressOk = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.ok' }));
+      });
+
+    it('is not submitted until a comment is written', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        'message.field-text-is-required'
+      );
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p></p>' },
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() =>
+        expect(resolveTask).toHaveBeenCalledWith(
+          MOCK_WORKFLOW_TASK.id,
+          expect.objectContaining({
+            transitionId: 'reject',
+            resolutionType: TaskResolutionType.Rejected,
+            comment: '<p>Not a real change</p>',
+          })
+        )
+      );
+    });
+
+    // The edit modal's Reject used to resolve straight away, with no comment.
+    it("opens the reject's form from the modal's Reject instead of rejecting", async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([APPROVE, REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.reject' }));
+      });
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole('button', { name: 'label.reject' })
+      ).not.toBeInTheDocument();
+
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+    });
   });
 
   it('leads an assigned incident with Resolve, not its return to New', async () => {
@@ -1845,6 +2329,286 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         true
       );
+    });
+  });
+});
+
+describe('TaskTabNew resolving a workflow task with a form', () => {
+  const CONSTRAINT = '{"constraintType":"UNIQUE","columns":["name"]}';
+  const transition = (id: 'approve' | 'reject', extra = {}) => ({
+    id,
+    label: id === 'approve' ? 'Approve' : 'Reject',
+    resolutionType:
+      id === 'approve'
+        ? TaskResolutionType.Approved
+        : TaskResolutionType.Rejected,
+    targetStageId: id,
+    targetTaskStatus:
+      id === 'approve' ? TaskEntityStatus.Approved : TaskEntityStatus.Rejected,
+    requiresComment: true,
+    ...extra,
+  });
+  const suggestion = (suggestionType: string, payload: object): Task => ({
+    ...MOCK_WORKFLOW_TASK,
+    type: TaskEntityType.Suggestion,
+    category: TaskCategory.MetadataUpdate,
+    payload: { suggestionType, ...payload } as Task['payload'],
+  });
+  const constraintTask = (id: 'approve' | 'reject', extra = {}) => ({
+    ...suggestion('TableConstraint', {
+      fieldPath: 'tableConstraints',
+      suggestedValue: CONSTRAINT,
+    }),
+    availableTransitions: [transition(id, extra)],
+  });
+  const formSchema = (
+    properties: Record<string, unknown>,
+    transitionForms?: Record<string, unknown>
+  ) => ({
+    name: 'TableConstraintSuggestion',
+    taskType: TaskEntityType.Suggestion,
+    taskCategory: TaskCategory.MetadataUpdate,
+    formSchema: { type: 'object', properties },
+    uiSchema: {},
+    transitionForms,
+  });
+
+  const submit = async (
+    task: Task,
+    schema: ReturnType<typeof formSchema>,
+    filled: Record<string, unknown>
+  ) => {
+    const { useAuth } = require('../../../../hooks/authHooks');
+    const {
+      getResolvedTaskFormSchema,
+    } = require('../../../../utils/TaskFormSchemaUtils');
+    const { resolveTask } = require('../../../../rest/tasksAPI');
+
+    useAuth.mockReturnValue({ isAdminUser: true });
+    getResolvedTaskFormSchema.mockResolvedValue(schema);
+    mockFilledPayload = filled;
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={task} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+    });
+    await act(async () => {
+      const fillButtons = await screen.findAllByTestId('fill-payload');
+      fireEvent.click(fillButtons[fillButtons.length - 1]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('label.ok'));
+    });
+
+    return resolveTask as jest.Mock;
+  };
+
+  afterEach(() => {
+    mockFilledPayload = undefined;
+  });
+
+  it('rejects a constraint suggestion with a comment sent once and no payload', async () => {
+    const resolveTask = await submit(
+      constraintTask('reject'),
+      formSchema({ suggestedValue: { type: 'string' } }),
+      {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        newDescription: 'a default',
+        comment: 'Not unique',
+      }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+    const [, body] = resolveTask.mock.calls[0];
+
+    expect(body).toEqual({
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Not unique',
+      newValue: CONSTRAINT,
+    });
+    expect(body.payload).toBeUndefined();
+  });
+
+  it('approves a constraint suggestion with a comment and only the keys its form declares', async () => {
+    const resolveTask = await submit(
+      constraintTask('approve', { formRef: 'approveForm' }),
+      formSchema(
+        { suggestedValue: { type: 'string' } },
+        {
+          approveForm: {
+            formSchema: {
+              type: 'object',
+              properties: { reasoning: { type: 'string' } },
+            },
+          },
+        }
+      ),
+      {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        reasoning: 'Checked',
+        newDescription: 'a default',
+        comment: 'Looks right',
+      }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'approve',
+      resolutionType: 'Approved',
+      comment: 'Looks right',
+      newValue: CONSTRAINT,
+      payload: { reasoning: 'Checked' },
+    });
+  });
+
+  it('keeps a comment in the payload when the transition form declares it', async () => {
+    const resolveTask = await submit(
+      constraintTask('reject', { formRef: 'rejectForm' }),
+      formSchema(
+        {},
+        {
+          rejectForm: {
+            formSchema: {
+              type: 'object',
+              properties: {
+                comment: { type: 'string' },
+                reasoning: { type: 'string' },
+              },
+            },
+          },
+        }
+      ),
+      { comment: 'Not unique', reasoning: 'Seen', suggestedValue: CONSTRAINT }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Not unique',
+      newValue: CONSTRAINT,
+      payload: { comment: 'Not unique', reasoning: 'Seen' },
+    });
+  });
+
+  it.each([
+    [
+      'a description suggestion',
+      suggestion('Description', {
+        fieldPath: 'description',
+        suggestedValue: 'A new description',
+      }),
+    ],
+    [
+      'a tag suggestion',
+      suggestion('Tag', {
+        fieldPath: 'columns.id.tags',
+        suggestedValue: '[]',
+      }),
+    ],
+  ])('sends %s the whole form data, as before', async (_name, base) => {
+    const filled = {
+      fieldPath: 'x',
+      suggestedValue: 'filled',
+      newDescription: 'a default',
+      comment: 'Fine',
+    };
+    const resolveTask = await submit(
+      { ...base, availableTransitions: [transition('reject')] },
+      formSchema({ suggestedValue: { type: 'string' } }),
+      filled
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Fine',
+      newValue: expect.anything(),
+      payload: filled,
+    });
+  });
+
+  describe('with no transition to take', () => {
+    const noTransitions = (): Task => ({
+      ...suggestion('TableConstraint', {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+      }),
+      status: TaskEntityStatus.Open,
+      availableTransitions: [],
+    });
+
+    const renderWithNoTransitions = async () => {
+      const { useAuth } = require('../../../../hooks/authHooks');
+      const {
+        getResolvedTaskFormSchema,
+      } = require('../../../../utils/TaskFormSchemaUtils');
+
+      useAuth.mockReturnValue({ isAdminUser: true });
+      getResolvedTaskFormSchema.mockResolvedValue(
+        formSchema({ suggestedValue: { type: 'string' } })
+      );
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} task={noTransitions()} />, {
+          wrapper: MemoryRouter,
+        });
+      });
+    };
+
+    it('resolves a constraint suggestion through the resolve action with only the keys its form declares', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWithNoTransitions();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-accept-task-action-primary'));
+      });
+
+      await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+      expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+        resolutionType: 'Approved',
+        newValue: CONSTRAINT,
+        payload: { suggestedValue: CONSTRAINT },
+      });
+    });
+
+    it('resolves a constraint suggestion through the edit modal with only the keys its form declares', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      mockFilledPayload = {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        newDescription: 'a default',
+      };
+      await renderWithNoTransitions();
+
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      await user.click(screen.getByTestId('edit-accept-task-action-trigger'));
+      await user.click(await screen.findByTestId('task-action-menu-item-edit'));
+      await act(async () => {
+        const fillButtons = await screen.findAllByTestId('fill-payload');
+        fireEvent.click(fillButtons[fillButtons.length - 1]);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('label.ok'));
+      });
+
+      await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+      expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+        resolutionType: 'Approved',
+        newValue: CONSTRAINT,
+        payload: { suggestedValue: CONSTRAINT },
+      });
     });
   });
 });

@@ -83,6 +83,7 @@ export enum SettingType {
     OpenLineageSettings = "openLineageSettings",
     OpenMetadataBaseURLConfiguration = "openMetadataBaseUrlConfiguration",
     ProfilerConfiguration = "profilerConfiguration",
+    RbacPreferences = "rbacPreferences",
     SandboxModeEnabled = "sandboxModeEnabled",
     ScimConfiguration = "scimConfiguration",
     SearchSettings = "searchSettings",

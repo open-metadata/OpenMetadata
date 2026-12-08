@@ -15,6 +15,7 @@ package org.openmetadata.service.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -35,6 +36,7 @@ import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -80,6 +82,79 @@ class ChangeEventsTest {
         PasswordEntityMasker.PASSWORD_MASK,
         event.getChangeDescription().getFieldsUpdated().getFirst().getNewValue());
     assertEquals(original, JsonUtils.pojoToJson(server));
+  }
+
+  @Test
+  void deleteEventsAreDatedAtTheDeleteNotTheLastEdit() {
+    long lastEditedAt = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withUpdatedAt(lastEditedAt);
+
+    long before = System.currentTimeMillis();
+    ChangeEvent deleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent updated =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_UPDATED, glossary);
+
+    assertTrue(deleted.getTimestamp() >= before, "delete dated " + deleted.getTimestamp());
+    assertEquals(lastEditedAt, updated.getTimestamp());
+    assertEquals(lastEditedAt, glossary.getUpdatedAt());
+  }
+
+  @Test
+  void hardDeleteEventsDoNotCarryTheLastEdit() {
+    ChangeDescription lastEdit =
+        new ChangeDescription()
+            .withPreviousVersion(0.1)
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("description").withNewValue("edited")));
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withChangeDescription(lastEdit);
+
+    ChangeEvent deleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent softDeleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_SOFT_DELETED, glossary);
+
+    assertNull(deleted.getChangeDescription());
+    assertTrue(ChangeEvents.getUpdatedField(deleted).isEmpty());
+    assertEquals(0.2, deleted.getPreviousVersion());
+    assertEquals(0.2, deleted.getCurrentVersion());
+    assertEquals(lastEdit, softDeleted.getChangeDescription());
+    assertEquals(0.1, softDeleted.getPreviousVersion());
+  }
+
+  @Test
+  void storedEventsKeepTheirPreviousVersion() {
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.3)
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(0.2)
+                    .withFieldsAdded(
+                        List.of(new FieldChange().withName("description").withNewValue("e"))));
+
+    ChangeEvent updated =
+        ChangeEventHandler.entityChangeEvent("admin", EventType.ENTITY_UPDATED, glossary);
+    ChangeEvent deleted =
+        ChangeEventHandler.entityChangeEvent("admin", EventType.ENTITY_DELETED, glossary);
+
+    assertEquals(0.2, updated.getPreviousVersion());
+    assertEquals(0.3, deleted.getPreviousVersion());
   }
 
   @Test

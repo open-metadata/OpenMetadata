@@ -1,0 +1,1081 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
+import { http, HttpResponse } from 'msw';
+import { ReactNode, useEffect, useState } from 'react';
+import { afterEach, describe, expect, test } from 'vitest';
+import { Locator, page, userEvent } from 'vitest/browser';
+import ProfilePage from '../../../components/discovery/personal-space/Profile/ProfilePage';
+import {
+  Effect,
+  Operation,
+  Policy,
+} from '../../../generated/entity/policies/policy';
+import { Role } from '../../../generated/entity/teams/role';
+import { User } from '../../../generated/entity/teams/user';
+import { useSettingsHash } from '../../../hooks/useSettingsHash';
+import { openPicker } from '../entity-matrix/entityMatrix';
+import {
+  AUTO_CLASSIFICATION_BOT_POLICY,
+  DATA_CONSUMER_POLICY,
+  member,
+  ORGANIZATION,
+  policy,
+  RBAC_PREFERENCES_OFF,
+  ref,
+  role,
+  SEEDED_POLICIES,
+  serveAccessControl,
+  serveRbacPreferences,
+  VIEW_ALL_RULE,
+} from '../fixtures/accessControl';
+import { serveSearch } from '../fixtures/paging';
+import { ADMIN_USER } from '../fixtures/user';
+import { worker } from '../msw';
+import { renderApp } from '../renderWithApp';
+import { scaled, suiteTimeout } from '../timeouts';
+
+// The toast queue is module state: a toast left by one test would cover the
+// next one's targets.
+afterEach(() => {
+  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+});
+
+/**
+ * useSettingsHash keeps the last hash in module state and adopts the URL's
+ * hash in its mount effect, so a page mounted straight away would render the
+ * previous test's panel once (and fetch for it). This mounts the hook first
+ * and renders the page only after it has adopted this test's URL.
+ */
+const HashSynced = ({ children }: { children: ReactNode }) => {
+  useSettingsHash();
+  const [synced, setSynced] = useState(false);
+  useEffect(() => setSynced(true), []);
+
+  return synced ? children : null;
+};
+
+/**
+ * Opens the signed-in admin's settings (the personal-space profile) at
+ * `#access-control[/<subPath>]`, or at `hash` when given, and waits for
+ * `ready`.
+ */
+const mount = async (subPath: string, ready: Locator, hash?: string) => {
+  worker.use(
+    http.get('/api/v1/users/loggedInUser', () => HttpResponse.json(ADMIN_USER)),
+    http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
+  );
+  await renderApp(
+    `/my-data#${hash ?? `access-control${subPath ? `/${subPath}` : ''}`}`,
+    ADMIN_USER,
+    {
+      router: (
+        <HashSynced>
+          <ProfilePage />
+        </HashSynced>
+      ),
+      wrap: (app) => (
+        <>
+          <ToastProvider />
+          {app}
+        </>
+      ),
+    }
+  );
+
+  await expect.element(ready, { timeout: scaled(60_000) }).toBeVisible();
+};
+
+const header = () => page.getByTestId('profile-content-header');
+const headerSave = () => header().getByRole('button', { name: 'Save' });
+const toast = (text: RegExp) =>
+  page.getByRole('alertdialog').or(page.getByRole('alert')).filter({
+    hasText: text,
+  });
+const editor = () => page.getByCSS('.om-block-editor[contenteditable="true"]');
+const tab = (name: RegExp) => page.getByRole('tab', { name });
+const rolesList = () => page.getByTestId('roles-list-container');
+const policiesList = () => page.getByTestId('policies-list-container');
+const roleDetail = () => page.getByTestId('role-detail-container');
+const policyDetail = () => page.getByTestId('policy-detail-container');
+
+/** Picks `option` in a core Autocomplete and waits for its chip. */
+const pick = async (field: Locator, option: string, filter = option) => {
+  const choice = page.getByRole('option', { name: option, exact: true });
+  await userEvent.fill(field.getByRole('combobox'), filter);
+  await userEvent.click(choice);
+
+  await expect
+    .element(
+      field
+        .getByTestId('autocomplete-selected-item')
+        .filter({ hasText: option })
+    )
+    .toBeVisible();
+};
+
+const closeListbox = async () => {
+  await userEvent.keyboard('{Escape}');
+
+  await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+};
+
+const pickAllResourcesAndOperations = async () => {
+  await pick(page.getByTestId('resources'), 'All');
+  await closeListbox();
+  await pick(page.getByTestId('operations'), 'All');
+  await closeListbox();
+};
+
+const ROLE = role('AaPW%Roles-1', 1, [DATA_CONSUMER_POLICY], {
+  displayName: 'AaPW Roles 1',
+  description: 'playwright for roles description',
+});
+const roleHash = (r: Role) =>
+  `roles/${encodeURIComponent(r.fullyQualifiedName ?? r.name)}`;
+
+const POLICY = policy('AaPW%Policy-1', 11, {
+  displayName: 'AaPW Policy 1',
+  description: 'playwright for policy description',
+});
+const policyHash = (p: Policy) =>
+  `policies/${encodeURIComponent(p.fullyQualifiedName ?? p.name)}`;
+
+describe('Access Control › landing', suiteTimeout(150_000), () => {
+  test('shows the four cards and each opens its panel', async () => {
+    serveAccessControl({ roles: [ROLE] });
+    const auditLogCalls: URL[] = [];
+    worker.use(
+      http.get('/api/v1/audit/logs', ({ request }) => {
+        auditLogCalls.push(new URL(request.url));
+
+        return HttpResponse.json({ data: [], paging: { total: 0 } });
+      })
+    );
+    const nav = page.getByTestId('profile-nav-access-control');
+    await mount('', nav, 'profile');
+    await userEvent.click(nav);
+
+    await expect
+      .element(page.getByTestId('access-control-card-roles'))
+      .toBeVisible();
+
+    for (const card of ['policies', 'permission-debugger', 'audit-logs']) {
+      await expect
+        .element(page.getByTestId(`access-control-card-${card}`))
+        .toBeVisible();
+    }
+
+    const backToLanding = async () => {
+      await userEvent.click(
+        header()
+          .getByLabelText('Breadcrumb')
+          .getByRole('link', { name: 'Access Control', exact: true })
+      );
+
+      await expect
+        .element(page.getByTestId('access-control-card-roles'))
+        .toBeVisible();
+    };
+
+    await userEvent.click(page.getByTestId('access-control-card-roles'));
+
+    await expect
+      .element(rolesList().getByTestId(`role-${ROLE.displayName}`))
+      .toBeVisible();
+
+    await backToLanding();
+    await userEvent.click(page.getByTestId('access-control-card-policies'));
+
+    await expect
+      .element(
+        policiesList().getByTestId(`policy-${DATA_CONSUMER_POLICY.displayName}`)
+      )
+      .toBeVisible();
+
+    await backToLanding();
+    await userEvent.click(
+      page.getByTestId('access-control-card-permission-debugger')
+    );
+
+    await expect
+      .element(page.getByTestId('admin-permission-debugger'))
+      .toBeVisible();
+
+    await backToLanding();
+    await userEvent.click(page.getByTestId('access-control-card-audit-logs'));
+
+    await expect.element(page.getByTestId('audit-logs-page')).toBeVisible();
+    await expect.poll(() => auditLogCalls.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Access Control › policy enforcement', suiteTimeout(150_000), () => {
+  const row = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}`);
+  const status = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}-status`);
+  const toggle = (surface: string) =>
+    page.getByTestId(`policy-enforcement-${surface}-switch`);
+
+  test('shows each surface with its status and how many are enforced', async () => {
+    serveAccessControl();
+    serveRbacPreferences({
+      policyEnforcement: {
+        ...RBAC_PREFERENCES_OFF.policyEnforcement,
+        search: { enabled: true },
+      },
+    });
+    await mount('', page.getByTestId('policy-enforcement'));
+
+    await expect.element(status('search')).toHaveTextContent('Enforced');
+    await expect
+      .element(status('knowledgeGraph'))
+      .toHaveTextContent('Not enforced');
+    await expect.element(status('listApis')).toHaveTextContent('Not enforced');
+    await expect
+      .element(page.getByTestId('policy-enforcement-count'))
+      .toHaveTextContent('1 of 3 enforced');
+    await expect
+      .element(row('search'))
+      .toHaveTextContent('/api/v1/search/query');
+  });
+
+  test('switches one surface and leaves the others', async () => {
+    serveAccessControl();
+    const preferences = serveRbacPreferences();
+    await mount('', page.getByTestId('policy-enforcement'));
+
+    await expect
+      .poll(
+        () =>
+          (
+            toggle('listApis')
+              .element()
+              .querySelector('input') as HTMLInputElement
+          ).disabled
+      )
+      .toBe(false);
+
+    await userEvent.click(toggle('listApis'));
+
+    await expect.element(status('listApis')).toHaveTextContent('Enforced');
+    await expect
+      .element(page.getByTestId('policy-enforcement-count'))
+      .toHaveTextContent('1 of 3 enforced');
+    expect(preferences.patches).toEqual([
+      [
+        {
+          op: 'replace',
+          path: '/policyEnforcement/listApis/enabled',
+          value: true,
+        },
+      ],
+    ]);
+    expect(preferences.current().policyEnforcement?.search?.enabled).toBe(
+      false
+    );
+  });
+});
+
+describe('Access Control › roles', suiteTimeout(150_000), () => {
+  test('creates a role from the form and lands on its detail', async () => {
+    const server = serveAccessControl();
+    await mount('roles', header().getByTestId('add-role'));
+    await userEvent.click(header().getByTestId('add-role'));
+
+    await expect.element(page.getByTestId('add-role-container')).toBeVisible();
+
+    await userEvent.fill(
+      page.getByTestId('role-name-input').getByRole('textbox'),
+      'Aa PW-AC-Role'
+    );
+    await pick(
+      page.getByTestId('role-policies-select'),
+      DATA_CONSUMER_POLICY.displayName ?? '',
+      'Data Consumer'
+    );
+    await closeListbox();
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.element(toast(/successfully/i)).toBeVisible();
+    await expect
+      .element(roleDetail().getByTestId(DATA_CONSUMER_POLICY.displayName ?? ''))
+      .toBeVisible();
+
+    expect(server.roleCreates).toEqual([
+      {
+        name: 'Aa PW-AC-Role',
+        description: '',
+        policies: [DATA_CONSUMER_POLICY.fullyQualifiedName],
+      },
+    ]);
+  });
+
+  test('the role detail lists its policies, teams and users', async () => {
+    const user = member(1, [ROLE]);
+    serveAccessControl({ roles: [ROLE], users: [user] });
+    await mount('roles', rolesList().getByTestId(`role-${ROLE.displayName}`));
+    await userEvent.click(
+      rolesList()
+        .getByTestId(`role-${ROLE.displayName}`)
+        .getByTestId('role-name')
+    );
+
+    await expect.element(roleDetail()).toBeVisible();
+    await expect.element(tab(/policies/i)).toBeVisible();
+    await expect
+      .element(roleDetail().getByText(DATA_CONSUMER_POLICY.displayName ?? ''))
+      .toBeVisible();
+
+    await userEvent.click(tab(/teams/i));
+
+    await expect.element(page.getByText('No Teams Found')).toBeVisible();
+
+    await userEvent.click(tab(/users/i));
+
+    await expect
+      .element(page.getByRole('rowheader', { name: user.displayName }))
+      .toBeVisible();
+  });
+
+  test('edits the role description', async () => {
+    const server = serveAccessControl({ roles: [ROLE] });
+    await mount(roleHash(ROLE), roleDetail());
+    await openPicker(page.getByTestId('edit-description-btn'), editor());
+    await userEvent.click(editor());
+    await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
+    await userEvent.keyboard('Updated role description');
+    await userEvent.click(roleDetail().getByRole('button', { name: 'Save' }));
+
+    await expect.element(editor()).not.toBeInTheDocument();
+    await expect
+      .element(roleDetail().getByText('Updated role description'))
+      .toBeVisible();
+
+    expect(server.role(ROLE.name)?.description).toBe(
+      '<p>Updated role description</p>'
+    );
+  });
+
+  test('renames the role from the header', async () => {
+    const server = serveAccessControl({ roles: [ROLE] });
+    await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(header().getByTestId('rename-role-btn'));
+    const input = header().getByTestId('rename-input').getByRole('textbox');
+    await userEvent.fill(input, 'Renamed Role');
+    await userEvent.click(headerSave());
+
+    await expect
+      .element(header().getByTestId('rename-input'))
+      .not.toBeInTheDocument();
+    await expect
+      .poll(() => page.getByText('Renamed Role').all())
+      .toHaveLength(2);
+
+    expect(server.patches).toEqual([
+      {
+        target: `roles:${ROLE.name}`,
+        ops: [{ op: 'replace', path: '/displayName', value: 'Renamed Role' }],
+      },
+    ]);
+  });
+
+  test('adds a policy to the role', async () => {
+    const server = serveAccessControl({ roles: [ROLE] });
+    await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(roleDetail().getByTestId('add-policy'));
+    await pick(
+      page.getByTestId('add-policy-select'),
+      AUTO_CLASSIFICATION_BOT_POLICY.displayName ?? ''
+    );
+    await closeListbox();
+    await userEvent.click(roleDetail().getByRole('button', { name: 'Save' }));
+
+    await expect
+      .element(roleDetail().getByText(AUTO_CLASSIFICATION_BOT_POLICY.name))
+      .toBeVisible();
+
+    expect(
+      server.role(ROLE.name)?.policies?.map((p) => p.fullyQualifiedName)
+    ).toEqual([
+      DATA_CONSUMER_POLICY.fullyQualifiedName,
+      AUTO_CLASSIFICATION_BOT_POLICY.fullyQualifiedName,
+    ]);
+  });
+
+  test('removes a policy from the role', async () => {
+    const extra = policy('AaPW%Policy-2', 12, { displayName: 'AaPW Policy 2' });
+    const withTwo = {
+      ...ROLE,
+      policies: [ref(DATA_CONSUMER_POLICY, 'policy'), ref(extra, 'policy')],
+    };
+    const server = serveAccessControl({
+      roles: [withTwo],
+      policies: [...SEEDED_POLICIES, extra],
+    });
+    await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(page.getByTestId(`remove-${extra.displayName}`));
+
+    await expect
+      .element(page.getByTestId('remove-entity-popover'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('remove-entity-popover-confirm'));
+
+    await expect
+      .element(roleDetail().getByText(extra.displayName ?? ''))
+      .not.toBeInTheDocument();
+
+    expect(
+      server.role(ROLE.name)?.policies?.map((p) => p.fullyQualifiedName)
+    ).toEqual([DATA_CONSUMER_POLICY.fullyQualifiedName]);
+  });
+
+  test('removes a user from the role from the Users tab', async () => {
+    const user = member(1, [ROLE]);
+    const server = serveAccessControl({ roles: [ROLE], users: [user] });
+    await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(tab(/users/i));
+
+    await expect
+      .element(page.getByRole('rowheader', { name: user.displayName }))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId(`remove-${user.displayName}`));
+
+    await expect
+      .element(page.getByTestId('remove-entity-popover'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('remove-entity-popover-confirm'));
+
+    await expect
+      .element(page.getByRole('rowheader', { name: user.displayName }))
+      .not.toBeInTheDocument();
+
+    expect(server.user(user.id)?.roles).toEqual([]);
+  });
+
+  test('deletes a role from the roles list', async () => {
+    const kept = role('AaPW%Roles-3', 3, [DATA_CONSUMER_POLICY], {
+      displayName: 'AaPW Roles 3',
+    });
+    const server = serveAccessControl({ roles: [ROLE, kept] });
+    await mount('roles', rolesList().getByTestId(`role-${ROLE.displayName}`));
+    await userEvent.click(
+      rolesList().getByTestId(`delete-action-${ROLE.displayName}`)
+    );
+
+    await expect.element(page.getByTestId('delete-role-popover')).toBeVisible();
+
+    await userEvent.click(page.getByTestId('delete-role-popover-confirm'));
+
+    await expect.element(toast(/successfully/i)).toBeVisible();
+    // The list reloads after the delete; the kept row marks it loaded.
+    await expect
+      .element(rolesList().getByTestId(`role-${kept.displayName}`))
+      .toBeVisible();
+    await expect
+      .element(rolesList().getByTestId(`role-${ROLE.displayName}`))
+      .not.toBeInTheDocument();
+
+    expect(server.deletes).toEqual([
+      `roles:${ROLE.name}?hardDelete=true&recursive=false`,
+    ]);
+  });
+
+  test('deletes a role from its detail header and returns to the list', async () => {
+    const kept = role('AaPW%Roles-3', 3, [DATA_CONSUMER_POLICY], {
+      displayName: 'AaPW Roles 3',
+    });
+    const server = serveAccessControl({ roles: [ROLE, kept] });
+    await mount('roles', rolesList().getByTestId(`role-${ROLE.displayName}`));
+    await userEvent.click(
+      rolesList()
+        .getByTestId(`role-${ROLE.displayName}`)
+        .getByTestId('role-name')
+    );
+    await userEvent.click(header().getByTestId('delete-role-btn'));
+
+    await expect.element(page.getByTestId('delete-role-popover')).toBeVisible();
+
+    await userEvent.click(page.getByTestId('delete-role-popover-confirm'));
+
+    // The kept row marks the list as loaded.
+    await expect
+      .element(rolesList().getByTestId(`role-${kept.displayName}`))
+      .toBeVisible();
+    await expect
+      .element(rolesList().getByTestId(`role-${ROLE.displayName}`))
+      .not.toBeInTheDocument();
+
+    expect(server.deletes).toEqual([
+      `roles:${ROLE.name}?hardDelete=true&recursive=false`,
+    ]);
+  });
+});
+
+describe('Access Control › policies', suiteTimeout(150_000), () => {
+  test('creates a policy from the form and lands on its detail', async () => {
+    const server = serveAccessControl();
+    await mount('policies', header().getByTestId('add-policy'));
+    await userEvent.click(header().getByTestId('add-policy'));
+
+    await expect
+      .element(page.getByTestId('add-policy-container'))
+      .toBeVisible();
+
+    await userEvent.fill(
+      page.getByTestId('policy-name-input').getByRole('textbox'),
+      'Aa PW-AC-Policy'
+    );
+    await userEvent.fill(
+      page.getByTestId('rule-name').getByRole('textbox'),
+      'Aa PW-Rule'
+    );
+    await pickAllResourcesAndOperations();
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.element(toast(/successfully/i)).toBeVisible();
+    await expect.element(policyDetail()).toBeVisible();
+    await expect.element(page.getByTestId('rule-Aa PW-Rule')).toBeVisible();
+
+    expect(server.policyCreates).toHaveLength(1);
+    expect(server.policyCreates[0]).toMatchObject({
+      name: 'Aa PW-AC-Policy',
+      rules: [
+        {
+          name: 'Aa PW-Rule',
+          resources: ['All'],
+          operations: [Operation.All],
+          effect: Effect.Allow,
+        },
+      ],
+    });
+  });
+
+  test('the policy detail lists its rules, roles and teams', async () => {
+    const linkedRole = role('AaPW%Roles-2', 2, [POLICY], {
+      displayName: 'AaPW Roles 2',
+    });
+    serveAccessControl({
+      roles: [linkedRole],
+      policies: [POLICY],
+      teams: [{ ...ORGANIZATION, policies: [ref(POLICY, 'policy')] }],
+    });
+    await mount(
+      'policies',
+      policiesList().getByTestId(`policy-${POLICY.displayName}`)
+    );
+    await userEvent.click(
+      policiesList()
+        .getByTestId(`policy-${POLICY.displayName}`)
+        .getByTestId('policy-name')
+    );
+
+    await expect
+      .element(page.getByTestId(`rule-${VIEW_ALL_RULE.name}`))
+      .toBeVisible();
+
+    await userEvent.click(tab(/roles/i));
+
+    await expect
+      .element(page.getByTestId(linkedRole.displayName ?? ''))
+      .toBeVisible();
+
+    await userEvent.click(tab(/teams/i));
+
+    await expect.element(page.getByTestId(ORGANIZATION.name)).toBeVisible();
+  });
+
+  test('edits the policy description', async () => {
+    const server = serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+    await openPicker(page.getByTestId('edit-description-btn'), editor());
+    await userEvent.click(editor());
+    await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
+    await userEvent.keyboard('Updated policy description');
+    await userEvent.click(policyDetail().getByRole('button', { name: 'Save' }));
+
+    await expect.element(editor()).not.toBeInTheDocument();
+    await expect
+      .element(policyDetail().getByText('Updated policy description'))
+      .toBeVisible();
+
+    expect(server.policy(POLICY.name)?.description).toBe(
+      '<p>Updated policy description</p>'
+    );
+  });
+
+  test('renames the policy from the header', async () => {
+    const server = serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(header().getByTestId('rename-policy-btn'));
+    const input = header().getByTestId('rename-input').getByRole('textbox');
+    await userEvent.fill(input, 'Renamed Policy');
+    await userEvent.click(headerSave());
+
+    await expect
+      .element(header().getByTestId('rename-input'))
+      .not.toBeInTheDocument();
+    await expect
+      .poll(() => page.getByText('Renamed Policy').all())
+      .toHaveLength(2);
+
+    expect(server.policy(POLICY.name)?.displayName).toBe('Renamed Policy');
+  });
+
+  test('adds a rule from the rule page and keeps the existing one', async () => {
+    const server = serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+
+    await expect
+      .element(page.getByTestId(`rule-${VIEW_ALL_RULE.name}`))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('add-rule'));
+
+    await expect.element(page.getByTestId('rule-form-container')).toBeVisible();
+    await expect.element(policyDetail()).not.toBeInTheDocument();
+
+    await userEvent.fill(
+      page.getByTestId('rule-name').getByRole('textbox'),
+      'Aa PW-Rule-2'
+    );
+    await pickAllResourcesAndOperations();
+    await userEvent.click(
+      page.getByTestId('rule-form-footer').getByTestId('submit-btn')
+    );
+
+    await expect.element(policyDetail()).toBeVisible();
+    await expect.element(page.getByTestId('rule-Aa PW-Rule-2')).toBeVisible();
+    await expect
+      .element(page.getByTestId(`rule-${VIEW_ALL_RULE.name}`))
+      .toBeVisible();
+
+    expect(server.policy(POLICY.name)?.rules?.map((r) => r.name)).toEqual([
+      VIEW_ALL_RULE.name,
+      'Aa PW-Rule-2',
+    ]);
+  });
+
+  test('edits a rule from the rule page, prefilled', async () => {
+    const server = serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(page.getByTestId(`edit-rule-${VIEW_ALL_RULE.name}`));
+    const ruleName = page.getByTestId('rule-name').getByRole('textbox');
+
+    await expect.element(page.getByTestId('rule-form-container')).toBeVisible();
+    await expect.element(ruleName).toHaveValue(VIEW_ALL_RULE.name);
+
+    await userEvent.fill(ruleName, `${VIEW_ALL_RULE.name}-Updated`);
+    await userEvent.click(
+      page.getByTestId('rule-form-footer').getByTestId('submit-btn')
+    );
+
+    await expect.element(policyDetail()).toBeVisible();
+    await expect
+      .element(page.getByTestId(`rule-${VIEW_ALL_RULE.name}-Updated`))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId(`rule-${VIEW_ALL_RULE.name}`))
+      .not.toBeInTheDocument();
+
+    expect(server.policy(POLICY.name)?.rules?.map((r) => r.name)).toEqual([
+      `${VIEW_ALL_RULE.name}-Updated`,
+    ]);
+  });
+
+  test('deletes a rule only once the removal is confirmed', async () => {
+    const extraRule = { ...VIEW_ALL_RULE, name: 'Aa PW-Extra-Rule' };
+    const server = serveAccessControl({
+      policies: [{ ...POLICY, rules: [VIEW_ALL_RULE, extraRule] }],
+    });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(page.getByTestId(`delete-rule-${extraRule.name}`));
+
+    await expect.element(page.getByTestId('delete-rule-popover')).toBeVisible();
+
+    await userEvent.click(page.getByTestId('delete-rule-popover-cancel'));
+
+    await expect
+      .element(page.getByTestId('delete-rule-popover'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId(`rule-${extraRule.name}`))
+      .toBeVisible();
+
+    expect(server.patches).toEqual([]);
+
+    await userEvent.click(page.getByTestId(`delete-rule-${extraRule.name}`));
+    await userEvent.click(page.getByTestId('delete-rule-popover-confirm'));
+
+    await expect
+      .element(page.getByTestId(`rule-${extraRule.name}`))
+      .not.toBeInTheDocument();
+
+    expect(server.policy(POLICY.name)?.rules?.map((r) => r.name)).toEqual([
+      VIEW_ALL_RULE.name,
+    ]);
+  });
+
+  test('removes a role from the policy from the Roles tab', async () => {
+    const linkedRole = role('AaPW%Roles-2', 2, [POLICY, DATA_CONSUMER_POLICY], {
+      displayName: 'AaPW Roles 2',
+    });
+    const server = serveAccessControl({
+      roles: [linkedRole],
+      policies: [...SEEDED_POLICIES, POLICY],
+    });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(tab(/roles/i));
+
+    await expect
+      .element(page.getByTestId(linkedRole.displayName ?? ''))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId(`remove-${linkedRole.displayName}`));
+    await userEvent.click(page.getByTestId('remove-entity-popover-confirm'));
+
+    await expect
+      .element(page.getByTestId(linkedRole.displayName ?? ''))
+      .not.toBeInTheDocument();
+
+    expect(
+      server.role(linkedRole.name)?.policies?.map((p) => p.fullyQualifiedName)
+    ).toEqual([DATA_CONSUMER_POLICY.fullyQualifiedName]);
+  });
+
+  test('removes a team from the policy from the Teams tab', async () => {
+    const server = serveAccessControl({
+      policies: [POLICY],
+      teams: [{ ...ORGANIZATION, policies: [ref(POLICY, 'policy')] }],
+    });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(tab(/teams/i));
+
+    await expect.element(page.getByTestId(ORGANIZATION.name)).toBeVisible();
+
+    await userEvent.click(page.getByTestId(`remove-${ORGANIZATION.name}`));
+    await userEvent.click(page.getByTestId('remove-entity-popover-confirm'));
+
+    await expect
+      .element(page.getByTestId(ORGANIZATION.name))
+      .not.toBeInTheDocument();
+
+    expect(server.team(ORGANIZATION.name)?.policies).toEqual([]);
+  });
+
+  test('deletes a policy from the policies list', async () => {
+    const server = serveAccessControl({
+      policies: [POLICY, DATA_CONSUMER_POLICY],
+    });
+    await mount(
+      'policies',
+      policiesList().getByTestId(`policy-${POLICY.displayName}`)
+    );
+    await userEvent.click(
+      policiesList().getByTestId(`delete-action-${POLICY.displayName}`)
+    );
+
+    await expect
+      .element(page.getByTestId('delete-policy-popover'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('delete-policy-popover-confirm'));
+
+    await expect.element(toast(/successfully/i)).toBeVisible();
+    // The list reloads after the delete; the kept row marks it loaded.
+    await expect
+      .element(
+        policiesList().getByTestId(`policy-${DATA_CONSUMER_POLICY.displayName}`)
+      )
+      .toBeVisible();
+    await expect
+      .element(policiesList().getByTestId(`policy-${POLICY.displayName}`))
+      .not.toBeInTheDocument();
+
+    expect(server.deletes).toEqual([
+      `policies:${POLICY.name}?hardDelete=true&recursive=false`,
+    ]);
+  });
+
+  test('deletes a policy from its detail header and returns to the list', async () => {
+    const server = serveAccessControl({
+      policies: [POLICY, DATA_CONSUMER_POLICY],
+    });
+    await mount(
+      'policies',
+      policiesList().getByTestId(`policy-${POLICY.displayName}`)
+    );
+    await userEvent.click(
+      policiesList()
+        .getByTestId(`policy-${POLICY.displayName}`)
+        .getByTestId('policy-name')
+    );
+    await userEvent.click(header().getByTestId('delete-policy-btn'));
+
+    await expect
+      .element(page.getByTestId('delete-policy-popover'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('delete-policy-popover-confirm'));
+
+    // The kept row marks the list as loaded.
+    await expect
+      .element(
+        policiesList().getByTestId(`policy-${DATA_CONSUMER_POLICY.displayName}`)
+      )
+      .toBeVisible();
+    await expect
+      .element(policiesList().getByTestId(`policy-${POLICY.displayName}`))
+      .not.toBeInTheDocument();
+
+    expect(server.deletes).toEqual([
+      `policies:${POLICY.name}?hardDelete=true&recursive=false`,
+    ]);
+  });
+});
+
+describe('Access Control › permission debugger', suiteTimeout(150_000), () => {
+  const debugInfo = (name: string) => ({
+    user: { id: ADMIN_USER.id, type: 'user', name },
+    directRoles: [],
+    teamPermissions: [],
+    inheritedPermissions: [],
+    summary: {
+      totalRoles: 5,
+      totalPolicies: 0,
+      totalRules: 0,
+      directRoles: 2,
+      inheritedRoles: 3,
+      teamCount: 0,
+      maxHierarchyDepth: 0,
+      effectiveOperations: [],
+      deniedOperations: [],
+    },
+  });
+
+  const evaluation = (url: URL) => ({
+    user: {
+      id: ADMIN_USER.id,
+      type: 'user',
+      name: url.searchParams.get('user'),
+    },
+    resource: url.searchParams.get('resource'),
+    operation: url.searchParams.get('operation'),
+    allowed: true,
+    finalDecision: 'ALLOW',
+    evaluationSteps: [
+      {
+        stepNumber: 1,
+        source: 'ROLE',
+        sourceEntity: { id: ROLE.id, type: 'role', name: ROLE.name },
+        policy: {
+          id: DATA_CONSUMER_POLICY.id,
+          type: 'policy',
+          name: DATA_CONSUMER_POLICY.name,
+        },
+        rule: VIEW_ALL_RULE.name,
+        effect: 'ALLOW',
+        matched: true,
+        matchReason: 'Rule matches the resource and operation',
+        conditionEvaluations: [],
+      },
+    ],
+    summary: {
+      totalPoliciesEvaluated: 1,
+      totalRulesEvaluated: 1,
+      matchingRules: 1,
+      denyRules: 0,
+      allowRules: 1,
+      appliedPolicies: [DATA_CONSUMER_POLICY.name],
+      reasonsForDecision: [],
+      evaluationTimeMs: 3,
+    },
+  });
+
+  test('loads a user, evaluates an operation and shows the result', async () => {
+    serveAccessControl();
+    // A user_search_index hit carries the user document and its entityType.
+    const adminHit: User & { entityType: string } = {
+      ...ADMIN_USER,
+      entityType: 'user',
+    };
+    const searches = serveSearch('user', [adminHit]);
+    const evaluations: URL[] = [];
+    const debugLookups: string[] = [];
+    worker.use(
+      http.get('/api/v1/permissions/debug/user/:name', ({ params }) => {
+        debugLookups.push(String(params.name));
+
+        return HttpResponse.json(debugInfo(String(params.name)));
+      }),
+      http.get('/api/v1/permissions/debug/evaluate', ({ request }) => {
+        const url = new URL(request.url);
+        evaluations.push(url);
+
+        return HttpResponse.json(evaluation(url));
+      })
+    );
+    const debuggerPanel = page.getByTestId('admin-permission-debugger');
+    await mount('permission-debugger', debuggerPanel);
+
+    await expect
+      .element(page.getByTestId('evaluate-permission-button'))
+      .not.toBeInTheDocument();
+
+    await userEvent.fill(page.getByPlaceholder(/search.*user/i), 'admin');
+    await userEvent.click(page.getByRole('option', { name: /admin/i }));
+
+    await expect
+      .element(page.getByTestId('evaluate-permission-button'))
+      .toBeVisible();
+    // The user's own permissions, from the debug lookup's summary.
+    await expect
+      .element(debuggerPanel)
+      .toHaveTextContent('2 direct, 3 inherited');
+
+    expect(debugLookups).toEqual(['admin']);
+
+    expect(searches.at(-1)?.searchParams.get('q')).toContain('admin');
+
+    await userEvent.click(
+      debuggerPanel.getByRole('button', { name: /select.*resource/i })
+    );
+    await userEvent.click(
+      page.getByRole('option', { name: 'table', exact: true })
+    );
+    await userEvent.click(
+      debuggerPanel.getByRole('button', { name: /select.*operation/i })
+    );
+    await userEvent.click(
+      page.getByRole('option', { name: 'ViewAll', exact: true })
+    );
+    await userEvent.click(page.getByTestId('evaluate-permission-button'));
+    const result = page.getByTestId('evaluation-result');
+
+    await expect.element(result).toHaveTextContent(/allowed/i);
+    await expect.element(result).toHaveTextContent(/policies.*evaluated/i);
+    await expect.element(result).toHaveTextContent(/rules.*evaluated/i);
+    await expect.element(result).toHaveTextContent(/step 1/i);
+
+    expect(Object.fromEntries(evaluations[0].searchParams)).toEqual({
+      user: 'admin',
+      resource: 'table',
+      operation: 'ViewAll',
+    });
+  });
+});
+
+describe('Access Control › audit logs', suiteTimeout(150_000), () => {
+  test('searches, filters, clears and exports the audit logs', async () => {
+    serveAccessControl();
+    const lists: URL[] = [];
+    const exports: URL[] = [];
+    worker.use(
+      http.get('/api/v1/audit/logs', ({ request }) => {
+        lists.push(new URL(request.url));
+
+        return HttpResponse.json({ data: [], paging: { total: 0 } });
+      }),
+      http.get('/api/v1/audit/logs/export', ({ request }) => {
+        exports.push(new URL(request.url));
+
+        return HttpResponse.json({ jobId: 'export-1', message: 'Started' });
+      }),
+      // The export runs as a job; it is still running when the test ends.
+      http.get('/api/v1/audit/logs/export/:jobId', () =>
+        HttpResponse.json({ jobId: 'export-1', status: 'IN_PROGRESS' })
+      )
+    );
+    await mount('audit-logs', page.getByTestId('audit-logs-page'));
+    const lastList = () => lists.at(-1)?.searchParams;
+    const search = page.getByTestId('audit-log-search');
+
+    await expect.poll(() => lists.length).toBeGreaterThan(0);
+
+    await userEvent.fill(search, 'admin');
+
+    await expect.poll(() => lastList()?.get('q')).toBe('admin');
+
+    await userEvent.clear(search);
+
+    await expect.poll(() => lastList()?.has('q')).toBe(false);
+
+    const filters = page.getByTestId('audit-log-filters');
+    await userEvent.click(
+      filters.getByRole('button', { name: /entity.type/i })
+    );
+    await userEvent.click(page.getByTestId('table').getByText('Table'));
+
+    await expect.poll(() => lastList()?.get('entityType')).toBe('table');
+    await expect
+      .element(page.getByTestId('filter-chip-entityType'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('remove-filter-entityType'));
+
+    await expect.poll(() => lastList()?.has('entityType')).toBe(false);
+    await expect
+      .element(page.getByTestId('filter-chip-entityType'))
+      .not.toBeInTheDocument();
+
+    await userEvent.fill(search, 'test');
+
+    await expect.poll(() => lastList()?.get('q')).toBe('test');
+
+    await userEvent.click(page.getByTestId('clear-filters'));
+
+    await expect.poll(() => lastList()?.has('q')).toBe(false);
+    await expect
+      .element(page.getByTestId('filter-selection-container'))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(header().getByTestId('export-audit-logs-button'));
+    const confirm = page.getByTestId('export-audit-logs-popover-confirm');
+
+    await expect
+      .element(page.getByTestId('export-audit-logs-popover'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('export-date-range-picker'))
+      .toBeVisible();
+    await expect.element(confirm).toBeDisabled();
+
+    await userEvent.click(
+      page
+        .getByTestId('export-date-range-picker')
+        .getByRole('button', { name: 'Calendar Date range picker' })
+    );
+    const today = new Date().toDateString();
+    await userEvent.click(
+      page.getByRole('button', { name: 'Today', exact: true })
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+
+    await expect.element(confirm).toBeEnabled();
+
+    await userEvent.click(confirm);
+
+    await expect.poll(() => exports.length).toBe(1);
+
+    const startTs = Number(exports[0].searchParams.get('startTs'));
+    const endTs = Number(exports[0].searchParams.get('endTs'));
+
+    expect(new Date(startTs).toDateString()).toBe(today);
+    expect(new Date(endTs).toDateString()).toBe(today);
+    expect(endTs).toBeGreaterThan(startTs);
+  });
+});

@@ -205,17 +205,15 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
             + " is in review";
 
     OpenMetadataException reviewers =
-        httpError(
-            assertThrows(
-                OpenMetadataException.class,
-                () -> updateReviewers(ontology, List.of(user1(), user2()))));
+        assertThrows(
+            OpenMetadataException.class,
+            () -> updateReviewers(ontology, List.of(user1(), user2())));
     assertEquals(409, reviewers.getStatusCode());
     assertTrue(reviewers.getMessage().contains(locked), reviewers.getMessage());
     OpenMetadataException rule =
-        httpError(
-            assertThrows(
-                OpenMetadataException.class,
-                () -> updateRule(ontology, OntologyApprovalRule.AllReviewers)));
+        assertThrows(
+            OpenMetadataException.class,
+            () -> updateRule(ontology, OntologyApprovalRule.AllReviewers));
     assertEquals(409, rule.getStatusCode());
     assertTrue(rule.getMessage().contains(locked), rule.getMessage());
     assertEquals(Set.of(user1().getId()), ids(current(ontology).getReviewers()));
@@ -384,7 +382,7 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
                         JsonUtils.readTree(
                             "[{\"op\":\"replace\",\"path\":\"/reviewVotes\",\"value\":[]}]")));
 
-    assertEquals(400, httpError(denied).getStatusCode());
+    assertEquals(400, denied.getStatusCode());
     assertEquals(1, taskVotes(task).size());
     assertEquals(LOOKS_RIGHT, taskVotes(task).getFirst().getComment());
   }
@@ -489,11 +487,6 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
                 .withExpectedWorkingRevision(state.getWorkingRevision())
                 .withExpectedLatestReleaseRevision(state.getLastReleaseRevision())
                 .withVersionBump(CaptureOntologyRelease.VersionBump.fromValue("minor")));
-  }
-
-  /** The SDK wraps a refused update; the HTTP status and message sit on the cause. */
-  private static OpenMetadataException httpError(OpenMetadataException wrapped) {
-    return wrapped.getCause() instanceof OpenMetadataException cause ? cause : wrapped;
   }
 
   private static Ontology updateReviewers(Ontology ontology, List<EntityReference> reviewers) {

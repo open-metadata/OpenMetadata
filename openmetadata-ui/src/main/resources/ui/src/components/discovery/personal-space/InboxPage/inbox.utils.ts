@@ -73,6 +73,9 @@ export const formatActivityTime = (timestamp?: number): string => {
 /** What an activity changed, as display values for the card's change panel. */
 export interface ActivityChange {
   labelKey: string;
+  // Already translated; wins over labelKey for a field with no key of its own,
+  // such as an approval's `extension.<name>`.
+  label?: string;
   before: string[];
   after: string[];
   // Descriptions are prose, not a set of chips.
@@ -100,18 +103,28 @@ const DESCRIPTION_EVENTS = new Set([
 const getChangeValueName = (value: TagLabel | EntityReference): string =>
   'tagFQN' in value ? value.tagFQN : getEntityName(value);
 
-// The server stores each side as JSON truncated at 1000 characters, so a long
-// list may not parse; undefined lets the card fall back to the summary.
-const parseChangeValues = (value?: string): string[] | undefined => {
+/**
+ * One side of an activity's change (its oldValue or newValue) as a list: none
+ * when empty or null, the parsed value or values otherwise. The server stores each side
+ * as JSON truncated at 1000 characters, so a long list may not parse; that
+ * returns undefined.
+ */
+export const parseActivityValues = <T>(value?: string): T[] | undefined => {
   if (!value) {
     return [];
   }
   try {
-    return castArray(JSON.parse(value)).map(getChangeValueName);
+    return compact(castArray(JSON.parse(value) as T | T[] | null));
   } catch {
     return undefined;
   }
 };
+
+// Undefined lets the card fall back to the summary.
+const parseChangeValues = (value?: string): string[] | undefined =>
+  parseActivityValues<TagLabel | EntityReference>(value)?.map(
+    getChangeValueName
+  );
 
 export const getActivityChange = (
   activity: ActivityEvent

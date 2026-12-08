@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -40,7 +42,6 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -60,8 +61,8 @@ import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.tests.DataQualityReport;
+import org.openmetadata.schema.tests.Datum;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.Severity;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -583,8 +584,9 @@ public class DomainIsolationIT {
       Domain d2 = createDomain(admin, p + "_d2", cleanup);
       OpenMetadataClient restricted = createRestrictedUserClient(admin, p, d1, cleanup);
 
-      // Domain-index search isolation is driven through search RBAC, which is gated on the global
-      // enableAccessControl setting.
+      // Domain-index search isolation is driven through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
       boolean originalAccessControl = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
 
@@ -742,6 +744,57 @@ public class DomainIsolationIT {
                     botTables.containsAll(
                         List.of(t1.getFullyQualifiedName(), t2.getFullyQualifiedName())),
                     "A stock bot keeps its full view. Saw: " + botTables);
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /**
+   * With search access control on, each DomainOnlyAccessRole user finds their own domain's table
+   * and a domainless one, never the other tenant's; an admin finds both tenants' tables.
+   */
+  @Test
+  void test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain tenantA = createDomain(admin, p + "_tenantA", cleanup);
+      Domain tenantB = createDomain(admin, p + "_tenantB", cleanup);
+      DatabaseSchema schema = createSchema(ns, cleanup);
+      String tableA =
+          createTable(admin, p + "_ta", schema, tenantA, cleanup).getFullyQualifiedName();
+      String tableB =
+          createTable(admin, p + "_tb", schema, tenantB, cleanup).getFullyQualifiedName();
+      String domainless =
+          createTable(admin, p + "_tnone", schema, null, cleanup).getFullyQualifiedName();
+      OpenMetadataClient userA = createRestrictedUserClient(admin, p + "a", tenantA, cleanup);
+      OpenMetadataClient userB = createRestrictedUserClient(admin, p + "b", tenantB, cleanup);
+
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                Set<String> adminTables = tableSearchFqns(admin, p);
+                assertTrue(
+                    adminTables.containsAll(List.of(tableA, tableB, domainless)),
+                    "Admin finds both tenants' tables. Saw: " + adminTables);
+                Set<String> seenByA = tableSearchFqns(userA, p);
+                assertTrue(
+                    seenByA.containsAll(List.of(tableA, domainless)),
+                    "userA finds tenantA and domainless tables. Saw: " + seenByA);
+                assertFalse(seenByA.contains(tableB), "userA must not find tenantB's table");
+                Set<String> seenByB = tableSearchFqns(userB, p);
+                assertTrue(
+                    seenByB.containsAll(List.of(tableB, domainless)),
+                    "userB finds tenantB and domainless tables. Saw: " + seenByB);
+                assertFalse(seenByB.contains(tableA), "userB must not find tenantA's table");
               });
     } finally {
       drain(cleanup);
@@ -985,8 +1038,9 @@ public class DomainIsolationIT {
 
       OpenMetadataClient restricted = createRestrictedUserClient(admin, p, ownDomain, cleanup);
 
-      // Incident listing isolation is driven through search RBAC, which is gated on the global
-      // enableAccessControl setting.
+      // Incident listing isolation is driven through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
       boolean originalAccessControl = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
 
@@ -1060,6 +1114,90 @@ public class DomainIsolationIT {
     return fqns;
   }
 
+  @Test
+  void test_subDomain_parentDomainUserSeesSubDomainAssetsAndDataQualityCounts(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_parent", cleanup);
+      Domain child = createSubDomain(admin, p + "_child", parent, cleanup);
+      Domain foreign = createDomain(admin, p + "_foreign", cleanup);
+      DatabaseSchema schema = createShortNamedSchema(admin, p, cleanup);
+      Table parentTable = createTable(admin, p + "_tp", schema, parent, cleanup);
+      Table childTable = createTable(admin, p + "_tc", schema, child, cleanup);
+      Table foreignTable = createTable(admin, p + "_tf", schema, foreign, cleanup);
+      Map<String, String> tableByTableFqn = new HashMap<>();
+      Map<String, String> tableByTestCaseFqn = new HashMap<>();
+      for (Table table : List.of(parentTable, childTable, foreignTable)) {
+        String testCaseFqn =
+            createIncident(admin, table, table.getName() + "_dq", "columnValuesToBeNotNull");
+        tableByTableFqn.put(table.getFullyQualifiedName(), table.getFullyQualifiedName());
+        tableByTestCaseFqn.put(testCaseFqn, table.getFullyQualifiedName());
+      }
+      OpenMetadataClient parentUser = createRestrictedUserClient(admin, p, parent, cleanup);
+      OpenMetadataClient childUser = createRestrictedUserClient(admin, p + "c", child, cleanup);
+
+      // Sub-domain coverage in search is applied through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Set<String> parentAndChild =
+          Set.of(parentTable.getFullyQualifiedName(), childTable.getFullyQualifiedName());
+      Set<String> childOnly = Set.of(childTable.getFullyQualifiedName());
+      String schemaFqn = schema.getFullyQualifiedName();
+      Awaitility.await("A parent-domain user sees its sub-domain; a sub-domain user not the parent")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                assertEquals(parentAndChild, tableSearchFqns(parentUser, p), "search, parent");
+                assertEquals(parentAndChild, tableListFqns(parentUser, schemaFqn), "list, parent");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(parentUser, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "DQ report, parent");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(
+                        admin, TEST_CASE_REPORT, tableByTableFqn, parent.getFullyQualifiedName()),
+                    "DQ report, admin, parent domain filter");
+                assertEquals(
+                    childOnly,
+                    reportedTableFqns(
+                        admin, TEST_CASE_REPORT, tableByTableFqn, child.getFullyQualifiedName()),
+                    "DQ report, admin, child domain filter");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(
+                        admin, INCIDENT_REPORT, tableByTestCaseFqn, parent.getFullyQualifiedName()),
+                    "incident DQ report, admin, parent domain filter");
+                Set<String> parentUserDomains = domainSearchFqns(parentUser);
+                assertTrue(
+                    parentUserDomains.contains(child.getFullyQualifiedName()),
+                    "sub-domain visible in domain search. Saw: " + parentUserDomains);
+                assertFalse(
+                    parentUserDomains.contains(foreign.getFullyQualifiedName()),
+                    "foreign domain hidden in domain search. Saw: " + parentUserDomains);
+
+                assertEquals(childOnly, tableSearchFqns(childUser, p), "search, child");
+                assertEquals(childOnly, tableListFqns(childUser, schemaFqn), "list, child");
+                assertEquals(
+                    childOnly,
+                    reportedTableFqns(childUser, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "DQ report, child");
+                assertFalse(
+                    domainSearchFqns(childUser).contains(parent.getFullyQualifiedName()),
+                    "a sub-domain user must not see the parent domain in search");
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   private Domain createDomain(OpenMetadataClient admin, String name, Deque<Runnable> cleanup) {
     CreateDomain create =
         new CreateDomain()
@@ -1069,6 +1207,92 @@ public class DomainIsolationIT {
     Domain domain = admin.domains().create(create);
     cleanup.push(() -> admin.domains().delete(domain.getId().toString()));
     return domain;
+  }
+
+  private Domain createSubDomain(
+      OpenMetadataClient admin, String name, Domain parent, Deque<Runnable> cleanup) {
+    Domain domain =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(name)
+                    .withParent(parent.getFullyQualifiedName())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Domain isolation test sub-domain"));
+    cleanup.push(() -> admin.domains().delete(domain.getId().toString()));
+    return domain;
+  }
+
+  private record ReportShape(String index, String field) {}
+
+  private static final ReportShape TEST_CASE_REPORT =
+      new ReportShape("testCase", "originEntityFQN");
+  private static final ReportShape INCIDENT_REPORT =
+      new ReportShape("testCaseResolutionStatus", "testCase.fullyQualifiedName.keyword");
+
+  /**
+   * Tables the Data Quality summary aggregation counts, as {@code client} sees it, optionally
+   * narrowed by the dashboard's {@code domain} filter. {@code tableByKey} maps each value of the
+   * report's {@code field} (a table or test case FQN) to its table.
+   */
+  private Set<String> reportedTableFqns(
+      OpenMetadataClient client, ReportShape shape, Map<String, String> tableByKey, String domain)
+      throws Exception {
+    String scope =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "query",
+                Map.of(
+                    "bool",
+                    Map.of(
+                        "filter", Map.of("terms", Map.of(shape.field(), tableByKey.keySet()))))));
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("q", scope)
+            .queryParam("index", shape.index())
+            .queryParam("aggregationQuery", "bucketName=rows:aggType=terms:field=" + shape.field());
+    if (domain != null) {
+      options.queryParam("domain", domain);
+    }
+    DataQualityReport report =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/dataQuality/testSuites/dataQualityReport",
+                null,
+                DataQualityReport.class,
+                options.build());
+    Set<String> counted = new HashSet<>();
+    for (Datum row : report.getData()) {
+      // Normalized keyword fields bucket by their lowercased value.
+      for (Object value : row.getAdditionalProperties().values()) {
+        tableByKey.entrySet().stream()
+            .filter(entry -> entry.getKey().equalsIgnoreCase(String.valueOf(value)))
+            .forEach(entry -> counted.add(entry.getValue()));
+      }
+    }
+    return counted;
+  }
+
+  private Set<String> tableListFqns(OpenMetadataClient client, String schemaFqn) throws Exception {
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/tables",
+                null,
+                RequestOptions.builder()
+                    .queryParam("databaseSchema", schemaFqn)
+                    .queryParam("limit", "100")
+                    .build());
+    Set<String> fqns = new HashSet<>();
+    for (JsonNode table : MAPPER.readTree(response).path("data")) {
+      fqns.add(table.path("fullyQualifiedName").asText());
+    }
+    return fqns;
   }
 
   /**
@@ -1403,47 +1627,12 @@ public class DomainIsolationIT {
     return fqns;
   }
 
-  private boolean enableSearchAccessControl(OpenMetadataClient admin) throws Exception {
-    String settingsJson =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings searchConfig =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original =
-        Boolean.TRUE.equals(searchConfig.getGlobalSettings().getEnableAccessControl());
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
-    Settings updated =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchConfig);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(updated),
-            RequestOptions.builder().build());
-    return original;
+  private boolean enableSearchAccessControl(OpenMetadataClient admin) {
+    return RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, true);
   }
 
   private void restoreSearchAccessControl(OpenMetadataClient admin, boolean original) {
-    if (!original) {
-      try {
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.PUT,
-                "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-      } catch (Exception ignored) {
-        // Best-effort restore.
-      }
-    }
+    RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, original);
   }
 
   private void drain(Deque<Runnable> cleanup) {

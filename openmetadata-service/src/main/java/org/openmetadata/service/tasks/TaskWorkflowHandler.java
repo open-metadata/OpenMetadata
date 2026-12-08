@@ -41,13 +41,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskComment;
@@ -57,6 +61,7 @@ import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.TaskReviewVote;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
+import org.openmetadata.schema.type.TestCaseProposal;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -75,8 +80,11 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.GeneratedTestScope;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
@@ -198,6 +206,12 @@ public class TaskWorkflowHandler {
         effectiveResolutionType,
         user);
     TaskFieldTarget.requireToApply(task, effectiveResolutionType, resolvedPayload);
+    TableConstraintSuggestion.requireNoNewKeys(task, resolvedPayload, newValue);
+    if (isPositiveResolution(effectiveResolutionType)) {
+      TableConstraintSuggestion.requireSameSuggestionType(task, resolvedPayload);
+      TableConstraintSuggestion.requireToApply(task, resolvedPayload, newValue);
+      TestCaseSuggestion.requireToApply(task, resolvedPayload, newValue);
+    }
 
     ReviewOutcome outcome =
         ApprovalDecisionService.recordForTask(task, effectiveResolutionType, review, comment, user);
@@ -627,10 +641,10 @@ public class TaskWorkflowHandler {
             : "null",
         task.getAbout() != null);
 
-    // Add audit comment if assignee provided/modified the value
-    if (approved && newValue != null && !newValue.isEmpty()) {
-      addResolutionComment(task, taskRepository, newValue, user);
-    }
+    // The text is decided on the entity as it is before the change, and posted only after the
+    // change returns, so a resolution whose change throws leaves no comment on the open task.
+    Optional<String> commentMessage =
+        resolutionCommentOrEmpty(task, approved, resolvedPayload, newValue);
 
     // A memory conflict review decides on rejection too, and a refused decision must fail the
     // resolution. Other types mutate the target entity only on positive resolutions.
@@ -648,6 +662,8 @@ public class TaskWorkflowHandler {
           approved,
           task.getAbout() != null);
     }
+
+    postResolutionComment(task, taskRepository, commentMessage, user);
 
     EntityReference resolvedByRef =
         Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
@@ -717,37 +733,37 @@ public class TaskWorkflowHandler {
     }
   }
 
-  /**
-   * Add a comment to the task recording what value was applied by whom.
-   * This creates an audit trail for task resolution.
-   */
-  private void addResolutionComment(
-      Task task, TaskRepository taskRepository, String newValue, String user) {
+  private Optional<String> resolutionCommentOrEmpty(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
     try {
-      // Check if the newValue differs from the original suggestion
-      Object payload = task.getPayload();
-      String originalSuggestion = null;
-      if (payload != null) {
-        JsonNode payloadNode = JsonUtils.valueToTree(payload);
-        originalSuggestion = payloadNode.path("suggestedValue").asText(null);
-      }
+      return resolutionComment(task, approved, resolvedPayload, newValue);
+    } catch (Exception e) {
+      LOG.warn(
+          "[TaskWorkflowHandler] Failed to build resolution comment for task '{}': {}",
+          task.getId(),
+          e.getMessage());
+      return Optional.empty();
+    }
+  }
 
-      // Only add comment if user provided a new value (not just accepting suggestion)
-      boolean userProvidedValue =
-          originalSuggestion == null
-              || originalSuggestion.isEmpty()
-              || !originalSuggestion.equals(newValue);
-
-      if (userProvidedValue) {
-        String commentMessage = buildResolutionCommentMessage(task.getType(), newValue);
-
+  /**
+   * Add the resolution's comment to the task as the resolver. The comment holds the text decided
+   * before the change: the constraint a table constraint approval adds, or that the table already
+   * has, or the value an approval of another type carries. It is posted after the change returns
+   * and before the task is resolved, so a change that throws leaves no comment. A comment that
+   * cannot be written never fails a resolution that was applied.
+   */
+  private void postResolutionComment(
+      Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
+    try {
+      if (commentMessage.isPresent()) {
         EntityReference authorRef =
             Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
 
         TaskComment comment =
             new TaskComment()
                 .withId(UUID.randomUUID())
-                .withMessage(commentMessage)
+                .withMessage(commentMessage.get())
                 .withAuthor(authorRef)
                 .withCreatedAt(System.currentTimeMillis());
 
@@ -766,9 +782,43 @@ public class TaskWorkflowHandler {
   }
 
   /**
+   * The audit comment of a resolution, when it has one. A table constraint suggestion's approval
+   * names the constraint it adds, because a new value never changes that constraint. Every other
+   * task has a comment only when the approver gave a value that differs from the suggestion.
+   */
+  static Optional<String> resolutionComment(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
+    Optional<String> commentMessage = Optional.empty();
+    if (approved && TableConstraintSuggestion.isTableConstraint(task)) {
+      commentMessage =
+          Optional.of(TableConstraintSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && TestCaseSuggestion.isTestCase(task)) {
+      commentMessage =
+          Optional.of(TestCaseSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && newValue != null && !newValue.isEmpty()) {
+      commentMessage =
+          providesNewValue(task, newValue)
+              ? Optional.of(buildResolutionCommentMessage(task.getType(), newValue))
+              : Optional.empty();
+    }
+    return commentMessage;
+  }
+
+  private static boolean providesNewValue(Task task, String newValue) {
+    String originalSuggestion = null;
+    if (task.getPayload() != null) {
+      originalSuggestion =
+          JsonUtils.valueToTree(task.getPayload()).path("suggestedValue").asText(null);
+    }
+    return originalSuggestion == null
+        || originalSuggestion.isEmpty()
+        || !originalSuggestion.equals(newValue);
+  }
+
+  /**
    * Build a comment message based on task type and the applied value.
    */
-  private String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
+  private static String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
     String truncatedValue = newValue.length() > 200 ? newValue.substring(0, 200) + "..." : newValue;
 
     return switch (taskType) {
@@ -816,6 +866,15 @@ public class TaskWorkflowHandler {
       EntityInterface<?> entity = Entity.getEntity(aboutRef, "*", Include.ALL);
       EntityRepository<?> repository = Entity.getEntityRepository(aboutRef.getType());
 
+      // No task form changes what approving a table constraint does: it adds the constraint and
+      // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        if (approved) {
+          applySuggestion(task, effectivePayload, entity, repository, user);
+        }
+        return;
+      }
+
       List<TaskExecutionAction> actions =
           approved ? executionPlan.approveActions() : executionPlan.rejectActions();
       if (actions == null || actions.isEmpty()) {
@@ -832,6 +891,10 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        // The task stays open: approving it must not report a constraint that was not added.
+        throw e;
+      }
     }
   }
 
@@ -1369,12 +1432,77 @@ public class TaskWorkflowHandler {
               tags.size(),
               entity.getName());
         }
+      } else if (TableConstraintSuggestion.isTableConstraint(task)
+          && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
+        applyTableConstraint(payloadNode, entity, repository, user);
+      } else if (TestCaseSuggestion.isTestCase(task)
+          && TestCaseSuggestion.TYPE.equals(suggestionType)) {
+        applyTestCase(payloadNode, (Table) entity, user);
       } else {
         LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
       }
     } catch (Exception e) {
       LOG.error("[TaskWorkflowHandler] Failed to apply Suggestion", e);
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        throw e;
+      }
     }
+  }
+
+  /**
+   * Adds the suggested constraint to the table as the approver, through the table repository's own
+   * validation. An equal constraint already on the table is left as it is.
+   */
+  private void applyTableConstraint(
+      JsonNode payloadNode,
+      EntityInterface<?> entity,
+      EntityRepository<?> repository,
+      String user) {
+    Table table = (Table) entity;
+    TableConstraint constraint = TableConstraintSuggestion.constraintOf(payloadNode);
+    Optional<TableConstraint> toAdd = TableConstraintSuggestion.toAdd(table, constraint);
+    if (toAdd.isEmpty()) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested {} constraint",
+          table.getFullyQualifiedName(),
+          constraint.getConstraintType());
+      return;
+    }
+    String before = JsonUtils.pojoToJson(table);
+    table.setTableConstraints(TableConstraintSuggestion.withConstraint(table, toAdd.get()));
+    saveChange(table, repository, user, before, null);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied {} constraint suggestion to table '{}'",
+        constraint.getConstraintType(),
+        table.getFullyQualifiedName());
+  }
+
+  /**
+   * Creates the proposed test case as the approver, in the basic test suite of its table. A test
+   * the table has already is left as it is. The suite gets a pipeline that runs daily at midnight
+   * when it has none.
+   */
+  private void applyTestCase(JsonNode payloadNode, Table table, String user) {
+    TestCaseProposal proposal = TestCaseSuggestion.proposalOf(payloadNode);
+    if (TestCaseSuggestion.exists(table, proposal.getTestCase())) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested test case",
+          table.getFullyQualifiedName());
+      return;
+    }
+    TestCaseRepository tests = (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    TestCase created;
+    try (GeneratedTestScope.Handle ignored = GeneratedTestScope.enter()) {
+      created = tests.create(null, TestCaseSuggestion.testCaseOf(proposal, user));
+    }
+    TestSuite suite = Entity.getEntity(created.getTestSuite(), "*", Include.NON_DELETED);
+    DataContractRepository contracts =
+        (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT);
+    contracts.ensureScheduledPipeline(suite, TestCaseSuggestion.DAILY_AT_MIDNIGHT);
+    LOG.info(
+        "[TaskWorkflowHandler] Created test case '{}' on table '{}'",
+        created.getName(),
+        table.getFullyQualifiedName());
   }
 
   private void applyEntityLevelTags(

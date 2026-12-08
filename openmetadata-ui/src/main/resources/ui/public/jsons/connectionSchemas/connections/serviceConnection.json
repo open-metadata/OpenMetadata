@@ -847,33 +847,6 @@
                         "PowerBI"
                       ],
                       "default": "PowerBI"
-                    },
-                    "localConfig": {
-                      "title": "Local Config",
-                      "description": "Local config source where no extra information needs to be sent.",
-                      "type": "object",
-                      "properties": {
-                        "pbitFileConfigType": {
-                          "description": "pbit File Configuration type",
-                          "type": "string",
-                          "enum": [
-                            "local"
-                          ],
-                          "default": "local"
-                        },
-                        "path": {
-                          "title": "Path",
-                          "description": "Directory path for the pbit files",
-                          "type": "string"
-                        },
-                        "pbitFilesExtractDir": {
-                          "title": "pbit Files Extraction Directory",
-                          "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
-                          "type": "string",
-                          "default": "/tmp/pbitFiles"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "properties": {
@@ -951,6 +924,12 @@
                       "type": "boolean",
                       "default": false
                     },
+                    "includeHiddenFields": {
+                      "title": "Include Hidden Fields",
+                      "description": "Ingest tables, columns and measures that are marked as hidden in Power BI.",
+                      "type": "boolean",
+                      "default": true
+                    },
                     "pbitFilesSource": {
                       "title": "PowerBI .pbit Files Source",
                       "description": "Source to get the .pbit files to extract lineage information",
@@ -959,6 +938,7 @@
                           "title": "Local Config",
                           "description": "Local config source where no extra information needs to be sent.",
                           "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig",
                           "properties": {
                             "pbitFileConfigType": {
                               "description": "pbit File Configuration type",
@@ -1119,43 +1099,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -1285,6 +1228,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -1316,7 +1260,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -2856,43 +2801,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -3022,6 +2930,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -3053,7 +2962,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -6725,43 +6635,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -6891,6 +6764,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -6922,7 +6796,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -7306,43 +7181,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -7472,6 +7310,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -7503,7 +7342,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -9893,6 +9733,198 @@
                   ]
                 },
                 {
+                  "title": "DuckDBConnection",
+                  "description": "DuckDB Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.DuckDBConnection",
+                  "definitions": {
+                    "duckDBType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "DuckDB"
+                      ],
+                      "default": "DuckDB"
+                    },
+                    "duckDBScheme": {
+                      "description": "SQLAlchemy driver scheme options.",
+                      "type": "string",
+                      "enum": [
+                        "duckdb"
+                      ],
+                      "default": "duckdb"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "DuckDB",
+                      "type": "string",
+                      "enum": [
+                        "DuckDB"
+                      ]
+                    },
+                    "scheme": {
+                      "title": "Connection Scheme",
+                      "description": "SQLAlchemy driver scheme options.",
+                      "default": "duckdb",
+                      "type": "string",
+                      "enum": [
+                        "duckdb"
+                      ]
+                    },
+                    "databaseFilePath": {
+                      "title": "Database File Path",
+                      "description": "Path to the DuckDB database file, as seen from the machine running the ingestion. OpenMetadata opens the file in read-only mode.",
+                      "type": "string"
+                    },
+                    "databaseName": {
+                      "title": "Database Name",
+                      "description": "Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog name (the file name without its extension) is used.",
+                      "type": "string"
+                    },
+                    "databaseSchema": {
+                      "title": "Database Schema",
+                      "description": "Database Schema of the data source. This is optional parameter, if you would like to restrict the metadata reading to a single schema.",
+                      "type": "string"
+                    },
+                    "connectionOptions": {
+                      "title": "Connection Options",
+                      "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
+                      "description": "Additional connection options to build the URL that can be sent to service during the connection.",
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "connectionArguments": {
+                      "title": "Connection Arguments",
+                      "javaType": "org.openmetadata.schema.services.connections.database.ConnectionArguments",
+                      "description": "Additional connection arguments such as security or protocol configs that can be sent to service during connection.",
+                      "type": "object",
+                      "additionalProperties": {
+                        ".{1,}": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "schemaFilterPattern": {
+                      "title": "Default Schema Filter Pattern",
+                      "description": "Regex to only include/exclude schemas that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "tableFilterPattern": {
+                      "title": "Default Table Filter Pattern",
+                      "description": "Regex to only include/exclude tables that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "databaseFilterPattern": {
+                      "title": "Default Database Filter Pattern",
+                      "description": "Regex to only include/exclude databases that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "supportsDBTExtraction": {
+                      "description": "Supports DBT Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsQueryComment": {
+                      "title": "Supports Query Comment",
+                      "description": "For Database Services using SQLAlchemy, True to enable running a comment for all queries run from OpenMetadata.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsLineageExtraction": {
+                      "description": "Supports Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Lineage Extraction"
+                    },
+                    "supportsViewLineageExtraction": {
+                      "description": "Supports View Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports View Lineage Extraction"
+                    },
+                    "supportsUsageExtraction": {
+                      "description": "Supports Usage Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "databaseFilePath"
+                  ]
+                },
+                {
                   "title": "GlueConnection",
                   "description": "Glue Connection Config",
                   "type": "object",
@@ -10980,43 +11012,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -11146,6 +11141,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -11177,7 +11173,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -12458,22 +12455,6 @@
                         "MicrosoftAccess"
                       ],
                       "default": "MicrosoftAccess"
-                    },
-                    "localFilePath": {
-                      "title": "Local File Path",
-                      "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
-                      "type": "object",
-                      "properties": {
-                        "localFilePath": {
-                          "type": "string",
-                          "title": "Local File Path",
-                          "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
-                        }
-                      },
-                      "required": [
-                        "localFilePath"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "properties": {
@@ -12494,6 +12475,7 @@
                           "title": "Local File Path",
                           "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
                           "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath",
                           "properties": {
                             "localFilePath": {
                               "type": "string",
@@ -12971,43 +12953,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -13137,6 +13082,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -13168,7 +13114,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -17538,43 +17485,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -17704,6 +17614,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -17735,7 +17646,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -24799,43 +24711,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -24965,6 +24840,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -24996,7 +24872,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -26927,43 +26804,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -27093,6 +26933,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -27124,7 +26965,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -28040,6 +27882,296 @@
                     "hostPort"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "title": "PurviewConnection",
+                  "description": "Microsoft Purview curated-metadata migration connection. Only governance objects and curated fields on existing OpenMetadata assets are processed.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.metadata.PurviewConnection",
+                  "definitions": {
+                    "purviewType": {
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ],
+                      "default": "Purview"
+                    },
+                    "assetMapping": {
+                      "type": "object",
+                      "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                      "properties": {
+                        "purviewType": {
+                          "type": "string",
+                          "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                        },
+                        "targetEntity": {
+                          "type": "string",
+                          "enum": [
+                            "Table",
+                            "Database",
+                            "DatabaseSchema",
+                            "Container",
+                            "Dashboard",
+                            "DashboardDataModel",
+                            "Chart",
+                            "Pipeline",
+                            "Topic",
+                            "MlModel",
+                            "SearchIndex",
+                            "StoredProcedure",
+                            "APIEndpoint"
+                          ]
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Existing OpenMetadata service name used by the target asset."
+                        },
+                        "qualifiedNamePattern": {
+                          "type": "string",
+                          "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                        },
+                        "targetFqnTemplate": {
+                          "type": "string",
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                        },
+                        "columnNameGroup": {
+                          "type": "string",
+                          "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                        }
+                      },
+                      "required": [
+                        "purviewType",
+                        "targetEntity",
+                        "serviceName",
+                        "qualifiedNamePattern",
+                        "targetFqnTemplate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "default": "Purview",
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ]
+                    },
+                    "accountName": {
+                      "title": "Purview Account Name",
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "title": "Entra Tenant ID",
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "title": "Entra Application Client ID",
+                      "type": "string"
+                    },
+                    "authType": {
+                      "title": "Entra Service Principal Credential",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Client Secret Authentication",
+                          "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "clientSecret"
+                          ]
+                        },
+                        {
+                          "title": "Certificate Authentication",
+                          "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "certificate": {
+                              "title": "Certificate",
+                              "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKey": {
+                              "title": "Private Key",
+                              "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".key",
+                                ".p8"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKeyPassphrase": {
+                              "title": "Private Key Passphrase",
+                              "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "certificate",
+                            "privateKey"
+                          ]
+                        }
+                      ]
+                    },
+                    "authorityUri": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://login.microsoftonline.com/"
+                    },
+                    "dataMapEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com."
+                    },
+                    "unifiedCatalogEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.purview-service.microsoft.com"
+                    },
+                    "enableClassicCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "enableUnifiedCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "dryRun": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Inventory and validate mappings without writing to OpenMetadata."
+                    },
+                    "overwriteMetadata": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Replace existing curated descriptions when true. Existing owners and labels are retained and merged."
+                    },
+                    "includeLegacyDescriptions": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
+                    },
+                    "classificationName": {
+                      "type": "string",
+                      "default": "Purview"
+                    },
+                    "assetMappings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                        "properties": {
+                          "purviewType": {
+                            "type": "string",
+                            "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                          },
+                          "targetEntity": {
+                            "type": "string",
+                            "enum": [
+                              "Table",
+                              "Database",
+                              "DatabaseSchema",
+                              "Container",
+                              "Dashboard",
+                              "DashboardDataModel",
+                              "Chart",
+                              "Pipeline",
+                              "Topic",
+                              "MlModel",
+                              "SearchIndex",
+                              "StoredProcedure",
+                              "APIEndpoint"
+                            ]
+                          },
+                          "serviceName": {
+                            "type": "string",
+                            "description": "Existing OpenMetadata service name used by the target asset."
+                          },
+                          "qualifiedNamePattern": {
+                            "type": "string",
+                            "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                          },
+                          "targetFqnTemplate": {
+                            "type": "string",
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          },
+                          "columnNameGroup": {
+                            "type": "string",
+                            "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                          }
+                        },
+                        "required": [
+                          "purviewType",
+                          "targetEntity",
+                          "serviceName",
+                          "qualifiedNamePattern",
+                          "targetFqnTemplate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "identityLimit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000,
+                      "default": 100000,
+                      "description": "Maximum existing users plus teams indexed for deterministic SCIM identity resolution."
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000,
+                      "default": 100
+                    },
+                    "requestTimeoutSeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 300,
+                      "default": 60
+                    },
+                    "maxRetries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "default": 5
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "required": [
+                    "accountName",
+                    "tenantId",
+                    "clientId",
+                    "authType"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -28215,43 +28347,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -28381,6 +28476,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -28412,7 +28508,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -28946,43 +29043,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -29112,6 +29172,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -29143,7 +29204,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -35335,43 +35397,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -35501,6 +35526,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -35532,7 +35558,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -36065,43 +36092,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -36231,6 +36221,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -36262,7 +36253,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -37263,43 +37255,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -37429,6 +37384,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -37460,7 +37416,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -39418,33 +39375,6 @@
                         "PowerBI"
                       ],
                       "default": "PowerBI"
-                    },
-                    "localConfig": {
-                      "title": "Local Config",
-                      "description": "Local config source where no extra information needs to be sent.",
-                      "type": "object",
-                      "properties": {
-                        "pbitFileConfigType": {
-                          "description": "pbit File Configuration type",
-                          "type": "string",
-                          "enum": [
-                            "local"
-                          ],
-                          "default": "local"
-                        },
-                        "path": {
-                          "title": "Path",
-                          "description": "Directory path for the pbit files",
-                          "type": "string"
-                        },
-                        "pbitFilesExtractDir": {
-                          "title": "pbit Files Extraction Directory",
-                          "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
-                          "type": "string",
-                          "default": "/tmp/pbitFiles"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "properties": {
@@ -39522,6 +39452,12 @@
                       "type": "boolean",
                       "default": false
                     },
+                    "includeHiddenFields": {
+                      "title": "Include Hidden Fields",
+                      "description": "Ingest tables, columns and measures that are marked as hidden in Power BI.",
+                      "type": "boolean",
+                      "default": true
+                    },
                     "pbitFilesSource": {
                       "title": "PowerBI .pbit Files Source",
                       "description": "Source to get the .pbit files to extract lineage information",
@@ -39530,6 +39466,7 @@
                           "title": "Local Config",
                           "description": "Local config source where no extra information needs to be sent.",
                           "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig",
                           "properties": {
                             "pbitFileConfigType": {
                               "description": "pbit File Configuration type",
@@ -39690,43 +39627,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -39856,6 +39756,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -39887,7 +39788,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -41427,43 +41329,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -41593,6 +41458,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -41624,7 +41490,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -45296,43 +45163,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -45462,6 +45292,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -45493,7 +45324,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -45877,43 +45709,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -46043,6 +45838,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -46074,7 +45870,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -48464,6 +48261,198 @@
                   ]
                 },
                 {
+                  "title": "DuckDBConnection",
+                  "description": "DuckDB Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.DuckDBConnection",
+                  "definitions": {
+                    "duckDBType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "DuckDB"
+                      ],
+                      "default": "DuckDB"
+                    },
+                    "duckDBScheme": {
+                      "description": "SQLAlchemy driver scheme options.",
+                      "type": "string",
+                      "enum": [
+                        "duckdb"
+                      ],
+                      "default": "duckdb"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "DuckDB",
+                      "type": "string",
+                      "enum": [
+                        "DuckDB"
+                      ]
+                    },
+                    "scheme": {
+                      "title": "Connection Scheme",
+                      "description": "SQLAlchemy driver scheme options.",
+                      "default": "duckdb",
+                      "type": "string",
+                      "enum": [
+                        "duckdb"
+                      ]
+                    },
+                    "databaseFilePath": {
+                      "title": "Database File Path",
+                      "description": "Path to the DuckDB database file, as seen from the machine running the ingestion. OpenMetadata opens the file in read-only mode.",
+                      "type": "string"
+                    },
+                    "databaseName": {
+                      "title": "Database Name",
+                      "description": "Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog name (the file name without its extension) is used.",
+                      "type": "string"
+                    },
+                    "databaseSchema": {
+                      "title": "Database Schema",
+                      "description": "Database Schema of the data source. This is optional parameter, if you would like to restrict the metadata reading to a single schema.",
+                      "type": "string"
+                    },
+                    "connectionOptions": {
+                      "title": "Connection Options",
+                      "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
+                      "description": "Additional connection options to build the URL that can be sent to service during the connection.",
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "connectionArguments": {
+                      "title": "Connection Arguments",
+                      "javaType": "org.openmetadata.schema.services.connections.database.ConnectionArguments",
+                      "description": "Additional connection arguments such as security or protocol configs that can be sent to service during connection.",
+                      "type": "object",
+                      "additionalProperties": {
+                        ".{1,}": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "schemaFilterPattern": {
+                      "title": "Default Schema Filter Pattern",
+                      "description": "Regex to only include/exclude schemas that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "tableFilterPattern": {
+                      "title": "Default Table Filter Pattern",
+                      "description": "Regex to only include/exclude tables that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "databaseFilterPattern": {
+                      "title": "Default Database Filter Pattern",
+                      "description": "Regex to only include/exclude databases that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "supportsDBTExtraction": {
+                      "description": "Supports DBT Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsQueryComment": {
+                      "title": "Supports Query Comment",
+                      "description": "For Database Services using SQLAlchemy, True to enable running a comment for all queries run from OpenMetadata.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsLineageExtraction": {
+                      "description": "Supports Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Lineage Extraction"
+                    },
+                    "supportsViewLineageExtraction": {
+                      "description": "Supports View Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports View Lineage Extraction"
+                    },
+                    "supportsUsageExtraction": {
+                      "description": "Supports Usage Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "databaseFilePath"
+                  ]
+                },
+                {
                   "title": "GlueConnection",
                   "description": "Glue Connection Config",
                   "type": "object",
@@ -49551,43 +49540,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -49717,6 +49669,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -49748,7 +49701,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -51029,22 +50983,6 @@
                         "MicrosoftAccess"
                       ],
                       "default": "MicrosoftAccess"
-                    },
-                    "localFilePath": {
-                      "title": "Local File Path",
-                      "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
-                      "type": "object",
-                      "properties": {
-                        "localFilePath": {
-                          "type": "string",
-                          "title": "Local File Path",
-                          "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
-                        }
-                      },
-                      "required": [
-                        "localFilePath"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "properties": {
@@ -51065,6 +51003,7 @@
                           "title": "Local File Path",
                           "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
                           "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath",
                           "properties": {
                             "localFilePath": {
                               "type": "string",
@@ -51542,43 +51481,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -51708,6 +51610,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -51739,7 +51642,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -56109,43 +56013,6 @@
                                     }
                                   }
                                 },
-                                "gcpCredentialsPath": {
-                                  "title": "GCP Credentials Path",
-                                  "description": "Pass the path of file containing the GCP credentials info",
-                                  "type": "object",
-                                  "properties": {
-                                    "type": {
-                                      "title": "Credentials Type",
-                                      "description": "Google Cloud Platform account type.",
-                                      "type": "string",
-                                      "default": "gcp_credential_path",
-                                      "const": "gcp_credential_path"
-                                    },
-                                    "path": {
-                                      "title": "Path",
-                                      "description": "Path of the file containing the GCP credentials info",
-                                      "type": "string"
-                                    },
-                                    "projectId": {
-                                      "title": "GCP Project ID",
-                                      "description": "GCP Project ID to parse metadata from",
-                                      "oneOf": [
-                                        {
-                                          "title": "Single Project ID",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "title": "Multiple Project ID",
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      ],
-                                      "default": null
-                                    }
-                                  }
-                                },
                                 "GCPImpersonateServiceAccountValues": {
                                   "title": "GCP impersonate service account values",
                                   "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -56275,6 +56142,7 @@
                                       "title": "GCP Credentials Path",
                                       "description": "Pass the path of file containing the GCP credentials info",
                                       "type": "object",
+                                      "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                       "properties": {
                                         "type": {
                                           "title": "Credentials Type",
@@ -56306,7 +56174,8 @@
                                           ],
                                           "default": null
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -63370,43 +63239,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -63536,6 +63368,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -63567,7 +63400,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -65498,43 +65332,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -65664,6 +65461,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -65695,7 +65493,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -66611,6 +66410,296 @@
                     "hostPort"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "title": "PurviewConnection",
+                  "description": "Microsoft Purview curated-metadata migration connection. Only governance objects and curated fields on existing OpenMetadata assets are processed.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.metadata.PurviewConnection",
+                  "definitions": {
+                    "purviewType": {
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ],
+                      "default": "Purview"
+                    },
+                    "assetMapping": {
+                      "type": "object",
+                      "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                      "properties": {
+                        "purviewType": {
+                          "type": "string",
+                          "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                        },
+                        "targetEntity": {
+                          "type": "string",
+                          "enum": [
+                            "Table",
+                            "Database",
+                            "DatabaseSchema",
+                            "Container",
+                            "Dashboard",
+                            "DashboardDataModel",
+                            "Chart",
+                            "Pipeline",
+                            "Topic",
+                            "MlModel",
+                            "SearchIndex",
+                            "StoredProcedure",
+                            "APIEndpoint"
+                          ]
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Existing OpenMetadata service name used by the target asset."
+                        },
+                        "qualifiedNamePattern": {
+                          "type": "string",
+                          "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                        },
+                        "targetFqnTemplate": {
+                          "type": "string",
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                        },
+                        "columnNameGroup": {
+                          "type": "string",
+                          "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                        }
+                      },
+                      "required": [
+                        "purviewType",
+                        "targetEntity",
+                        "serviceName",
+                        "qualifiedNamePattern",
+                        "targetFqnTemplate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "default": "Purview",
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ]
+                    },
+                    "accountName": {
+                      "title": "Purview Account Name",
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "title": "Entra Tenant ID",
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "title": "Entra Application Client ID",
+                      "type": "string"
+                    },
+                    "authType": {
+                      "title": "Entra Service Principal Credential",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Client Secret Authentication",
+                          "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "clientSecret"
+                          ]
+                        },
+                        {
+                          "title": "Certificate Authentication",
+                          "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "certificate": {
+                              "title": "Certificate",
+                              "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKey": {
+                              "title": "Private Key",
+                              "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".key",
+                                ".p8"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKeyPassphrase": {
+                              "title": "Private Key Passphrase",
+                              "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "certificate",
+                            "privateKey"
+                          ]
+                        }
+                      ]
+                    },
+                    "authorityUri": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://login.microsoftonline.com/"
+                    },
+                    "dataMapEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com."
+                    },
+                    "unifiedCatalogEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.purview-service.microsoft.com"
+                    },
+                    "enableClassicCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "enableUnifiedCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "dryRun": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Inventory and validate mappings without writing to OpenMetadata."
+                    },
+                    "overwriteMetadata": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Replace existing curated descriptions when true. Existing owners and labels are retained and merged."
+                    },
+                    "includeLegacyDescriptions": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
+                    },
+                    "classificationName": {
+                      "type": "string",
+                      "default": "Purview"
+                    },
+                    "assetMappings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                        "properties": {
+                          "purviewType": {
+                            "type": "string",
+                            "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                          },
+                          "targetEntity": {
+                            "type": "string",
+                            "enum": [
+                              "Table",
+                              "Database",
+                              "DatabaseSchema",
+                              "Container",
+                              "Dashboard",
+                              "DashboardDataModel",
+                              "Chart",
+                              "Pipeline",
+                              "Topic",
+                              "MlModel",
+                              "SearchIndex",
+                              "StoredProcedure",
+                              "APIEndpoint"
+                            ]
+                          },
+                          "serviceName": {
+                            "type": "string",
+                            "description": "Existing OpenMetadata service name used by the target asset."
+                          },
+                          "qualifiedNamePattern": {
+                            "type": "string",
+                            "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                          },
+                          "targetFqnTemplate": {
+                            "type": "string",
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          },
+                          "columnNameGroup": {
+                            "type": "string",
+                            "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                          }
+                        },
+                        "required": [
+                          "purviewType",
+                          "targetEntity",
+                          "serviceName",
+                          "qualifiedNamePattern",
+                          "targetFqnTemplate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "identityLimit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000,
+                      "default": 100000,
+                      "description": "Maximum existing users plus teams indexed for deterministic SCIM identity resolution."
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000,
+                      "default": 100
+                    },
+                    "requestTimeoutSeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 300,
+                      "default": 60
+                    },
+                    "maxRetries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "default": 5
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "required": [
+                    "accountName",
+                    "tenantId",
+                    "clientId",
+                    "authType"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -66786,43 +66875,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -66952,6 +67004,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -66983,7 +67036,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -67517,43 +67571,6 @@
                                             }
                                           }
                                         },
-                                        "gcpCredentialsPath": {
-                                          "title": "GCP Credentials Path",
-                                          "description": "Pass the path of file containing the GCP credentials info",
-                                          "type": "object",
-                                          "properties": {
-                                            "type": {
-                                              "title": "Credentials Type",
-                                              "description": "Google Cloud Platform account type.",
-                                              "type": "string",
-                                              "default": "gcp_credential_path",
-                                              "const": "gcp_credential_path"
-                                            },
-                                            "path": {
-                                              "title": "Path",
-                                              "description": "Path of the file containing the GCP credentials info",
-                                              "type": "string"
-                                            },
-                                            "projectId": {
-                                              "title": "GCP Project ID",
-                                              "description": "GCP Project ID to parse metadata from",
-                                              "oneOf": [
-                                                {
-                                                  "title": "Single Project ID",
-                                                  "type": "string"
-                                                },
-                                                {
-                                                  "title": "Multiple Project ID",
-                                                  "type": "array",
-                                                  "items": {
-                                                    "type": "string"
-                                                  }
-                                                }
-                                              ],
-                                              "default": null
-                                            }
-                                          }
-                                        },
                                         "GCPImpersonateServiceAccountValues": {
                                           "title": "GCP impersonate service account values",
                                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -67683,6 +67700,7 @@
                                               "title": "GCP Credentials Path",
                                               "description": "Pass the path of file containing the GCP credentials info",
                                               "type": "object",
+                                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                                               "properties": {
                                                 "type": {
                                                   "title": "Credentials Type",
@@ -67714,7 +67732,8 @@
                                                   ],
                                                   "default": null
                                                 }
-                                              }
+                                              },
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
@@ -73906,43 +73925,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -74072,6 +74054,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -74103,7 +74086,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -74636,43 +74620,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -74802,6 +74749,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -74833,7 +74781,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -75834,43 +75783,6 @@
                             }
                           }
                         },
-                        "gcpCredentialsPath": {
-                          "title": "GCP Credentials Path",
-                          "description": "Pass the path of file containing the GCP credentials info",
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "title": "Credentials Type",
-                              "description": "Google Cloud Platform account type.",
-                              "type": "string",
-                              "default": "gcp_credential_path",
-                              "const": "gcp_credential_path"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Path of the file containing the GCP credentials info",
-                              "type": "string"
-                            },
-                            "projectId": {
-                              "title": "GCP Project ID",
-                              "description": "GCP Project ID to parse metadata from",
-                              "oneOf": [
-                                {
-                                  "title": "Single Project ID",
-                                  "type": "string"
-                                },
-                                {
-                                  "title": "Multiple Project ID",
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ],
-                              "default": null
-                            }
-                          }
-                        },
                         "GCPImpersonateServiceAccountValues": {
                           "title": "GCP impersonate service account values",
                           "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -76000,6 +75912,7 @@
                               "title": "GCP Credentials Path",
                               "description": "Pass the path of file containing the GCP credentials info",
                               "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
                               "properties": {
                                 "type": {
                                   "title": "Credentials Type",
@@ -76031,7 +75944,8 @@
                                   ],
                                   "default": null
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",

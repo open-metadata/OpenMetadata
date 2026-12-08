@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: "{{ target.schema }}"
+    description: Raw shop data loaded by the E2E fixture.
+    tables:
+      - name: raw_customers
+        description: One row per customer, as loaded.
+        columns:
+          - name: id
+            description: Customer key.
+            data_tests:
+              - not_null
+      - name: raw_orders
+        description: One row per order, as loaded.

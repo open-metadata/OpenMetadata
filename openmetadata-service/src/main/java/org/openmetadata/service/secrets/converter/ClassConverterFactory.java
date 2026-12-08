@@ -24,7 +24,9 @@ import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.utils.SupersetApiConnection;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
 import org.openmetadata.schema.metadataIngestion.StorageServiceMetadataPipeline;
+import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
 import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtGCSConfig;
+import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtHttpConfig;
 import org.openmetadata.schema.metadataIngestion.storage.StorageMetadataGCSConfig;
 import org.openmetadata.schema.security.credentials.ApiAccessTokenAuth;
 import org.openmetadata.schema.security.credentials.BasicAuth;
@@ -48,6 +50,7 @@ import org.openmetadata.schema.services.connections.dashboard.SupersetConnection
 import org.openmetadata.schema.services.connections.dashboard.TableauConnection;
 import org.openmetadata.schema.services.connections.dashboard.ThoughtSpotConnection;
 import org.openmetadata.schema.services.connections.dashboard.powerbi.AzureConfig;
+import org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig;
 import org.openmetadata.schema.services.connections.dashboard.powerbi.S3Config;
 import org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificatePath;
 import org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificateValues;
@@ -90,6 +93,7 @@ import org.openmetadata.schema.services.connections.database.databricks.Databric
 import org.openmetadata.schema.services.connections.database.databricks.PersonalAccessToken;
 import org.openmetadata.schema.services.connections.database.datalake.GCSConfig;
 import org.openmetadata.schema.services.connections.database.dremio.SoftwareAuth;
+import org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath;
 import org.openmetadata.schema.services.connections.drive.GoogleDriveConnection;
 import org.openmetadata.schema.services.connections.drive.SftpConnection;
 import org.openmetadata.schema.services.connections.drive.sftp.SftpBasicAuth;
@@ -103,6 +107,7 @@ import org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth
 import org.openmetadata.schema.services.connections.metadata.AlationConnection;
 import org.openmetadata.schema.services.connections.metadata.AlationSinkConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.services.connections.mlmodel.VertexAIConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirbyteConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -184,6 +189,11 @@ public final class ClassConverterFactory {
                       List.of(
                           PersonalAccessToken.class, DatabricksOAuth.class, AzureADSetup.class)))),
           Map.entry(
+              DbtHttpConfig.class,
+              new NestedConfigClassConverter(
+                  DbtHttpConfig.class,
+                  Map.of("dbtSSLConfig", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
               Db2Connection.class,
               new NestedConfigClassConverter(
                   Db2Connection.class,
@@ -229,7 +239,9 @@ public final class ClassConverterFactory {
               MicrosoftAccessConnection.class,
               new NestedConfigClassConverter(
                   MicrosoftAccessConnection.class,
-                  Map.of("connection", List.of(S3Connection.class)))),
+                  Map.of(
+                      "connection",
+                      List.of(MicrosoftAccessLocalFilePath.class, S3Connection.class)))),
           Map.entry(
               MicroStrategyConnection.class,
               new NestedConfigClassConverter(
@@ -273,6 +285,7 @@ public final class ClassConverterFactory {
                   Map.of(
                       "pbitFilesSource",
                       List.of(
+                          PowerBILocalConfig.class,
                           AzureConfig.class,
                           org.openmetadata.schema.services.connections.dasboard.powerbi.GCSConfig
                               .class,
@@ -367,6 +380,7 @@ public final class ClassConverterFactory {
                     new StorageServiceMetadataPipelineClassConverter()),
                 Map.entry(
                     StorageMetadataGCSConfig.class, new StorageMetadataGCSConfigClassConverter()),
+                Map.entry(TestSuitePipeline.class, new TestSuitePipelineClassConverter()),
                 Map.entry(
                     ElasticSearchConnection.class, new ElasticSearchConnectionClassConverter()),
                 Map.entry(OpenSearchConnection.class, new OpenSearchConnectionClassConverter()),
@@ -398,6 +412,7 @@ public final class ClassConverterFactory {
                     new TestSparkEngineConnectionRequestClassConverter()),
                 Map.entry(TrinoConnection.class, new TrinoConnectionClassConverter()),
                 Map.entry(Workflow.class, new WorkflowClassConverter()),
+                Map.entry(PurviewConnection.class, new PurviewConnectionClassConverter()),
                 Map.entry(CockroachConnection.class, new CockroachConnectionClassConverter()),
                 Map.entry(ClickzettaConnection.class, new ClickzettaConnectionClassConverter()),
                 Map.entry(NifiConnection.class, new NifiConnectionClassConverter()),

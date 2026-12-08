@@ -25,6 +25,7 @@ import {
 import classNames from 'classnames';
 import { lazy, ReactNode, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS } from '../../../constants/constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { useFqn } from '../../../hooks/useFqn';
@@ -240,6 +241,7 @@ const Description = ({
           enableSeeMoreVariant={!removeBlur}
           isDescriptionExpanded={isDescriptionExpanded}
           markdown={description}
+          maxLength={ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS}
         />
       )
     );

@@ -20,6 +20,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -58,12 +59,19 @@ public final class ChangeRequestVisibility {
       SecurityContext securityContext,
       UUID entityId,
       String requestedBy,
+      boolean openOnly,
       int limit) {
     String caller = securityContext.getUserPrincipal().getName();
     List<ChangeRequest> visible;
     if (entityId != null) {
-      visible = listForEntity(authorizer, securityContext, entityId, caller, limit);
+      visible = listForEntity(authorizer, securityContext, entityId, caller, openOnly, limit);
     } else if (requestedBy != null) {
+      if (openOnly) {
+        // The open group is the asset-page listing, which is per-entity and reads the whole open
+        // set; the requester listing is a different screen and is not filtered here, so a caller
+        // combining the two learns it was not ignored rather than getting a confusing partial page.
+        throw new BadRequestException("'statusGroup=open' cannot be combined with 'requestedBy'");
+      }
       visible = listForRequester(caller, requestedBy, limit);
     } else {
       throw new BadRequestException("Filter change requests by entityId or requestedBy");
@@ -237,9 +245,21 @@ public final class ChangeRequestVisibility {
       SecurityContext securityContext,
       UUID entityId,
       String caller,
+      boolean openOnly,
       int limit) {
+    var dao = ChangeRequestService.dao().changeRequestDAO();
+    // The asset page asks one question: which change requests on this asset are still open and
+    // visible to me. The open set is bounded (an intercepted request is unique per asset and
+    // requester, and Approved only lasts until it is applied), so read it whole with the existing
+    // status-filtered query and apply the visibility check over the full set. Closed history
+    // cannot crowd the open set out of a page, and no over-fetch or limit is needed.
+    // The all-statuses listing keeps its legacy behavior (newest N rows), as the screens that need
+    // closed history read through it.
     List<ChangeRequest> all =
-        ChangeRequestService.dao().changeRequestDAO().listByEntity(entityId, limit);
+        openOnly
+            ? dao.listByEntitiesAndStatuses(
+                List.of(entityId.toString()), ChangeRequestService.openStatusValues())
+            : dao.listByEntity(entityId, limit);
     List<ChangeRequest> visible = all;
     if (!all.isEmpty()) {
       ResourceContext<?> entity = authorizeEntityView(authorizer, securityContext, all.get(0));
@@ -251,6 +271,13 @@ public final class ChangeRequestVisibility {
                     r -> caller.equals(r.getRequestedBy()) || reviewable.contains(r.getTaskId()))
                 .toList();
       }
+    }
+    if (openOnly) {
+      // listByEntitiesAndStatuses has no ORDER BY; the asset page is newest first.
+      visible =
+          visible.stream()
+              .sorted(Comparator.comparingLong(ChangeRequest::getUpdatedAt).reversed())
+              .toList();
     }
     return visible;
   }

@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Page, Response } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
@@ -28,6 +29,10 @@ import { okJson, settleAll } from '../../../utils/apiResponse';
 import { redirectToHomePage, uuid } from '../../../utils/common';
 import { waitForLandingPageWidget } from '../../../utils/customizeLandingPage';
 import { getEncodedFqn } from '../../../utils/entity';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/components/MyData/Widgets/PlatformHealthWidget/PlatformHealthWidget.browser.test.tsx'
+);
 
 const PLATFORM_HEALTH_KEY = 'KnowledgePanel.PlatformHealth';
 const TOPIC_KEY = 'platformHealth';
@@ -308,47 +313,53 @@ test.describe(
       await expect(card.getByTestId('topic-stat-not-run')).toBeEnabled();
     });
 
-    test('lists the newest failure with its own error and offers the rest', async ({
-      page,
-    }) => {
-      const widget = await openPlatformHealth(page);
-      const rows = widget.getByTestId('platform-health-rows');
-      const targetRow = rows.getByTestId(
-        `failing-service-${target.service.entityResponseData.id}`
-      );
+    test(
+      'lists the newest failure with its own error and offers the rest',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const widget = await openPlatformHealth(page);
+        const rows = widget.getByTestId('platform-health-rows');
+        const targetRow = rows.getByTestId(
+          `failing-service-${target.service.entityResponseData.id}`
+        );
 
-      await expect(targetRow).toBeVisible();
-      await expect(targetRow).toContainText(
-        target.service.entityResponseData.name
-      );
-      await expect(targetRow).toContainText(targetError);
-      await expect(rows.locator('li')).toHaveCount(MAX_VISIBLE_ROWS);
+        await expect(targetRow).toBeVisible();
+        await expect(targetRow).toContainText(
+          target.service.entityResponseData.name
+        );
+        await expect(targetRow).toContainText(targetError);
+        await expect(rows.locator('li')).toHaveCount(MAX_VISIBLE_ROWS);
 
-      // More failing services than rows, so the card offers the full list.
-      await expect(
-        widget.getByTestId('view-all-failing-services')
-      ).toBeVisible();
-    });
+        // More failing services than rows, so the card offers the full list.
+        await expect(
+          widget.getByTestId('view-all-failing-services')
+        ).toBeVisible();
+      }
+    );
 
-    test("a failing row opens that service's Agents tab", async ({ page }) => {
-      const widget = await openPlatformHealth(page);
-      const { fullyQualifiedName, id } = target.service.entityResponseData;
+    test(
+      "a failing row opens that service's Agents tab",
+      BROWSER_TEST,
+      async ({ page }) => {
+        const widget = await openPlatformHealth(page);
+        const { fullyQualifiedName, id } = target.service.entityResponseData;
 
-      await widget.getByTestId(`failing-service-${id}`).click();
+        await widget.getByTestId(`failing-service-${id}`).click();
 
-      await expect(page).toHaveURL(
-        new RegExp(
-          `/service/databaseServices/${getEncodedFqn(
-            fullyQualifiedName ?? ''
-          )}/agents`
-        )
-      );
-    });
+        await expect(page).toHaveURL(
+          new RegExp(
+            `/service/databaseServices/${getEncodedFqn(
+              fullyQualifiedName ?? ''
+            )}/agents`
+          )
+        );
+      }
+    );
 
     // Classic mode has no health-filtered listing -- only the Connections
     // page reads `health` -- so "View all" opens Settings > Services without
     // a filter rather than promise one that is ignored.
-    test('View all opens the services list', async ({ page }) => {
+    test('View all opens the services list', BROWSER_TEST, async ({ page }) => {
       const widget = await openPlatformHealth(page);
 
       await widget.getByTestId('view-all-failing-services').click();
@@ -363,42 +374,48 @@ test.describe(
       { id: 'healthy', seeded: () => healthy },
       { id: 'not-run', seeded: () => notRun },
     ]) {
-      test(`the ${chip.id} chip lists its services in the card`, async ({
-        page,
-      }) => {
-        const widget = await openPlatformHealth(page);
-        const url = page.url();
-        const chipButton = widget.getByTestId(`topic-stat-${chip.id}`);
-        const targetRow = widget.getByTestId(
-          `failing-service-${target.service.entityResponseData.id}`
-        );
+      test(
+        `the ${chip.id} chip lists its services in the card`,
+        BROWSER_TEST,
+        async ({ page }) => {
+          const widget = await openPlatformHealth(page);
+          const url = page.url();
+          const chipButton = widget.getByTestId(`topic-stat-${chip.id}`);
+          const targetRow = widget.getByTestId(
+            `failing-service-${target.service.entityResponseData.id}`
+          );
 
-        await chipButton.click();
+          await chipButton.click();
 
-        await expect(chipButton).toHaveAttribute('aria-pressed', 'true');
-        await expect(
-          widget.getByTestId(
-            `bucket-service-${chip.seeded().service.entityResponseData.id}`
-          )
-        ).toBeVisible();
-        await expect(targetRow).toHaveCount(0);
-        expect(page.url()).toBe(url);
+          await expect(chipButton).toHaveAttribute('aria-pressed', 'true');
+          await expect(
+            widget.getByTestId(
+              `bucket-service-${chip.seeded().service.entityResponseData.id}`
+            )
+          ).toBeVisible();
+          await expect(targetRow).toHaveCount(0);
+          expect(page.url()).toBe(url);
 
-        // And back to the failing rows.
-        await widget.getByTestId('topic-stat-failing').click();
+          // And back to the failing rows.
+          await widget.getByTestId('topic-stat-failing').click();
 
-        await expect(targetRow).toBeVisible();
-      });
+          await expect(targetRow).toBeVisible();
+        }
+      );
     }
 
-    test('the footer opens the services list', async ({ page }) => {
-      const widget = await openPlatformHealth(page);
+    test(
+      'the footer opens the services list',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const widget = await openPlatformHealth(page);
 
-      await widget.getByTestId(`topic-action-${TOPIC_KEY}`).click();
+        await widget.getByTestId(`topic-action-${TOPIC_KEY}`).click();
 
-      await expect(page).toHaveURL(new RegExp(`${SERVICES_SETTINGS_PATH}$`));
-      await expectServicesSettingsPage(page);
-    });
+        await expect(page).toHaveURL(new RegExp(`${SERVICES_SETTINGS_PATH}$`));
+        await expectServicesSettingsPage(page);
+      }
+    );
   }
 );
 
@@ -457,41 +474,43 @@ test.describe(
       }
     });
 
-    test('shows the no-permission card and never asks for service health', async ({
-      browser,
-    }) => {
-      const page = await openLandingPageAccountPage(browser, account);
-      const overviewRequests: string[] = [];
+    test(
+      'shows the no-permission card and never asks for service health',
+      BROWSER_TEST,
+      async ({ browser }) => {
+        const page = await openLandingPageAccountPage(browser, account);
+        const overviewRequests: string[] = [];
 
-      page.on('request', (request) => {
-        if (new URL(request.url()).pathname === OVERVIEW_PATH) {
-          overviewRequests.push(request.url());
+        page.on('request', (request) => {
+          if (new URL(request.url()).pathname === OVERVIEW_PATH) {
+            overviewRequests.push(request.url());
+          }
+        });
+
+        try {
+          await redirectToHomePage(page);
+          const widget = await waitForLandingPageWidget(
+            page,
+            PLATFORM_HEALTH_KEY
+          );
+          const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
+
+          await expect(card).toContainText(
+            'You do not have the necessary permissions to view this data.'
+          );
+          await expect(card.getByTestId('topic-stat-failing')).toHaveCount(0);
+          await expect(
+            card.getByTestId(`topic-action-${TOPIC_KEY}`)
+          ).toHaveCount(0);
+          // A sibling card that did fetch is proof the page finished its first
+          // round of requests, so the absence below is not just "not yet".
+          await waitForLandingPageWidget(page, 'KnowledgePanel.DataEstate');
+
+          expect(overviewRequests).toEqual([]);
+        } finally {
+          await page.close();
         }
-      });
-
-      try {
-        await redirectToHomePage(page);
-        const widget = await waitForLandingPageWidget(
-          page,
-          PLATFORM_HEALTH_KEY
-        );
-        const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
-
-        await expect(card).toContainText(
-          'You do not have the necessary permissions to view this data.'
-        );
-        await expect(card.getByTestId('topic-stat-failing')).toHaveCount(0);
-        await expect(card.getByTestId(`topic-action-${TOPIC_KEY}`)).toHaveCount(
-          0
-        );
-        // A sibling card that did fetch is proof the page finished its first
-        // round of requests, so the absence below is not just "not yet".
-        await waitForLandingPageWidget(page, 'KnowledgePanel.DataEstate');
-
-        expect(overviewRequests).toEqual([]);
-      } finally {
-        await page.close();
       }
-    });
+    );
   }
 );

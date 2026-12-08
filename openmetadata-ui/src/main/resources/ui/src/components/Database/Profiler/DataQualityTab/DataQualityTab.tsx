@@ -91,7 +91,6 @@ import {
   TestCaseAction,
   TestCasePermission,
 } from '../ProfilerDashboard/profilerDashboard.interface';
-import './data-quality-tab.less';
 
 const COLUMN_LAYOUT: Record<
   string,
@@ -1033,7 +1032,10 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     return (
       <>
         {tableHeader && (
-          <Box align="center" className="data-quality-table-header" gap={4}>
+          <Box
+            align="center"
+            className="data-quality-table-header tw:p-4"
+            gap={4}>
             {isSelectionToolbarInHeader && renderSelectionToolbar(true)}
             <div className="tw:min-w-0 tw:flex-1">{tableHeader}</div>
           </Box>
@@ -1135,7 +1137,8 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
   return (
     <div
       className={classNames({
-        'data-quality-tab-container': !isUndefined(tableHeader),
+        'data-quality-tab-container tw:rounded-xl tw:border tw:border-secondary tw:bg-surface':
+          !isUndefined(tableHeader),
       })}>
       {renderTableHeader()}
       <div

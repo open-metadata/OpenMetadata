@@ -126,6 +126,7 @@ import org.openmetadata.schema.api.services.CreateDashboardService;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.CreateTaskComment;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
@@ -4294,6 +4295,10 @@ public class WorkflowDefinitionResourceIT {
       }
       """;
 
+  /** {@link #EVENT_TAG_WORKFLOW} with its run's stages recorded as workflowInstanceStates. */
+  private static final String STAGE_RECORDING_EVENT_TAG_WORKFLOW =
+      EVENT_TAG_WORKFLOW.replace("\"storeStageStatus\": false", "\"storeStageStatus\": true");
+
   /** Sends the entity to a per-entity sink, with no failure branch. */
   private static final String EVENT_SINK_NODES =
       """
@@ -6568,8 +6573,69 @@ public class WorkflowDefinitionResourceIT {
     awaitRunFinishedWithTaskApproved(client, workflowName, runId, task);
   }
 
+  /**
+   * The approval stage of a run records the task it opened, so {@code stage.tasks} on
+   * workflowInstanceStates tells a stage waiting on its task apart from one that opened none.
+   */
+  @Test
+  void test_approvalStageRecordsTheTaskItOpened() throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    ensureWorkflowEventConsumerIsActive(client);
+    final Tag tag = createClassificationWithTags(client, "stageTask", 1).getFirst();
+    final String workflowName = "stageRecordingTagApproval_" + UUID.randomUUID();
+    final UUID workflowId =
+        deployTagApprovalWorkflow(client, workflowName, tag, STAGE_RECORDING_EVENT_TAG_WORKFLOW);
+
+    startTagWorkflowWithDescriptionChange(client, tag);
+    final Task task =
+        awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
+
+    await("approval stage to record the task it opened")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(task.getId().toString()),
+                    stageTaskIds(
+                        client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
+  }
+
+  private List<String> stageTaskIds(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final UUID runId,
+      final String stageName)
+      throws Exception {
+    final String statesPath =
+        "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+            .formatted(workflowName, runId, System.currentTimeMillis());
+    final JsonNode stage =
+        Stream.of(
+                MAPPER.convertValue(
+                    MAPPER
+                        .readTree(executeWorkflowRequest(client, HttpMethod.GET, statesPath, null))
+                        .path("data"),
+                    JsonNode[].class))
+            .map(state -> state.path("stage"))
+            .filter(recorded -> stageName.equals(recorded.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    return Stream.of(MAPPER.convertValue(stage.path("tasks"), String[].class)).toList();
+  }
+
   private UUID deployLongNamedTagApprovalWorkflow(
       final OpenMetadataClient client, final String workflowName, final Tag tag) throws Exception {
+    return deployTagApprovalWorkflow(client, workflowName, tag, EVENT_TAG_WORKFLOW);
+  }
+
+  private UUID deployTagApprovalWorkflow(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final Tag tag,
+      final String workflowTemplate)
+      throws Exception {
     final JsonNode created =
         MAPPER.readTree(
             executeWorkflowRequest(
@@ -6577,7 +6643,7 @@ public class WorkflowDefinitionResourceIT {
                 HttpMethod.POST,
                 BASE_PATH,
                 MAPPER.readValue(
-                    EVENT_TAG_WORKFLOW.formatted(
+                    workflowTemplate.formatted(
                         workflowName,
                         filterAdmittingOnly(tag),
                         TAG_APPROVAL_NODES_AND_EDGES.formatted("ApproveTag")),
@@ -18755,6 +18821,64 @@ public class WorkflowDefinitionResourceIT {
     assertEquals(Set.of(colleague.getName()), assigneeNames(task));
   }
 
+  @Test
+  void test_secondApprovalStepWithNobodyToAskApprovesOnItsOwn(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    User colleague = createPlainUser(admin, "colleague");
+    // The colleague is the other owner, so the owners step asks them. The step that follows asks
+    // no owners, reviewers or named users, so it has nobody to ask.
+    DataContract contract =
+        createContract(
+            ns, List.of(steward.getEntityReference(), colleague.getEntityReference()), List.of());
+    String workflowName = createTwoStepContractApprovalWorkflow(contract);
+
+    editDescriptionAs(steward, contract);
+    Task ownersTask =
+        awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), colleague.getId());
+    SdkClients.createClient(colleague.getName(), colleague.getEmail(), new String[] {})
+        .tasks()
+        .resolve(
+            ownersTask.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    // The first step's task id stays in the run; the second step must still approve under "none"
+    // instead of opening a task for the asset's owners.
+    JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    assertTrue(
+        listOpenApprovalTasks(admin, contract.getFullyQualifiedName()).getData().isEmpty(),
+        "the second step has nobody to ask, so it must not open a task");
+  }
+
+  @Test
+  void test_taskWithoutAssigneesNeverFallsBackToItsCreator(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User steward = createPlainUser(admin, "steward");
+    User colleague = createPlainUser(admin, "colleague");
+    DataContract contract =
+        createContract(
+            ns, List.of(steward.getEntityReference(), colleague.getEntityReference()), List.of());
+
+    Task task =
+        SdkClients.createClient(steward.getName(), steward.getEmail(), new String[] {})
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("owner-fallback"))
+                    .withCategory(TaskCategory.MetadataUpdate)
+                    .withType(TaskEntityType.DescriptionUpdate)
+                    .withAbout(
+                        "<#E::dataContract::%s>".formatted(contract.getFullyQualifiedName())));
+
+    // With no assignees given, the task goes to the contract's owners, never to the steward who
+    // filed it: a filer cannot resolve their own task.
+    assertEquals(Set.of(colleague.getName()), assigneeNames(task));
+  }
+
   private static User createPlainUser(OpenMetadataClient admin, String role) {
     String name = "%s_%s".formatted(role, UUID.randomUUID().toString().substring(0, 8));
     return admin
@@ -18840,6 +18964,79 @@ public class WorkflowDefinitionResourceIT {
                 source.addOwners,
                 source.addReviewers,
                 strategy.value());
+    createWorkflow((ObjectNode) MAPPER.readTree(json), workflowName);
+    return workflowName;
+  }
+
+  private String createTwoStepContractApprovalWorkflow(DataContract contract) throws Exception {
+    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    String workflowName = "twoStepApproval" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyThisContract =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+            .formatted(contract.getFullyQualifiedName());
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Owners approve, then a step that asks nobody",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataContract"],
+              "events": ["Updated"],
+              "exclude": ["reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "StartNode"},
+            {"type": "endEvent", "subType": "endEvent", "name": "EndNode"},
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "OwnersApproval",
+              "config": {
+                "assignees": {"addOwners": true, "addReviewers": false, "candidates": []},
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            },
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "NobodyToAskApproval",
+              "config": {
+                "assignees": {
+                  "addOwners": false,
+                  "addReviewers": false,
+                  "candidates": [],
+                  "emptyAssigneeStrategy": "none"
+                },
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            }
+          ],
+          "edges": [
+            {"from": "StartNode", "to": "OwnersApproval"},
+            {"from": "OwnersApproval", "to": "NobodyToAskApproval", "condition": "approve"},
+            {"from": "OwnersApproval", "to": "EndNode", "condition": "reject"},
+            {"from": "NobodyToAskApproval", "to": "EndNode", "condition": "approve"},
+            {"from": "NobodyToAskApproval", "to": "EndNode", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                workflowName, JsonUtils.pojoToJson(Map.of("dataContract", onlyThisContract)));
     createWorkflow((ObjectNode) MAPPER.readTree(json), workflowName);
     return workflowName;
   }

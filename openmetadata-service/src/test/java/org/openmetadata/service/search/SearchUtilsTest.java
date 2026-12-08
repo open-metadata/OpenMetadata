@@ -12,6 +12,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -22,9 +26,12 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
 import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.Credentials;
@@ -41,11 +48,14 @@ import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.SSLUtil;
+import org.slf4j.LoggerFactory;
 
 class SearchUtilsTest {
 
@@ -261,12 +271,10 @@ class SearchUtilsTest {
   void rbacAndSslHelpersRespectConfiguration() throws Exception {
     SearchSettings enabledSettings = new SearchSettings();
     GlobalSettings enabledGlobalSettings = new GlobalSettings();
-    enabledGlobalSettings.setEnableAccessControl(true);
     enabledSettings.setGlobalSettings(enabledGlobalSettings);
 
     SearchSettings disabledSettings = new SearchSettings();
     GlobalSettings disabledGlobalSettings = new GlobalSettings();
-    disabledGlobalSettings.setEnableAccessControl(false);
     disabledSettings.setGlobalSettings(disabledGlobalSettings);
 
     SubjectContext subjectContext = mock(SubjectContext.class);
@@ -278,6 +286,7 @@ class SearchUtilsTest {
       settingsCache
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(enabledSettings);
+      PolicyEnforcementStubs.enforceSearch(settingsCache, true);
 
       assertTrue(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));
 
@@ -303,6 +312,7 @@ class SearchUtilsTest {
       settingsCache
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(disabledSettings);
+      PolicyEnforcementStubs.enforceSearch(settingsCache, false);
       assertFalse(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));
       when(subjectContext.isBot()).thenReturn(true);
       assertFalse(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));
@@ -580,7 +590,9 @@ class SearchUtilsTest {
         "file_search_index",
         Entity.FILE,
         "context_file_search_index",
-        Entity.CONTEXT_FILE
+        Entity.CONTEXT_FILE,
+        "knowledge_page_search_index",
+        Entity.PAGE
       })
   void isDataAssetIndexRecognizesDataAssetIndices(String index) {
     assertTrue(SearchUtils.isDataAssetIndex(index));
@@ -714,6 +726,8 @@ class SearchUtilsTest {
         "team_search_index | team",
         "context_file_search_index | contextFile",
         "contextFile | contextFile",
+        "knowledge_page_search_index | page",
+        "page | page",
         "dataAsset | dataAsset",
         // unknown values fall through to dataAsset (the catch-all default)
         "totally_unknown_index | dataAsset"
@@ -859,6 +873,52 @@ class SearchUtilsTest {
     List<String> keys = bucketKeys(merged, field);
 
     assertEquals(List.of("named", "names", "first_name", "last_name"), keys);
+  }
+
+  // The UI pages these buckets by asking for a larger limit and dropping the ones it already shows,
+  // so the result at one limit has to open the result at a larger one
+  // (ADR:2026-12-04-query-builder-value-options-page-by-growing-the-aggregate-size).
+  @ParameterizedTest(name = "{0} prefix matches")
+  @ValueSource(ints = {30, 70, 130})
+  void mergeBestMatchAggregationsOnlyAppendsAsTheLimitGrows(int prefixMatchCount) throws Exception {
+    List<String> prefixMatches =
+        Stream.concat(Stream.of("name"), numberedKeys("name_", prefixMatchCount)).toList();
+    List<String> containsMatches =
+        Stream.concat(prefixMatches.stream(), numberedKeys("a_name_", 150)).sorted().toList();
+
+    List<String> firstPage = mergedKeysAtLimit(prefixMatches, containsMatches, 50);
+    List<String> firstTwoPages = mergedKeysAtLimit(prefixMatches, containsMatches, 100);
+
+    assertEquals(50, firstPage.size());
+    assertEquals(firstPage, firstTwoPages.subList(0, firstPage.size()));
+  }
+
+  private static Stream<String> numberedKeys(String prefix, int count) {
+    return IntStream.range(0, count)
+        .mapToObj(index -> prefix + String.format(Locale.ROOT, "%03d", index));
+  }
+
+  // Like the server: each sub-aggregation is a terms aggregation in key order, sized to the limit.
+  private static List<String> mergedKeysAtLimit(
+      List<String> prefixMatches, List<String> containsMatches, int limit) throws Exception {
+    String field = "name.keyword";
+    String json =
+        buildThreeAggResponse(
+            field,
+            firstBuckets(List.of("name"), 1),
+            firstBuckets(prefixMatches, limit),
+            firstBuckets(containsMatches, limit));
+    String merged = SearchUtils.mergeBestMatchAggregations(json, field, limit, new ObjectMapper());
+    return bucketKeys(merged, field);
+  }
+
+  private static List<String> firstBuckets(List<String> sortedKeys, int limit) {
+    return sortedKeys.stream().limit(limit).map(key -> bucket(key, docCountOf(key))).toList();
+  }
+
+  // Counts vary with the key, so a merge that reordered buckets by count would show up here.
+  private static int docCountOf(String key) {
+    return Math.floorMod(key.hashCode(), 97) + 1;
   }
 
   @Test
@@ -1253,5 +1313,76 @@ class SearchUtilsTest {
     List<String> keys = new ArrayList<>();
     buckets.forEach(b -> keys.add(b.get("key").asText()));
     return keys;
+  }
+
+  @Test
+  void aReindexedItemThatLostARaceIsQueuedWithItsEntityAndLoggedAsAWarning() {
+    EntityReference table = reindexedTable();
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          searchUtilsLogsOf(
+              () ->
+                  SearchUtils.reportReindexFailures(
+                      List.of(table),
+                      List.of(
+                          new SearchUtils.BulkItemFailure(
+                              table.getId().toString(),
+                              409,
+                              "version_conflict_engine_exception",
+                              "version conflict"))));
+
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  table.getId().toString(),
+                  table.getFullyQualifiedName(),
+                  Entity.TABLE,
+                  "reindexEntities: version conflict"));
+      assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.ERROR)));
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.WARN));
+    }
+  }
+
+  @Test
+  void aRejectedReindexedItemIsAnErrorAndNotQueued() {
+    EntityReference table = reindexedTable();
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          searchUtilsLogsOf(
+              () ->
+                  SearchUtils.reportReindexFailures(
+                      List.of(table),
+                      List.of(
+                          new SearchUtils.BulkItemFailure(
+                              table.getId().toString(),
+                              400,
+                              "mapper_parsing_exception",
+                              "failed to parse"))));
+
+      queue.verifyNoInteractions();
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  private static EntityReference reindexedTable() {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType(Entity.TABLE)
+        .withFullyQualifiedName("svc.db.schema.orders");
+  }
+
+  /** Only this test's thread: other test classes may log through SearchUtils concurrently. */
+  private static List<ILoggingEvent> searchUtilsLogsOf(Runnable action) {
+    Logger log = (Logger) LoggerFactory.getLogger(SearchUtils.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      action.run();
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
   }
 }

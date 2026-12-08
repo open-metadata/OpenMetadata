@@ -17,7 +17,7 @@ ingestion framework, and Docker infrastructure.
 - **Backend**: Java 21 + Dropwizard, multi-module Maven.
 - **Frontend**: React + TypeScript, built with **Vite** (dev server on :3000); component library
   `openmetadata-ui-core-components` — the **UntitledUI + Tailwind v4** (`tw:` prefix, react-aria-components)
-  go-forward design system; legacy stack is Ant Design + Less (deprecated). Machine-readable design-system
+  go-forward design system, which replaced Ant Design (removed); legacy `.less` styling is deprecated. Machine-readable design-system
   specs: `openmetadata-ui/src/main/resources/ui/specs/` (read `specs/README.md` before UI work).
 - **Ingestion**: Python (`>=3.10`, no pinned ceiling; **CI runs 3.10**) + Pydantic 2.x, 75+ connectors.
 - **Database**: MySQL (default) or PostgreSQL. **Search**: Elasticsearch 7.17+ or OpenSearch 2.6+.
@@ -119,7 +119,7 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `java.md` / `java-impact-map.md` | any `**/*.java` — style, spotless, no-wildcard, Kafka-grade method/class rules, ITs; own new code and ITs in `.github/java-tests/impact-map.json` before the PR |
 | `frontend-react.md` | UI `*.{ts,tsx}` — components, hooks, state, types, and the CI lint code-rules |
 | `frontend-styling.md` | UI `*.{ts,tsx,less,css}` — `tw:` prefix, design tokens, ring→border, token-audit |
-| `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components`, do not add Ant Design for new work |
+| `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components` (Ant Design is removed) |
 | `single-source.md` | UI `*.{ts,tsx}` — search core + this repo before creating any component; one component per concept; no `FooV2`/variant forks; grep Collate before deleting exports |
 | `page-structure.md` | UI `src/pages/**` — sanctioned layouts (core `PageLayout` default; `PageLayoutV1` legacy-only; `ResizablePanels` for splits) + `PageLayout.Header`/`.PageHeader` + ui-core `Tabs` |
 | `frontend-performance.md` | UI `*.{ts,tsx}` — waterfalls, barrel imports, re-renders, bundle discipline |
@@ -157,16 +157,17 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `planning` | starting any non-trivial, multi-file feature or refactor |
 | `tdd` | implementing a feature or bug fix (RED→GREEN→REFACTOR) |
 | `systematic-debugging` | a failing test/build/runtime issue whose cause isn't obvious |
-| `test-enforcement` | before a PR — 90% changed-class coverage, ITs for new endpoints, Playwright for UI |
+| `test-enforcement` | before a PR — 90% changed-class coverage, ITs for new endpoints, browser tests for UI page behaviour, Playwright for cross-feature journeys |
 | `java-affected-tests` | before a PR touching Java/schemas/migrations — runs the impacted unit tests + ITs (PR CI runs no ITs) |
 | `verification` | before claiming "done" — run real commands, show evidence |
 | `code-review` | reviewing a local diff before it is a PR — `REVIEW.md` as the bar, spec compliance then code quality |
 | `java-checkstyle` | after touching `.java` — runs `mvn spotless:apply` and verifies |
 | `ui-checkstyle` | after touching UI `*.{ts,tsx,js,jsx,json}` — the exact CI ESLint+Prettier+organize-imports pass |
 | `ui-core-components` | building UI layout/color before reaching for raw `<div>` + Tailwind |
+| `component-docs` / `write-stories` / `ui-review` | Storybook 11 skills, run in `openmetadata-ui-core-components/src/main/resources/ui`: look up a core component's props, usage and meaning before using it; write stories for a core component you add or change; show changed components in Storybook |
 | `test-locally` | spinning up the full local Docker stack to test a change/connector |
 | `connector-standards` / `connector-building` / `connector-review` | building or reviewing an ingestion connector |
-| `playwright` / `writing-playwright-tests` / `playwright-validation` | authoring or validating Playwright E2E tests |
+| `writing-browser-tests`; `playwright` / `writing-playwright-tests` / `playwright-validation` | writing a browser test for page behaviour; authoring or validating a Playwright journey |
 | `pr-checklist` / `ui-pr-recording` | opening any PR — self-review against `REVIEW.md`, test evidence, the body; a UI feature PR also runs the build in Docker with sample data and uploads its screen recording |
 | `openmetadata-pr-review` | reviewing a real GitHub PR (number/URL/batch) — maintainer merge verdict: live diff, CI, meaningful-test rubric |
 

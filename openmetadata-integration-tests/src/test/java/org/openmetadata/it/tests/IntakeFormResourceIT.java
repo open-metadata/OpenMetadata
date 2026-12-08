@@ -884,10 +884,9 @@ public class IntakeFormResourceIT {
   }
 
   @Test
-  void dataProduct_update_enforcesSameIntakeFormContract(TestNamespace ns) throws Exception {
+  void dataProduct_update_notBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
     Domain domain = createDomain(ns);
-
-    // First: no IntakeForm → create a minimal DP (no dataProductType)
     DataProduct dp =
         SdkClients.adminClient()
             .dataProducts()
@@ -901,22 +900,137 @@ public class IntakeFormResourceIT {
                 "Data Product Type",
                 FieldKind.NATIVE));
     try {
-      // Update the DP without setting dataProductType → should fail (update still goes through
-      // prepare() which invokes IntakeFormValidator).
       dp.setDescription("Updated description without type");
+      DataProduct updated =
+          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
+      assertEquals("Updated description without type", updated.getDescription());
+
+      updated.setDataProductType(DataProductType.DATASET);
+      updated = SdkClients.adminClient().dataProducts().update(dp.getId().toString(), updated);
+      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** Issue #35382: the UI saves one custom property per PATCH. */
+  @Test
+  void dataProduct_PATCH_fillsRequiredCustomPropertiesOneAtATime(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    DataProduct dp =
+        SdkClients.adminClient()
+            .dataProducts()
+            .create(minimalDataProductRequest(ns, domain, "dp-patch-one-by-one"));
+
+    IntakeForm form =
+        createIntakeForm(
+            customPropertyForm(
+                ns.prefix("intake-patch-one-by-one"),
+                TargetEntityType.DATA_PRODUCT,
+                customPropertyFormField(RISK_PROPERTY, true),
+                customPropertyFormField(DP_COST_INTEGER_PROPERTY, true)));
+    try {
+      String path = "/v1/dataProducts/" + dp.getId();
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension\",\"value\":{\""
+              + RISK_PROPERTY
+              + "\":\"low\"}}]");
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension/"
+              + DP_COST_INTEGER_PROPERTY
+              + "\",\"value\":42}]");
+
+      DataProduct reloaded =
+          SdkClients.adminClient().dataProducts().get(dp.getId().toString(), "extension");
+      Map<?, ?> extension = (Map<?, ?>) reloaded.getExtension();
+      assertEquals("low", extension.get(RISK_PROPERTY));
+      assertEquals(42, ((Number) extension.get(DP_COST_INTEGER_PROPERTY)).intValue());
+
       Exception ex =
           assertThrows(
               Exception.class,
-              () -> SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp));
+              () ->
+                  patchEntity(
+                      path, "[{\"op\":\"remove\",\"path\":\"/extension/" + RISK_PROPERTY + "\"}]"));
+      assertTrue(
+          ex.getMessage().contains(RISK_PROPERTY),
+          "Expected IntakeForm error naming " + RISK_PROPERTY + ", got: " + ex.getMessage());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** A PUT update carries a fresh id, so the stored entity is found by its name. */
+  @Test
+  void dataProduct_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    CreateDataProduct request = minimalDataProductRequest(ns, domain, "put-update");
+    DataProduct dp = SdkClients.adminClient().dataProducts().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            dataProductFormRequiring(
+                ns.prefix("intake-put-update"),
+                "dataProductType",
+                "Data Product Type",
+                FieldKind.NATIVE));
+    try {
+      DataProduct updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/dataProducts",
+                  request.withDescription("Updated through PUT without type"),
+                  DataProduct.class);
+      assertEquals(dp.getId(), updated.getId());
+      assertEquals("Updated through PUT without type", updated.getDescription());
+
+      CreateDataProduct newProduct = minimalDataProductRequest(ns, domain, "put-create");
+      Exception ex =
+          assertThrows(
+              Exception.class,
+              () ->
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(HttpMethod.PUT, "/v1/dataProducts", newProduct, DataProduct.class));
       assertTrue(
           ex.getMessage().contains("Data Product Type"),
-          "Expected IntakeForm error but got: " + ex.getMessage());
+          "A PUT that creates must stay strict, got: " + ex.getMessage());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
 
-      // Now set the required field and retry
-      dp.setDataProductType(DataProductType.DATASET);
-      DataProduct updated =
-          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
-      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+  /** A glossary term's fully qualified name is only built in prepare, before validation. */
+  @Test
+  void glossaryTerm_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    CreateGlossaryTerm request = minimalGlossaryTermRequest(ns, "gt-put-update");
+    GlossaryTerm term = SdkClients.adminClient().glossaryTerms().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            glossaryTermFormRequiring(
+                ns.prefix("gt-intake-put-update"),
+                "extension." + GLOSSARY_TERM_STEWARD_PROPERTY,
+                "Steward",
+                FieldKind.CUSTOM_PROPERTY));
+    try {
+      GlossaryTerm updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/glossaryTerms",
+                  request.withDescription("Updated through PUT without steward"),
+                  GlossaryTerm.class);
+      assertEquals(term.getId(), updated.getId());
+      assertEquals("Updated through PUT without steward", updated.getDescription());
     } finally {
       deleteIntakeForm(form.getId());
     }

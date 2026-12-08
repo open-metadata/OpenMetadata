@@ -32,6 +32,14 @@ import openMetadataPlaywright from './eslint-rules/openmetadata-playwright.mjs';
 import openMetadataUiPatterns from './eslint-rules/openmetadata-ui-patterns.mjs';
 import omPlaywright from './playwright/eslint-rules/index.mjs';
 
+// Flat config replaces a rule's options wholesale, so every block that sets
+// `@typescript-eslint/no-restricted-imports` must list this again.
+const REFLEX_STYLESHEET_RESTRICTION = {
+  group: ['react-reflex/styles.css'],
+  message:
+    'Its global splitter rules paint every ResizablePanels splitter grey. Import common/ResizablePanels/resizable-panels.less instead.',
+};
+
 export default [
   // Base recommended configs
   js.configs.recommended,
@@ -456,6 +464,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -477,13 +486,6 @@ export default [
       'src/utils/ToastUtils.ts',
       'src/utils/MetricEntityUtils/**/*.{js,jsx,ts,tsx}',
     ],
-    // These two still render the antd Tabs/Row/Col entity-page scaffold that
-    // every other entity details and version page shares; migrate them with
-    // that scaffold rather than in isolation.
-    ignores: [
-      'src/components/Metric/MetricDetails/MetricDetails.tsx',
-      'src/components/Metric/MetricVersion/MetricVersion.tsx',
-    ],
     rules: {
       // The typescript-eslint variant is used on purpose: flat config replaces
       // a rule's options wholesale, so a core `no-restricted-imports` entry here
@@ -492,34 +494,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-          ],
-          patterns: [
-            {
-              group: ['antd/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              group: ['@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-          ],
+          patterns: [REFLEX_STYLESHEET_RESTRICTION],
         },
       ],
     },
@@ -534,27 +509,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components/icons.',
-            },
-          ],
           patterns: [
-            {
-              group: ['antd/*', '@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
             // Flat config replaces a rule's options wholesale, so the repo-wide
             // chart ban (recharts/echarts) is re-stated here; otherwise it would
             // be dropped for these files, unlike the Metric block which is chart-free.
@@ -573,6 +528,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],

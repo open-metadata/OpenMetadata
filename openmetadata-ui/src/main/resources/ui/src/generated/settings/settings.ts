@@ -48,6 +48,7 @@ export enum SettingType {
     OpenLineageSettings = "openLineageSettings",
     OpenMetadataBaseURLConfiguration = "openMetadataBaseUrlConfiguration",
     ProfilerConfiguration = "profilerConfiguration",
+    RbacPreferences = "rbacPreferences",
     SandboxModeEnabled = "sandboxModeEnabled",
     ScimConfiguration = "scimConfiguration",
     SearchSettings = "searchSettings",
@@ -123,6 +124,9 @@ export enum SettingType {
  * the stored setting lacks.
  *
  * Fingerprints of bundled resources successfully applied during server startup.
+ *
+ * Where roles and policies are enforced when metadata is returned, so users and bots
+ * receive only the assets they can view.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -723,6 +727,10 @@ export interface PipelineServiceClientConfiguration {
      */
     dynamicClientRegistrationEnabled?: boolean;
     /**
+     * Distribution-specific MCP settings ignored by OpenMetadata.
+     */
+    extensions?: { [key: string]: any };
+    /**
      * Largest MCP tool response, in characters. Tools return fewer items to stay under it, so
      * it bounds how much of the MCP client's context one call can use. A saved change applies
      * right away on the server that handled the save; other servers in a cluster pick it up on
@@ -737,6 +745,12 @@ export interface PipelineServiceClientConfiguration {
      * Version of the MCP server, reported to clients in initialize. Applies after a restart.
      */
     mcpServerVersion?: string;
+    /**
+     * Allowlist of MCP tool names this server offers. An empty list offers every registered
+     * tool. Disabled tools and read-only mode still apply. Distributions may define additional
+     * values.
+     */
+    offeredTools?: string[];
     /**
      * Expected origin header URI for validation
      */
@@ -806,6 +820,10 @@ export interface PipelineServiceClientConfiguration {
      * Server version that produced these fingerprints.
      */
     serverVersion?: string;
+    /**
+     * One toggle per surface that returns metadata. A surface left out is not enforced.
+     */
+    policyEnforcement?: PolicyEnforcement;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -2164,7 +2182,9 @@ export interface GlobalSettings {
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
@@ -2882,6 +2902,46 @@ export interface PolicyAgentConfiguration {
      * (pushed) when the run finishes, with a safety timer as the fallback.
      */
     pollingIntervalSeconds?: number;
+}
+
+/**
+ * One toggle per surface that returns metadata. A surface left out is not enforced.
+ */
+export interface PolicyEnforcement {
+    /**
+     * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+     * pushing the caller's policies down to Fuseki.
+     */
+    knowledgeGraph?: PolicyEnforcementToggle;
+    /**
+     * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+     * caller's policies. When off, each listed row is checked one at a time after the query.
+     */
+    listApis?: PolicyEnforcementToggle;
+    /**
+     * Filter search results, autocomplete and Explore by the caller's roles and policies
+     * (/api/v1/search/query, /api/v1/search/suggest).
+     */
+    search?: PolicyEnforcementToggle;
+}
+
+/**
+ * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+ * pushing the caller's policies down to Fuseki.
+ *
+ * Whether roles and policies are enforced on one surface.
+ *
+ * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+ * caller's policies. When off, each listed row is checked one at a time after the query.
+ *
+ * Filter search results, autocomplete and Explore by the caller's roles and policies
+ * (/api/v1/search/query, /api/v1/search/suggest).
+ */
+export interface PolicyEnforcementToggle {
+    /**
+     * Enforce the caller's roles and policies on this surface.
+     */
+    enabled: boolean;
 }
 
 /**

@@ -18,6 +18,8 @@ Covers the ``expand_entry`` / ``expand_entries`` helpers on
 pass through unchanged for backwards compatibility.
 """
 
+from unittest.mock import Mock
+
 import pytest
 
 from metadata.generated.schema.entity.data.table import DataType
@@ -111,10 +113,39 @@ class TestGlobExpansion:
         assert "data/us/events" in paths
         assert "data/eu/events" in paths
 
+    def test_files_at_bucket_root_are_skipped_with_a_warning(self, caplog):
+        stub = _Stub([("export_20240204.json.gz", 1), ("dim/export_20260206.json.gz", 1)])
+        entry = MetadataEntry(dataPath="**/*.json.gz", structureFormat="json")
+        assert _names(stub.expand_entry("bucket", entry)) == ["dim"]
+        assert "1 file(s) matched by glob '**/*.json.gz' sit at the root of bucket 'bucket'" in caplog.text
+
     def test_glob_no_matches_yields_nothing(self):
         stub = _Stub([("other/file.parquet", 1)])
         entry = MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")
         assert list(stub.expand_entry("bucket", entry)) == []
+
+    def test_truncated_glob_scan_marks_listing_incomplete(self, monkeypatch, caplog):
+        monkeypatch.setattr("metadata.ingestion.source.storage.storage_service.MAX_KEYS_PER_GLOB", 1)
+        stub = _Stub([("data/a/f.parquet", 1), ("data/b/f.parquet", 1)])
+        stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")])
+        assert stub._listing_incomplete is True
+        assert "skipping container deletion" in caplog.text
+
+    def test_failed_glob_listing_marks_listing_incomplete(self):
+        stub = _Stub([])
+        stub.list_keys = Mock(side_effect=RuntimeError("403 Forbidden"))
+        assert stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*", structureFormat="parquet")]) == []
+        assert stub._listing_incomplete is True
+
+    def test_invalid_partition_folder_pattern_fails_only_its_entry(self, caplog):
+        stub = _Stub([("data/a/f.parquet", 1), ("logs/a/f.csv", 1)])
+        entries = [
+            MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet", partitionFolderPattern="(19|20"),
+            MetadataEntry(dataPath="logs/*/*.csv", structureFormat="csv"),
+        ]
+        assert _names(stub.expand_entries("bucket", entries)) == ["logs/a"]
+        assert stub._listing_incomplete is True
+        assert "Failed to expand manifest entry with dataPath 'data/*/*.parquet'" in caplog.text
 
     def test_structure_format_auto_detected_from_extension(self):
         stub = _Stub([("data/us/file.csv", 10)])
