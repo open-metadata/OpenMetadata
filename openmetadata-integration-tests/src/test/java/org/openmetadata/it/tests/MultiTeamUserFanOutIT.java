@@ -18,14 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.departmentUnderDivision;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.userInGroups;
 
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.StatementScopes;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
@@ -41,12 +40,9 @@ import org.openmetadata.service.Entity;
  * the bottom of it. The semantics that walk has to keep are pinned separately, in {@link
  * TeamHierarchyInheritanceIT}.
  *
- * <p>{@code SqlQueryCounter.forRequests} decorates the application-wide SQL logger and matches any
- * in-flight request, so this class has to run alone — which is why the semantic tests live next
- * door rather than here, where they would serialize with it for no reason.
+ * <p>The counter keeps only the statements of the measured read, a request whose URI path holds
+ * the user's own name, so concurrent requests are not counted.
  */
-// Decorates the application's SQL logger to count statements for one request
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class MultiTeamUserFanOutIT {
 
@@ -70,6 +66,7 @@ class MultiTeamUserFanOutIT {
     int narrow = relationshipQueriesToRead(narrowUser);
     int wide = relationshipQueriesToRead(wideUser);
 
+    assertTrue(narrow > 0, "The counter must observe the user read");
     assertEquals(
         narrow,
         wide,
@@ -86,7 +83,10 @@ class MultiTeamUserFanOutIT {
     // first one after a write.
     admin.users().getByName(userName, USER_FIELDS);
     try (SqlQueryCounter counter =
-        SqlQueryCounter.forRequests(Entity.getJdbi(), RELATIONSHIP_TABLE)) {
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(),
+            RELATIONSHIP_TABLE,
+            StatementScopes.requestPathContains("users/name/" + userName))) {
       admin.users().getByName(userName, USER_FIELDS);
       return counter.count();
     }

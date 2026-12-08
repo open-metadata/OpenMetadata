@@ -1,21 +1,21 @@
 package org.openmetadata.it.util;
 
-import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
-/** Decorates the real SQL logger for isolated tests, excluding background-job statements. */
+/**
+ * Counts the matching statements in its scope. It joins {@link JdbiDecoratorStack}, so counters and
+ * probes of concurrent tests never drop one another; the scope keeps their statements out.
+ */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
-  private final Jdbi jdbi;
-  private final SqlLogger delegate;
   private final String fragment;
   private final Predicate<StatementContext> inScope;
   private final AtomicInteger count = new AtomicInteger();
+  private final JdbiDecoratorStack.Registration registration;
 
   /** Counts statements issued on the calling thread, so background jobs cannot contribute. */
   public SqlQueryCounter(Jdbi jdbi, String fragment) {
@@ -28,7 +28,7 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
    *
    * <p>This matches <em>any</em> in-flight request. {@link RequestLatencyContext} carries no test
    * identity, so if another request can run a statement matching {@code fragment} concurrently, use
-   * {@link #forRequests(Jdbi, String, Predicate)} and discriminate on the statement itself.
+   * {@link #forRequests(Jdbi, String, Predicate)} with a {@link StatementScopes} predicate.
    */
   public static SqlQueryCounter forRequests(final Jdbi jdbi, final String fragment) {
     return forRequests(jdbi, fragment, ignored -> true);
@@ -48,11 +48,9 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   SqlQueryCounter(Jdbi jdbi, String fragment, Predicate<StatementContext> inScope) {
-    this.jdbi = jdbi;
     this.inScope = inScope;
-    this.delegate = jdbi.getConfig(SqlStatements.class).getSqlLogger();
     this.fragment = SqlFailureProbe.matchable(fragment);
-    jdbi.setSqlLogger(this);
+    this.registration = JdbiDecoratorStack.addSqlLogger(jdbi, this);
   }
 
   public int count() {
@@ -60,11 +58,12 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   /**
-   * Counts a statement if it is in scope and matches. Separated from {@link #logBeforeExecution} so
-   * the match and the scope can be exercised without a database.
+   * Counts a statement if it matches and is in scope. The scope is asked only about matching
+   * statements, since it may read the bindings. Separated from {@link #logBeforeExecution} so the
+   * match and the scope can be exercised without a database.
    */
   boolean record(final StatementContext context, final String renderedSql) {
-    if (inScope.test(context) && SqlFailureProbe.matchable(renderedSql).contains(fragment)) {
+    if (SqlFailureProbe.matchable(renderedSql).contains(fragment) && inScope.test(context)) {
       count.incrementAndGet();
       return true;
     }
@@ -79,21 +78,10 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   @Override
   public void logBeforeExecution(StatementContext context) {
     record(context, context.getRenderedSql());
-    delegate.logBeforeExecution(context);
-  }
-
-  @Override
-  public void logAfterExecution(StatementContext context) {
-    delegate.logAfterExecution(context);
-  }
-
-  @Override
-  public void logException(StatementContext context, SQLException exception) {
-    delegate.logException(context, exception);
   }
 
   @Override
   public void close() {
-    jdbi.setSqlLogger(delegate);
+    registration.close();
   }
 }

@@ -98,7 +98,7 @@ class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
     final Star star = star(ns, "hub", OntologyJoinStatus.CONFIRMED, 0);
     insertFakeRows(star.hub(), 400, 0);
 
-    final var observed = new NativeOntologyGraphScanProbe.ScanObservation();
+    final var observed = new NativeOntologyGraphScanProbe.ScanObservation(star.ontology().getId());
     final Loaded all = observed.watch(() -> loadAll(star.ontology()));
 
     assertEquals(exact(77), all.records().get(star.hub().getId()));
@@ -123,10 +123,11 @@ class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
     insertFakeRows(whole.hub(), 400, 0);
 
     final Loaded wholeAll = loadAll(whole.ontology());
-    final var wholePage = new NativeOntologyGraphScanProbe.ScanObservation();
+    final var wholePage =
+        new NativeOntologyGraphScanProbe.ScanObservation(whole.ontology().getId());
     wholePage.watch(() -> lastPage(whole.ontology(), wholeAll));
     final Loaded cutAll = loadAll(cut.ontology());
-    final var cutPage = new NativeOntologyGraphScanProbe.ScanObservation();
+    final var cutPage = new NativeOntologyGraphScanProbe.ScanObservation(cut.ontology().getId());
     final var page = cutPage.watch(() -> lastPage(cut.ontology(), cutAll));
 
     final long wholeReads = holderStatements(wholePage);

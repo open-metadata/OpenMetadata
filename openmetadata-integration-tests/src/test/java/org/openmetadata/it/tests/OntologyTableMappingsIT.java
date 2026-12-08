@@ -41,12 +41,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.JdbiDecoratorStack;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
@@ -497,16 +497,10 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   void aBindingChangedWhileTheRowsAreReadGivesTheNewMappingAndNeverAMix(final TestNamespace ns) {
     final Scene scene = scene(ns);
     activate(ns, scene.ontology());
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterBindingRows(1, flipProductKey(scene));
-    jdbi.setSqlLogger(changing);
     final OntologyTableMapping seen;
-    try {
+    try (var gate = JdbiDecoratorStack.addSqlLogger(Entity.getJdbi(), changing)) {
       seen = read("admin", scene.ontology(), null);
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertEquals(1, changing.writes.get());
@@ -561,19 +555,13 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
               binding(boundRows, OntologyBindingRole.IDENTITY, "alt"),
               bindings(admin(), bound).getRevision());
         };
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterStatement("assetcount", bindsThenRekeys);
-    jdbi.setSqlLogger(changing);
     OntologyTableMapping seen = null;
     ClientErrorException refused = null;
-    try {
+    try (var gate = JdbiDecoratorStack.addSqlLogger(Entity.getJdbi(), changing)) {
       seen = read("admin", ontology, OntologyStatementVersion.DRAFT);
     } catch (final ClientErrorException conflict) {
       refused = conflict;
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertTrue(changing.writes.get() >= 1);
@@ -594,17 +582,11 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   void aBindingThatKeepsChangingIsA409AfterThreeReads(final TestNamespace ns) {
     final Scene scene = scene(ns);
     activate(ns, scene.ontology());
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterBindingRows(Integer.MAX_VALUE, flipProductKey(scene));
-    jdbi.setSqlLogger(changing);
     final ClientErrorException refused;
-    try {
+    try (var gate = JdbiDecoratorStack.addSqlLogger(Entity.getJdbi(), changing)) {
       refused =
           assertThrows(ClientErrorException.class, () -> read("admin", scene.ontology(), null));
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertEquals(409, refused.getResponse().getStatus());
