@@ -25,7 +25,7 @@ import { OperationPermission } from '../../../context/PermissionProvider/Permiss
 import { EntityType } from '../../../enums/entity.enum';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { EntityReference } from '../../../generated/entity/type';
-import { TagSource } from '../../../generated/type/tagLabel';
+import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
 import {
   extractPageMemories,
@@ -33,7 +33,9 @@ import {
 } from '../../../rest/knowledgeCenterAPI';
 import { getArticleExtractionAction } from '../../../utils/discovery/context-center/memoryExtraction.utils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import TierSection from '../../common/TierSection/TierSection';
 import ExtractedMemoriesCard from '../../ContextCenter/ExtractedMemoriesCard/ExtractedMemoriesCard.component';
 import MemoryExtractionButton from '../../discovery/context-center/MemoryExtractionButton/MemoryExtractionButton';
 import ArticleStatusBadge from '../ArticleStatusBadge/ArticleStatusBadge.component';
@@ -94,9 +96,25 @@ const KnowledgePageDetailRightPanel: FC<KnowledgePageDetailRightPanelProps> = ({
   // (context), matching the one old usage that did gate on it (`hasDataProductsPermission`);
   // the tags/related-assets reads gain the same deleted-gating for consistency, matching the
   // hook's "soft-deleted entity is read-only" design intent.
-  const { canEditAll, canEditTags } = useMemo(
+  const { canEditAll, canEditTags, canEditTier } = useMemo(
     () => getDerivedPermissionFlags(permissions, data?.deleted),
     [permissions, data?.deleted]
+  );
+
+  const tier = useMemo(() => getTierTags(data?.tags ?? []), [data?.tags]);
+
+  // TierSection is given no entityType, so it hands the pick up instead of patching on its own;
+  // saving through onUpdate keeps the article's version and draft in step, as for data products.
+  const handleTierUpdate = useCallback(
+    (newTier?: TagLabel) =>
+      onUpdate({
+        ...data,
+        tags: [
+          ...getTagsWithoutTier(data?.tags ?? []),
+          ...(newTier ? [newTier] : []),
+        ],
+      }),
+    [data, onUpdate]
   );
 
   return (
@@ -118,6 +136,15 @@ const KnowledgePageDetailRightPanel: FC<KnowledgePageDetailRightPanelProps> = ({
           />
         </div>
         <ReviewerLabelV2 />
+
+        <TierSection
+          entityId={data?.id}
+          hasPermission={canEditTier}
+          key={`tier-${data?.id}-${tier?.tagFQN ?? 'no-tier'}`}
+          tags={data?.tags}
+          tier={tier}
+          onTierUpdate={handleTierUpdate}
+        />
 
         <TagsContainerV2
           newLook

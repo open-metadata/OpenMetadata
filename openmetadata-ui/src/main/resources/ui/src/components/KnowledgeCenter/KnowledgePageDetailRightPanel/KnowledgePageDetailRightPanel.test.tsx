@@ -141,6 +141,30 @@ jest.mock('../RelatedDataAssets/RelatedDataAssets', () =>
     ))
 );
 
+let mockNextTier: { tagFQN: string } | undefined;
+
+jest.mock('../../common/TierSection/TierSection', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      tier,
+      onTierUpdate,
+    }: {
+      hasPermission: boolean;
+      tier?: { tagFQN: string };
+      onTierUpdate: (tier?: { tagFQN: string }) => void;
+    }) => (
+      <button
+        data-can-edit={String(hasPermission)}
+        data-testid="tier-section"
+        data-tier={tier?.tagFQN}
+        onClick={() => onTierUpdate(mockNextTier)}>
+        tier
+      </button>
+    )
+  )
+);
+
 jest.mock('../AttachmentWidget/AttachmentWidget', () =>
   jest.fn(() => <div data-testid="attachment-widget" />)
 );
@@ -629,4 +653,66 @@ describe('KnowledgePageDetailRightPanel — Extract and Retry', () => {
       });
     }
   );
+});
+
+describe('KnowledgePageDetailRightPanel — tier', () => {
+  const tier1 = { tagFQN: 'Tier.Tier1', source: 'Classification' };
+  const pii = { tagFQN: 'PII.Sensitive', source: 'Classification' };
+
+  const renderWithTier = (permissions: Partial<OperationPermission>) => {
+    const onUpdate = jest.fn();
+    mockGenericContext({
+      data: { ...article, tags: [tier1, pii] } as KnowledgePage,
+      onUpdate,
+    });
+    renderWithQueryClient(
+      <KnowledgePageDetailRightPanel
+        {...defaultProps}
+        knowledgePage={article}
+        permissions={permissions as OperationPermission}
+      />
+    );
+
+    return onUpdate;
+  };
+
+  it('shows the article tier, editable only with EditTier', () => {
+    renderWithTier({ EditAll: false, EditTier: false });
+
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-tier',
+      'Tier.Tier1'
+    );
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-can-edit',
+      'false'
+    );
+  });
+
+  it('saves a new tier through the article save, keeping its other tags', () => {
+    mockNextTier = { tagFQN: 'Tier.Tier2' };
+    const onUpdate = renderWithTier({ EditAll: true, EditTier: true });
+
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-can-edit',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [pii, { tagFQN: 'Tier.Tier2' }] })
+    );
+  });
+
+  it('removes the tier when it is cleared', () => {
+    mockNextTier = undefined;
+    const onUpdate = renderWithTier({ EditAll: true, EditTier: true });
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [pii] })
+    );
+  });
 });
