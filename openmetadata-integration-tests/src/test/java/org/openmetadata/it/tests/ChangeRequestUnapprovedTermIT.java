@@ -29,7 +29,6 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -40,7 +39,6 @@ import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -64,10 +62,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * like any other. When the review approves it, the edit is published, but the term is held back as
  * a pending label, as any write holds it, until the term itself is approved.
  */
-// Each test deploys its own Enforce workflow, which receives the signals of every event on its
-// entity type, so the class runs alone instead of beside the shared-lane tests.
 @Execution(ExecutionMode.SAME_THREAD)
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestUnapprovedTermIT {
   private static final String GATE_TAGS = "\"tags\"";
