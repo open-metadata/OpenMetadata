@@ -33,6 +33,10 @@ import org.openmetadata.service.migration.utils.v210.AlertBacklogMigration;
  * The upgrade to the release where one destination costs only itself. An alert the previous
  * release stopped sending, because it could not build one of its destinations, sends again from
  * the upgrade on, not from the changes retained since it stopped.
+ *
+ * <p>The step reads every alert row on the server. Its rule reads a webhook endpoint as the server
+ * now stores it, encrypted, as one the previous release refused, so beside other tests it would
+ * skip the change events their alerts have not read yet.
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
