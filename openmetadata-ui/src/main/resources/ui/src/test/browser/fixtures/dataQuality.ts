@@ -18,6 +18,8 @@ import {
 import { isUndefined } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { CreateIngestionPipeline } from '../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { CreateTestCase } from '../../../generated/api/tests/createTestCase';
 import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import {
@@ -57,7 +59,7 @@ import {
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { serveEntity } from './entityPage';
-import { isListPage, offsetPage } from './paging';
+import { cursorPage, isListPage, offsetPage } from './paging';
 import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
@@ -771,6 +773,148 @@ export const serveTestCasePage = (
         storedSample = undefined;
 
         return HttpResponse.json(testCase);
+      }
+    )
+  );
+
+  return server;
+};
+
+/** The server holds every parameter value as a string (`"true"`, not `true`). */
+const storedAsStrings = (testCase: TestCase): TestCase => ({
+  ...testCase,
+  parameterValues: testCase.parameterValues?.map(({ name, value }) => ({
+    name,
+    value: value === undefined ? value : String(value),
+  })),
+});
+
+/**
+ * POST, PATCH and DELETE /dataQuality/testCases. A created test case joins
+ * `testCases`, so a list served from that array (`serveTestCases`) shows it; a
+ * PATCH applies the JSON patch to it and a DELETE removes it, as
+ * TestCaseResource does. Records each created body, each patch and each
+ * DELETE's query string.
+ */
+export const serveTestCaseWrites = (
+  testCases: TestCase[],
+  definitions: TestDefinition[]
+) => {
+  const server = {
+    created: [] as CreateTestCase[],
+    patches: [] as PatchOperation[][],
+    deletes: [] as string[],
+  };
+  worker.use(
+    http.post('/api/v1/dataQuality/testCases', async ({ request }) => {
+      const body = (await request.json()) as CreateTestCase;
+      server.created.push(body);
+      const entityFQN = body.entityLink
+        .replace(/^<#E::table::/, '')
+        .replace(/>$/, '')
+        .replace('::columns::', '.');
+      const definition = definitions.find(
+        ({ fullyQualifiedName }) => fullyQualifiedName === body.testDefinition
+      );
+      const created: TestCase = storedAsStrings({
+        ...body,
+        id: uid('7e57ca5e', server.created.length),
+        fullyQualifiedName: `${entityFQN}.${body.name}`,
+        entityFQN,
+        // The server resolves the dimension's name to its reference.
+        dataQualityDimension: body.dataQualityDimension
+          ? reference(
+              { name: body.dataQualityDimension },
+              'dataQualityDimension'
+            )
+          : undefined,
+        testDefinition: reference(
+          { ...definition, name: body.testDefinition },
+          'testDefinition'
+        ),
+        testSuite: reference(makeBasicTestSuite(), 'testSuite'),
+        testSuites: [makeBasicTestSuite()],
+        deleted: false,
+      });
+      testCases.push(created);
+
+      return HttpResponse.json(created, { status: 201 });
+    }),
+    http.patch(
+      '/api/v1/dataQuality/testCases/:id',
+      async ({ params, request }) => {
+        const ops = (await request.json()) as PatchOperation[];
+        server.patches.push(ops);
+        const index = testCases.findIndex(({ id }) => id === params.id);
+        testCases[index] = storedAsStrings(
+          applyPatch(deepClone(testCases[index]), ops).newDocument
+        );
+
+        return HttpResponse.json(testCases[index]);
+      }
+    ),
+    http.delete('/api/v1/dataQuality/testCases/:id', ({ params, request }) => {
+      server.deletes.push(new URL(request.url).search);
+      const index = testCases.findIndex(({ id }) => id === params.id);
+      const [deleted] = testCases.splice(index, 1);
+
+      return HttpResponse.json(deleted);
+    })
+  );
+
+  return server;
+};
+
+/**
+ * The test suite pipelines. GET /services/ingestionPipelines lists the
+ * pipelines of the requested `testSuite`; POST creates one, which later lists
+ * show, with its service resolved from `suites` as the server resolves the
+ * reference; POST …/deploy/:id deploys it. Records each created body and each
+ * deployed id.
+ */
+export const serveTestSuitePipelines = (
+  suites: TestSuite[] = [],
+  pipelines: IngestionPipeline[] = []
+) => {
+  const server = {
+    created: [] as CreateIngestionPipeline[],
+    deployed: [] as string[],
+  };
+  worker.use(
+    http.get('/api/v1/services/ingestionPipelines', ({ request }) => {
+      const url = new URL(request.url);
+      const testSuite = url.searchParams.get('testSuite');
+      const rows = pipelines.filter(
+        (pipeline) =>
+          !testSuite || pipeline.service?.fullyQualifiedName === testSuite
+      );
+
+      return HttpResponse.json(cursorPage(rows, url));
+    }),
+    http.post('/api/v1/services/ingestionPipelines', async ({ request }) => {
+      const body = (await request.json()) as CreateIngestionPipeline;
+      server.created.push(body);
+      const suite = suites.find(({ id }) => id === body.service.id);
+      const service = suite ? reference(suite, 'testSuite') : body.service;
+      const created: IngestionPipeline = {
+        ...body,
+        domains: undefined,
+        id: uid('919e11e0', server.created.length),
+        fullyQualifiedName: `${service.fullyQualifiedName}.${body.name}`,
+        service,
+        deployed: false,
+        enabled: true,
+      };
+      pipelines.push(created);
+
+      return HttpResponse.json(created, { status: 201 });
+    }),
+    http.post(
+      '/api/v1/services/ingestionPipelines/deploy/:id',
+      ({ params }) => {
+        server.deployed.push(String(params.id));
+
+        return HttpResponse.json({ code: 200 });
       }
     )
   );
