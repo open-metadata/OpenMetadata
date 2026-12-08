@@ -16,15 +16,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -66,7 +67,7 @@ import org.quartz.SchedulerException;
  * The stored alert is the authority, its job is kept in step from every write path, and what its
  * runs leave behind lives in rows that edits and restarts never reset.
  */
-@Tag(TestTags.SERIAL)
+@ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertStateIT {
 
@@ -150,7 +151,7 @@ class AlertStateIT {
   @Test
   void disabledAlertTickWritesNothingAndRemovesItsJob(TestNamespace ns) throws Exception {
     EventSubscription alert = create(ns, "disabled_tick", true);
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
     String positionBefore = position(alert);
     JobDetail job = scheduler().getJobDetail(jobKey(alert));
     dao().update(alert.withEnabled(false));
@@ -164,7 +165,7 @@ class AlertStateIT {
   @Test
   void deletedAlertJobRemovesItself(TestNamespace ns) throws Exception {
     EventSubscription alert = create(ns, "removes_itself", true);
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
     JobDetail job = scheduler().getJobDetail(jobKey(alert));
     dao().delete(alert.getId());
 
@@ -208,7 +209,7 @@ class AlertStateIT {
               "related_rows_gone",
               null,
               List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       User owner = UserTestFactory.createUser(ns, "soft_deleted_owner");
       relateTo(alert, owner.getId(), Entity.USER, Relationship.OWNS);
       SdkClients.adminClient().users().delete(owner.getId());
@@ -232,9 +233,10 @@ class AlertStateIT {
       assertNotNull(position(alert), "and its rows are kept");
       QuietAlert.awaitScheduledTickIsOver(alert);
 
-      FixtureEvents.insert(FixtureEvents.tableEvents().subList(0, 1));
-      DirectTick.run(alert);
-      assertEquals(1, receiver.received().size(), "sent with the system template");
+      String inserted =
+          FixtureEvents.ownEvent(FixtureEvents.tableEvents().getFirst(), ns.prefix("orders"));
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(List.of(inserted)));
+      assertEquals(1, sendsOf(receiver, inserted), "sent with the system template");
     }
   }
 
@@ -504,10 +506,12 @@ class AlertStateIT {
             .withType(WEBHOOK)
             .withCategory(EXTERNAL)
             .withConfig(new Webhook().withEndpoint(URI.create("http://localhost:9/unused")));
+    // A table no test creates, so no other test's event reaches the destination of these alerts.
     return new CreateEventSubscription()
         .withName(ns.prefix(name))
         .withAlertType(AlertType.NOTIFICATION)
         .withResources(List.of(Entity.TABLE))
+        .withInput(AlertFixtures.onlyTables(List.of(ns.prefix("unmatched_table"))))
         .withEnabled(enabled)
         .withPollInterval(ONE_DAY_SECONDS)
         .withDestinations(List.of(destination));
@@ -519,6 +523,11 @@ class AlertStateIT {
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(() -> assertFalse(jobExists(alert)));
     assertNull(position(alert), "and every row of the alert");
+  }
+
+  private static long sendsOf(RecordingReceiver receiver, String event) {
+    String id = FixtureEvents.idOf(event);
+    return receiver.received().stream().filter(sent -> sent.body().contains(id)).count();
   }
 
   private static boolean jobExists(EventSubscription alert) throws SchedulerException {

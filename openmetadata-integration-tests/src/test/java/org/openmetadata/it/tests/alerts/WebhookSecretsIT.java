@@ -25,9 +25,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.common.utils.CommonUtil;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
@@ -43,26 +45,26 @@ import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.fernet.Fernet;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
 
 /**
  * A webhook is sent the secrets it stores, decrypted with the server's Fernet keys, by a real send
- * and by a test send. Credentials stored before the 2.1.0 data step keep sending after it. A value
- * no configured key decrypts is refused with a reason until it is entered again, and the alert
- * stays editable. A destination's status is the server's: one sent with the alert is never stored,
- * and a list of alerts reads it as a single alert does.
- *
- * <p>Isolated: the data step rewrites every alert row, and a tick counts every change event.
+ * and by a test send. A value no configured key decrypts is refused with a reason until it is
+ * entered again, and the alert stays editable. A destination's status is the server's: one sent
+ * with the alert is never stored, and a list of alerts reads it as a single alert does. The 2.1.0
+ * data step reads the alert rows this class writes behind the server, so the two do not overlap.
  */
+// A save that lands while the alert's previous tick is still running is moved a full poll
+// interval later instead of firing at once, so the wait below can miss it. Serial only makes that
+// overlap rarer; it stays serial until the scheduler keeps a trigger written during a tick.
 @Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WebhookSecretsIT {
   private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
   private static final int ONE_DAY_SECONDS = 86400;
   private static final String SIGNATURE = "X-OM-Signature";
-  private static final String OLD_SIGNING_KEY = "a signing key entered long ago";
-  private static final String OLD_CLIENT_SECRET = "a client secret entered long ago";
 
   @Test
   void secretsEnteredForADestinationStillDeliver(TestNamespace ns) throws Exception {
@@ -85,77 +87,16 @@ class WebhookSecretsIT {
                       "/hook-signed",
                       Map.of(
                           "headers", Map.of("X-Header", header), "authType", bearer(signingKey)))));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
 
       HttpResponse<String> testSend = postTestDestination(readAsAdmin(alert.getId()));
       assertEquals(200, testSend.statusCode(), testSend.body());
       assertDelivered(receiver, clientSecret, signingKey, header);
 
       int beforeTheTick = receiver.received().size();
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(FixtureEvents.tableEvents()));
       assertTrue(receiver.received().size() > beforeTheTick, "the tick sends");
       assertDelivered(receiver, clientSecret, signingKey, header);
-    }
-  }
-
-  @Test
-  void credentialsStoredBeforeTheUpgradeKeepSending(TestNamespace ns) throws Exception {
-    try (RecordingReceiver receiver = new RecordingReceiver()) {
-      receiver.answer("/token", "{\"access_token\":\"the-token\",\"expires_in\":3600}");
-      String header = ns.prefix("a header stored in the clear");
-      EventSubscription alert =
-          createAlert(
-              ns,
-              "upgraded",
-              List.of(
-                  AlertFixtures.external(WEBHOOK, receiver.url("/hook-signed")),
-                  AlertFixtures.external(WEBHOOK, receiver.url("/hook-oauth"))));
-      QuietAlert.settle(alert);
-      List<SubscriptionDestination> destinations = alert.getDestinations();
-      destinations
-          .get(0)
-          .withConfig(
-              legacyConfig(
-                  receiver,
-                  "/hook-signed",
-                  Map.of(
-                      "headers",
-                      Map.of("X-Header", header),
-                      "authType",
-                      bearer(Fernet.getInstance().encrypt(OLD_SIGNING_KEY)))));
-      destinations
-          .get(1)
-          .withConfig(
-              legacyConfig(
-                  receiver,
-                  "/hook-oauth",
-                  Map.of(
-                      "authType",
-                      oauth2(
-                          receiver,
-                          Fernet.getInstance().encrypt(uniqueClientId()),
-                          Fernet.getInstance().encrypt(OLD_CLIENT_SECRET)))));
-      AlertFixtures.writeBehindTheServer(alert);
-
-      runTheUpgradeStep(ns);
-      EventSubscription upgraded = AlertFixtures.stored(alert.getId());
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(upgraded);
-
-      List<RecordingReceiver.Received> sends = receiver.received();
-      assertFalse(sendsTo(sends, "/hook-signed").isEmpty(), "the signing key still signs");
-      assertTrue(
-          sendsTo(sends, "/hook-signed").stream()
-              .allMatch(
-                  send ->
-                      signedWith(send, OLD_SIGNING_KEY)
-                          && header.equals(headerOf(send, "X-Header"))));
-      assertTrue(
-          sendsTo(sends, "/token").stream().anyMatch(send -> carries(send, OLD_CLIENT_SECRET)),
-          "the OAuth2 client secret is still sent to its token URL");
-      assertFalse(sendsTo(sends, "/hook-oauth").isEmpty());
-      assertTrue(upgraded.getDestinations().stream().allMatch(SubscriptionDestination::getEnabled));
     }
   }
 
@@ -174,7 +115,7 @@ class WebhookSecretsIT {
               List.of(
                   AlertFixtures.external(WEBHOOK, receiver.url("/hook-oauth")),
                   AlertFixtures.external(WEBHOOK, receiver.url("/hook-header"))));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       List<SubscriptionDestination> destinations = alert.getDestinations();
       destinations
           .get(0)
@@ -207,8 +148,9 @@ class WebhookSecretsIT {
               alert.getId(),
               replace("/destinations/0/config/authType/clientSecret", clientSecret),
               replace("/destinations/1/config/headers/X-Legacy", header));
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(AlertFixtures.stored(alert.getId()));
+      QuietAlert.awaitScheduledTickIsOver(alert);
+      DirectTick.runUntilPast(
+          AlertFixtures.stored(alert.getId()), FixtureEvents.insert(FixtureEvents.tableEvents()));
 
       for (HttpResponse<String> testSend : List.of(oauthTestSend, headerTestSend)) {
         assertEquals(400, testSend.statusCode(), testSend.body());
@@ -268,7 +210,7 @@ class WebhookSecretsIT {
               ns,
               "listed_failing",
               List.of(AlertFixtures.external(WEBHOOK, receiver.url("/hook-failing"))));
-      QuietAlert.settle(failing);
+      QuietAlert.awaitScheduledTickIsOver(failing);
       failing
           .getDestinations()
           .getFirst()
@@ -278,8 +220,8 @@ class WebhookSecretsIT {
                   "/hook-failing",
                   Map.of("headers", Map.of("X-Legacy", encryptedWithAnotherKey("old")))));
       AlertFixtures.writeBehindTheServer(failing);
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(AlertFixtures.stored(failing.getId()));
+      DirectTick.runUntilPast(
+          AlertFixtures.stored(failing.getId()), FixtureEvents.insert(FixtureEvents.tableEvents()));
 
       Map<?, ?> neverSentStatus = listedStatusOf(neverSent.getId());
       Map<?, ?> failingStatus = listedStatusOf(failing.getId());
@@ -500,32 +442,5 @@ class WebhookSecretsIT {
         .withBatchSize(100)
         .withPollInterval(ONE_DAY_SECONDS)
         .withDestinations(destinations);
-  }
-
-  // The 2.1.0 alert step under a version of the test's own, whose marker it removes afterwards.
-  private static void runTheUpgradeStep(TestNamespace ns) {
-    String version = "2.1.0-webhooksecretsit" + ns.shortPrefix();
-    try {
-      TestSuiteBootstrap.getJdbi()
-          .useHandle(
-              handle ->
-                  WebhookSecretsMigration.encryptAlertDestinationSecrets(
-                      handle, version, dialect()));
-    } finally {
-      TestSuiteBootstrap.getJdbi()
-          .useHandle(
-              handle ->
-                  handle
-                      .createUpdate(
-                          "DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version = :version")
-                      .bind("version", version)
-                      .execute());
-    }
-  }
-
-  private static ConnectionType dialect() {
-    return "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
-        ? ConnectionType.MYSQL
-        : ConnectionType.POSTGRES;
   }
 }

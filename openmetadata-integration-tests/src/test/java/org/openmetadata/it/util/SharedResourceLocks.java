@@ -29,5 +29,11 @@ public final class SharedResourceLocks {
   /** The vector embedding handler registered on the server's entity lifecycle dispatcher. */
   public static final String VECTOR_LIFECYCLE_HANDLER = "vectorLifecycleHandler";
 
+  /** An alert reconcile round repairs the job and trigger of every alert on the server. */
+  public static final String ALERT_RECONCILER = "alertReconciler";
+
+  /** The 2.1.0 webhook secrets data steps rewrite every alert, user and team row in legacy form. */
+  public static final String WEBHOOK_SECRETS_MIGRATION = "migration:webhookSecrets";
+
   private SharedResourceLocks() {}
 }

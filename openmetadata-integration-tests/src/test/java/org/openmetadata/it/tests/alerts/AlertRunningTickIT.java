@@ -4,30 +4,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
-import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.events.consumer.ServerStopping;
-import org.quartz.Trigger;
 
 /**
  * What happens to an alert while one of its ticks is running. The tick keeps no state of its own
  * in the job, so nothing it writes at the end can undo what a user did in the meantime.
  */
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertRunningTickIT {
 
@@ -40,24 +32,6 @@ class AlertRunningTickIT {
       held.finish();
 
       assertEquals("edited while running", held.stored().getDescription());
-    }
-  }
-
-  // A server that is asked to stop lets the event in progress finish, commits, and starts nothing.
-  @Test
-  void stoppingFlagEndsTickAfterCurrentEvent(TestNamespace ns) throws Exception {
-    try (HeldTick held = HeldTick.of(ns, "stopping_during_tick")) {
-      ServerStopping.set(true);
-
-      held.finish();
-
-      assertEquals(held.openedAt + 1, AlertFixtures.offsetOf(held.alert.getId()));
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          AlertFixtures.scheduler().getTriggerState(AlertFixtures.triggerKey(held.alert.getId())),
-          "no run at once was asked for: the next server start carries on from the position");
-    } finally {
-      ServerStopping.set(false);
     }
   }
 
@@ -115,51 +89,6 @@ class AlertRunningTickIT {
     try (HeldTick held = HeldTick.of(ns, "named_consumer")) {
       assertTrue(held.reachedTheNamedConsumer, "DirectTick always runs the consumer job");
       held.finish();
-    }
-  }
-
-  /** An alert whose tick is running and held just before it sends. */
-  private static final class HeldTick implements AutoCloseable {
-    private final EventSubscription alert;
-    private final LatchedConsumer.Gate gate;
-    private final long openedAt;
-    private final Thread tick;
-    private final boolean reachedTheNamedConsumer;
-
-    private HeldTick(EventSubscription alert) throws InterruptedException {
-      this.alert = alert;
-      QuietAlert.settle(alert);
-      this.openedAt = AlertFixtures.offsetOf(alert.getId());
-      this.gate = LatchedConsumer.arm(alert.getId());
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      this.tick = new Thread(() -> DirectTick.run(alert), "held-tick");
-      tick.start();
-      this.reachedTheNamedConsumer = gate.awaitReached();
-      assertTrue(reachedTheNamedConsumer, "the tick never reached the point where it sends");
-    }
-
-    static HeldTick of(TestNamespace ns, String name) throws InterruptedException {
-      return new HeldTick(
-          AlertFixtures.tableAlert(
-              ns,
-              name,
-              LatchedConsumer.ID,
-              List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused"))));
-    }
-
-    EventSubscription stored() {
-      return AlertFixtures.stored(alert.getId());
-    }
-
-    void finish() throws InterruptedException {
-      gate.open();
-      tick.join(Duration.ofSeconds(60).toMillis());
-      assertFalse(tick.isAlive(), "the held tick did not finish");
-    }
-
-    @Override
-    public void close() {
-      LatchedConsumer.disarm(alert.getId());
     }
   }
 }
