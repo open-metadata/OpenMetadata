@@ -50,6 +50,7 @@ public final class CsvImportPlanner {
   private static final String TABLE_COLUMN_SEARCH_TYPE = "tablecolumn";
   private static final String COLUMN_ROW_TYPE = "column";
   private static final String ENTITY_TYPE_HEADER = "entitytype";
+  private static final String FULLY_QUALIFIED_NAME_HEADER = "fullyqualifiedname";
 
   private CsvImportPlanner() {}
 
@@ -267,16 +268,32 @@ public final class CsvImportPlanner {
     List<String> unclaimed = new ArrayList<>(match.unclaimedHeaders(headerRow));
     unclaimed.addAll(pass.unnamedColumnsWithValues());
     boolean hasCurrent = current != null;
+    List<String> outputHeaders = outputHeaders(headers, match, hasCurrent);
     return CsvImportPlan.planned(
         pass.rows,
-        outputHeaders(headers, match, hasCurrent),
+        outputHeaders,
         new CsvImportPlan.Settings(
             request.skipUnchanged() && hasCurrent,
             hasCurrent,
             ambiguity(headers, allKeys, keys),
-            pass.headerColumns),
+            pass.headerColumns,
+            treeColumn(request, keys, outputHeaders)),
         new CsvImportPlan.Columns(
             hasCurrent ? absentHeaders(headers, match) : List.of(), unclaimed));
+  }
+
+  /**
+   * The output column holding each row's fully qualified name, when the importer keys its rows by
+   * entityType and fullyQualifiedName (a database hierarchy, a service's assets): such rows form a
+   * tree, and are imported in tree order. -1 for any other importer.
+   */
+  private static int treeColumn(Request request, List<Integer> keys, List<String> outputHeaders) {
+    List<String> keyHeaders =
+        request.importer().keyHeaders().stream().map(CsvHeaderMatcher::normalize).toList();
+    boolean hierarchy =
+        keyHeaders.equals(List.of(ENTITY_TYPE_HEADER, FULLY_QUALIFIED_NAME_HEADER))
+            && !keys.isEmpty();
+    return hierarchy ? outputHeaders.indexOf(request.expectedHeaders().get(keys.getLast())) : -1;
   }
 
   private static List<String> absentHeaders(List<String> headers, CsvHeaderMatcher.Match match) {

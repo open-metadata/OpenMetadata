@@ -337,6 +337,80 @@ class CsvImportPlannerTest {
     assertTrue(refused.refusal().contains("more than the import limit"), refused.refusal());
   }
 
+  // Sorted by name in a spreadsheet: every table's column rows scattered, its own row last.
+  private static final String SORTED_HIERARCHY =
+      String.join(
+          "\n",
+          String.join(",", HEADERS),
+          "a,,x,,column,svc.db.sch.t2.a,INT",
+          "a,,x,,column,svc.db.sch.t1.a,INT",
+          "b,,x,,column,svc.db.sch.t2.b,INT",
+          "b,,x,,column,svc.db.sch.t1.b,INT",
+          "t1,,x,,table,svc.db.sch.t1,",
+          "t2,,x,,table,svc.db.sch.t2,",
+          "");
+
+  private static List<String> namesOf(List<CSVRecord> records) {
+    int fqn = HEADERS.indexOf("fullyQualifiedName");
+    return records.subList(1, records.size()).stream().map(record -> record.get(fqn)).toList();
+  }
+
+  @Test
+  void aSortedHierarchyImportsEachTableWithItsColumnsRightAfterIt() throws Exception {
+    CsvImportPlan plan = plan(SORTED_HIERARCHY, null, false);
+
+    // Each table first, then its columns; tables and columns in the order the file first names
+    // them.
+    assertEquals(
+        List.of(
+            "svc.db.sch.t2",
+            "svc.db.sch.t2.a",
+            "svc.db.sch.t2.b",
+            "svc.db.sch.t1",
+            "svc.db.sch.t1.a",
+            "svc.db.sch.t1.b"),
+        namesOf(parse(plan.csvToImport())));
+  }
+
+  @Test
+  void aHierarchyInExportOrderImportsInItsOwnOrder() throws Exception {
+    String exportOrder =
+        String.join(
+            "\n",
+            String.join(",", HEADERS),
+            "t1,,x,,table,svc.db.sch.t1,",
+            "b,,x,,column,svc.db.sch.t1.b,INT",
+            "a,,x,,column,svc.db.sch.t1.a,INT",
+            "t0,,x,,table,svc.db.sch.t0,",
+            "z,,x,,column,svc.db.sch.t0.z,INT",
+            "");
+
+    CsvImportPlan plan = plan(exportOrder, null, false);
+
+    assertEquals(
+        List.of(
+            "svc.db.sch.t1",
+            "svc.db.sch.t1.b",
+            "svc.db.sch.t1.a",
+            "svc.db.sch.t0",
+            "svc.db.sch.t0.z"),
+        namesOf(parse(plan.csvToImport())));
+  }
+
+  @Test
+  void aGroupedImportsResultsComeBackInFileOrder() throws Exception {
+    CsvImportPlan plan = plan(SORTED_HIERARCHY, null, false);
+    List<CSVRecord> imported = parse(plan.csvToImport());
+
+    List<CSVRecord> merged =
+        parse(plan.mergeResults(passed(HEADERS, imported)).getImportResultsCsv());
+
+    int fqn = HEADERS.indexOf("fullyQualifiedName") + 2;
+    assertEquals(
+        namesOf(parse(SORTED_HIERARCHY)),
+        merged.subList(1, merged.size()).stream().map(record -> record.get(fqn)).toList());
+  }
+
   // Past the rows read for the header, a malformed record is found by the pass over the rows.
   private static final String FIVE_ROWS = "svc.db.sch.t.A_BEZ,x\n".repeat(5);
 
