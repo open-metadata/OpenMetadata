@@ -203,6 +203,19 @@ def test_fetch_dataflow_definition_polls_long_running_operation(_msal, _sleep):
     assert replies == {"/operations/op-1": [], "/operations/op-1/result": []}
 
 
+@patch("metadata.ingestion.source.dashboard.powerbi.client.msal")
+def test_fetch_dataflow_definition_skips_sovereign_clouds(_msal, caplog):
+    """The Fabric host is the public cloud's, so another apiURL gets a clear warning instead of a failed call"""
+    api_client = PowerBiApiClient(PowerBIConnection(**CONNECTION_CONFIG, apiURL="https://api.powerbigov.us"))
+    api_client.fabric_client = MagicMock()
+
+    with caplog.at_level(logging.WARNING, logger=utils_logger().name):
+        assert api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1") is None
+
+    api_client.fabric_client._request.assert_not_called()
+    assert "public cloud" in caplog.text
+
+
 @pytest.mark.parametrize(
     "response, operation_status",
     [(_fabric_response(401), None), (_fabric_response(202, headers={"x-ms-operation-id": "op-1"}), "Failed")],
