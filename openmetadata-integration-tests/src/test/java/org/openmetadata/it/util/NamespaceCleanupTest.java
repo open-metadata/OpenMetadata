@@ -2,9 +2,12 @@ package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
 import org.awaitility.pollinterval.FixedPollInterval;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,5 +43,22 @@ class NamespaceCleanupTest {
         NamespaceCleanup.MAX_CASCADE_POLL,
         NamespaceCleanup.CASCADE_POLL.next(9, NamespaceCleanup.MAX_CASCADE_POLL),
         "Backoff must stop at the cap so a 15-minute cascade stays cheap");
+  }
+
+  @Test
+  @DisplayName("Tracking a type cleanup cannot delete fails instead of leaving the entity behind")
+  void trackingATypeWithNoDeleteRouteFails() {
+    final TestNamespace namespace = new TestNamespace("NamespaceCleanupTest");
+
+    final IllegalArgumentException refused =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> namespace.trackRoot("noSuchEntityType", UUID.randomUUID()));
+
+    assertTrue(
+        refused.getMessage().contains("'noSuchEntityType'"),
+        "The failure should name the untracked type, was: " + refused.getMessage());
+    assertEquals(
+        List.of(), namespace.trackedRoots(), "A refused root should not be tracked for cleanup");
   }
 }
