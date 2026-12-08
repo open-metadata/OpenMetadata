@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Typography } from '@openmetadata/ui-core-components';
+import { ComponentProps } from 'react';
 import { EntityReference } from '../../../../generated/entity/type';
 
 export type PersonaSelectableListProps = {
@@ -17,6 +19,7 @@ export type PersonaSelectableListProps = {
   selectedPersonas: EntityReference[];
   personaList?: EntityReference[];
   isDefaultPersona?: boolean;
+  titleProps?: Pick<ComponentProps<typeof Typography>, 'size' | 'weight'>;
 } & (
   | {
       multiSelect?: true;

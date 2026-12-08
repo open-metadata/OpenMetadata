@@ -22,7 +22,6 @@ import {
 } from '../../../utils/SSOUtils';
 import ServiceDocPanel from '../../common/ServiceDocPanel/ServiceDocPanel';
 import SsoProviderIcon from '../SsoProviderIcon/SsoProviderIcon';
-import './sso-doc-panel.less';
 import {
   EXACT_FIELD_MAPPINGS,
   FIELD_MAPPINGS,
@@ -79,10 +78,10 @@ const SSODocPanel: FC<SSODocPanelProp> = ({ serviceName, activeField }) => {
   const resolvedServiceName = PROVIDER_FILE_MAP[serviceName] ?? serviceName;
 
   return (
-    <div className="sso-doc-panel">
-      <div className="sso-doc-header">
+    <div className="sso-doc-panel tw:flex tw:flex-col tw:pt-6 tw:[&_.entity-summary-in-docs]:hidden">
+      <div className="sso-doc-header tw:flex tw:items-center tw:gap-2 tw:px-6 tw:pb-6">
         {getProviderIcon(serviceName) && (
-          <div className="sso-provider-icon">
+          <div className="sso-provider-icon tw:flex tw:items-center tw:justify-center">
             <SsoProviderIcon
               alt={`${serviceName} icon`}
               icon={getProviderIcon(serviceName) as ProviderIcon}
@@ -90,7 +89,11 @@ const SSODocPanel: FC<SSODocPanelProp> = ({ serviceName, activeField }) => {
             />
           </div>
         )}
-        <Typography as="h1" className="sso-provider-title text-md">
+        <Typography
+          as="h1"
+          className="sso-provider-title not-prose tw:m-0 tw:leading-6 tw:text-primary"
+          size="text-lg"
+          weight="semibold">
           {serviceName === AuthProvider.Basic
             ? t('label.basic-configuration')
             : `${getProviderDisplayName(serviceName)} ${t(

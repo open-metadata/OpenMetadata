@@ -326,9 +326,12 @@ const ProfileSectionUserDetailsCard = ({
       )}
       {userData.deleted && (
         <span
-          className="user-profile-deleted-badge"
+          className="user-profile-deleted-badge tw:mt-2 tw:rounded-2xl tw:bg-utility-error-50 tw:py-0.5 tw:pr-2 tw:pl-2.5 tw:text-center tw:font-medium tw:leading-5 tw:text-utility-error-700"
           data-testid="deleted-badge">
-          <Trash01 className="tw:mr-1 tw:shrink-0" size={14} />
+          <Trash01
+            className="tw:mr-1 tw:shrink-0 tw:align-text-top"
+            size={14}
+          />
 
           {t('label.deleted')}
         </span>
