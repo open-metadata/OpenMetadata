@@ -20,6 +20,7 @@ import static org.openmetadata.schema.type.Include.NON_DELETED;
 import com.google.common.base.Ticker;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.teams.Role;
@@ -56,6 +58,10 @@ public class SubjectCache {
   }
 
   private static final AtomicLong POLICY_LOAD_REVISION = new AtomicLong();
+
+  // Open only inside withOwnerTeamPoliciesShared.
+  private static final ThreadLocal<Map<OwnerTeamKey, OwnerTeamPolicies>> SHARED_OWNER_TEAMS =
+      new ThreadLocal<>();
 
   static class UserPoliciesContext {
     final List<PolicyContext> policies;
@@ -500,8 +506,53 @@ public class SubjectCache {
 
   public static List<PolicyContext> getTeamPoliciesForResource(
       UUID teamId, List<UUID> teamsVisited) {
+    Map<OwnerTeamKey, OwnerTeamPolicies> shared = SHARED_OWNER_TEAMS.get();
+    List<PolicyContext> policies;
+    if (shared == null) {
+      policies = loadOwnerTeamPolicies(teamId, teamsVisited);
+    } else {
+      OwnerTeamPolicies loaded =
+          shared.computeIfAbsent(
+              new OwnerTeamKey(teamId, Set.copyOf(teamsVisited)),
+              key -> {
+                List<UUID> walked = new ArrayList<>(teamsVisited);
+                return new OwnerTeamPolicies(loadOwnerTeamPolicies(teamId, walked), walked);
+              });
+      // The walk marks the teams it visits; replay that so a later owner skips them as before.
+      teamsVisited.clear();
+      teamsVisited.addAll(loaded.visited());
+      policies = loaded.policies();
+    }
+    return policies;
+  }
+
+  /**
+   * Runs {@code work} with each owning team's policies loaded once, not once per entity it owns. For
+   * a bulk check (one caller, many entities, one moment): nothing is shared past {@code work}, so a
+   * policy edit reaches the next check exactly as it would without sharing.
+   */
+  public static <T> T withOwnerTeamPoliciesShared(Supplier<T> work) {
+    boolean outermost = SHARED_OWNER_TEAMS.get() == null;
+    if (outermost) {
+      SHARED_OWNER_TEAMS.set(new HashMap<>());
+    }
+    try {
+      return work.get();
+    } finally {
+      if (outermost) {
+        SHARED_OWNER_TEAMS.remove();
+      }
+    }
+  }
+
+  private static List<PolicyContext> loadOwnerTeamPolicies(UUID teamId, List<UUID> teamsVisited) {
     EntityReference teamRef = new EntityReference().withId(teamId).withType(Entity.TEAM);
     return loadTeamPolicies(
         teamId, TeamHierarchyResolver.closure(List.of(teamRef)), teamsVisited, true);
   }
+
+  // The walk depends only on the team and the teams already visited, not on who is asking.
+  private record OwnerTeamKey(UUID teamId, Set<UUID> visited) {}
+
+  private record OwnerTeamPolicies(List<PolicyContext> policies, List<UUID> visited) {}
 }

@@ -21,6 +21,7 @@ import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
  * Decides which of many entity references the caller may {@link MetadataOperation#VIEW_BASIC}, for
@@ -106,13 +107,18 @@ public class ViewPermissionFilter {
     AccessCheck check = requestCheck(securityContext, operations.toArray(MetadataOperation[]::new));
     BulkFieldHydrator hydrator = tagHydrator(repository, rows);
     List<T> permitted = new ArrayList<>(rows.size());
-    for (T row : rows) {
-      ResourceContext<T> context = new ResourceContext<>(entityType, row, repository, hydrator);
-      if (authorizeQuietly(
-          check, new EntityReference().withId(row.getId()).withType(entityType), context)) {
-        permitted.add(row);
-      }
-    }
+    SubjectCache.withOwnerTeamPoliciesShared(
+        () -> {
+          for (T row : rows) {
+            ResourceContext<T> context =
+                new ResourceContext<>(entityType, row, repository, hydrator);
+            if (authorizeQuietly(
+                check, new EntityReference().withId(row.getId()).withType(entityType), context)) {
+              permitted.add(row);
+            }
+          }
+          return permitted;
+        });
     return permitted;
   }
 
@@ -134,8 +140,12 @@ public class ViewPermissionFilter {
 
   private Set<UUID> viewableIds(AccessCheck check, List<EntityReference> references) {
     Set<UUID> viewable = new HashSet<>();
-    bucketByType(references)
-        .forEach((type, refs) -> addViewableFromBucket(check, type, refs, viewable));
+    SubjectCache.withOwnerTeamPoliciesShared(
+        () -> {
+          bucketByType(references)
+              .forEach((type, refs) -> addViewableFromBucket(check, type, refs, viewable));
+          return viewable;
+        });
     return viewable;
   }
 
