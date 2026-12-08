@@ -23,6 +23,7 @@ import { queryClient } from '../../../../queryClient';
 import {
   makeTestCase,
   serveDataQualityReport,
+  serveTestCasePage,
   serveTestCases,
   TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
@@ -30,7 +31,7 @@ import { many, named } from '../../fixtures/entities';
 import { serveSearch } from '../../fixtures/paging';
 import { ADMIN, Persona, servePersona } from '../../fixtures/personas';
 import { networkIdle } from '../../network';
-import { renderApp } from '../../renderWithApp';
+import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled } from '../../timeouts';
 
 const TOTAL = 25;
@@ -150,6 +151,45 @@ describe('Data Quality test cases list', () => {
       expect(Boolean(page.getByTestId('import-button').query())).toBe(
         canImport
       );
+    },
+    scaled(90_000)
+  );
+});
+
+describe('Data Quality test cases list in AI mode', () => {
+  test(
+    'search sends the term, and a result opens the AI test case page',
+    async () => {
+      const target = testCases[11];
+      servePersona(ADMIN);
+      const calls = serveTestCases(testCases);
+      serveTestCasePage(target);
+      await renderAiApp('/observability/data-quality/test-cases');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      await userEvent.fill(page.getByTestId('searchbar'), target.name);
+
+      await expect
+        .poll(() => calls.at(-1)?.searchParams.get('q') ?? '')
+        .toContain(target.name);
+      // Row 1 is on the page until the search answers.
+      await expect.element(row(1)).not.toBeInTheDocument();
+
+      const link = page.getByTestId(target.name).getByRole('link');
+      const detailsPath = `/observability/test-case/${target.fullyQualifiedName}/test-case-results`;
+
+      await expect.element(link).toHaveAttribute('href', detailsPath);
+
+      await userEvent.click(link);
+
+      await expect
+        .element(page.getByTestId('test-case-detail-page'), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      expect(currentUrl()).toBe(detailsPath);
     },
     scaled(90_000)
   );
