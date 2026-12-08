@@ -199,7 +199,7 @@ const SchemaSidebarCard: FC<{
                 <button
                   className={classNames(
                     'task-form-settings-schema-item tw:grid tw:cursor-pointer tw:gap-1 tw:rounded-2xl tw:border tw:bg-surface tw:p-4 tw:text-left',
-                    'tw:transition-[border-color,box-shadow,transform] tw:duration-200 tw:hover:-translate-y-px',
+                    'tw:transition-[border-color,box-shadow,translate] tw:duration-200 tw:motion-safe:hover:-translate-y-px',
                     isActive
                       ? 'task-form-settings-schema-item--active tw:border-utility-blue-dark-600 tw:shadow-[inset_3px_0_0_var(--tw-color-utility-blue-dark-600)]'
                       : 'tw:border-utility-indigo-100 tw:hover:border-utility-blue-dark-400 tw:hover:shadow-lg'
