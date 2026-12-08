@@ -104,8 +104,9 @@ function FilesTable({
             'service.fullyQualifiedName.keyword',
             serviceFqn,
             searchValue,
-            // The tab lists files outside any directory, as REST does with root=true.
-            'directory'
+            // A sort keeps the REST list's files outside any directory (root=true); a keyword
+            // search spans the whole service.
+            searchValue ? undefined : 'directory'
           ),
           searchIndex: SearchIndex.FILE,
           includeDeleted: showDeleted,

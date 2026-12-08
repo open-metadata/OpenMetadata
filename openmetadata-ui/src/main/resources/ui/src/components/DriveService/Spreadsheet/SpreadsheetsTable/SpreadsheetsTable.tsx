@@ -104,8 +104,9 @@ function SpreadsheetsTable({
             'service.fullyQualifiedName.keyword',
             serviceFqn,
             searchValue,
-            // The tab lists spreadsheets outside any directory, as REST does with root=true.
-            'directory'
+            // A sort keeps the REST list's spreadsheets outside any directory (root=true); a keyword
+            // search spans the whole service.
+            searchValue ? undefined : 'directory'
           ),
           searchIndex: SearchIndex.SPREADSHEET,
           includeDeleted: showDeleted,

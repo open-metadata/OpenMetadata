@@ -26,8 +26,9 @@ endpoints page by a fixed `ORDER BY name, id` cursor; `displayName` is not a dat
 - The order lives in the URL (`useNameSort`): `nameSort` by default, and its own key for each list
   that shares a page (`dataModelSort`, `fileSort`, `spreadsheetSort`). A parent that fetches the
   REST page skips that fetch while the key holds `asc` or `desc`.
-- A search page keeps the REST list's membership: root-scoped lists add `must_not exists parent`
-  (containers, directories) or `must_not exists directory` (files, spreadsheets).
+- A sorted page with no search term keeps the REST list's membership: root-scoped lists add
+  `must_not exists parent` (containers, directories) or `must_not exists directory` (files,
+  spreadsheets). A keyword search still spans the whole service, as it did before.
 - Every index such a list queries maps `displayName.keyword` with `lowercase_normalizer`, and search
   documents fill `displayName` from `name` when it is blank. A new list on this path must use an
   index that does the same.

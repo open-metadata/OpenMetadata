@@ -620,17 +620,17 @@ const compareCaseInsensitive = (x: string, y: string): number => {
   return left < right ? -1 : 1;
 };
 
+// The label a column shows: its display name, or its name when the display name is blank.
+// Mirrors ChildFieldPageReader.shownName.
+const shownColumnName = (column: { name?: string; displayName?: string }) =>
+  column.displayName?.trim() ? column.displayName : column.name;
+
 /**
  * Page (1-based) of the server-paginated column list that holds `targetFqn`, or of its
  * top-level ancestor when the target is nested. The ordering must stay in lockstep with the
  * backend's TableRepository.columnComparator so the computed page matches what the API returns.
  * ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
  */
-// The label a column shows: its display name, or its name when the display name is blank.
-// Mirrors ChildFieldPageReader.shownName.
-const shownColumnName = (column: { name?: string; displayName?: string }) =>
-  column.displayName?.trim() ? column.displayName : column.name;
-
 export const getColumnPageForFqn = <
   T extends {
     name?: string;

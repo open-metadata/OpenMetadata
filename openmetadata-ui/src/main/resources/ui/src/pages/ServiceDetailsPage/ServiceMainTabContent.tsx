@@ -317,7 +317,8 @@ function ServiceMainTabContent({
             'service.fullyQualifiedName.keyword',
             serviceDetails.fullyQualifiedName || '',
             searchValue,
-            getRootOnlyParentField(serviceCategory)
+            // A sort keeps the REST list's top level; a keyword search spans the whole service.
+            searchValue ? undefined : getRootOnlyParentField(serviceCategory)
           ),
           includeDeleted: showDeleted,
           trackTotalHits: true,

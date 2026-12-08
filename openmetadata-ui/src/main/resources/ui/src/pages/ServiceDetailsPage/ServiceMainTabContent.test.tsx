@@ -509,6 +509,30 @@ describe('ServiceMainTabContent permission wiring', () => {
       );
     });
 
+    it('searches the whole root-scoped service when a keyword is typed', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: 'storageServices',
+      });
+      (getSearchIndexForService as jest.Mock).mockReturnValue(
+        SearchIndex.CONTAINER
+      );
+
+      // The component reads the search term from the browser URL, the sort from the router.
+      window.history.pushState({}, '', '/service?schema=events');
+      renderAt('/service?nameSort=asc&schema=events');
+
+      try {
+        await waitFor(() => expect(searchQuery).toHaveBeenCalled());
+
+        expect(
+          (searchQuery as jest.Mock).mock.calls[0][0].queryFilter.query.bool
+            .must_not
+        ).toBeUndefined();
+      } finally {
+        window.history.pushState({}, '', '/');
+      }
+    });
+
     it('keeps the REST page when the Name column is not sorted', () => {
       renderAt('/service');
 
