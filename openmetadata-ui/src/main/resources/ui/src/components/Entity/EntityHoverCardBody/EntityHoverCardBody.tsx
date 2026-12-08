@@ -10,7 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge, ContextCard } from '@openmetadata/ui-core-components';
+import {
+  Badge,
+  ContextCard,
+  ContextCardTone,
+} from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
@@ -30,6 +34,17 @@ export interface EntityHoverCardBodyProps {
   title?: ReactNode;
 }
 
+const TINT_TONES = new Set<string>(['error', 'warning', 'success']);
+
+/** The status tone the card takes, for a view that asks to be tinted by it. */
+const getStatusTone = (
+  view: HoverCardView,
+  status: HoverCardView['status']
+): ContextCardTone | undefined =>
+  view.tintByStatus && status && TINT_TONES.has(status.status)
+    ? (status.status as ContextCardTone)
+    : undefined;
+
 /** The hover card's slots for one entity. The card and its surface come from `ContextHoverCard`. */
 export const EntityHoverCardBody = ({
   view,
@@ -41,6 +56,7 @@ export const EntityHoverCardBody = ({
 }: EntityHoverCardBodyProps) => {
   const { t } = useTranslation();
   const status = isForbidden ? undefined : view.status;
+  const tone = getStatusTone(view, status);
   let content: ReactNode = (
     <EntityHoverCardDetails
       extraInfo={extraInfo}
@@ -61,6 +77,7 @@ export const EntityHoverCardBody = ({
 
   return (
     <>
+      {tone && <ContextCard.Tone tone={tone} />}
       {status && (
         <ContextCard.Status
           label={status.label}

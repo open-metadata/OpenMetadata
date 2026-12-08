@@ -229,6 +229,8 @@ export const EntityTypeName: Partial<Record<EntityType, string>> = {
   ),
   [EntityType.TEST_CASE_RESULT]: t('label.test-case-result'),
   [EntityType.EVENT_SUBSCRIPTION]: t('label.event-subscription'),
+  [EntityType.TEST_DEFINITION]: t('label.test-definition'),
+  [EntityType.INCIDENT]: t('label.incident'),
   [EntityType.LINEAGE_EDGE]: t('label.lineage-edge'),
   [EntityType.WORKFLOW_DEFINITION]: t('label.workflow-definition'),
   [EntityType.SERVICE]: t('label.service'),

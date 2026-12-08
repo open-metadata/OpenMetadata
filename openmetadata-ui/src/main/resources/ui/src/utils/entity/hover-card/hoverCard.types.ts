@@ -37,6 +37,21 @@ export interface HoverCardBadge {
   color: 'blue' | 'gray' | 'success' | 'warning' | 'error';
 }
 
+/**
+ * A bar under the header, such as a test suite's pass rate or a KPI's progress
+ * towards its target. `value` is a share of `max`.
+ */
+export interface HoverCardProgress {
+  id: string;
+  /** Above the bar on the left; omitted, the value text sits beside the bar. */
+  label?: string;
+  valueText: string;
+  value: number;
+  max: number;
+  /** The bar's colour; the brand colour when omitted. */
+  tone?: 'success' | 'warning' | 'error';
+}
+
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
 export type HoverCardRow =
   | {
@@ -97,6 +112,12 @@ export interface HoverCardView {
   titleBadge?: HoverCardBadge;
   path: string[];
   status?: HoverCardStatus;
+  /**
+   * The wash and icon tile take the status tone (error, warning, success) in
+   * place of the family colour, as the quality cards do: what failed is the
+   * first thing to see.
+   */
+  tintByStatus?: boolean;
   description?: string;
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
@@ -105,6 +126,7 @@ export interface HoverCardView {
   visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
+  progress?: HoverCardProgress;
   pills: ContextCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
@@ -146,8 +168,10 @@ export interface HoverCardConfig<E = unknown> {
   /**
    * Where View more leads, when it is not `getEntityLink(entityType, fqn)`
    * (a column opens its table's schema tab). Return undefined for no View more.
+   * `entity` is there once it has loaded, for a type whose page depends on it
+   * (an observability alert and a notification alert live on different pages).
    */
-  viewMoreHref?: (fqn: string) => string | undefined;
+  viewMoreHref?: (fqn: string, entity?: E) => string | undefined;
   toCard: (entity: E, fqn: string, t: TFunction) => HoverCardView;
   liveFacts?: Array<HoverCardLiveFact<E>>;
 }

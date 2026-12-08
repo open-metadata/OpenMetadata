@@ -58,6 +58,9 @@ export enum EntityType {
   DATA_INSIGHT_CHART = 'dataInsightChart',
   KPI = 'kpi',
   ALERT = 'alert',
+  TEST_DEFINITION = 'testDefinition',
+  // An incident's entity type on the server; its id is the incident's stateId.
+  INCIDENT = 'testCaseResolutionStatus',
   CONTAINER = 'container',
   TAG = 'tag',
   DASHBOARD_DATA_MODEL = 'dashboardDataModel',

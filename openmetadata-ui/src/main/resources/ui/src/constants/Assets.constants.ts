@@ -54,6 +54,7 @@ import {
   Glossary,
   GlossaryTerm,
   Governance,
+  IncidentManager,
   IngestionPipeline,
   Kpi,
   LineChartUp01,
@@ -102,6 +103,7 @@ import i18n from '../utils/i18next/LocalUtil';
 
 const BG_TEAL_50_DARK_BG_TEAL_950 = 'tw:bg-teal-50 tw:dark:bg-teal-950';
 const BG_UTILITY_BLUE_50 = 'tw:bg-utility-blue-50';
+const BG_UTILITY_ERROR_50 = 'tw:bg-utility-error-50';
 const BG_UTILITY_FUCHSIA_50 = 'tw:bg-utility-fuchsia-50';
 const BG_UTILITY_GRAY_50 = 'tw:bg-utility-gray-50';
 const BG_UTILITY_GRAY_BLUE_50 = 'tw:bg-utility-gray-blue-50';
@@ -114,6 +116,7 @@ const BG_UTILITY_WARNING_50 = 'tw:bg-utility-warning-50';
 const BORDER_TEAL_300_DARK_BORDER_TEAL_700 =
   'tw:border-teal-300 tw:dark:border-teal-700';
 const BORDER_UTILITY_BLUE_200 = 'tw:border-utility-blue-200';
+const BORDER_UTILITY_ERROR_200 = 'tw:border-utility-error-200';
 const BORDER_UTILITY_FUCHSIA_200 = 'tw:border-utility-fuchsia-200';
 const BORDER_UTILITY_GRAY_200 = 'tw:border-utility-gray-200';
 const BORDER_UTILITY_GRAY_BLUE_200 = 'tw:border-utility-gray-blue-200';
@@ -127,6 +130,7 @@ const BORDER_UTILITY_WARNING_300 = 'tw:border-utility-warning-300';
 const TEXT_TEAL_600_DARK_TEXT_TEAL_400 =
   'tw:text-teal-600 tw:dark:text-teal-400';
 const TEXT_UTILITY_BLUE_700 = 'tw:text-utility-blue-700';
+const TEXT_UTILITY_ERROR_600 = 'tw:text-utility-error-600';
 const TEXT_UTILITY_FUCHSIA_600 = 'tw:text-utility-fuchsia-600';
 const TEXT_UTILITY_GRAY_600 = 'tw:text-utility-gray-600';
 const TEXT_UTILITY_GRAY_BLUE_500 = 'tw:text-utility-gray-blue-500';
@@ -644,9 +648,9 @@ export const ENTITY_ICON_MAPPER: Record<
     icon: TestCase,
   },
   folder: {
-    iconClass: 'tw:text-utility-error-600',
+    iconClass: TEXT_UTILITY_ERROR_600,
     bgClass: 'tw:bg-error-primary',
-    borderClass: 'tw:border-utility-error-200',
+    borderClass: BORDER_UTILITY_ERROR_200,
     icon: Documents,
   },
   contextPlugin: {
@@ -733,6 +737,12 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_ORANGE_200,
     icon: AuditReport,
   },
+  [EntityType.INCIDENT]: {
+    iconClass: TEXT_UTILITY_ERROR_600,
+    bgClass: BG_UTILITY_ERROR_50,
+    borderClass: BORDER_UTILITY_ERROR_200,
+    icon: IncidentManager,
+  },
   testDefinition: {
     iconClass: TEXT_TEAL_600_DARK_TEXT_TEAL_400,
     bgClass: BG_TEAL_50_DARK_BG_TEAL_950,
@@ -788,9 +798,9 @@ export const ENTITY_ICON_MAPPER: Record<
     icon: User01,
   },
   [EntityType.ALERT]: {
-    iconClass: 'tw:text-utility-error-600',
-    bgClass: 'tw:bg-utility-error-50',
-    borderClass: 'tw:border-utility-error-200',
+    iconClass: TEXT_UTILITY_ERROR_600,
+    bgClass: BG_UTILITY_ERROR_50,
+    borderClass: BORDER_UTILITY_ERROR_200,
     icon: Alert,
   },
   [EntityType.KPI]: {

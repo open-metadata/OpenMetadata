@@ -55,11 +55,16 @@ export const HOVER_CARD_FAMILY_BY_TYPE: Partial<
   [EntityType.PERSONA]: 'people',
   [EntityType.TEST_CASE]: 'quality',
   [EntityType.TEST_SUITE]: 'quality',
+  [EntityType.TEST_DEFINITION]: 'quality',
+  [EntityType.INCIDENT]: 'quality',
+  [EntityType.KPI]: 'quality',
+  [EntityType.EVENT_SUBSCRIPTION]: 'quality',
+  [EntityType.ALERT]: 'quality',
+  [EntityType.DATA_INSIGHT_CHART]: 'quality',
   [EntityType.BOT]: 'ai',
   [EntityType.APPLICATION]: 'app',
   [EntityType.APP_MARKET_PLACE_DEFINITION]: 'app',
   [EntityType.KNOWLEDGE_PAGE]: 'app',
-  [EntityType.KPI]: 'app',
 };
 
 export const DEFAULT_HOVER_CARD_FAMILY: ContextCardFamily = 'service';

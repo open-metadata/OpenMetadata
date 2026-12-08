@@ -216,7 +216,7 @@ export const useEntityHoverCard = (
     isUnavailable: entityFailed && !isForbidden(entityQuery.error),
     isLoaded: entity !== undefined,
     viewMoreHref: isConfigSettled
-      ? getHoverCardViewMoreHref(entityType, fqn, config)
+      ? getHoverCardViewMoreHref(entityType, fqn, config, entity)
       : undefined,
   };
 };
