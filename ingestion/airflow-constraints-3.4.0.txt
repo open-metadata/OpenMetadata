@@ -1,5 +1,5 @@
 #
-# Security overrides: dnspython, filelock, tornado, pyarrow, pydantic, adbc-driver-flightsql, apache-airflow-providers-cncf-kubernetes, asyncssh, litellm.
+# Security overrides: dnspython, filelock, tornado, pyarrow, pydantic, adbc-driver-flightsql, apache-airflow-providers-cncf-kubernetes, asyncssh, litellm, httpx2, httpcore2.
 # Re-apply these overrides after regenerating from upstream: ADR:2026-10-23-ingestion-images-pin-python-security-packages-in-tree
 # This constraints file was automatically generated on 2026-11-06T12:16:53.830957
 # via `uv pip install --resolution highest` for the "v3-4-test" branch of Airflow.
@@ -415,12 +415,12 @@ hdfs==2.7.3
 hf-xet==1.8.0
 hmsclient==0.1.1
 hpack==4.2.0
-httpcore2==2.16.0
+httpcore2==2.18.0
 httpcore==1.0.9
 httplib2==0.32.1
 httpr==0.7.8
 httptools==0.9.0
-httpx2==2.16.0
+httpx2==2.18.0
 httpx==0.28.1
 huggingface_hub==2.4.0
 humanize==4.16.0
