@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ContextCard } from '@openmetadata/ui-core-components';
+import { Badge, ContextCard } from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
 import searchClassBase from '../../../utils/SearchClassBase';
+import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
 import { EntityHoverCardDetails } from '../EntityHoverCardDetails/EntityHoverCardDetails';
 
 export interface EntityHoverCardBodyProps {
@@ -25,6 +26,8 @@ export interface EntityHoverCardBodyProps {
   viewMoreHref?: string;
   /** Shown with the type visuals, e.g. a pipeline run status on a lineage edge. */
   extraInfo?: ReactNode;
+  /** In place of `view.title`, when the title is a control, such as a user card's profile link. */
+  title?: ReactNode;
 }
 
 /** The hover card's slots for one entity. The card and its surface come from `ContextHoverCard`. */
@@ -34,6 +37,7 @@ export const EntityHoverCardBody = ({
   isUnavailable = false,
   viewMoreHref,
   extraInfo,
+  title,
 }: EntityHoverCardBodyProps) => {
   const { t } = useTranslation();
   const status = isForbidden ? undefined : view.status;
@@ -65,10 +69,23 @@ export const EntityHoverCardBody = ({
         />
       )}
       <ContextCard.Header
-        icon={searchClassBase.getEntityIconMapper()[view.entityType]?.icon}
+        icon={
+          view.avatarName ? (
+            <ProfilePicture name={view.avatarName} size="md" />
+          ) : (
+            searchClassBase.getEntityIconMapper()[view.entityType]?.icon
+          )
+        }
         iconSrc={view.iconSrc}
         path={view.path}
-        title={view.title}
+        title={title ?? view.title}
+        titleBadge={
+          view.titleBadge && (
+            <Badge color={view.titleBadge.color} size="sm" type="color">
+              {view.titleBadge.label}
+            </Badge>
+          )
+        }
         typeLabel={view.typeLabel}
       />
       {content}

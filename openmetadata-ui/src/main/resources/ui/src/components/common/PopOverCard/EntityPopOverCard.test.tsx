@@ -640,7 +640,8 @@ describe('Test EntityPopoverCard component', () => {
 
     await waitFor(() =>
       expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
-        fields: [EntityType.BOT],
+        fields: 'botUser',
+        include: 'all',
       })
     );
   });
@@ -678,7 +679,8 @@ describe('Test EntityPopoverCard component', () => {
 
     await waitFor(() =>
       expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
-        fields: [EntityType.BOT],
+        fields: 'botUser',
+        include: 'all',
       })
     );
   });
@@ -715,7 +717,7 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '')
+      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, 'policies,teams')
     );
   });
 
@@ -734,7 +736,7 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '')
+      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, 'policies,teams')
     );
   });
 
@@ -842,7 +844,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getTeamByName).toHaveBeenCalledWith(mockTeamFQN)
+      expect(getTeamByName).toHaveBeenCalledWith(mockTeamFQN, {
+        fields: 'userCount,childrenCount,defaultRoles,parents',
+        include: 'all',
+      })
     );
   });
 
@@ -856,7 +861,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getUserByName).toHaveBeenCalledWith(mockUserFQN)
+      expect(getUserByName).toHaveBeenCalledWith(mockUserFQN, {
+        fields: 'teams,roles,personas,defaultPersona,domains,profile',
+        include: 'all',
+      })
     );
   });
 
@@ -956,7 +964,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getPersonaByName).toHaveBeenCalledWith(mockPersonaFQN)
+      expect(getPersonaByName).toHaveBeenCalledWith(
+        mockPersonaFQN,
+        'userCount,domains'
+      )
     );
   });
 

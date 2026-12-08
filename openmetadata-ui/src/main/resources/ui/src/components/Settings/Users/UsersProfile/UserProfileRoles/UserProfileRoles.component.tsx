@@ -37,7 +37,6 @@ import { searchRoles } from '../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import Chip from '../../../../common/Chip/Chip.component';
-import '../../users.less';
 import UserProfileInheritedRoles from '../UserProfileInheritedRoles/UserProfileInheritedRoles.component';
 import { UserProfileRolesProps } from './UserProfileRoles.interface';
 
@@ -262,7 +261,10 @@ const UserProfileRoles = ({
                     <div className="d-flex flex-start items-center">
                       <ActivityOwnerChanged size={16} />
                     </div>
-                    <Typography className="user-profile-edit-popover-card-title">
+                    <Typography
+                      className="user-profile-edit-popover-card-title"
+                      size="text-sm"
+                      weight="semibold">
                       {t('label.role-plural')}
                     </Typography>
                   </div>

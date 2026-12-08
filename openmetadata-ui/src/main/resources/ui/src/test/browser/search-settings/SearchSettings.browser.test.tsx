@@ -30,9 +30,12 @@ const openSearchSettings = async () => {
   await renderWithToasts('/settings/preferences/search-settings');
 
   await expect
-    .element(page.getByTestId('enable-roles-polices-in-search-switch'), {
-      timeout: scaled(60_000),
-    })
+    .element(
+      page.getByTestId(`global-setting-edit-icon-${MAX_AGGREGATE_SIZE}`),
+      {
+        timeout: scaled(60_000),
+      }
+    )
     .toBeVisible();
 
   return server;
@@ -57,18 +60,12 @@ const editMaxAggregateSize = async (value: string) => {
 };
 
 describe('Settings › Search settings', suiteTimeout(150_000), () => {
-  test('roles and policies, field value boosts and limits save the whole config', async () => {
+  test('field value boosts and limits save the whole config', async () => {
     const server = await openSearchSettings();
 
-    await userEvent.click(
-      page.getByTestId('enable-roles-polices-in-search-switch')
-    );
-
-    await expect.poll(() => server.setting.puts.length).toBe(1);
-
-    expect(savedGlobals(server, 0)?.enableAccessControl).toBe(true);
-
-    await toastShows(/Search Settings updated successfully/);
+    await expect
+      .element(page.getByTestId('enable-roles-polices-in-search-switch'))
+      .not.toBeInTheDocument();
 
     await userEvent.click(page.getByTestId('add-field-value-boost-btn'));
     const dialog = page.getByTestId('field-value-boost-dialog');
@@ -84,17 +81,17 @@ describe('Settings › Search settings', suiteTimeout(150_000), () => {
 
     await userEvent.click(dialog.getByTestId('save-field-value-boost'));
 
-    await expect.poll(() => server.setting.puts.length).toBe(2);
+    await expect.poll(() => server.setting.puts.length).toBe(1);
 
-    expect(savedGlobals(server, 1)?.fieldValueBoosts).toContainEqual({
+    expect(savedGlobals(server, 0)?.fieldValueBoosts).toContainEqual({
       field: 'totalVotes',
       factor: 25.6,
       modifier: 'none',
       missing: 0,
       condition: { range: {} },
     });
-    // The earlier toggle is kept, not reverted by the next save.
-    expect(savedGlobals(server, 1)?.enableAccessControl).toBe(true);
+
+    await toastShows(/Search Settings updated successfully/);
 
     await expect.element(dialog).not.toBeInTheDocument();
 
@@ -104,18 +101,18 @@ describe('Settings › Search settings', suiteTimeout(150_000), () => {
     const row = page.getByRole('row').filter({ hasText: 'totalVotes' });
     await userEvent.click(row.getByTestId('delete-field-value-boost-btn'));
 
-    await expect.poll(() => server.setting.puts.length).toBe(3);
+    await expect.poll(() => server.setting.puts.length).toBe(2);
 
     expect(
-      savedGlobals(server, 2)?.fieldValueBoosts?.map(({ field }) => field)
+      savedGlobals(server, 1)?.fieldValueBoosts?.map(({ field }) => field)
     ).not.toContain('totalVotes');
     await expect.element(row).not.toBeInTheDocument();
 
     await editMaxAggregateSize('2000');
 
-    await expect.poll(() => server.setting.puts.length).toBe(4);
+    await expect.poll(() => server.setting.puts.length).toBe(3);
 
-    expect(savedGlobals(server, 3)?.maxAggregateSize).toBe(2000);
+    expect(savedGlobals(server, 2)?.maxAggregateSize).toBe(2000);
     await expect
       .element(page.getByTestId(`global-setting-value-${MAX_AGGREGATE_SIZE}`))
       .toHaveTextContent('2000');

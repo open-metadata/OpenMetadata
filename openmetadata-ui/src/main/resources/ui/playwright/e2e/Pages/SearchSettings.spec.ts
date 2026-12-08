@@ -146,12 +146,9 @@ test.describe('Search Settings', () => {
       async ({ page }) => {
         await settingClick(page, GlobalSettingOptions.SEARCH_SETTINGS);
 
-        const enableRolesPolicesInSearchSwitch = page.getByTestId(
-          'enable-roles-polices-in-search-switch'
-        );
-
-        await enableRolesPolicesInSearchSwitch.click();
-        await toastNotification(page, /Search Settings updated successfully/);
+        await expect(
+          page.getByTestId('enable-roles-polices-in-search-switch')
+        ).toHaveCount(0);
 
         // Add and remove field value boost
         await page.getByTestId('add-field-value-boost-btn').click();

@@ -575,6 +575,18 @@ describe('getTrimmedHtmlContent', () => {
     expect(getTrimmedHtmlContent(html, 50)).toBe(html);
   });
 
+  it('should drop trailing punctuation before the ellipsis', () => {
+    expect(
+      getTrimmedHtmlContent(
+        '<p>Exported from Pylon. It brings together</p>',
+        21
+      )
+    ).toBe('<p>Exported from Pylon...</p>');
+    expect(
+      getTrimmedHtmlContent('<p>Records (requester, account, status)</p>', 25)
+    ).toBe('<p>Records (requester...</p>');
+  });
+
   it('should keep more than three short blocks when the text fits the limit', () => {
     const html = '<p>a</p><p>b</p><p>c</p><p>d</p>';
 
