@@ -87,7 +87,7 @@
     {
       "name": "filterByAnyDataProductMembershipChange",
       "fullyQualifiedName": "eventSubscription.filterByAnyDataProductMembershipChange",
-      "displayName": "Data Product Membership Changed (All Data Products)",
+      "displayName": "Asset Added or Removed (All Data Products)",
       "description": "An asset joins or leaves any data product.",
       "effect": "include",
       "condition": "matchDataProductMembershipChange()",
@@ -97,7 +97,7 @@
     {
       "name": "filterBySelectedDataProductMembershipChange",
       "fullyQualifiedName": "eventSubscription.filterBySelectedDataProductMembershipChange",
-      "displayName": "Data Product Membership Changed (Selected Data Products)",
+      "displayName": "Asset Added or Removed (Selected Data Products)",
       "description": "An asset joins or leaves one of the selected data products.",
       "effect": "include",
       "condition": "matchDataProductMembershipChangeFor(${dataProductIdList})",
