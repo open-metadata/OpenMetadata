@@ -16,6 +16,10 @@
  */
 export interface OntologyFindStatementRequest {
     /**
+     * Columns and tables the statement must not return. Leave it out to return every column.
+     */
+    mask?: Mask;
+    /**
      * Text to look for in the display name. Empty text matches every record. Text with no
      * uppercase letter matches without regard to case. Text with an uppercase letter is
      * compared as the engine compares the column. It takes at most 256 characters and no
@@ -24,6 +28,41 @@ export interface OntologyFindStatementRequest {
      */
     matchText?: string;
     version?:   Version;
+}
+
+/**
+ * Columns and tables the statement must not return. Leave it out to return every column.
+ *
+ * Columns and tables whose values a statement must not return. A masked column that is not
+ * a key column is written as `NULL AS <name>`. A masked column is still used to join,
+ * filter and order, and a key column is still returned, flagged `masked` in the plan. A
+ * request that sets match text against a masked display name column is a 400, because the
+ * match would reveal the values.
+ */
+export interface Mask {
+    /**
+     * Columns withheld from tables that are otherwise returned.
+     */
+    columns?: MaskedColumns[];
+    /**
+     * Ids of tables withheld whole: every column of the table that is not part of a key.
+     */
+    tables?: string[];
+}
+
+/**
+ * Columns of one table that a statement withholds.
+ */
+export interface MaskedColumns {
+    /**
+     * Names of the columns, as the table holds them. A nested column is named by its dotted
+     * path, and naming a top-level column withholds every column below it.
+     */
+    names: string[];
+    /**
+     * Id of the table.
+     */
+    table: string;
 }
 
 /**
