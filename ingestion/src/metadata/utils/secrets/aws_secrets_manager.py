@@ -27,7 +27,7 @@ from metadata.utils.secrets.aws_based_secrets_manager import (
     NULL_VALUE,
     AWSBasedSecretsManager,
 )
-from metadata.utils.secrets.secrets_manager import logger
+from metadata.utils.secrets.secrets_manager import describe_error, loggable_reference, logger, scrub_for_reference
 
 
 class AWSSecretsManager(AWSBasedSecretsManager):
@@ -51,11 +51,13 @@ class AWSSecretsManager(AWSBasedSecretsManager):
         try:
             kwargs = {"SecretId": secret_id}
             response = self.client.get_secret_value(**kwargs)
-            logger.debug("Got value for secret %s.", secret_id)
+            logger.debug("Got value for secret %s.", loggable_reference(secret_id))
         except ClientError as err:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Couldn't get value for secret [{secret_id}]: {err}")
+            logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
+            logger.error(
+                f"Couldn't get value for secret [{loggable_reference(secret_id)}]: {describe_error(err, secret_id)}"
+            )
             raise err  # noqa: TRY201
         if "SecretString" in response:
             return response["SecretString"] if response["SecretString"] != NULL_VALUE else None
-        raise ValueError(f"SecretString for secret [{secret_id}] not present in the response.")
+        raise ValueError(f"SecretString for secret [{loggable_reference(secret_id)}] not present in the response.")

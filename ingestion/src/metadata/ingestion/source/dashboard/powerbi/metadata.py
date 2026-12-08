@@ -67,7 +67,7 @@ from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
-from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
+from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
@@ -734,17 +734,6 @@ class PowerbiSource(DashboardServiceSource):
                         display_name=page.displayName or page.name,
                         source_url=self._get_report_url(workspace_id, dashboard_details, page_name=page.name),
                     )
-
-    def yield_dashboard_chart_lineage(self, _) -> Iterable[Either[OMetaLineageRequest]]:
-        """
-        Dashboard -> Chart edges for every dashboard and report of the workspace. One
-        yield_dashboard call yields them all, so the context only names the last one
-        """
-        if not self.state.filtered_dashboards:
-            return
-        yield Either(right=Barrier(reason="dashboard_chart_lineage_flush"))  # pyright: ignore[reportCallIssue]
-        for dashboard in self.state.filtered_dashboards:
-            yield from self._dashboard_chart_lineage(dashboard.id)
 
     def mark_charts_as_deleted(self) -> Iterable[Either]:
         """

@@ -18,10 +18,7 @@ import { noop } from 'lodash';
 import { useCallback } from 'react';
 import { PressEvent } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../../generated/entity/activity/activityEvent';
 import { ReactionType } from '../../../../generated/type/reaction';
 import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
@@ -86,7 +83,6 @@ function ActivityEventFooter({
             />
             <Reactions
               reactions={activity.reactions ?? []}
-              variant={ReactionsVariant.Pill}
               onReactionSelect={onReactionUpdate ?? noop}
             />
           </Box>

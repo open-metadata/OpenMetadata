@@ -20,7 +20,9 @@ const mockAddReplyReaction = jest.fn();
 const mockRemoveReplyReaction = jest.fn();
 const mockShowErrorToast = jest.fn();
 let mockDeleteAccess: string | undefined;
-let mockCurrentUser: { name?: string; isAdmin?: boolean } = { name: 'bob' };
+let mockCurrentUser: { id?: string; name?: string; isAdmin?: boolean } = {
+  name: 'bob',
+};
 
 jest.mock('rest/conversationsAPI', () => ({
   patchConversationReply: (...a: unknown[]) => mockPatchReply(...a),
@@ -51,6 +53,8 @@ jest.mock('utils/ToastUtils', () => ({
 }));
 
 jest.mock('utils/FeedUtilsPure', () => ({
+  canDeleteFeedPost: jest.requireActual('utils/FeedUtilsPure')
+    .canDeleteFeedPost,
   getFrontEndFormat: (m: string) => m,
   MarkdownToHTMLConverter: { makeHtml: (m: string) => m },
 }));
@@ -223,7 +227,7 @@ const renderThread = (
 describe('ActivityThread', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockCurrentUser = { name: 'bob' };
+    mockCurrentUser = { id: 'bob', name: 'bob' };
     mockDeleteAccess = 'conditionalAllow';
   });
 
@@ -299,8 +303,30 @@ describe('ActivityThread', () => {
       expect(onChanged).toHaveBeenCalled();
     });
 
-    it('closes the confirmation and toasts once when the delete fails', async () => {
-      mockDeleteReply.mockRejectedValue(new Error('403'));
+    it('keeps the confirmation open to retry when the delete fails on the server', async () => {
+      mockDeleteReply.mockRejectedValueOnce({ response: { status: 500 } });
+      renderThread();
+
+      fireEvent.click(screen.getByTestId('delete-message'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirm-delete-message'));
+      });
+
+      expect(mockShowErrorToast).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('confirm-delete-message')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirm-delete-message'));
+      });
+
+      expect(mockDeleteReply).toHaveBeenCalledTimes(2);
+      expect(
+        screen.queryByTestId('confirm-delete-message')
+      ).not.toBeInTheDocument();
+    });
+
+    it('closes the confirmation when the delete is refused, since a retry fails the same way', async () => {
+      mockDeleteReply.mockRejectedValueOnce({ response: { status: 403 } });
       renderThread();
 
       fireEvent.click(screen.getByTestId('delete-message'));
@@ -341,7 +367,7 @@ describe('ActivityThread', () => {
       ['anyone while access is unknown', 'alice', undefined, {}, false],
     ])('offers delete to %s: %s', (_, author, access, user, isShown) => {
       mockDeleteAccess = access;
-      mockCurrentUser = { name: 'bob', ...user };
+      mockCurrentUser = { id: 'bob', name: 'bob', ...user };
       renderThread([reply(author)]);
 
       expect(screen.queryAllByTestId('delete-message')).toHaveLength(

@@ -176,7 +176,7 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
     ['glossary', 'glossaries', GLOSSARY.fullyQualifiedName],
     ['term', 'glossaryTerms', `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`],
   ])(
-    'a %s the reader may not see sends them to the permission page',
+    'a %s the reader may not see shows the empty state, not the permission page',
     async (_, endpoint, fqn) => {
       // Listings leave out what a deny rule refuses
       // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read),
@@ -195,12 +195,15 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       await renderApp(`/glossary/${fqn}`);
 
       await expect
-        .element(page.getByTestId('permission-error-placeholder'), {
+        .element(page.getByText('No data available'), {
           timeout: scaled(60_000),
         })
         .toBeVisible();
 
-      expect(currentUrl()).toBe('/403');
+      expect(
+        page.getByTestId('permission-error-placeholder').query()
+      ).toBeNull();
+      expect(currentUrl()).toBe(`/glossary/${fqn}`);
     }
   );
 
@@ -222,8 +225,30 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       const parent = (await (
         await fetch(`/api/v1/glossaryTerms/name/${parentFqn}`)
       ).json()) as GlossaryTerm;
+      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
+      const term = (await (
+        await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
+      ).json()) as GlossaryTerm;
       const moves: unknown[] = [];
       worker.use(
+        // The dialog polls the term until it sits under the new parent. No
+        // FQN, so the dialog closes in place instead of routing to a new page.
+        http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
+          if (params.id !== term.id || moves.length === 0) {
+            return undefined;
+          }
+
+          return HttpResponse.json({
+            ...term,
+            fullyQualifiedName: undefined,
+            ...(target === 'term'
+              ? { parent: { id: parent.id, type: 'glossaryTerm' } }
+              : {
+                  parent: undefined,
+                  glossary: { id: OTHER.id, type: 'glossary' },
+                }),
+          });
+        }),
         // The picker's term search: matching terms nested under their glossary.
         http.get('/api/v1/search/query', ({ request }) => {
           const params = new URL(request.url).searchParams;
@@ -244,7 +269,6 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
           });
         })
       );
-      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
       await renderApp(`/glossary/${fqn}`);
 
       await expect
@@ -271,7 +295,9 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       await userEvent.click(node);
       await userEvent.click(modal.getByRole('button', { name: 'Save' }));
 
-      await expect.element(modal).not.toBeInTheDocument();
+      await expect
+        .element(modal, { timeout: scaled(15_000) })
+        .not.toBeInTheDocument();
 
       expect(moves).toEqual([
         {
@@ -284,4 +310,35 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       ]);
     }
   );
+
+  test('cancelling the change-parent dialog sends nothing', async () => {
+    serveGlossaryPage([
+      { glossary: GLOSSARY, terms: [{ name: 'PW_Header_Term' }] },
+    ]);
+    const moves: unknown[] = [];
+    worker.use(
+      http.put('/api/v1/glossaryTerms/:id/moveAsync', async ({ request }) => {
+        moves.push(await request.json());
+
+        return HttpResponse.json({ jobId: 'move-job-1' });
+      })
+    );
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}.PW_Header_Term`);
+
+    await expect
+      .element(page.getByTestId('entity-header-display-name'), {
+        timeout: scaled(60_000),
+      })
+      .toHaveTextContent('PW_Header_Term');
+
+    await openManageMenu('change-parent-button');
+    const modal = page.getByTestId('change-parent-hierarchy-modal');
+    await userEvent.click(modal.getByRole('button', { name: 'Cancel' }));
+
+    await expect.element(modal).not.toBeInTheDocument();
+
+    await networkIdle();
+
+    expect(moves).toEqual([]);
+  });
 });

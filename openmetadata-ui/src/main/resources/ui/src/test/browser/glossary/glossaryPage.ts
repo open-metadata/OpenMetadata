@@ -32,6 +32,8 @@ export interface TermNode {
   name: string;
   status?: EntityStatus;
   children?: TermNode[];
+  /** Terms it relates to, by FQN (any glossary served alongside), with the relation type. */
+  related?: { fqn: string; relationType?: string }[];
 }
 
 export const glossaryOf = (name: string, i: number): Glossary => ({
@@ -121,10 +123,32 @@ export const serveGlossaryPage = (
 ) => {
   const requests: TermRequest[] = [];
   const terms = glossaries.flatMap(({ glossary, terms: roots }, i) =>
-    flatten(glossary, roots, `7c2e3f9b-000${i}`)
+    flatten(glossary, roots, `7c2e3f${(0xa0 + i).toString(16)}`)
   );
   const byFqn = (fqn: string) =>
     terms.find((t) => t.fullyQualifiedName === fqn);
+  const nodes = (roots: TermNode[], parentFqn: string): [TermNode, string][] =>
+    roots.flatMap((n) => [
+      [n, `${parentFqn}.${n.name}`] as [TermNode, string],
+      ...nodes(n.children ?? [], `${parentFqn}.${n.name}`),
+    ]);
+  // Relations are stored on both ends, as the server does.
+  glossaries.forEach(({ glossary, terms: roots }) =>
+    nodes(roots, glossary.fullyQualifiedName ?? '').forEach(([node, fqn]) =>
+      node.related?.forEach(({ fqn: other, relationType = 'relatedTo' }) => {
+        const from = byFqn(fqn) as GlossaryTerm;
+        const to = byFqn(other) as GlossaryTerm;
+        from.relatedTerms = [
+          ...(from.relatedTerms ?? []),
+          { relationType, term: ref(to, 'glossaryTerm') },
+        ];
+        to.relatedTerms = [
+          ...(to.relatedTerms ?? []),
+          { relationType, term: ref(from, 'glossaryTerm') },
+        ];
+      })
+    )
+  );
   const statusFilter = (csv: string | null) => (t: GlossaryTerm) =>
     !csv || csv.split(',').includes(t.entityStatus ?? '');
   const descendants = (fqn: string) =>
@@ -154,6 +178,14 @@ export const serveGlossaryPage = (
           ?.glossary
       )
     ),
+    http.get('/api/v1/glossaryTerms/byIds', ({ request }) => {
+      const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(
+        ','
+      );
+
+      // A plain array, unlike the paged listings.
+      return HttpResponse.json(terms.filter((t) => ids.includes(t.id)));
+    }),
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))
     ),

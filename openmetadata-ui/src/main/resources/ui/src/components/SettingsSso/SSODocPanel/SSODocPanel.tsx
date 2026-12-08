@@ -23,7 +23,11 @@ import {
 import ServiceDocPanel from '../../common/ServiceDocPanel/ServiceDocPanel';
 import SsoProviderIcon from '../SsoProviderIcon/SsoProviderIcon';
 import './sso-doc-panel.less';
-import { FIELD_MAPPINGS, PROVIDER_FILE_MAP } from './SSODocPanel.constants';
+import {
+  EXACT_FIELD_MAPPINGS,
+  FIELD_MAPPINGS,
+  PROVIDER_FILE_MAP,
+} from './SSODocPanel.constants';
 
 interface SSODocPanelProp {
   serviceName: string;
@@ -43,6 +47,10 @@ const resolveActiveField = (activeField?: string): string | undefined => {
   const parts = activeField.split('/');
   const fieldName = parts[parts.length - 1] ?? '';
   const lowerFieldName = fieldName.toLowerCase();
+
+  if (EXACT_FIELD_MAPPINGS[fieldName]) {
+    return EXACT_FIELD_MAPPINGS[fieldName];
+  }
 
   if (FIELD_MAPPINGS[fieldName]) {
     return FIELD_MAPPINGS[fieldName];

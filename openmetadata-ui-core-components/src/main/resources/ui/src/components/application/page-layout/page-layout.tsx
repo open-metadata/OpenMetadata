@@ -241,6 +241,17 @@ type PageLayoutComponent = typeof PageLayoutRoot & {
   RightPanel: typeof PageLayoutRightPanel;
 };
 
+/**
+ * **What it is:** the page frame: `PageLayout.PageHeader` (or `.Header`), `.Content`, optional
+ * `.LeftPanel`/`.RightPanel`.
+ *
+ * **Use for** every page. **Don't** hand-roll a page wrapper or use the legacy `PageLayoutV1` for
+ * new pages.
+ *
+ * **In AI mode:** `scroll="page"` for list and detail pages; content in `Box
+ * direction="col" gap={4} className="tw:px-2"`. The AI shell itself is a `PageLayout` with a
+ * `LeftPanel` sidebar.
+ */
 export const PageLayout = PageLayoutRoot as PageLayoutComponent;
 PageLayout.Header = PageLayoutHeader;
 PageLayout.PageHeader = PageLayoutPageHeader;

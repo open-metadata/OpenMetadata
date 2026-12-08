@@ -262,6 +262,9 @@ const AddCustomProperty = ({
     return (
       <SlideoutMenu
         isDismissable
+        aria-label={t('label.add-entity', {
+          entity: t('label.custom-property'),
+        })}
         className="tw:z-1000"
         data-testid="add-custom-property-drawer"
         isOpen={open}

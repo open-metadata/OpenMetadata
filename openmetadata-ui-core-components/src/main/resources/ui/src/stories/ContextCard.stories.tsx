@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { ContextCard } from '../components/application/context-card/context-card';
 import type { ContextCardRow } from '../components/application/context-card/context-card.types';
@@ -25,6 +25,7 @@ import { Box } from '../components/base/box/box';
 import { ProgressBar } from '../components/base/progress-indicators/progress-indicators';
 import { Typography } from '../components/foundations/typography';
 import {
+  ApiEndpoint,
   Application,
   Bot,
   Column,
@@ -36,6 +37,7 @@ import {
   GlossaryTerm,
   MlModel,
   Pipeline,
+  Query,
   Table,
   TestCase,
   TestSuite,
@@ -110,7 +112,7 @@ export const DataAsset: Story = {
         pills={[
           { label: 'Rows', value: 14_200 },
           { label: 'Columns', value: 12 },
-          { label: 'Last profiled', value: 'Today' },
+          { label: 'Last profiled', value: ago(3 * HOUR) },
         ]}
       />
       <ContextCard.Rows
@@ -124,6 +126,60 @@ export const DataAsset: Story = {
           },
         ]}
       />
+    </ContextCard>
+  ),
+};
+
+export const QueryPreview: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Header
+        icon={Query}
+        path={['snowflake_prod']}
+        title="Top customers last 30d"
+        typeLabel="Query"
+      />
+      <ContextCard.Code>
+        {`SELECT customer_id, SUM(total) AS revenue
+FROM orders
+WHERE ordered_at > CURRENT_DATE - 30
+GROUP BY customer_id`}
+      </ContextCard.Code>
+      <ContextCard.Pills
+        pills={[
+          { label: 'Duration', value: '2.4 s' },
+          { label: 'Ran', value: ago(DAY) },
+        ]}
+      />
+      <ContextCard.Rows rows={[owners('Laura Gómez')]} />
+    </ContextCard>
+  ),
+};
+
+export const ApiEndpointMethod: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Header
+        icon={ApiEndpoint}
+        path={['Orders API']}
+        title="getOrder"
+        typeLabel="API endpoint"
+      />
+      <ContextCard.Visual>
+        <Badge color="success" size="sm" type="color">
+          GET
+        </Badge>
+        <Typography size="text-sm" weight="medium">
+          /orders/{'{id}'}
+        </Typography>
+      </ContextCard.Visual>
+      <ContextCard.Pills
+        pills={[
+          { label: 'Request', value: '2 fields' },
+          { label: 'Response', value: '17 fields' },
+        ]}
+      />
+      <ContextCard.Rows rows={[owners('Orders Team')]} />
     </ContextCard>
   ),
 };
@@ -160,6 +216,48 @@ export const ServiceAndHierarchy: Story = {
         ]}
       />
     </ContextCard>
+  ),
+};
+
+// A stand-in for a connector logo: the app passes the service type's logo URL.
+const CONNECTOR_LOGO = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z" fill="steelblue"/></svg>'
+)}`;
+
+/** `iconSrc` draws a logo in the family tile; a logo that fails to load leaves the glyph. */
+export const ServiceConnectorLogo: Story = {
+  render: () => (
+    <Box direction="col" gap={4}>
+      <ContextCard family="service">
+        <ContextCard.Status
+          label="Connection OK"
+          status="success"
+          time={ago(HOUR)}
+        />
+        <ContextCard.Header
+          icon={DatabaseService}
+          iconSrc={CONNECTOR_LOGO}
+          title="snowflake_prod"
+          typeLabel="Database service"
+        />
+        <ContextCard.Pills
+          pills={[
+            { label: 'Runner', value: 'collate-runner-1' },
+            { label: 'Ingestion', value: '4 pipelines' },
+            { label: 'Last run', value: ago(5 * HOUR) },
+          ]}
+        />
+        <ContextCard.Rows rows={[owners('Data Platform Team')]} />
+      </ContextCard>
+      <ContextCard family="service">
+        <ContextCard.Header
+          icon={DatabaseService}
+          iconSrc="/missing-connector-logo.svg"
+          title="legacy_warehouse"
+          typeLabel="Database service"
+        />
+      </ContextCard>
+    </Box>
   ),
 };
 
@@ -388,6 +486,47 @@ export const QualitySuccess: Story = {
       <ContextCard.Pills
         pills={[{ label: 'Last result', value: 'Passed', tone: 'success' }]}
       />
+    </ContextCard>
+  ),
+};
+
+// An open incident shows in a strip below the card, in the status colour.
+export const OpenIncident: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Status
+        label="2 tests failing"
+        status="error"
+        time={ago(40 * MINUTE)}
+      />
+      <ContextCard.Header
+        icon={Table}
+        path={['snowflake_prod', 'ecommerce_db', 'shopify']}
+        title="dim_address_clean"
+        typeLabel="Table"
+      />
+      <ContextCard.Description text="Cleaned address dimension, one row per customer shipping address." />
+      <ContextCard.Pills
+        pills={[
+          { label: 'Tier', value: 'Tier 1' },
+          { label: 'Rows', value: 14_200 },
+          { label: 'Columns', value: 12 },
+        ]}
+      />
+      <ContextCard.Rows
+        rows={[
+          owners('Analytics Team', 'Laura Gómez'),
+          {
+            kind: 'chips',
+            id: 'tags',
+            label: 'Tags',
+            chips: [tagChip('PII.Sensitive'), tagChip('Data Eng.')],
+          },
+        ]}
+      />
+      <ContextCard.Strip tone="error">
+        Incident · Open · Severity 2 · Alec Kane
+      </ContextCard.Strip>
     </ContextCard>
   ),
 };

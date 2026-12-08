@@ -11,20 +11,18 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
-import { EntityTabs } from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/entity/type';
+import { useIsAiMode } from '../../../hooks/useAppMode';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import {
   mockedGlossaryTerms,
   MOCK_ASSETS_DATA,
   MOCK_PERMISSIONS,
 } from '../../../mocks/Glossary.mock';
 import { searchQuery } from '../../../rest/searchAPI';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-} from '../../../utils/FeedUtilsPure';
 import glossaryTermClassBase from '../../../utils/Glossary/GlossaryTermClassBase';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -32,25 +30,19 @@ import GlossaryTerms from './GlossaryTermsV1.component';
 
 const mockPush = jest.fn();
 
-jest.mock('../../../utils/FeedUtilsPure', () => {
-  const actual = jest.requireActual('../../../utils/FeedUtilsPure');
+jest.mock('../../../hooks/useAppMode', () => ({
+  ...jest.requireActual('../../../hooks/useAppMode'),
+  useIsAiMode: jest.fn().mockReturnValue(false),
+}));
 
-  return {
-    ...actual,
-    fetchEntityTaskCountsInto: jest.fn(actual.fetchEntityTaskCountsInto),
-    fetchEntityActivityCountInto: jest.fn(actual.fetchEntityActivityCountInto),
-  };
-});
-
-const restoreFeedCountFetchers = () => {
-  const actual = jest.requireActual('../../../utils/FeedUtilsPure');
-  (fetchEntityTaskCountsInto as jest.Mock).mockImplementation(
-    actual.fetchEntityTaskCountsInto
-  );
-  (fetchEntityActivityCountInto as jest.Mock).mockImplementation(
-    actual.fetchEntityActivityCountInto
-  );
-};
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
+}));
 
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -94,6 +86,10 @@ jest.mock('../GlossaryTermTab/GlossaryTermTab.component', () =>
 );
 jest.mock('../GlossaryHeader/GlossaryHeader.component', () =>
   jest.fn().mockReturnValue(<div>GlossaryHeader.component</div>)
+);
+jest.mock(
+  '../../governance/glossary/GlossaryReview/GlossaryTermAiDraftNotice',
+  () => jest.fn().mockReturnValue(<div data-testid="ai-draft-notice" />)
 );
 jest.mock('../../Customization/GenericTab/GenericTab', () => ({
   GenericTab: jest.fn().mockImplementation(() => <div>GenericTab</div>),
@@ -192,6 +188,9 @@ describe('Test Glossary-term component', () => {
       });
 
     expect(mockPush).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole('tabpanel')).getByTestId('ai-draft-notice')
+    ).toBeInTheDocument();
   });
 
   it('Should render GlossaryTermTab component', async () => {
@@ -217,6 +216,7 @@ describe('Test Glossary-term component', () => {
       'label.custom-property-plural',
       'label.data-observability',
     ]);
+    expect(screen.queryByTestId('ai-draft-notice')).not.toBeInTheDocument();
   });
 
   it('should call getGlossaryTermDetailPageTabs without onExtensionUpdate', async () => {
@@ -241,12 +241,6 @@ describe('Test Glossary-term component', () => {
   });
 
   it('should fetch feed counts on mount when not in version view', async () => {
-    const fetchTaskCountsSpy = (
-      fetchEntityTaskCountsInto as jest.Mock
-    ).mockImplementation(jest.fn());
-    const fetchActivityCountSpy = (
-      fetchEntityActivityCountInto as jest.Mock
-    ).mockImplementation(jest.fn());
     const useRequiredParamsMock = useRequiredParams as jest.Mock;
     useRequiredParamsMock.mockReturnValue({
       tab: EntityTabs.OVERVIEW,
@@ -257,19 +251,14 @@ describe('Test Glossary-term component', () => {
 
     await screen.findByTestId('glossary-term');
 
-    expect(fetchTaskCountsSpy).toHaveBeenCalled();
-    expect(fetchActivityCountSpy).toHaveBeenCalled();
-
-    restoreFeedCountFetchers();
+    expect(useEntityFeedCounts).toHaveBeenCalledWith(
+      EntityType.GLOSSARY_TERM,
+      mockProps.glossaryTerm.fullyQualifiedName,
+      { enabled: true }
+    );
   });
 
   it('should not fetch feed counts when in version view', async () => {
-    const fetchTaskCountsSpy = (
-      fetchEntityTaskCountsInto as jest.Mock
-    ).mockImplementation(jest.fn());
-    const fetchActivityCountSpy = (
-      fetchEntityActivityCountInto as jest.Mock
-    ).mockImplementation(jest.fn());
     const useRequiredParamsMock = useRequiredParams as jest.Mock;
     useRequiredParamsMock.mockReturnValue({
       tab: EntityTabs.OVERVIEW,
@@ -280,10 +269,11 @@ describe('Test Glossary-term component', () => {
 
     await screen.findByTestId('glossary-term');
 
-    expect(fetchTaskCountsSpy).not.toHaveBeenCalled();
-    expect(fetchActivityCountSpy).not.toHaveBeenCalled();
-
-    restoreFeedCountFetchers();
+    expect(useEntityFeedCounts).toHaveBeenCalledWith(
+      EntityType.GLOSSARY_TERM,
+      mockProps.glossaryTerm.fullyQualifiedName,
+      { enabled: false }
+    );
   });
 
   it('searches for the term’s assets only while its page is open', () => {
@@ -301,6 +291,37 @@ describe('Test Glossary-term component', () => {
       jest.useRealTimers();
     }
   });
+});
+
+describe('GlossaryTermsV1 Activity Feeds & Tasks panel', () => {
+  beforeEach(() => {
+    (useRequiredParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.ACTIVITY_FEED,
+      version: undefined,
+    });
+  });
+
+  afterEach(() => {
+    (useIsAiMode as jest.Mock).mockReturnValue(false);
+  });
+
+  it.each([
+    { mode: 'AI', isAiMode: true, scrollsInPanel: false },
+    { mode: 'classic', isAiMode: false, scrollsInPanel: true },
+  ])(
+    'in $mode mode, scrolls the feed inside its panel: $scrollsInPanel',
+    async ({ isAiMode, scrollsInPanel }) => {
+      (useIsAiMode as jest.Mock).mockReturnValue(isAiMode);
+
+      render(<GlossaryTerms {...mockProps} />);
+
+      const panel = await screen.findByRole('tabpanel');
+
+      expect(panel.classList.contains('tw:overflow-y-auto')).toBe(
+        scrollsInPanel
+      );
+    }
+  );
 });
 
 describe('GlossaryTermsV1 ViewCustomFields permission', () => {

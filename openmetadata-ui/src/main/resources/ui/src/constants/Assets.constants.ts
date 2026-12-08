@@ -33,6 +33,7 @@ import {
   Container,
   ContextCenter,
   CpuChip01,
+  Cube01,
   Dashboard,
   DashboardDataModel,
   DashboardService,
@@ -414,6 +415,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_GRAY_BLUE_50,
     borderClass: BORDER_UTILITY_GRAY_BLUE_200,
     icon: GlossaryTerm,
+  },
+  [EntityType.ONTOLOGY_CONCEPT]: {
+    iconClass: TEXT_UTILITY_GRAY_BLUE_500,
+    bgClass: BG_UTILITY_GRAY_BLUE_50,
+    borderClass: BORDER_UTILITY_GRAY_BLUE_200,
+    icon: Cube01,
   },
   [EntityType.STORAGE_SERVICE]: {
     iconClass: TEXT_UTILITY_WARNING_600,

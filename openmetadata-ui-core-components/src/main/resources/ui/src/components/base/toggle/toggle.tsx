@@ -99,6 +99,15 @@ export interface ToggleProps extends AriaSwitchProps {
   slim?: boolean;
 }
 
+/**
+ * **What it is:** an on/off switch that applies immediately.
+ *
+ * **Use for** enabling a feature or agent, settings rows. **Don't use** inside a form that is saved
+ * with a button — use `Checkbox` there.
+ *
+ * **In AI mode:** `size="sm"` with `label` and `hint` (the description). Label
+ * 14/500, hint 14/400.
+ */
 export const Toggle = ({
   label,
   hint,
