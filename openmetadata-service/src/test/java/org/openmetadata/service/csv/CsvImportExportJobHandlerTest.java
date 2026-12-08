@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -149,5 +150,26 @@ class CsvImportExportJobHandlerTest {
     }
 
     verify(repository, times(passed ? 1 : 0)).exportToCsv("anchor", "editor", false);
+  }
+
+  @Test
+  void aBurstOfRowsChecksTheJobForCancellationOncePerCallback() {
+    CsvAsyncJobManager jobs = mock(CsvAsyncJobManager.class);
+    CsvImportExportJobHandler handler = new CsvImportExportJobHandler(jobs, user -> false);
+    BackgroundJob job = new BackgroundJob();
+    job.setId(7L);
+    job.setCreatedBy("admin");
+    org.openmetadata.csv.CsvImportProgressCallback importCallback =
+        handler.importProgressCallback(job);
+    org.openmetadata.csv.CsvExportProgressCallback exportCallback =
+        handler.exportProgressCallback(job);
+
+    for (int row = 0; row < 1_000; row++) {
+      importCallback.checkpoint();
+      exportCallback.checkpoint();
+    }
+
+    // Each callback checks at once, then at most once a second: one read each, not 1,000.
+    org.mockito.Mockito.verify(jobs, org.mockito.Mockito.times(2)).checkpoint("7");
   }
 }
