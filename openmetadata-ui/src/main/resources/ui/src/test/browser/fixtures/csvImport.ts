@@ -46,6 +46,22 @@ export const RECURSIVE_HEADER = [
   'storedProcedure.language',
 ];
 
+/** The header a test case export carries (testCaseCsvDocumentation.json). */
+export const TEST_CASE_HEADER = [
+  'name*',
+  'displayName',
+  'description',
+  'testDefinition*',
+  'entityFQN*',
+  'testSuite',
+  'parameterValues',
+  'computePassedFailedRowCount',
+  'useDynamicAssertion',
+  'inspectionQuery',
+  'tags',
+  'glossaryTerms',
+];
+
 /** The header a table's column export carries. */
 export const TABLE_HEADER = [
   'column.name*',
@@ -88,13 +104,25 @@ export type RowDetail = (row: Record<string, string>) => string;
 
 /**
  * EntityCsv's result for a CSV every row of which passes: the same rows with
- * `status,details` in front, and the counts.
+ * `status,details` in front, and the counts. A header other than the expected
+ * one aborts the import, as EntityCsv#validateHeaders does.
  */
 export const importResultOf = (
   request: ImportRequest,
-  detail: RowDetail
+  detail: RowDetail,
+  expected: string[] = request.rows[0]
 ): CSVImportResult => {
   const [header, ...rows] = request.rows;
+  if (header.join() !== expected.join()) {
+    return {
+      dryRun: request.dryRun,
+      status: Status.Aborted,
+      numberOfRowsProcessed: 1,
+      numberOfRowsPassed: 0,
+      numberOfRowsFailed: 1,
+      abortReason: `#INVALID_HEADER: Headers [${header}] doesn't match [${expected}]`,
+    };
+  }
   const results = rows.map((row) => [
     Status.Success,
     detail(Object.fromEntries(header.map((name, i) => [name, row[i]]))),
@@ -120,34 +148,52 @@ export const importResultOf = (
  */
 export interface PushSocket {
   on: (channel: string, listener: (frame: string) => void) => void;
-  off: (channel: string) => void;
+  off: (channel: string, listener?: (frame: string) => void) => void;
 }
+
+/** A push socket the test sends frames on; every listener of a channel gets each frame. */
+export interface FakePushSocket extends PushSocket {
+  emit: (channel: string, frame: string) => void;
+}
+
+export const pushSocket = (): FakePushSocket => {
+  const listeners = new Map<string, Set<(frame: string) => void>>();
+
+  return {
+    on: (channel, listener) =>
+      listeners.set(
+        channel,
+        (listeners.get(channel) ?? new Set()).add(listener)
+      ),
+    off: (channel, listener) =>
+      listener
+        ? listeners.get(channel)?.delete(listener)
+        : listeners.delete(channel),
+    emit: (channel, frame) =>
+      listeners.get(channel)?.forEach((listener) => listener(frame)),
+  };
+};
 
 export interface CsvImportServer {
   /** Every importAsync call, in order. */
   requests: ImportRequest[];
   /** The socket that delivers each job's completion frame. */
-  socket: PushSocket;
+  socket: FakePushSocket;
 }
 
 /**
  * The server side of the import page: its CSV documentation, the job list,
  * `importAsync`, the job result and the websocket that says a job is done.
  * Each job completes at once; the result is `detail` applied to every row the
- * page sent, as EntityCsv reports a CSV that passes.
+ * page sent, as EntityCsv reports a CSV that passes, or the abort a CSV with
+ * another header gets.
  */
 export const serveCsvImport = (
   header: string[],
-  detail: RowDetail
+  detail: RowDetail,
+  socket: FakePushSocket = pushSocket()
 ): CsvImportServer => {
-  const listeners = new Map<string, (frame: string) => void>();
-  const server: CsvImportServer = {
-    requests: [],
-    socket: {
-      on: (channel, listener) => listeners.set(channel, listener),
-      off: (channel) => listeners.delete(channel),
-    },
-  };
+  const server: CsvImportServer = { requests: [], socket };
   const results = new Map<string, CSVImportResult>();
 
   worker.use(
@@ -167,10 +213,11 @@ export const serveCsvImport = (
       };
       server.requests.push(sent);
       const jobId = String(100 + server.requests.length);
-      results.set(jobId, importResultOf(sent, detail));
+      results.set(jobId, importResultOf(sent, detail, header));
       // The completion frame is thin; the page fetches the result by job id.
       // It may beat the response, as it can from the server: the page holds it.
-      listeners.get('csvImportChannel')?.(
+      socket.emit(
+        'csvImportChannel',
         JSON.stringify({ jobId, status: 'COMPLETED' })
       );
 
@@ -185,4 +232,41 @@ export const serveCsvImport = (
   );
 
   return server;
+};
+
+/**
+ * `GET …/exportAsync`: records each request, and completes its job at once
+ * over `socket`. As the server does, the completion frame carries no CSV; the
+ * page downloads `csvFor(request)` from the job result endpoint.
+ */
+export const serveCsvExport = (
+  socket: FakePushSocket,
+  csvFor: (request: URL) => string
+) => {
+  const requests: URL[] = [];
+  const results = new Map<string, string>();
+
+  worker.use(
+    http.get('*/exportAsync', ({ request }) => {
+      const url = new URL(request.url);
+      requests.push(url);
+      // Not numeric, so the page waits for the frame rather than polling.
+      const jobId = `export-job-${requests.length}`;
+      results.set(jobId, csvFor(url));
+      socket.emit(
+        'csvExportChannel',
+        JSON.stringify({ jobId, status: 'COMPLETED' })
+      );
+
+      return HttpResponse.json({
+        jobId,
+        message: 'Export initiated successfully.',
+      });
+    }),
+    http.get('/api/v1/csvAsyncJobs/:jobId/result', ({ params }) =>
+      HttpResponse.text(results.get(String(params.jobId)) ?? '')
+    )
+  );
+
+  return requests;
 };

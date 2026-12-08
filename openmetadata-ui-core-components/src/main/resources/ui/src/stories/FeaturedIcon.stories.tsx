@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { InfoCircle } from '../icons';
 import { FeaturedIcon } from '../components/foundations/featured-icon/featured-icon';
 
