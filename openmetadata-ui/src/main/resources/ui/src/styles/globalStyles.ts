@@ -30,7 +30,6 @@ import './components/drawer.less';
 import './components/entity-version-time-line.less';
 import './components/form-hint-doc.less';
 import './components/glossary.less';
-import './components/menu.less';
 import './components/pagination.less';
 import './components/profile-picture.less';
 import './components/resizable-panels-component.less';

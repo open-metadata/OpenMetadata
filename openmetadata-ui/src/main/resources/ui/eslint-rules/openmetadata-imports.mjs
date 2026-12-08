@@ -27,11 +27,7 @@ const SOURCE_LAYERS = new Set([
   'stores',
   'utils',
 ]);
-const UI_PACKAGES = [
-  '@openmetadata/ui-core-components',
-  'react',
-  'react-dom',
-];
+const UI_PACKAGES = ['@openmetadata/ui-core-components', 'react', 'react-dom'];
 const ITERATION_METHODS = new Set([
   'every',
   'filter',

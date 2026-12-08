@@ -1,7 +1,7 @@
 # Antd popups inside core modals render into the top-layer container
 
-- **Status:** Accepted
-- **Revisions:** v1 2026-10-12 (initial)
+- **Status:** Superseded by ADR:2026-12-08-ant-design-is-removed-and-ui-core-components-replace-it
+- **Revisions:** v1 2026-10-12 (initial) · v2 2026-12-08 (superseded: antd is removed)
 - **Deciders:** Harshit Shah
 - **Guard:** `openmetadata-ui/src/main/resources/ui/src/components/common/DrawerPopupContainerProvider/DrawerPopupContainerProvider.tsx`
 - **Related:** open-metadata/openmetadata-collate#6895, ADR:2026-10-11-antd-imports-are-frozen-by-eslint-suppressions
@@ -24,3 +24,9 @@ While a core modal still hosts antd fields with popups:
 ## Consequences
 Removing the provider or making such a modal dismissable breaks its dropdowns with no lint or
 type error. Each modal's wrapper can go once its last antd popup field moves to core.
+
+## Amendment
+
+v2 2026-12-08: Ant Design is uninstalled and `DrawerPopupContainerProvider` no longer exists, so no
+modal hosts an antd popup. Superseded by
+ADR:2026-12-08-ant-design-is-removed-and-ui-core-components-replace-it.
