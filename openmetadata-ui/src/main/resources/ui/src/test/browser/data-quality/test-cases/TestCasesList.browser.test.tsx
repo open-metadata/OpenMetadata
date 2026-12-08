@@ -177,10 +177,9 @@ describe('Data Quality test cases list in AI mode', () => {
       await expect.element(row(1)).not.toBeInTheDocument();
 
       const link = page.getByTestId(target.name).getByRole('link');
+      const detailsPath = `/observability/test-case/${target.fullyQualifiedName}/test-case-results`;
 
-      expect(link.element().getAttribute('href')).toBe(
-        `/observability/test-case/${target.fullyQualifiedName}/test-case-results`
-      );
+      await expect.element(link).toHaveAttribute('href', detailsPath);
 
       await userEvent.click(link);
 
@@ -190,9 +189,7 @@ describe('Data Quality test cases list in AI mode', () => {
         })
         .toBeVisible();
 
-      expect(currentUrl()).toBe(
-        `/observability/test-case/${target.fullyQualifiedName}/test-case-results`
-      );
+      expect(currentUrl()).toBe(detailsPath);
     },
     scaled(90_000)
   );

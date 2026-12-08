@@ -172,6 +172,10 @@ export const renderApp = (
  * Serves what the shell's sidebar reads (the signed-in user, the server
  * version); a test's own handlers, added later, take precedence. setup.ts
  * resets the mode after each test.
+ *
+ * `mountApp` (app-mode/appMode.tsx) is for tests of the shell itself: it
+ * mounts the whole AppRouter as the admin and needs `serveShellChrome`. This
+ * mounts only the AI shell, for any user, so a page test serves just its page.
  */
 export const renderAiApp = (
   url: string,

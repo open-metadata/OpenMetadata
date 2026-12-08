@@ -548,7 +548,12 @@ export interface TestCasePageOptions {
   incident?: TestCaseResolutionStatus;
   /** The stored failed-rows sample; 404 without one, as TestCaseResource answers. */
   failedRows?: TableData;
-  /** The runs the results list holds; by default the test case's latest result. */
+  /**
+   * The runs the results list holds; by default the test case's latest result.
+   * The list answers only the runs inside the request's `startTs`..`endTs`, so
+   * a run the page should show is dated inside its range (by default the last
+   * 30 days; `makeTestCase`'s own result is dated 2023 and falls outside it).
+   */
   results?: TestCaseResult[];
   /** Merged into the definition GET /testDefinitions/:id returns. */
   testDefinition?: Partial<TestDefinition>;
