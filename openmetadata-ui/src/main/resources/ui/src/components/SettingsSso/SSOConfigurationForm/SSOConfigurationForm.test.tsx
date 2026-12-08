@@ -441,6 +441,34 @@ describe('SSOConfigurationForm', () => {
         ).toBeInTheDocument();
       });
     });
+
+    it('shows the saved client type without letting it change', async () => {
+      renderComponent({ forceEditMode: true });
+
+      const confidential = await screen.findByRole('radio', {
+        name: /^confidential$/i,
+      });
+
+      expect(confidential).toBeChecked();
+      expect(confidential).toBeDisabled();
+      expect(screen.getByRole('radio', { name: /^public$/i })).toBeDisabled();
+      expect(
+        screen.getByText('message.sso-client-type-locked')
+      ).toBeInTheDocument();
+    });
+
+    it('labels list fields with the titles the docs panel uses', async () => {
+      renderComponent({ forceEditMode: true });
+
+      expect(
+        await screen.findByText('OIDC Request Scopes')
+      ).toBeInTheDocument();
+      expect(screen.getByText('JWT Principal Claims')).toBeInTheDocument();
+      expect(screen.queryByText('Scope')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Jwt Principal Claims')
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe('Save Configuration - New Configuration', () => {
@@ -2671,20 +2699,58 @@ describe('SSOConfigurationForm', () => {
       }
     );
 
+    const getClientAuthMethod = () =>
+      within(
+        screen.getByTestId(
+          `select-widget-root/${OIDC}/clientAuthenticationMethod`
+        )
+      ).getByRole('button');
+
     it.each([
-      [AuthProvider.Google, false, false],
-      [AuthProvider.Auth0, false, false],
-      [AuthProvider.Okta, true, false],
-      [AuthProvider.Azure, false, true],
+      [AuthProvider.Google, false],
+      [AuthProvider.Auth0, false],
+      [AuthProvider.Okta, false],
+      [AuthProvider.Azure, true],
     ])(
-      'should match the %s OIDC fields to what the provider supports (client auth method: %s, tenant: %s)',
-      async (provider, hasClientAuthMethod, hasTenant) => {
+      'should match the %s OIDC fields to what the provider supports (tenant: %s)',
+      async (provider, hasTenant) => {
         const container = await renderProviderForm(provider);
 
-        expect(
-          isRendered(container, `${OIDC}/clientAuthenticationMethod`)
-        ).toBe(hasClientAuthMethod);
         expect(isRendered(container, `${OIDC}/tenant`)).toBe(hasTenant);
+      }
+    );
+
+    it.each([AuthProvider.Google, AuthProvider.Auth0, AuthProvider.Azure])(
+      'should show the %s client authentication method, which the form sets, read-only',
+      async (provider) => {
+        await renderProviderForm(provider);
+
+        expect(getClientAuthMethod()).toBeDisabled();
+        expect(
+          screen.getByText('message.sso-client-authentication-method-fixed')
+        ).toBeInTheDocument();
+      }
+    );
+
+    it('should let an Okta client choose its authentication method', async () => {
+      await renderProviderForm(AuthProvider.Okta);
+
+      expect(getClientAuthMethod()).toBeEnabled();
+    });
+
+    it.each([
+      AuthProvider.Google,
+      AuthProvider.Auth0,
+      AuthProvider.Okta,
+      AuthProvider.Azure,
+    ])(
+      'should not offer %s OIDC custom parameters, which the form cannot edit',
+      async (provider) => {
+        await renderProviderForm(provider);
+
+        expect(
+          screen.queryByText('OIDC Custom Parameters')
+        ).not.toBeInTheDocument();
       }
     );
 
@@ -2707,7 +2773,7 @@ describe('SSOConfigurationForm', () => {
       }
     );
 
-    it('should show the SAML IdP and SP fields, with the generated SP values read-only', async () => {
+    it('should show the SAML IdP and SP fields, with editable default SP values', async () => {
       const container = await renderProviderForm(AuthProvider.Saml);
 
       for (const path of [
@@ -2725,16 +2791,16 @@ describe('SSOConfigurationForm', () => {
 
       expect(
         container.querySelector(`[id="root/${SAML}/sp/entityId"]`)
-      ).toHaveAttribute('readonly');
+      ).not.toHaveAttribute('readonly');
       expect(
         container.querySelector(`[id="root/${SAML}/sp/entityId__help"]`)
-      ).toHaveTextContent(/auto-generated service provider entity id/i);
+      ).toHaveTextContent('message.saml-sp-entity-id-help');
       expect(
         container.querySelector(`[id="root/${SAML}/sp/acs"]`)
-      ).toHaveAttribute('readonly');
+      ).not.toHaveAttribute('readonly');
       expect(
         container.querySelector(`[id="root/${SAML}/sp/acs__help"]`)
-      ).toHaveTextContent(/auto-generated assertion consumer service url/i);
+      ).toHaveTextContent('message.saml-acs-url-help');
 
       for (const path of [
         `${SAML}/sp/callback`,

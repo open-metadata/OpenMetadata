@@ -104,10 +104,21 @@ public class APIEndpointRepository extends EntityRepository<APIEndpoint> {
     }
   }
 
+  /**
+   * Loads the collection as a listing does, with only its live owners, so the item read and the
+   * listing agree on whether the endpoint has an owner.
+   */
   @Override
   public void setInheritedFields(APIEndpoint endpoint, Fields fields) {
     hydrateParentReferencesForInheritance(List.of(endpoint), fields);
-    super.setInheritedFields(endpoint, fields);
+    if (requiresParentForInheritance(endpoint, fields)) {
+      APICollection collection =
+          loadInheritanceParentLeniently(
+              endpoint.getApiCollection(),
+              getInheritableFields(API_COLLECTION),
+              APICollection.class);
+      applyInheritance(endpoint, fields, collection);
+    }
   }
 
   @Override
@@ -648,7 +659,11 @@ public class APIEndpointRepository extends EntityRepository<APIEndpoint> {
       // Delete tags related to deleted fields
       deletedFields.forEach(
           deleted ->
-              daoCollection.tagUsageDAO().deleteTagsByTarget(deleted.getFullyQualifiedName()));
+              daoCollection
+                  .tagUsageDAO()
+                  .deleteFieldTags(
+                      deleted.getFullyQualifiedName(),
+                      addedFieldMap.containsKey(deleted.getName())));
 
       // Add tags related to newly added fields
       for (Field added : addedFields) {

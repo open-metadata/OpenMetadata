@@ -48,6 +48,14 @@ N/A — small change. <!-- Or fill in the design above -->
 #
 ### Tests:
 
+#### Which test layer and why
+<!--
+For each new or moved check, name its layer: Jest (pure logic, hooks, leaf components), browser test
+(`*.browser.test.tsx`: a page with its real children, network mocked), Java IT (what the API does) or
+Playwright (a journey across features against a real server). A new Playwright test says what it
+catches that no cheaper layer could. See `.claude/rules/frontend-browser-tests.md`.
+-->
+
 #### Use cases covered
 <!--
 List the user-visible scenarios this PR exercises. Example:
@@ -138,7 +146,7 @@ Standalone fixes, refactors, styling, localization, docs, tests and backend-only
 #
 ### Checklist:
 <!-- add an x in [] if done, don't mark items that you didn't do !-->
-- [x] I have read the [**CONTRIBUTING**](https://docs.open-metadata.org/developers/contribute) document.
+- [x] I have read [**CONTRIBUTING.md**](https://github.com/open-metadata/OpenMetadata/blob/main/CONTRIBUTING.md) (the pre-review gate) and the [contributor docs](https://docs.open-metadata.org/developers/contribute).
 - [ ] My PR title is `Fixes <issue-number>: <short explanation>`
 - [ ] My PR is linked to a GitHub issue via `Fixes #<issue-number>` above.
 - [ ] I have commented on my code, particularly in hard-to-understand areas.

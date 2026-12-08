@@ -18,6 +18,11 @@
 @ask-sidebar-h-padding: 24px;
 @ask-sidebar-top-padding: 32px;
 @ask-sidebar-bottom-padding: 20px;
+// Gap between the sidebar's sections (header, search, nav, recent, footer) in
+// the main panel and the collapsed rail. Distributions set --ask-sidebar-gap
+// to tighten it (Collate sets 10px).
+// ADR:2026-12-03-ai-sidebar-gap-is-read-from-ask-sidebar-gap
+@ask-sidebar-gap: var(--ask-sidebar-gap, calc(var(--tw-spacing) * 3.5));
 
 @ask-nav-item-height: 32px;
 @ask-nav-item-padding: 4px;
@@ -311,7 +316,7 @@
   width: @ask-sidebar-width;
   height: 100%;
   padding: 12px 16px;
-  gap: 20px;
+  gap: @ask-sidebar-gap;
   background: @ask-bg-page;
   border-radius: 12px;
   overflow: hidden;
@@ -320,7 +325,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: calc(var(--tw-spacing) * 8);
+    // Tall enough for the wordmark at the classic sidebar's 40px.
+    height: calc(var(--tw-spacing) * 10);
     flex-shrink: 0;
     gap: 8px;
   }
@@ -338,7 +344,7 @@
     // Height-constrain the wordmark; width follows its own aspect (works for
     // any brand logo) and is capped so a very wide mark can't overflow.
     svg {
-      height: calc(var(--tw-spacing) * 6);
+      height: calc(var(--tw-spacing) * 10);
       width: auto;
       max-width: 100%;
     }
@@ -513,7 +519,8 @@
     line-height: 18px;
     font-weight: 500;
     color: @ask-text-quaternary;
-    padding: 8px 4px;
+    padding: calc(var(--tw-spacing) * 2) var(--tw-spacing)
+      calc(var(--tw-spacing) * 1.5);
   }
 
   &__header--with-icon {
@@ -924,7 +931,7 @@
   height: 100%;
   // Figma 3405:13442.
   padding: 12px 0;
-  gap: 20px;
+  gap: @ask-sidebar-gap;
   // Rail width differs between sub-expanded (55px) and main-collapsed
   // (65px) — transition keeps it in lockstep with the shell's width.
   transition: flex-basis @ask-transition-duration @ask-transition-ease,
@@ -1042,6 +1049,10 @@
           stroke: @ask-text-tertiary;
         }
       }
+    }
+
+    &--more {
+      height: calc(var(--tw-spacing) * 6);
     }
 
     // Recent Chats renders as a small bordered card instead of a flat icon,
@@ -1543,7 +1554,8 @@
     line-height: 18px;
     font-weight: 500;
     color: @ask-text-quaternary;
-    padding: 8px 4px;
+    padding: calc(var(--tw-spacing) * 2) var(--tw-spacing)
+      calc(var(--tw-spacing) * 1.5);
   }
 
   &__header--with-icon {

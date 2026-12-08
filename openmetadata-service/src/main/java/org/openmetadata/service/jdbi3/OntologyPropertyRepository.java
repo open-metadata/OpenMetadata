@@ -22,6 +22,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.OntologyPropertyRules;
 import org.openmetadata.service.ontology.OntologyWriteClosureLimits;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Repository
@@ -83,7 +84,17 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
         OntologyProperty.class,
         Entity.getCollectionDAO().ontologyPropertyDAO(),
         COLLECTION_PATH,
-        "ontology,iri,kind,domain,range,enumValues,unit,isIdentifier,inverse,characteristics,propertyChain,disjointWith,superProperties,deprecated,replacedBy");
+        "ontology,iri,kind,domain,range,enumValues,unit,isIdentifier,isDisplayName,inverse,characteristics,propertyChain,disjointWith,superProperties,deprecated,replacedBy");
+    supportsSearch = true;
+  }
+
+  /** Not being a display name has one stored form, an absent flag, so false never seals apart. */
+  @Override
+  public void prepare(final OntologyProperty entity, final boolean update) {
+    if (Boolean.FALSE.equals(entity.getIsDisplayName())) {
+      entity.setIsDisplayName(null);
+    }
+    super.prepare(entity, update);
   }
 
   @Override
@@ -271,7 +282,7 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
     final OntologyProperty updated =
         JsonUtils.deepCopy(stored, OntologyProperty.class)
             .withInverse(inverse == null ? null : URI.create(inverse));
-    updated.setUpdatedBy(actor);
+    EntityUtil.recordWriter(updated, actor);
     updated.setUpdatedAt(System.currentTimeMillis());
     prepareInternal(updated, true);
     getUpdater(stored, updated, Operation.PATCH, null).update();

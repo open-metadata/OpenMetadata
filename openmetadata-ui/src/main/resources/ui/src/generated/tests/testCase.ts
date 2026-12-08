@@ -88,6 +88,12 @@ export interface TestCase {
      */
     fullyQualifiedName?: string;
     /**
+     * Present when the server generated this test from a shape constraint. A create or a patch
+     * that sends it is refused, and so is a change to the test definition, the entity link or
+     * the parameter values of such a test.
+     */
+    generatedBy?: GeneratedBy;
+    /**
      * Link to the resource corresponding to this entity.
      */
     href?: string;
@@ -257,9 +263,15 @@ export interface FieldChange {
  * defaults to the dimension of the test definition. Any dimension registered in Settings >
  * Preferences > Data Quality can be used, system and custom alike.
  *
+ * The class whose records the test counts violations of.
+ *
+ * The shape whose constraint the test checks.
+ *
  * Test case reference
  *
  * User working on failure resolution.
+ *
+ * Assignee of the incident at resolution.
  *
  * User who resolved the test case failure.
  *
@@ -373,6 +385,68 @@ export interface TableExecutionSource {
 }
 
 /**
+ * Present when the server generated this test from a shape constraint. A create or a patch
+ * that sends it is refused, and so is a change to the test definition, the entity link or
+ * the parameter values of such a test.
+ *
+ * Where a generated test comes from: the part of a shape constraint it checks on one table.
+ * Only a suggestion that creates the test and the server's own reconcile set it, and the
+ * test definition, the entity link and the parameter values of such a test cannot be edited.
+ */
+export interface GeneratedBy {
+    /**
+     * The class whose records the test counts violations of.
+     */
+    class: EntityReference;
+    /**
+     * Id of the constraint within its shape.
+     */
+    constraintId: string;
+    /**
+     * Lowercase hex SHA-256 of the canonical JSON of the test definition, the entity link and
+     * the parameter values.
+     */
+    contentDigest: string;
+    /**
+     * Lowercase hex SHA-256 that names the check. It holds no test definition and no value of
+     * the constraint, so a changed bound keeps it.
+     */
+    identity: string;
+    /**
+     * The part of the constraint the test checks: minCount, maxCount, class, datatype, range,
+     * in or pattern.
+     */
+    part: string;
+    /**
+     * Every table binding the statement was built from.
+     */
+    readBindings: GeneratedByBinding[];
+    /**
+     * The shape whose constraint the test checks.
+     */
+    shape: EntityReference;
+}
+
+/**
+ * One table binding that the statement of a generated test was built from, with the binding
+ * revision of its class.
+ */
+export interface GeneratedByBinding {
+    /**
+     * Id of the bound table.
+     */
+    assetId: string;
+    /**
+     * Id of the class that binds the table.
+     */
+    conceptId: string;
+    /**
+     * Revision of the bindings of the class when the test was generated.
+     */
+    revision: number;
+}
+
+/**
  * Latest incident resolution status for this test case. Inlined so clients can render the
  * current incident status without an additional lookup per test case.
  *
@@ -462,6 +536,8 @@ export enum Severities {
 export interface Assigned {
     /**
      * User working on failure resolution.
+     *
+     * Assignee of the incident at resolution.
      */
     assignee?: EntityReference;
     /**

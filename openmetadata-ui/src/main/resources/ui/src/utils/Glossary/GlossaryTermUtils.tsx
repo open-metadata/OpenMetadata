@@ -30,6 +30,12 @@ const TabsLabel = withSuspenseFallback(
   lazy(() => import('../../components/common/TabsLabel/TabsLabel.component'))
 );
 
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const ActivityFeedTab = withSuspenseFallback(
   lazy(() =>
     import(
@@ -175,23 +181,22 @@ export const getGlossaryTermDetailPageTabs = (
     key: EntityTabs.ASSETS,
     children: (
       <ResizablePanels
-        className="h-full glossary-term-resizable-panel"
+        className="h-full glossary-term-resizable-panel tw:overflow-y-hidden"
         firstPanel={{
-          className: 'glossary-term-resizable-panel-container',
+          className:
+            'glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
           children: (
-            <>
-              <AssetsTabs
-                addDisabledMessage={assetsAddDisabledMessage}
-                assetCount={assetCount}
-                entityFqn={glossaryTerm.fullyQualifiedName ?? ''}
-                isSummaryPanelOpen={Boolean(previewAsset)}
-                permissions={assetPermissions}
-                ref={assetTabRef}
-                onAddAsset={() => setAssetModalVisible(true)}
-                onAssetClick={handleAssetClick}
-                onRemoveAsset={handleAssetSave}
-              />
-            </>
+            <AssetsTabs
+              addDisabledMessage={assetsAddDisabledMessage}
+              assetCount={assetCount}
+              entityFqn={glossaryTerm.fullyQualifiedName ?? ''}
+              isSummaryPanelOpen={Boolean(previewAsset)}
+              permissions={assetPermissions}
+              ref={assetTabRef}
+              onAddAsset={() => setAssetModalVisible(true)}
+              onAssetClick={handleAssetClick}
+              onRemoveAsset={handleAssetSave}
+            />
           ),
           flex: 0.7,
           minWidth: 700,
@@ -216,7 +221,7 @@ export const getGlossaryTermDetailPageTabs = (
           ),
           ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
           className:
-            'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container',
+            'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
           flex: 0.3,
           wrapInCard: false,
         }}
@@ -226,8 +231,9 @@ export const getGlossaryTermDetailPageTabs = (
 
   const buildActivityFeedTab = (): TabProps => ({
     label: (
-      <TabsLabel
+      <ActivityFeedTabLabel
         count={feedCount.totalCount}
+        entityType={EntityType.GLOSSARY_TERM}
         id={EntityTabs.ACTIVITY_FEED}
         isActive={activeTab === EntityTabs.ACTIVITY_FEED}
         name={

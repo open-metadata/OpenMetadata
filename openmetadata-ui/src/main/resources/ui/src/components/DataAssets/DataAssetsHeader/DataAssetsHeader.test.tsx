@@ -21,6 +21,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
+import { HeaderPropertyId } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
@@ -29,21 +30,29 @@ import {
 } from '../../../generated/entity/data/container';
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import type { Metric } from '../../../generated/entity/data/metric';
+import type { Table } from '../../../generated/entity/data/table';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { MOCK_DATA_CONTRACT } from '../../../mocks/DataContract.mock';
 import { MOCK_TIER_DATA } from '../../../mocks/TableData.mock';
 import { getActiveAnnouncements } from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
-import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
+import {
+  ExtraInfoLink,
+  getDataAssetsHeaderInfo,
+} from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
-import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import {
+  DATE_TIME_12_HOUR_FORMAT,
+  formatDateTime,
+  formatDateTimeLong,
+} from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -124,9 +133,14 @@ jest.mock('../../../utils/ServicePureUtils', () => ({
     .mockImplementation(() => EntityType.DATABASE_SERVICE),
 }));
 
-jest.mock('../../../rest/contractAPI', () => ({
-  getContractByEntityId: jest.fn().mockImplementation(() => Promise.resolve()),
-}));
+// The polling itself is covered by useEntityDataContract.test.tsx; here only
+// the badge the header draws for the contract it reads.
+jest.mock(
+  '../../../hooks/governance/dataContract/useEntityDataContract',
+  () => ({
+    useEntityDataContract: jest.fn().mockReturnValue({ data: undefined }),
+  })
+);
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockImplementation(() => 'name'),
@@ -145,22 +159,12 @@ jest.mock('../../../utils/DataAssetsHeader.utils', () => ({
     breadcrumbs: [],
     extraInfo: [],
   })),
-  getEntityExtraInfoLength: jest.fn().mockImplementation(() => 0),
   isDataAssetsWithServiceField: jest.fn().mockImplementation(() => true),
-  isRecordedLifeCycleTimestamp: jest.requireActual(
+  getSourceUpdatedAtProperty: jest.requireActual(
     '../../../utils/DataAssetsHeader.utils'
-  ).isRecordedLifeCycleTimestamp,
-  HeaderDotSeparator: jest
-    .fn()
-    .mockImplementation(() => <span data-testid="header-dot-separator" />),
-  ExtraInfoLabel: jest
-    .fn()
-    .mockImplementation(({ label, value, dataTestId }) => (
-      <div data-testid={dataTestId}>
-        {label && <span>{label}</span>}
-        <div>{value}</div>
-      </div>
-    )),
+  ).getSourceUpdatedAtProperty,
+  ExtraInfoLabel: jest.requireActual('../../../utils/DataAssetsHeader.utils')
+    .ExtraInfoLabel,
   ExtraInfoLink: jest.fn().mockImplementation(({ value, href, newTab }) => {
     const props = {
       href,
@@ -209,6 +213,27 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       </a>
     )),
 }));
+
+// A function declaration, so it is hoisted above the jest.mock factories that call it.
+function mockPicker(name: string) {
+  return jest
+    .fn()
+    .mockImplementation(({ children }) => (
+      <div data-testid={name}>{children}</div>
+    ));
+}
+
+jest.mock(
+  '../../../components/common/UserTeamSelectableList/UserTeamSelectableList.component',
+  () => ({ UserTeamSelectableList: mockPicker('owner-picker') })
+);
+jest.mock(
+  '../../../components/common/DomainSelectableList/DomainSelectableList.component',
+  () => mockPicker('domain-picker')
+);
+jest.mock('../../Certification/Certification.component', () =>
+  mockPicker('certification-picker')
+);
 jest.mock('../../../components/common/TierCard/TierCard', () =>
   jest.fn().mockImplementation(({ children }) => (
     <div>
@@ -273,11 +298,20 @@ jest.mock(
     jest
       .fn()
       .mockImplementation(
-        ({ createPermission }: { createPermission?: boolean }) => (
+        ({
+          createPermission,
+          onClose,
+        }: {
+          createPermission?: boolean;
+          onClose: () => void;
+        }) => (
           <div
             data-create-permission={String(Boolean(createPermission))}
-            data-testid="announcement-drawer"
-          />
+            data-testid="announcement-drawer">
+            <button data-testid="close-announcement-drawer" onClick={onClose}>
+              close
+            </button>
+          </div>
         )
       )
 );
@@ -313,6 +347,10 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
 
 jest.mock('../../../hooks/useCustomPages', () => ({
   useCustomPages: jest.fn().mockReturnValue({ customizedPage: null }),
+}));
+
+jest.mock('../EntityHeaderProperties/useHeaderCustomProperties', () => ({
+  useHeaderCustomProperties: jest.fn().mockReturnValue([]),
 }));
 
 jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
@@ -435,22 +473,66 @@ describe('DataAssetsHeader component', () => {
       />
     );
 
-    expect(screen.getByText('label.updated-at-source')).toBeInTheDocument();
-    expect(screen.getByTestId('source-updated-at')).toHaveTextContent(
-      '2 hours ago'
+    const metadataRow = within(
+      screen.getByTestId('data-asset-header-metadata')
+    );
+    const sourceUpdated = metadataRow.getByTestId('source-updated-at');
+
+    expect(
+      metadataRow.getByText('label.updated-at-source')
+    ).toBeInTheDocument();
+    expect(sourceUpdated).toHaveTextContent(
+      formatDateTimeLong(twoHoursAgo, DATE_TIME_12_HOUR_FORMAT)
     );
 
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     // react-aria opens hover tooltips only after it has seen a pointer move.
     fireEvent.mouseMove(document);
-    await user.hover(screen.getByTestId('source-updated-at'));
+    await user.hover(sourceUpdated);
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       formatDateTime(twoHoursAgo)
     );
   });
 
-  it('hides the source update time when the source never reported one', () => {
+  it.each([
+    [false, false, false],
+    [true, false, true],
+    [false, true, true],
+  ])(
+    'with ViewUsage %s on the customize page %s, shows an empty Usage cell: %s',
+    (canViewUsage, isCustomizedView, isShown) => {
+      (getDataAssetsHeaderInfo as jest.Mock).mockReturnValueOnce({
+        breadcrumbs: [],
+        extraInfo: [
+          {
+            id: HeaderPropertyId.Usage,
+            label: 'label.usage',
+            isEmpty: true,
+            isReadOnly: true,
+            content: null,
+          },
+        ],
+      });
+
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          isCustomizedView={isCustomizedView}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: canViewUsage,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('header-property-usage') !== null).toBe(
+        isShown
+      );
+    }
+  );
+
+  it('shows a dash for the source update time when the source never reported one', () => {
     render(
       <DataAssetsHeader
         {...mockProps}
@@ -462,8 +544,8 @@ describe('DataAssetsHeader component', () => {
     );
 
     expect(
-      screen.queryByText('label.updated-at-source')
-    ).not.toBeInTheDocument();
+      screen.getByTestId('header-property-sourceUpdatedAt')
+    ).toHaveTextContent('label.updated-at-source--');
     expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
   });
 
@@ -648,6 +730,137 @@ describe('DataAssetsHeader component', () => {
     );
   });
 
+  describe('header properties', () => {
+    const headerPropertyIds = () =>
+      within(screen.getByTestId('data-asset-header-metadata'))
+        .getAllByTestId(/^header-property-/)
+        .map((element) => element.dataset.testid);
+
+    afterEach(() => {
+      (useCustomPages as jest.Mock).mockReturnValue({ customizedPage: null });
+    });
+
+    it('draws the properties the persona pins, in its order', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: { properties: ['tier', 'owners'] } },
+      });
+
+      render(<DataAssetsHeader {...mockProps} />);
+
+      expect(headerPropertyIds()).toEqual([
+        'header-property-tier',
+        'header-property-owners',
+      ]);
+    });
+
+    it('draws an empty header, not a crash, for a saved header without properties', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: {} },
+      });
+
+      render(<DataAssetsHeader {...mockProps} />);
+
+      expect(
+        screen.getByTestId('data-asset-header-metadata')
+      ).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByTestId('data-asset-header-metadata')
+        ).queryAllByTestId(/^header-property-/)
+      ).toHaveLength(0);
+    });
+
+    it('edits the draft header, not the saved one, on the customize page', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: { properties: ['tier'] } },
+      });
+
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          isCustomizedView
+          entityHeader={{ properties: ['owners'] }}
+          onEntityHeaderChange={jest.fn()}
+        />
+      );
+
+      expect(headerPropertyIds()).toEqual(['header-property-owners']);
+      expect(screen.getByTestId('customize-header-button')).toBeInTheDocument();
+    });
+
+    describe('for a user who can edit the asset', () => {
+      const editPermissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        EditAll: true,
+        EditOwners: true,
+      };
+      const tableProps: DataAssetsHeaderProps = {
+        ...mockProps,
+        dataAsset: mockProps.dataAsset as unknown as Table,
+        entityType: EntityType.TABLE,
+        permissions: editPermissions,
+        onUpdateRetentionPeriod: jest.fn(),
+      };
+
+      beforeEach(() => {
+        (useEntityPermissions as jest.Mock).mockReturnValue({
+          ...getDerivedPermissionFlags(editPermissions),
+          isLoading: false,
+          error: null,
+          refresh: jest.fn(),
+        });
+      });
+
+      it.each([
+        ['domain-picker', 'add-domain'],
+        ['owner-picker', 'edit-owner'],
+        ['certification-picker', 'edit-certification'],
+      ])(
+        'offers Add for an empty value inside %s',
+        (pickerTestId, triggerTestId) => {
+          render(<DataAssetsHeader {...tableProps} />);
+
+          const trigger = within(screen.getByTestId(pickerTestId)).getByTestId(
+            triggerTestId
+          );
+
+          expect(trigger).toHaveTextContent('label.add');
+        }
+      );
+
+      it('opens the retention period editor from Add', () => {
+        render(<DataAssetsHeader {...tableProps} />);
+
+        act(() => {
+          fireEvent.click(screen.getByTestId('edit-retention-period-button'));
+        });
+
+        expect(
+          screen.getByTestId('retention-period-modal')
+        ).toBeInTheDocument();
+      });
+
+      it('shows a set value with the edit trigger beside its label', () => {
+        render(
+          <DataAssetsHeader
+            {...tableProps}
+            dataAsset={{
+              ...(tableProps.dataAsset as Table),
+              retentionPeriod: 'P0Y0M4D',
+            }}
+          />
+        );
+
+        const cell = screen.getByTestId('header-property-retentionPeriod');
+
+        expect(cell).toHaveTextContent('4 days');
+        expect(
+          within(cell).getByTestId('edit-retention-period-button')
+        ).not.toHaveTextContent('label.add');
+      });
+    });
+  });
+
   it('should render the Tier data if present', () => {
     render(
       <DataAssetsHeader
@@ -682,10 +895,27 @@ describe('DataAssetsHeader component', () => {
     );
   });
 
-  it('should not render the Tier data if not  present', () => {
-    render(<DataAssetsHeader {...mockProps} dataAsset={mockProps.dataAsset} />);
+  it('shows a dash for an empty tier the user cannot set', () => {
+    render(<DataAssetsHeader {...mockProps} />);
 
-    expect(screen.getByTestId('Tier')).toContainHTML('--');
+    expect(screen.queryByTestId('Tier')).not.toBeInTheDocument();
+    expect(screen.getByTestId('header-tier-container')).toHaveTextContent('--');
+  });
+
+  it('offers Add in the tier picker for an empty tier the user can set', () => {
+    render(
+      <DataAssetsHeader
+        {...mockProps}
+        permissions={{ ...DEFAULT_ENTITY_PERMISSION, EditTier: true }}
+      />
+    );
+
+    const addTier = screen.getByTestId('edit-tier');
+
+    expect(addTier).toHaveTextContent('label.add');
+    expect(addTier.closest('div')?.parentElement).toHaveTextContent(
+      'TierCard.component'
+    );
   });
 
   it('should not call getDataQualityLineage, if isDqAlertSupported and alert supported is false', () => {
@@ -1330,6 +1560,23 @@ describe('DataAssetsHeader component', () => {
     });
   });
 
+  it('reloads the announcement banner when the announcement drawer closes', async () => {
+    (getActiveAnnouncements as jest.Mock)
+      .mockResolvedValueOnce({ data: [{ id: 'announcement-1' }] })
+      .mockResolvedValue({ data: [] });
+
+    render(<DataAssetsHeader {...mockProps} />);
+
+    fireEvent.click(await screen.findByTestId('announcements-widget-item'));
+    fireEvent.click(await screen.findByTestId('close-announcement-drawer'));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('announcements-widget-item')
+      ).not.toBeInTheDocument()
+    );
+  });
+
   // Behavior parity with base commit 9cf866cd23: editDisplayNamePermission (ManageButton's
   // rename affordance) was NOT deleted-gated in the pre-refactor code (`permissions?.EditAll
   // || permissions?.EditDisplayName`, unconditional) — same as createPermission/
@@ -1414,9 +1661,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1437,12 +1684,12 @@ describe('DataAssetsHeader component', () => {
         customizedPage: { tabs: [{ id: EntityTabs.CONTRACT }] },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Aborted },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1461,9 +1708,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1490,9 +1737,9 @@ describe('DataAssetsHeader component', () => {
         },
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1515,9 +1762,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1542,9 +1789,9 @@ describe('DataAssetsHeader component', () => {
         },
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1562,9 +1809,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve()
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: undefined,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1587,9 +1834,9 @@ describe('DataAssetsHeader component', () => {
         latestResult: undefined,
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1609,12 +1856,12 @@ describe('DataAssetsHeader component', () => {
       );
       mockGetDataContractStatusIcon.mockReturnValue(TestIcon);
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Failed },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1633,12 +1880,12 @@ describe('DataAssetsHeader component', () => {
       });
       mockGetDataContractStatusIcon.mockReturnValue(null);
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Failed },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);

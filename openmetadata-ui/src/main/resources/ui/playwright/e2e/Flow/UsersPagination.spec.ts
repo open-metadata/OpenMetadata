@@ -11,11 +11,16 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 import { settingClick } from '../../utils/sidebar';
+
+const MIGRATED = migratedTo.browser(
+  'src/pages/UserListPage/UserListPageV1.browser.test.tsx'
+);
 
 const adminUser = new UserClass();
 const users: UserClass[] = [];
@@ -25,7 +30,7 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 test.describe('Soft Delete User Pagination', () => {
   test.beforeAll('Creating and Soft Deleting 30 users', async ({ browser }) => {
     users.length = 0;
-    test.slow(true);
+    test.setTimeout(test.info().timeout * 3);
 
     const { apiContext, afterAction } = await createNewPage(browser);
 
@@ -52,7 +57,7 @@ test.describe('Soft Delete User Pagination', () => {
   });
 
   test.afterAll('Permanently deleting users', async ({ browser }) => {
-    test.slow(true);
+    test.setTimeout(test.info().timeout * 3);
 
     const { apiContext, afterAction } = await createNewPage(browser);
     for (const testUser of users) {
@@ -64,7 +69,11 @@ test.describe('Soft Delete User Pagination', () => {
 
   test(
     'Testing user API calls and pagination',
-    PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+    // Keeps the test in the Basic project while marking where it moved.
+    {
+      tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, MIGRATED.tag],
+      annotation: MIGRATED.annotation,
+    },
     async ({ page }) => {
       const expectedUrl =
         '**/api/v1/users?isBot=false&fields=profile%2Cteams%2Croles&limit=*&isAdmin=false&include=deleted';

@@ -43,7 +43,6 @@ import DescriptionFieldTemplate from '../../../common/Form/JSONSchema/JSONSchema
 import { FieldErrorTemplate } from '../../../common/Form/JSONSchema/JSONSchemaTemplate/FieldErrorTemplate/FieldErrorTemplate';
 import Loader from '../../../common/Loader/Loader';
 import { CustomRangeWidget } from './CustomRangeWidget';
-import './profiler-settings.less';
 import { ProfilerObjectFieldTemplate } from './ProfilerObjectFieldTemplate';
 
 export interface ProfilerSettingsProps {
@@ -159,7 +158,12 @@ const ProfilerSettings: FC<ProfilerSettingsProps> = ({
               <Form<ProfilerConfig>
                 focusOnFirstError
                 noHtml5Validate
-                className={classNames('rjsf no-header profiler-settings-form')}
+                className={classNames(
+                  'rjsf no-header profiler-settings-form',
+                  // The dialog footer submits; hide RJSF's own button and the
+                  // first group's divider row.
+                  'tw:[&_button[type=submit]]:hidden tw:[&_.form-group:first-child]:mt-0 tw:[&_.form-group:first-child>.layout-space-horizontal]:hidden'
+                )}
                 fields={{
                   BooleanField: BooleanFieldTemplate,
                 }}

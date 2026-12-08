@@ -17,7 +17,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import documentationLinksClassBase from '../../../../../utils/DocumentationLinksClassBase';
-import './no-profiler-banner.less';
 
 const NoProfilerBanner = () => {
   const { t } = useTranslation();
@@ -27,7 +26,7 @@ const NoProfilerBanner = () => {
 
   return (
     <div
-      className="no-profiler-banner-container tw:flex tw:items-center tw:gap-4"
+      className="tw:flex tw:items-center tw:gap-4 tw:rounded-xl tw:bg-secondary tw:p-4"
       data-testid="no-profiler-placeholder">
       <FeaturedIcon
         color="gray"
@@ -39,10 +38,14 @@ const NoProfilerBanner = () => {
       />
 
       <div className="tw:grow">
-        <p className="profiler-title" data-testid="profiler-title">
+        <p
+          className="tw:text-sm tw:font-semibold tw:text-primary"
+          data-testid="profiler-title">
           {t('message.no-profiler-title')}
         </p>
-        <p className="profiler-description" data-testid="profiler-description">
+        <p
+          className="tw:text-xs tw:text-secondary"
+          data-testid="profiler-description">
           {t('message.no-profiler-message')}
         </p>
       </div>

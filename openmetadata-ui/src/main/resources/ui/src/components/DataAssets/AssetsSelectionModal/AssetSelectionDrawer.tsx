@@ -66,6 +66,9 @@ export const AssetSelectionDrawer = ({
 
   return (
     <SlideoutMenu
+      aria-label={
+        title ?? t('label.add-entity', { entity: t('label.asset-plural') })
+      }
       data-testid="asset-selection-modal"
       isOpen={open}
       width={670}
@@ -93,6 +96,7 @@ export const AssetSelectionDrawer = ({
             handleCardClick={state.handleCardClick}
             handleQuickFiltersValueSelect={state.handleQuickFiltersValueSelect}
             infoBannerText={infoBannerText}
+            isExactName={state.isExactName}
             isLoading={state.isLoading}
             isSaveLoading={state.isSaveLoading}
             items={state.items}
@@ -101,6 +105,7 @@ export const AssetSelectionDrawer = ({
             selectedItems={state.selectedItems}
             setSearch={state.setSearch}
             totalCount={state.totalCount}
+            onExactNameChange={state.onExactNameChange}
             onScroll={state.onScroll}
             onSelectAll={state.onSelectAll}
           />

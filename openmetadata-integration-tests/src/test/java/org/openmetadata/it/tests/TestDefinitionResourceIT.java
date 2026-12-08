@@ -3,9 +3,12 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -15,19 +18,32 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestDefinition;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.tests.TestCaseParameter;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.TestDefinitionEntityType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.dqtests.TestDefinitionResource;
 
 /**
@@ -54,6 +70,17 @@ public class TestDefinitionResourceIT extends BaseEntityIT<TestDefinition, Creat
           "columnValueStdDevToBeBetween",
           "columnValuesSumToBeBetween");
   private static final String REGEX_DEFINITION = "columnValuesToMatchRegex";
+
+  /**
+   * Seeded system definitions no other IT creates test cases with. Disabling one blocks new test
+   * cases on it, and this class runs concurrently, so a shared definition would flake its users.
+   */
+  private static final String SYSTEM_COLUMN_DEFINITION = "columnValuesToNotMatchRegex";
+
+  private static final String SYSTEM_TOGGLED_DEFINITION = "tableColumnToMatchSet";
+  private static final String ACCURACY_DIMENSION = "Accuracy";
+  private static final String MYSQL_SERVICE = "Mysql";
+  private static final String SNOWFLAKE_SERVICE = "Snowflake";
 
   // Disable tests that don't apply to TestDefinition
   {
@@ -277,6 +304,205 @@ public class TestDefinitionResourceIT extends BaseEntityIT<TestDefinition, Creat
         Exception.class,
         () -> createEntity(request2),
         "Creating duplicate test definition should fail");
+  }
+
+  // ===================================================================
+  // AUTHORIZATION AND SYSTEM DEFINITION RULES
+  // ===================================================================
+
+  @Test
+  void post_testDefinitionWithoutCreatePermission_403(TestNamespace ns) {
+    CreateTestDefinition request = createRequest(ns.prefix("forbidden_create"), ns);
+    OpenMetadataClient roleLessClient = createNonAdminClient(ns);
+
+    ApiAssertions.assertForbidden(
+        () -> roleLessClient.testDefinitions().create(request),
+        "A user without Create on testDefinition must not create one");
+    ApiAssertions.assertNotFound(
+        () -> getEntityByName(request.getName()), "The rejected test definition must not exist");
+  }
+
+  @Test
+  void delete_testDefinitionWithEditAllOnly_403(TestNamespace ns) {
+    TestDefinition definition = createTableTestDefinition(ns, "forbidden_delete");
+    String id = definition.getId().toString();
+    OpenMetadataClient editor =
+        createClientAllowedOnTestDefinitions(
+            ns, List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL));
+
+    TestDefinition edited =
+        editor.testDefinitions().patch(id, addOperation("/description", "Edited by EditAll"));
+    assertEquals(
+        "Edited by EditAll",
+        edited.getDescription(),
+        "EditAll must be in effect, or the 403 below proves nothing");
+
+    ApiAssertions.assertForbidden(
+        () -> editor.testDefinitions().delete(id),
+        "EditAll on testDefinition must not grant Delete");
+    assertFalse(getEntity(id).getDeleted(), "The test definition must survive a denied delete");
+  }
+
+  @Test
+  void patch_systemTestDefinitionEntityType_400() {
+    TestDefinition system = getSystemDefinition(SYSTEM_COLUMN_DEFINITION);
+    String id = system.getId().toString();
+
+    OpenMetadataException exception =
+        ApiAssertions.assertBadRequest(
+            () ->
+                SdkClients.adminClient()
+                    .testDefinitions()
+                    .patch(id, addOperation("/entityType", TestDefinitionEntityType.TABLE.value())),
+            "Even an admin must not change a system test definition's entity type");
+
+    assertTrue(
+        exception.getMessage().contains("System test definitions cannot have their entity type"),
+        "Error must explain the rule, was: " + exception.getMessage());
+    assertEquals(TestDefinitionEntityType.COLUMN, getEntity(id).getEntityType());
+  }
+
+  @Test
+  void patch_systemTestDefinitionEnabled_200_OK() {
+    String id = getSystemDefinition(SYSTEM_TOGGLED_DEFINITION).getId().toString();
+
+    try {
+      TestDefinition disabled = setEnabled(id, false);
+
+      assertFalse(disabled.getEnabled(), "The PATCH response must show the definition disabled");
+      assertFalse(getEntity(id).getEnabled(), "The disabled state must be stored");
+    } finally {
+      setEnabled(id, true);
+    }
+  }
+
+  @Test
+  void patch_dataQualityDimensionKeepsParametersWithoutDataType_200_OK(TestNamespace ns) {
+    CreateTestDefinition request =
+        createRequest(ns.prefix("external_dimension"), ns)
+            .withTestPlatforms(List.of(TestPlatform.DBT))
+            .withParameterDefinition(List.of(new TestCaseParameter().withName("threshold")));
+    String id = createEntity(request).getId().toString();
+
+    TestDefinition updated =
+        SdkClients.adminClient()
+            .testDefinitions()
+            .patch(id, addOperation("/dataQualityDimension", ACCURACY_DIMENSION));
+
+    assertEquals(ACCURACY_DIMENSION, updated.getDataQualityDimension());
+    TestCaseParameter parameter = updated.getParameterDefinition().getFirst();
+    assertEquals(1, updated.getParameterDefinition().size());
+    assertEquals("threshold", parameter.getName());
+    assertNull(parameter.getDataType(), "A parameter saved without a data type keeps none");
+    assertNull(parameter.getDescription());
+  }
+
+  @Test
+  void list_supportedServiceFilter_200_OK(TestNamespace ns) {
+    String marker = ns.prefix("svcfilter");
+    TestDefinition mysqlOnly =
+        createWithSupportedServices(marker + "_mysql", List.of(MYSQL_SERVICE));
+    TestDefinition anyService = createWithSupportedServices(marker + "_any", List.of());
+    TestDefinition snowflakeOnly =
+        createWithSupportedServices(marker + "_snowflake", List.of(SNOWFLAKE_SERVICE));
+
+    Set<String> mysqlListing = listBySupportedService(marker, MYSQL_SERVICE);
+    assertTrue(mysqlListing.contains(mysqlOnly.getFullyQualifiedName()));
+    assertTrue(
+        mysqlListing.contains(anyService.getFullyQualifiedName()),
+        "A definition with no supported services supports every service");
+    assertFalse(
+        mysqlListing.contains(snowflakeOnly.getFullyQualifiedName()),
+        "A Snowflake-only definition must not be offered for Mysql");
+
+    SdkClients.adminClient()
+        .testDefinitions()
+        .patch(snowflakeOnly.getId().toString(), addOperation("/supportedServices", List.of()));
+
+    assertTrue(
+        listBySupportedService(marker, MYSQL_SERVICE)
+            .contains(snowflakeOnly.getFullyQualifiedName()),
+        "Clearing a definition's supported services must offer it for every service");
+  }
+
+  private TestDefinition getSystemDefinition(String name) {
+    TestDefinition definition = getEntityByName(name);
+    assertEquals(ProviderType.SYSTEM, definition.getProvider(), name + " must be seeded as system");
+
+    return definition;
+  }
+
+  private static TestDefinition setEnabled(String id, boolean enabled) {
+    return SdkClients.adminClient().testDefinitions().patch(id, addOperation("/enabled", enabled));
+  }
+
+  /** JSON Patch {@code add} sets a member whether or not it is present, unlike {@code replace}. */
+  private static JsonNode addOperation(String path, Object value) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "add").put("path", path).set("value", JsonUtils.valueToTree(value));
+
+    return patch;
+  }
+
+  private TestDefinition createWithSupportedServices(String name, List<String> supportedServices) {
+    CreateTestDefinition request = new CreateTestDefinition();
+    request.setName(name);
+    request.setDescription("Test definition for supportedService filtering");
+    request.setEntityType(TestDefinitionEntityType.TABLE);
+    request.setTestPlatforms(List.of(TestPlatform.OPEN_METADATA));
+    request.setSupportedServices(supportedServices);
+
+    return createEntity(request);
+  }
+
+  private static Set<String> listBySupportedService(String marker, String supportedService) {
+    ListParams params =
+        new ListParams()
+            .setLimit(ENTITY_TYPE_FILTER_LIMIT)
+            .addFilter("q", marker)
+            .addFilter("supportedService", supportedService);
+
+    return fullyQualifiedNamesOf(SdkClients.adminClient().testDefinitions().list(params).getData());
+  }
+
+  private static OpenMetadataClient createClientAllowedOnTestDefinitions(
+      TestNamespace ns, List<MetadataOperation> operations) {
+    String name = ns.shortPrefix("tdgrant");
+    Role role = createRoleAllowedOnTestDefinitions(ns, name, operations);
+    String email = name + "@test.openmetadata.org";
+    User user =
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser().withName(name).withEmail(email).withRoles(List.of(role.getId())));
+    ns.trackRoot(Entity.USER, user.getId());
+
+    return SdkClients.createClient(name, email, new String[] {});
+  }
+
+  private static Role createRoleAllowedOnTestDefinitions(
+      TestNamespace ns, String name, List<MetadataOperation> operations) {
+    Rule rule =
+        new Rule()
+            .withName(name + "_rule")
+            .withResources(List.of(Entity.TEST_DEFINITION))
+            .withOperations(operations)
+            .withEffect(Rule.Effect.ALLOW);
+    Policy policy =
+        SdkClients.adminClient()
+            .policies()
+            .create(new CreatePolicy().withName(name + "_policy").withRules(List.of(rule)));
+    ns.trackRoot(Entity.POLICY, policy.getId());
+    Role role =
+        SdkClients.adminClient()
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    ns.trackRoot(Entity.ROLE, role.getId());
+
+    return role;
   }
 
   // ===================================================================

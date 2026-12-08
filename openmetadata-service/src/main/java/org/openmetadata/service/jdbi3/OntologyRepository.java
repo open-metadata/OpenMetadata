@@ -35,9 +35,12 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.ontology.OntologyLayerValidator;
 import org.openmetadata.service.ontology.OntologyPackInstallations;
 import org.openmetadata.service.ontology.OntologyPublicationStatusResolver;
+import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Repository
 public class OntologyRepository extends OntologyEntityRepository<Ontology> {
@@ -45,6 +48,7 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
   private static final String ARCHIVED_REVIEW_COMMENT = "Closed because the ontology was archived";
 
   private static final String PUBLICATION_STATUS = "publicationStatus";
+  private static final String MAPPING_SOURCE = "mappingSource";
   private final OntologyPublicationStatusResolver publication;
 
   public OntologyRepository() {
@@ -55,19 +59,44 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
         COLLECTION_PATH,
         "iri,namespace,layer,prefixes,approvalRule");
     fieldFetchers.put(PUBLICATION_STATUS, this::fetchPublicationStatus);
+    fieldFetchers.put(MAPPING_SOURCE, this::fetchMappingSources);
+    getPatchFields().addField(allowedFields, MAPPING_SOURCE);
+    putFields.addField(allowedFields, MAPPING_SOURCE);
     publication = new OntologyPublicationStatusResolver(Entity.getCollectionDAO());
+  }
+
+  @Override
+  protected void postUpdate(Ontology original, Ontology updated) {
+    super.postUpdate(original, updated);
+    if (!Objects.equals(original.getOwners(), updated.getOwners())) {
+      PostCommitActionQueue.runOrDefer(() -> refreshActiveTerms(updated.getId()));
+    }
+  }
+
+  private void refreshActiveTerms(UUID ontologyId) {
+    final var search = Entity.getSearchRepository();
+    if (search != null) {
+      final var state = daoCollection.ontologyStateDAO().get(ontologyId);
+      if (state != null) {
+        search.refreshOntologyTerms(OntologyTermSearch.releaseTerms(state.getActiveReleaseId()));
+      }
+    }
   }
 
   @Override
   public void setFields(
       final Ontology entity, final Fields fields, final RelationIncludes includes) {
     fetchPublicationStatus(List.of(entity), fields);
+    fetchMappingSources(List.of(entity), fields);
   }
 
   @Override
   public void clearFields(final Ontology entity, final Fields fields) {
     if (!fields.contains(PUBLICATION_STATUS)) {
       entity.setPublicationStatus(null);
+    }
+    if (!fields.contains(MAPPING_SOURCE)) {
+      entity.setMappingSource(null);
     }
   }
 
@@ -85,9 +114,10 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
     }
   }
 
+  /** The mapping source is a relationship row, so a renamed or deleted database is never stale. */
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of(PUBLICATION_STATUS);
+    return List.of(PUBLICATION_STATUS, MAPPING_SOURCE);
   }
 
   @Override
@@ -99,6 +129,70 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
     if (fields.contains(PUBLICATION_STATUS) && !ontologies.isEmpty()) {
       final var resolved = publication.resolve(ontologies);
       ontologies.forEach(ontology -> ontology.setPublicationStatus(resolved.get(ontology.getId())));
+    }
+  }
+
+  private void fetchMappingSources(final List<Ontology> ontologies, final Fields fields) {
+    if (fields.contains(MAPPING_SOURCE)) {
+      ontologies.forEach(
+          ontology ->
+              ontology.setMappingSource(
+                  getToEntityRef(
+                      ontology.getId(),
+                      OntologyConceptBindingStore.MAPPING_SOURCE_RELATION,
+                      Entity.DATABASE,
+                      false)));
+    }
+  }
+
+  /**
+   * The mapping source names one database. Bindings written before it was set are never checked
+   * here. The mapping health read lists the ones that sit elsewhere. A deleted database is refused
+   * only where the mapping source is set, so it never blocks another edit of the ontology.
+   */
+  private static void resolveMappingSource(final Ontology entity) {
+    final EntityReference source = entity.getMappingSource();
+    if (source == null) {
+      return;
+    }
+    if (!Entity.DATABASE.equals(source.getType())) {
+      throw new BadRequestException("An ontology's mapping source must be a database");
+    }
+    if (source.getId() == null) {
+      throw new BadRequestException("An ontology's mapping source needs mappingSource.id");
+    }
+    entity.setMappingSource(
+        Entity.getEntityReferenceById(Entity.DATABASE, source.getId(), Include.ALL));
+  }
+
+  private static void requireLiveMappingSource(final EntityReference source) {
+    if (source != null && Boolean.TRUE.equals(source.getDeleted())) {
+      throw new BadRequestException("An ontology's mapping source must not be a deleted database");
+    }
+  }
+
+  private static UUID mappingSourceId(final Ontology ontology) {
+    return ontology.getMappingSource() == null ? null : ontology.getMappingSource().getId();
+  }
+
+  @Override
+  public void prepare(final Ontology entity, final boolean update) {
+    super.prepare(entity, update);
+    if (!update) {
+      requireLiveMappingSource(entity.getMappingSource());
+    }
+  }
+
+  @Override
+  public void storeRelationships(final Ontology entity) {
+    super.storeRelationships(entity);
+    if (entity.getMappingSource() != null) {
+      addRelationship(
+          entity.getId(),
+          entity.getMappingSource().getId(),
+          Entity.ONTOLOGY,
+          Entity.DATABASE,
+          OntologyConceptBindingStore.MAPPING_SOURCE_RELATION);
     }
   }
 
@@ -211,6 +305,38 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
         requireNoOpenReview(original.getId());
       }
       super.entitySpecificUpdate(consolidatingChanges);
+      compareAndUpdate(MAPPING_SOURCE, this::updateMappingSource);
+    }
+
+    /**
+     * The mapping source is operational metadata. A change writes its relationship row and records
+     * no field change, so the ontology keeps its version and a release digest, which binds that
+     * version, stays the same. A PUT that names no mapping source keeps the stored one, so a client
+     * that does not know the field cannot clear it. A PATCH removes it. The change runs under the
+     * ontology state lock that a binding write holds while it reads the mapping source.
+     */
+    private void updateMappingSource() {
+      if (operation.isPut() && updated.getMappingSource() == null) {
+        updated.setMappingSource(original.getMappingSource());
+        return;
+      }
+      final UUID requested = mappingSourceId(updated);
+      if (!Objects.equals(storedMappingSource(), requested)) {
+        requireLiveMappingSource(updated.getMappingSource());
+        replaceMappingSource(requested);
+      }
+    }
+
+    private void replaceMappingSource(final UUID requested) {
+      final Relationship relation = OntologyConceptBindingStore.MAPPING_SOURCE_RELATION;
+      deleteFrom(original.getId(), Entity.ONTOLOGY, relation, Entity.DATABASE);
+      if (requested != null) {
+        addRelationship(original.getId(), requested, Entity.ONTOLOGY, Entity.DATABASE, relation);
+      }
+    }
+
+    private UUID storedMappingSource() {
+      return OntologyConceptBindingStore.mappingSource(daoCollection, original.getId());
     }
   }
 
@@ -219,6 +345,7 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
     entity.setPublicationStatus(null);
     requireAbsoluteIri(entity.getNamespace(), "namespace");
     OntologyLayerValidator.validatePrefixes(entity.getPrefixes());
+    resolveMappingSource(entity);
   }
 
   @Override
@@ -240,6 +367,7 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
   @Override
   protected void entitySpecificCleanup(final Ontology entity) {
     requireNoRetainedReleases(entity.getId());
+    daoCollection.ontologyDeclinedDefinitionDAO().deleteByOntology(entity.getId().toString());
   }
 
   /**
@@ -283,12 +411,28 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
 
   public <R> R applyWorkingChanges(
       final UUID id, final long expectedRevision, final Supplier<R> work) {
+    return underWorkingLock(id, expectedRevision, work);
+  }
+
+  /**
+   * Runs {@code work} in one transaction under the ontology's lock, so every write it makes is
+   * kept or none is, and no other writer interleaves. Unlike {@link #applyWorkingChanges}, it takes
+   * the draft as it finds it.
+   */
+  public <R> R writeWorkingDraft(final UUID id, final Supplier<R> work) {
+    return underWorkingLock(id, null, work);
+  }
+
+  private <R> R underWorkingLock(
+      final UUID id, final Long expectedRevision, final Supplier<R> work) {
     return executeInTransaction(
         () -> {
           try (var ignored = FreshReadScope.enter()) {
             final OntologyStateDAO states = daoCollection.ontologyStateDAO();
             states.initialize(id);
-            if (states.lock(id).getWorkingRevision() != expectedRevision) {
+            final OntologyState state = states.lock(id);
+            if (expectedRevision != null
+                && state.getWorkingRevision() != expectedRevision.longValue()) {
               throw new PreconditionFailedException(
                   "Ontology changed since this draft was created");
             }
@@ -324,7 +468,7 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
     final Ontology updated = JsonUtils.deepCopy(original, Ontology.class);
     updated.setInstalledPacks(
         OntologyPackInstallations.record(original.getInstalledPacks(), installation, moduleOrder));
-    updated.setUpdatedBy(user);
+    EntityUtil.recordWriter(updated, user);
     updated.setUpdatedAt(installation.getInstalledAt());
     new PackInstallationUpdater(original, updated).update();
     return updated;

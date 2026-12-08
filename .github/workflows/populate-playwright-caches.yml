@@ -21,7 +21,7 @@
 #    merge-queue refs. prune-ephemeral-caches.yml now collects those; the saves
 #    that created them are gated off merge_group in the reusable.
 #
-# The fix has two halves: playwright-e2e-reusable.yml uses RESTORE-ONLY
+# The fix has two halves: reusable-playwright-e2e.yml uses RESTORE-ONLY
 # cache steps (no saves from ephemeral refs), and THIS workflow is the one
 # writer — it saves from main's scope so every downstream run gets a hit.
 #
@@ -35,7 +35,7 @@
 #                rebuilt it for ~17 min each — 31% of a 55 min suite, on the
 #                critical path of every entry in the queue. Warming them needs
 #                the real build-and-seed pipeline, so this job CALLS
-#                playwright-e2e-reusable.yml with `warm_caches_only: true`,
+#                reusable-playwright-e2e.yml with `warm_caches_only: true`,
 #                which runs it for its cache side effects and stops before the
 #                shards. The commit was already tested by the queue entry that
 #                produced it; re-running the suite on main proves nothing.
@@ -67,8 +67,9 @@
 # nothing rebuilds — so running on each main push is the safe default.
 #
 # IMPORTANT: the cache keys and the apt package list below MUST stay
-# identical to their counterparts in playwright-e2e-reusable.yml — a drifted
-# key populates a cache nobody restores. Update both files together.
+# identical to their counterparts in reusable-playwright-e2e.yml and
+# playwright-sso-login-nightly.yml — a drifted key populates a cache nobody
+# restores. Update all three files together.
 name: Populate Playwright CI caches
 
 on:
@@ -91,7 +92,7 @@ jobs:
     concurrency:
       group: populate-playwright-caches-apt
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout
@@ -103,20 +104,26 @@ jobs:
       # down whole matrices on Ubuntu-mirror incidents, so nothing may run
       # before it. continue-on-error so a mirror outage during populate
       # still lets the yarn/browser warmers below run.
+      # cache-apt-pkgs keys only on packages + arch, so a mixed 24.04/26.04
+      # fleet would restore one release's libraries onto the other.
+      - name: Resolve Ubuntu release for the apt cache
+        run: echo "UBUNTU_RELEASE=$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_ENV"
+
       - name: Populate Playwright system deps cache
         id: warm-apt
         continue-on-error: true
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
         with:
           packages: >-
             fonts-ipafont-gothic fonts-freefont-ttf fonts-tlwg-loma-otf
             fonts-unifont fonts-wqy-zenhei xfonts-encodings xfonts-utils
             xfonts-cyrillic xfonts-scalable
             libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64
-            libatspi2.0-0t64 libcairo2 libcups2t64 libgbm1 libglib2.0-0t64
+            libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1
+            libglib2.0-0t64
             libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1
             libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
-          version: playwright-chromium-deps-v2
+          version: playwright-chromium-deps-v3-${{ env.UBUNTU_RELEASE }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -127,10 +134,10 @@ jobs:
         id: yarn-restore
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
           restore-keys: |
-            yarn-pkg-cache-${{ runner.os }}-
+            yarn4-pkg-cache-${{ runner.os }}-
 
       - name: Warm yarn cache
         id: warm-yarn
@@ -139,7 +146,7 @@ jobs:
         run: |
           corepack enable
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -149,15 +156,15 @@ jobs:
           done
 
       # Save is gated on the warmer SUCCEEDING — a failed install must never
-      # bake a partial ~/.cache/yarn under the exact lockfile key, because
+      # bake a partial ~/.yarn/berry/cache under the exact lockfile key, because
       # actions/cache cannot overwrite an existing key and the partial copy
       # would be permanent for this lockfile.
       - name: Save yarn package cache (main-scoped writer)
         if: steps.warm-yarn.outcome == 'success' && steps.yarn-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
 
       - name: Restore Playwright browser cache
         id: browser-restore
@@ -220,11 +227,12 @@ jobs:
     concurrency:
       group: populate-playwright-caches-fixture
       cancel-in-progress: false
-    uses: ./.github/workflows/playwright-e2e-reusable.yml
+    uses: ./.github/workflows/reusable-playwright-e2e.yml
     secrets: inherit
     permissions:
       actions: read
       contents: read
+      packages: write
       pull-requests: read
       checks: read
     with:

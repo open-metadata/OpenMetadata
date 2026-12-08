@@ -63,10 +63,12 @@ import org.apache.jena.rdfconnection.RDFConnection;
 import org.apache.jena.rdfconnection.RDFConnectionFuseki;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
+import org.apache.jena.sparql.exec.http.QueryExecutionHTTP;
 import org.apache.jena.update.UpdateFactory;
 import org.apache.jena.update.UpdateRequest;
 import org.apache.jena.web.HttpSC;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.monitoring.OntologyMetrics;
 import org.openmetadata.service.rdf.RdfGraphSerializer;
@@ -74,6 +76,9 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.rdf.UnsupportedRdfSerializationException;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.ListAccess;
+import org.openmetadata.service.security.listaccess.PushdownPlan;
 
 /**
  * Apache Jena Fuseki implementation of RDF storage.
@@ -162,6 +167,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private final boolean streamingAppendEnabled;
   private final boolean gzipRequests;
   private final HttpClient streamingHttpClient;
+  private final HttpClient queryHttpClient;
   private final FusekiCompaction compaction;
   private final LongConsumer retryDelayMs;
 
@@ -215,6 +221,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
         config.getStreamingAppendEnabled() == null || config.getStreamingAppendEnabled();
     this.gzipRequests = Boolean.TRUE.equals(config.getGzipRequests());
     this.streamingHttpClient = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+    this.queryHttpClient = buildAuthenticatedHttpClient();
     this.compaction =
         new FusekiCompaction(
             HttpClient.newBuilder().connectTimeout(connectTimeout).build(),
@@ -227,11 +234,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     loadOntology();
   }
 
-  private RDFConnection buildConnection(String destination) {
-    final DatasetEndpoint info = parseDatasetEndpoint(destination);
-    if (info != null) {
-      destination = info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName());
-    }
+  private HttpClient buildAuthenticatedHttpClient() {
     HttpClient.Builder clientBuilder = HttpClient.newBuilder().connectTimeout(connectTimeout);
     if (username != null && password != null) {
       clientBuilder.authenticator(
@@ -242,9 +245,17 @@ public class JenaFusekiStorage implements RdfStorageInterface {
             }
           });
     }
+    return clientBuilder.build();
+  }
+
+  private RDFConnection buildConnection(String destination) {
+    final DatasetEndpoint info = parseDatasetEndpoint(destination);
+    if (info != null) {
+      destination = info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName());
+    }
     return RDFConnectionFuseki.create()
         .destination(destination)
-        .httpClient(clientBuilder.build())
+        .httpClient(queryHttpClient)
         .triplesFormat(RDFFormat.RDF_THRIFT)
         .build();
   }
@@ -300,6 +311,12 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   private FusekiWriteCapabilities verifyDataset(final String datasetEndpoint) {
+    final FusekiWriteCapabilities capabilities = probeDataset(datasetEndpoint);
+    warnAboutMissingGuarantees(datasetEndpoint, capabilities);
+    return capabilities;
+  }
+
+  private FusekiWriteCapabilities probeDataset(final String datasetEndpoint) {
     try {
       final DatasetEndpoint info = requireDatasetEndpoint(datasetEndpoint);
       final HttpRequest.Builder request =
@@ -312,11 +329,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
       addBasicAuth(request, username, password, info.userInfo());
       final HttpResponse<Void> response =
           streamingHttpClient.send(request.build(), HttpResponse.BodyHandlers.discarding());
-      final FusekiWriteCapabilities capabilities =
-          FusekiWriteCapabilities.negotiate(
-              response.statusCode(), response.headers(), info.serverBaseUrl(), info.datasetName());
-      warnAboutMissingGuarantees(datasetEndpoint, capabilities);
-      return capabilities;
+      return FusekiWriteCapabilities.negotiate(
+          response.statusCode(), response.headers(), info.serverBaseUrl(), info.datasetName());
     } catch (IOException exception) {
       throw new IllegalStateException("Could not verify Fuseki dataset configuration", exception);
     } catch (InterruptedException exception) {
@@ -1527,16 +1541,24 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public String executeSparqlQuery(String sparqlQuery, String format) {
+    return executeSparqlQuery(
+        sparqlQuery, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  @Override
+  public String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
     throwIfCircuitOpen("executeSparqlQuery");
+    String policyAstHeader = resolvePolicyAstHeader(scope);
     try {
       String result =
-          runWithTimeout(() -> doExecuteSparqlQuery(sparqlQuery, format), "executeSparqlQuery");
+          runWithTimeout(
+              () -> doExecuteSparqlQuery(sparqlQuery, format, policyAstHeader),
+              "executeSparqlQuery");
       recordSuccess();
       return result;
-    } catch (UnsupportedRdfSerializationException exception) {
-      // The query ran; only the requested serialization cannot carry the result. Rethrowing keeps
-      // the caller-facing 400 instead of the blanket 500 below, and leaves the breaker closed
-      // because the backend is healthy.
+    } catch (UnsupportedRdfSerializationException | RdfStorageUnsupportedException exception) {
+      // Serialization rejections and missing extension capabilities do not indicate a dead store.
       recordSuccess();
       throw exception;
     } catch (Exception e) {
@@ -1546,6 +1568,40 @@ public class JenaFusekiStorage implements RdfStorageInterface {
       }
       throw new RuntimeException("Failed to execute SPARQL query", e);
     }
+  }
+
+  private String resolvePolicyAstHeader(AccessScope scope) {
+    String header = null;
+    if (scope.requiresUserPolicyPushdown()) {
+      if (!writeCapabilities().policyAstSupported()) {
+        throw new RdfStorageUnsupportedException(
+            "Fuseki dataset does not advertise "
+                + FusekiWriteCapabilities.POLICY_AST
+                + "; non-admin SPARQL queries require openmetadata/fuseki with Policy AST support");
+      }
+      PushdownPlan<String> plan =
+          ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC));
+      header = plan.query();
+    }
+    return header;
+  }
+
+  private QueryExecution openQueryExecution(Query query, String policyAstHeader) {
+    QueryExecution execution;
+    if (policyAstHeader == null) {
+      execution = connection.query(query);
+    } else {
+      DatasetEndpoint info = requireDatasetEndpoint(endpoint);
+      String sparqlEndpoint =
+          info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName()) + "/sparql";
+      execution =
+          QueryExecutionHTTP.service(sparqlEndpoint)
+              .httpClient(queryHttpClient)
+              .query(query)
+              .httpHeader(FusekiWriteCapabilities.POLICY_AST, policyAstHeader)
+              .build();
+    }
+    return execution;
   }
 
   /**
@@ -1568,11 +1624,11 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     }
   }
 
-  private String doExecuteSparqlQuery(String sparqlQuery, String format) {
+  private String doExecuteSparqlQuery(String sparqlQuery, String format, String policyAstHeader) {
     Query query = QueryFactory.create(sparqlQuery);
 
     if (query.isSelectType()) {
-      try (QueryExecution qexec = connection.query(query)) {
+      try (QueryExecution qexec = openQueryExecution(query, policyAstHeader)) {
         ResultSet results = qexec.execSelect();
 
         switch (format.toLowerCase()) {
@@ -1596,17 +1652,17 @@ public class JenaFusekiStorage implements RdfStorageInterface {
         }
       }
     } else if (query.isConstructType()) {
-      try (QueryExecution qexec = connection.query(query)) {
+      try (QueryExecution qexec = openQueryExecution(query, policyAstHeader)) {
         return formatModel(qexec.execConstruct(), format);
       }
     } else if (query.isAskType()) {
-      try (QueryExecution qexec = connection.query(query)) {
+      try (QueryExecution qexec = openQueryExecution(query, policyAstHeader)) {
         boolean result = qexec.execAsk();
         LOG.info("ASK query result: {}", result);
         return "{\"head\": {}, \"boolean\": " + result + "}";
       }
     } else if (query.isDescribeType()) {
-      try (QueryExecution qexec = connection.query(query)) {
+      try (QueryExecution qexec = openQueryExecution(query, policyAstHeader)) {
         return formatModel(qexec.execDescribe(), format);
       }
     }
@@ -1725,6 +1781,10 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     throwIfCircuitOpen("replaceGraph");
     final String graph = requireAbsoluteGraphUri(graphUri).toString();
     try {
+      // A release can hold a literal over stock Fuseki's 100 KB Thrift row cap; refuse before the
+      // upload so activation names the missing extension instead of failing on Fuseki's 500.
+      // Graph writes are rare, so each asks the store again.
+      probeDataset(endpoint);
       new ChunkedGraphReplace(new FusekiGraphStore(), graphReplaceChunkBytes).replace(graph, model);
       recordSuccess();
     } catch (RuntimeException failure) {

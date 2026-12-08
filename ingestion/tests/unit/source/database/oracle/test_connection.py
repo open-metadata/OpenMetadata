@@ -17,6 +17,7 @@ from metadata.generated.schema.entity.services.connections.database.oracleConnec
     OracleConnection as OracleConnectionConfig,
 )
 from metadata.generated.schema.entity.services.connections.database.oracleConnection import (
+    OracleDatabaseSchema,
     OracleScheme,
     OracleServiceName,
 )
@@ -44,6 +45,24 @@ def test_connection_url_uses_native_oracledb_dialect(scheme):
         OracleConnection.get_connection_url(connection)
         == "oracle+oracledb://admin:password@localhost:1521/?service_name=my_service"
     )
+
+
+@pytest.mark.parametrize(
+    "connection_type",
+    [
+        OracleServiceName(oracleServiceName="my_service"),
+        OracleDatabaseSchema(databaseSchema="my_schema"),
+    ],
+)
+def test_connection_url_requires_host_port_without_tns(connection_type):
+    connection = OracleConnectionConfig(
+        username="admin",
+        password="password",
+        oracleConnectionType=connection_type,
+    )
+
+    with pytest.raises(ValueError, match="hostPort is required"):
+        OracleConnection.get_connection_url(connection)
 
 
 @pytest.mark.parametrize(
