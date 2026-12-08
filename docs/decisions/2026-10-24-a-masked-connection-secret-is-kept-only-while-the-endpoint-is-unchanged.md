@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-24 (initial); v2 2026-10-24 (fail-closed: exempt known-safe fields rather than enumerate endpoint fields); v3 2026-10-30 (ingestion pipeline sources); v4 2026-10-30 (a storage manifest no schema matches); v5 2026-11-03 (typed-over password-map entries count as retargets); v6 2026-11-06 (declared map keys rotate like scalar secrets); v7 2026-11-18 (restore and soft delete re-store a storage manifest no schema matches)
 - **Deciders:** backend security
-- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`
+- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`, `IngestionPipelineResourceIT.test_softDeleteDropsAStoredManifestMatchingNoSourceSchema`, `IngestionPipelineResourceIT.test_restoreDropsAStoredManifestMatchingNoSourceSchema`, `IngestionPipelineResourceIT.test_putOntoASoftDeletedPipelineHoldsTheSubmittedManifestToItsSchema`
 - **Related:** open-metadata/openmetadata-collate#7797, open-metadata/OpenMetadata#36016
 
 ## Context
@@ -101,9 +101,17 @@ for a storage manifest source no schema matches (v4):
 - **Re-stored unchanged** (restore, soft delete): the pipeline is converted as it is read back, so
   such a source is dropped and has to be entered again; the rest of the pipeline is restored or
   soft-deleted. Failing these with 400 left the pipeline with no way back except a hard delete.
-- **Written** by a user (PUT, PATCH, create) stays refused with 400, whether or not the write
-  changes `sourceConfig`: the masker converts it strictly before the update runs.
+- **Submitted** by a caller (create, PUT, PATCH): the write is refused with 400 when the manifest
+  source it would store (the request body, or the stored config with the patch applied) matches no
+  schema, even when that source equals the stored one. Create enforces this when it prepares the
+  pipeline for storage. PUT and PATCH convert the submitted source strictly before the update runs:
+  the masker does it for a live pipeline, and the resource does it for a PUT onto a soft-deleted
+  one, which the upsert would otherwise restore and re-store as it is read. A caller repairs such a
+  pipeline by submitting a valid replacement manifest source.
 
 Pinned by `IngestionPipelineBuilderTest.aStoredManifestMatchingNoSourceSchemaIsRewrittenWithoutItsCredentials`,
-`IngestionPipelineBuilderTest.aChangedManifestMatchingNoSourceSchemaIsStillRefusedWhenRewritten` and
-`IngestionPipelineBuilderTest.aStoredManifestMatchingNoSourceSchemaIsStillRefusedWhenAUserWritesItUnchanged`.
+`IngestionPipelineBuilderTest.aChangedManifestMatchingNoSourceSchemaIsStillRefusedWhenRewritten`,
+`IngestionPipelineBuilderTest.aStoredManifestMatchingNoSourceSchemaIsStillRefusedWhenAUserWritesItUnchanged`,
+`IngestionPipelineResourceIT.test_softDeleteDropsAStoredManifestMatchingNoSourceSchema`,
+`IngestionPipelineResourceIT.test_restoreDropsAStoredManifestMatchingNoSourceSchema` and
+`IngestionPipelineResourceIT.test_putOntoASoftDeletedPipelineHoldsTheSubmittedManifestToItsSchema`.

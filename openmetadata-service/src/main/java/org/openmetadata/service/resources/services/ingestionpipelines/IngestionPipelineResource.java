@@ -120,6 +120,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.IngestionPipelineBuilder;
 import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 
@@ -1568,11 +1569,21 @@ public class IngestionPipelineResource
   /**
    * Restores the stored secrets a write sends back masked. A caller who sees them masked keeps them
    * only while the source they belong to points where it did; see {@link ConnectionSecretsGuard}.
+   *
+   * <p>A PUT onto a soft-deleted pipeline has no live row to unmask against, yet the upsert still
+   * finds and restores the deleted one, where an unchanged source is re-stored as it is read. The
+   * submitted source is therefore held to the write-time check here.
+   * ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   private void unmask(SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
     repository.setFullyQualifiedName(ingestionPipeline);
     IngestionPipeline originalIngestionPipeline =
-        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.NON_DELETED);
+        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.ALL);
+    if (originalIngestionPipeline != null
+        && Boolean.TRUE.equals(originalIngestionPipeline.getDeleted())) {
+      IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
+      return;
+    }
     if (originalIngestionPipeline != null
         && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(

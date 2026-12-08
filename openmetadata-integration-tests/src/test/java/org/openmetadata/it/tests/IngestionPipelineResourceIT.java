@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
@@ -120,6 +121,7 @@ public class IngestionPipelineResourceIT
 
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
+  private static final String KEPT_CONTAINER_PATTERN = "kept_container.*";
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
@@ -1773,6 +1775,166 @@ public class IngestionPipelineResourceIT
                     .getHttpClient()
                     .execute(HttpMethod.POST, getResourcePath(), create, IngestionPipeline.class));
     assertEquals(400, refused.getStatusCode(), refused.getMessage());
+  }
+
+  /**
+   * Soft delete writes the stored row back. A manifest source stored before the schema check is
+   * dropped from what is persisted; the rest of the source config is kept.
+   */
+  @Test
+  void test_softDeleteDropsAStoredManifestMatchingNoSourceSchema(TestNamespace ns) {
+    IngestionPipeline pipeline = createStoragePipeline(ns, "storage_legacy_soft_delete");
+    String secret = "manifest-secret-" + ns.uniqueShortId();
+    storeSourceConfig(pipeline, legacyStorageConfig(secret));
+
+    deleteEntity(pipeline.getId().toString());
+
+    assertStoredWithoutManifestSource(pipeline.getId(), secret, true);
+  }
+
+  /** Restore writes the deleted row back, so it drops such a source as soft delete does. */
+  @Test
+  void test_restoreDropsAStoredManifestMatchingNoSourceSchema(TestNamespace ns) {
+    IngestionPipeline pipeline = createStoragePipeline(ns, "storage_legacy_restore");
+    deleteEntity(pipeline.getId().toString());
+    String secret = "manifest-secret-" + ns.uniqueShortId();
+    storeSourceConfig(pipeline, legacyStorageConfig(secret));
+
+    restoreEntity(pipeline.getId().toString());
+
+    assertStoredWithoutManifestSource(pipeline.getId(), secret, false);
+  }
+
+  /**
+   * A PUT onto a soft-deleted pipeline is a user write: a manifest it submits that matches no
+   * schema is refused even when it equals the stored one, and a valid replacement restores it.
+   */
+  @Test
+  void test_putOntoASoftDeletedPipelineHoldsTheSubmittedManifestToItsSchema(TestNamespace ns) {
+    IngestionPipeline pipeline = createStoragePipeline(ns, "storage_legacy_put");
+    deleteEntity(pipeline.getId().toString());
+    String secret = "manifest-secret-" + ns.uniqueShortId();
+    Map<String, Object> legacyConfig = legacyStorageConfig(secret);
+    storeSourceConfig(pipeline, legacyConfig);
+    String stored = storedPipelineJson(pipeline.getId());
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        getResourcePath(),
+                        storagePipelineRequest(
+                            pipeline.getName(), pipeline.getService(), legacyConfig),
+                        IngestionPipeline.class));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertEquals(stored, storedPipelineJson(pipeline.getId()));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            getResourcePath(),
+            storagePipelineRequest(
+                pipeline.getName(), pipeline.getService(), validStorageConfig("replacement")),
+            IngestionPipeline.class);
+    String json = storedPipelineJson(pipeline.getId());
+    JsonNode replaced = JsonUtils.readTree(json);
+    assertAll(
+        () -> assertFalse(replaced.path("deleted").asBoolean(), json),
+        () ->
+            assertEquals(
+                "replacement",
+                replaced
+                    .at(
+                        "/sourceConfig/config/storageMetadataConfigSource/prefixConfig/containerName")
+                    .asText(),
+                json),
+        () -> assertFalse(json.contains(secret), json));
+  }
+
+  private IngestionPipeline createStoragePipeline(TestNamespace ns, String name) {
+    StorageService service = StorageServiceTestFactory.createS3(ns);
+    return createEntity(
+        storagePipelineRequest(
+            ns.prefix(name), service.getEntityReference(), validStorageConfig("manifests")));
+  }
+
+  private static CreateIngestionPipeline storagePipelineRequest(
+      String name, EntityReference service, Object config) {
+    return new CreateIngestionPipeline()
+        .withName(name)
+        .withPipelineType(PipelineType.METADATA)
+        .withService(service)
+        .withSourceConfig(new SourceConfig().withConfig(config))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
+  private static StorageServiceMetadataPipeline validStorageConfig(String containerName) {
+    return new StorageServiceMetadataPipeline()
+        .withContainerFilterPattern(
+            new FilterPattern().withIncludes(List.of(KEPT_CONTAINER_PATTERN)))
+        .withStorageMetadataConfigSource(
+            new StorageMetadataS3Config()
+                .withSecurityConfig(
+                    new AWSCredentials()
+                        .withAwsAccessKeyId("manifest-key")
+                        .withAwsSecretAccessKey("manifest-secret")
+                        .withAwsRegion("us-east-1"))
+                .withPrefixConfig(
+                    new StorageMetadataBucketDetails()
+                        .withContainerName(containerName)
+                        .withObjectPrefix("openmetadata")));
+  }
+
+  /** A storage source config as stored before the schema check: no source schema matches it. */
+  private static Map<String, Object> legacyStorageConfig(String secret) {
+    Map<String, Object> source = new LinkedHashMap<>();
+    source.put(
+        "securityConfig",
+        Map.of(
+            "awsAccessKeyId", "manifest-key",
+            "awsSecretAccessKey", secret,
+            "awsRegion", "us-east-1"));
+    source.put(
+        "prefixConfig", Map.of("containerName", "manifests", "objectPrefix", "openmetadata"));
+    source.put("notInAnySourceSchema", "x");
+    Map<String, Object> config = new LinkedHashMap<>();
+    config.put("type", "StorageMetadata");
+    config.put("containerFilterPattern", Map.of("includes", List.of(KEPT_CONTAINER_PATTERN)));
+    config.put("storageMetadataConfigSource", source);
+    return config;
+  }
+
+  /** Writes a source config straight into the stored row, which the API itself would refuse. */
+  private static void storeSourceConfig(IngestionPipeline pipeline, Object config) {
+    ObjectNode stored = (ObjectNode) JsonUtils.readTree(storedPipelineJson(pipeline.getId()));
+    ((ObjectNode) stored.get("sourceConfig")).set("config", JsonUtils.valueToTree(config));
+    Entity.getCollectionDAO()
+        .ingestionPipelineDAO()
+        .update(pipeline.getId(), pipeline.getFullyQualifiedName(), stored.toString());
+    EntityRepository.invalidateCacheForEntity(
+        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
+  }
+
+  /** Reads the persisted row, so a tolerant GET cannot hide what was written. */
+  private static void assertStoredWithoutManifestSource(UUID id, String secret, boolean deleted) {
+    String json = storedPipelineJson(id);
+    JsonNode stored = JsonUtils.readTree(json);
+    JsonNode config = stored.at("/sourceConfig/config");
+    JsonNode manifestSource = config.path("storageMetadataConfigSource");
+    assertAll(
+        () -> assertEquals(deleted, stored.path("deleted").asBoolean(), json),
+        () -> assertTrue(manifestSource.isMissingNode() || manifestSource.isNull(), json),
+        () -> assertFalse(json.contains(secret), json),
+        () ->
+            assertEquals(
+                KEPT_CONTAINER_PATTERN,
+                config.at("/containerFilterPattern/includes/0").asText(),
+                json));
   }
 
   /**

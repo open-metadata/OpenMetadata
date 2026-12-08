@@ -62,7 +62,8 @@ public final class IngestionPipelineBuilder {
    * config unchanged, such as a restore or a soft delete, re-stores what the store already holds,
    * so its config is converted as {@link #addDefinedConfigForRead} converts it. A config the caller
    * changes is left to the write-time check of {@link #addDefinedConfig}. User writes never get here
-   * unchecked: the masker converts them strictly first.
+   * unchecked: the masker converts them strictly first, and a PUT onto a soft-deleted pipeline,
+   * which has no live row to unmask against, is converted strictly by the resource.
    * ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   public static void addDefinedConfigForRewrite(
