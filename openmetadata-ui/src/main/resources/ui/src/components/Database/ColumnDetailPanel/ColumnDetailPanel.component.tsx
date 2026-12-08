@@ -40,14 +40,12 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ENTITY_PATH } from '../../../constants/constants';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
 import { Column, TableConstraint } from '../../../generated/entity/data/table';
-import { Type } from '../../../generated/entity/type';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
+import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { LineageData } from '../../../interface/lineage.interface';
-import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { getColumnByFQN, updateTableColumn } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
 import { calculateTestCaseStatusCounts } from '../../../utils/DataQuality/DataQualityPureUtils';
@@ -80,6 +78,7 @@ import DataQualityTab from '../../Explore/EntitySummaryPanel/DataQualityTab/Data
 import LineageTabContent from '../../Explore/EntitySummaryPanel/LineageTab/LineageTabContent';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
+import { CHILD_FIELD_CONFIG } from './ColumnDetailPanel.constants';
 import {
   ColumnDetailPanelProps,
   ColumnFieldUpdate,
@@ -157,7 +156,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   });
   const [lineageData] = useState<LineageData | null>(null);
   const [isLineageLoading] = useState<boolean>(false);
-  const [entityTypeDetail, setEntityTypeDetail] = useState<Type>();
   const [activeColumn, setActiveColumn] = useState<Column>(column);
   const [lineageFilter, setLineageFilter] = useState<'upstream' | 'downstream'>(
     'downstream'
@@ -173,6 +171,14 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   const { canViewCustomFields, canViewTests } = useMemo(
     () => getDerivedPermissionFlags(permissions, deleted),
     [permissions, deleted]
+  );
+
+  const { customProperties } = useEntityTypeCustomProperties(
+    canViewCustomFields ? CHILD_FIELD_CONFIG[entityType]?.typePath : undefined
+  );
+  const entityTypeDetail = useMemo(
+    () => ({ customProperties }),
+    [customProperties]
   );
 
   const flattenedColumns = useMemo(
@@ -281,18 +287,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       return;
     }
 
-    if (
-      (entityType === EntityType.TABLE || entityType === EntityType.TOPIC) &&
-      fetchedColumnFqnRef.current !== targetFqn
-    ) {
+    const childFieldConfig = CHILD_FIELD_CONFIG[entityType];
+    if (childFieldConfig && fetchedColumnFqnRef.current !== targetFqn) {
       try {
         setIsColumnDataLoading(true);
         const latestColumn = await getColumnByFQN(targetFqn, {
           entityType,
-          fields:
-            entityType === EntityType.TABLE
-              ? 'tags,customMetrics,extension,profile'
-              : 'tags,extension',
+          fields: childFieldConfig.fields,
         });
 
         setActiveColumn((prev) => {
@@ -594,23 +595,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     () => handleColumnNavigation('next'),
     [handleColumnNavigation]
   );
-
-  useEffect(() => {
-    const fetchEntityTypeDetail = async (typePath: string) => {
-      try {
-        const res = await getTypeByFQN(typePath);
-        setEntityTypeDetail(res);
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    };
-
-    if (canViewCustomFields && entityType === EntityType.TABLE) {
-      fetchEntityTypeDetail(ENTITY_PATH.column);
-    } else if (canViewCustomFields && entityType === EntityType.TOPIC) {
-      fetchEntityTypeDetail(ENTITY_PATH.topicFields);
-    }
-  }, [canViewCustomFields, entityType]);
 
   useEffect(() => {
     setActiveColumn(column);

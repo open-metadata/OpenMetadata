@@ -869,7 +869,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TOPIC_FIELDS}`,
-            ...getEntitySettingIcon(EntityType.TOPIC),
+            ...getEntitySettingIcon(EntityType.TOPIC_FIELD),
           },
           {
             label: t('label.glossary-term-plural'),

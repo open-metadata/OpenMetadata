@@ -23,6 +23,7 @@ import {
   TableProfile,
   TableProfilerConfig,
 } from '../generated/entity/data/table';
+import { Field } from '../generated/entity/data/topic';
 import { EntityHistory } from '../generated/type/entityHistory';
 import { EntityReference } from '../generated/type/entityReference';
 import { Include } from '../generated/type/include';
@@ -376,6 +377,20 @@ export const getColumnByFQN = async (
   const response = await APIClient.get<Column>(
     `/columns/name/${getEncodedFqn(columnFqn)}`,
     { params }
+  );
+
+  return response.data;
+};
+
+export const updateColumnByFQN = async <T extends Column | Field = Column>(
+  columnFqn: string,
+  data: Partial<T>,
+  entityType: string
+) => {
+  const response = await APIClient.put<Partial<T>, AxiosResponse<T>>(
+    `/columns/name/${getEncodedFqn(columnFqn)}`,
+    data,
+    { params: { entityType } }
   );
 
   return response.data;

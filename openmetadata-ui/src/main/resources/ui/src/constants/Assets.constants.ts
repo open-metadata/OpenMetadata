@@ -75,6 +75,7 @@ import {
   Report,
   Role,
   Scales02,
+  Schema,
   SearchService,
   SecurityService,
   Server04,
@@ -365,6 +366,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_BLUE_50,
     borderClass: BORDER_UTILITY_BLUE_200,
     icon: Column,
+  },
+  [EntityType.TOPIC_FIELD]: {
+    iconClass: TEXT_UTILITY_BLUE_700,
+    bgClass: BG_UTILITY_BLUE_50,
+    borderClass: BORDER_UTILITY_BLUE_200,
+    icon: Schema,
   },
   [EntityType.PIPELINE]: {
     iconClass: TEXT_UTILITY_SUCCESS_600,

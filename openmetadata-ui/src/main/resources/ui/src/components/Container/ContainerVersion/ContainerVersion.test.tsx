@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, useParams } from 'react-router-dom';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
 import { EntityTabs } from '../../../enums/entity.enum';
 import { containerVersionMockProps } from '../../../mocks/ContainerVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import ContainerVersion from './ContainerVersion.component';
 
 // Chip styles are looked up through React Query; these tests do not cover
@@ -86,9 +87,9 @@ afterEach(() => {
 describe('ContainerVersion tests', () => {
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<ContainerVersion {...containerVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} />
+      );
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -110,11 +111,8 @@ describe('ContainerVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(
-        <ContainerVersion {...containerVersionMockProps} isVersionLoading />,
-        {
-          wrapper: MemoryRouter,
-        }
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} isVersionLoading />
       );
     });
 
@@ -139,9 +137,9 @@ describe('ContainerVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<ContainerVersion {...containerVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} />
+      );
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -163,7 +161,7 @@ describe('ContainerVersion tests', () => {
     (useParams as jest.Mock).mockReturnValue({
       tab: EntityTabs.CUSTOM_PROPERTIES,
     });
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <ContainerVersion {...containerVersionMockProps} />
     );
 
@@ -195,15 +193,14 @@ describe('ContainerVersion ViewCustomFields permission', () => {
   ).CustomPropertyTable;
 
   const renderWithViewCustomFields = (viewCustomFields: boolean) => {
-    render(
+    renderWithQueryClient(
       <ContainerVersion
         {...containerVersionMockProps}
         entityPermissions={{
           ...containerVersionMockProps.entityPermissions,
           ViewCustomFields: viewCustomFields,
         }}
-      />,
-      { wrapper: MemoryRouter }
+      />
     );
   };
 

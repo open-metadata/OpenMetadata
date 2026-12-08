@@ -17,7 +17,7 @@ import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Topic } from '../../../generated/entity/data/topic';
 import { PageType } from '../../../generated/system/ui/page';
 import { useChangeSummary } from '../../../hooks/useChangeSummary';
-import { updateTopicSchemaField } from '../../../rest/topicsAPI';
+import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { updateWidgetHeightRecursively } from '../../../utils/CustomizePage/CustomizePageWidgetUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import ActivityThreadPanel from '../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
@@ -62,8 +62,8 @@ jest.mock('../../../utils/CustomizePage/CustomizePageWidgetUtils', () => ({
   updateWidgetHeightRecursively: jest.fn(),
 }));
 
-jest.mock('../../../rest/topicsAPI', () => ({
-  updateTopicSchemaField: jest.fn(),
+jest.mock('../../../rest/tableAPI', () => ({
+  updateColumnByFQN: jest.fn(),
 }));
 
 jest.mock(
@@ -102,6 +102,16 @@ const TestComponent = () => {
       <button onClick={() => context.updateWidgetHeight('widget-id', 100)}>
         Update Widget Height
       </button>
+      <button
+        onClick={() =>
+          context.onColumnFieldUpdate(
+            'kafka.orders.order_id',
+            { extension: { owner: 'inline' } },
+            true
+          )
+        }>
+        Save Inline Property
+      </button>
     </div>
   );
 };
@@ -119,21 +129,22 @@ describe('GenericProvider', () => {
     permissions: DEFAULT_ENTITY_PERMISSION,
   };
 
+  const orderIdField = {
+    name: 'order_id',
+    dataType: 'STRING',
+    fullyQualifiedName: 'kafka.orders.order_id',
+  };
+  const topic = {
+    id: 'topic-id',
+    name: 'orders',
+    fullyQualifiedName: 'kafka.orders',
+    messageSchema: { schemaFields: [orderIdField] },
+  } as Topic;
+
   it('saves a topic schema field through the column API and syncs the topic locally', async () => {
-    const orderIdField = {
-      name: 'order_id',
-      dataType: 'STRING',
-      fullyQualifiedName: 'kafka.orders.order_id',
-    };
-    const topic = {
-      id: 'topic-id',
-      name: 'orders',
-      fullyQualifiedName: 'kafka.orders',
-      messageSchema: { schemaFields: [orderIdField] },
-    } as Topic;
     const onEntitySync = jest.fn();
     const onUpdate = jest.fn();
-    (updateTopicSchemaField as jest.Mock).mockResolvedValue({
+    (updateColumnByFQN as jest.Mock).mockResolvedValue({
       ...orderIdField,
       extension: { owner: 'payments' },
     });
@@ -156,9 +167,10 @@ describe('GenericProvider', () => {
       fireEvent.click(saveButton);
     });
 
-    expect(updateTopicSchemaField).toHaveBeenCalledWith(
+    expect(updateColumnByFQN).toHaveBeenCalledWith(
       'kafka.orders.order_id',
-      { extension: { owner: 'payments' } }
+      { extension: { owner: 'payments' } },
+      EntityType.TOPIC
     );
     expect(onEntitySync).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -170,6 +182,45 @@ describe('GenericProvider', () => {
       })
     );
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('gives page cells the same column-field save through the context', async () => {
+    const onEntitySync = jest.fn();
+    (updateColumnByFQN as jest.Mock).mockResolvedValue({
+      ...orderIdField,
+      extension: { owner: 'inline' },
+    });
+
+    render(
+      <MemoryRouter>
+        <GenericProvider
+          {...defaultProps}
+          data={topic}
+          type={EntityType.TOPIC as CustomizeEntityType}
+          onEntitySync={onEntitySync}>
+          <TestComponent />
+        </GenericProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save Inline Property'));
+    });
+
+    expect(updateColumnByFQN).toHaveBeenCalledWith(
+      'kafka.orders.order_id',
+      { extension: { owner: 'inline' } },
+      EntityType.TOPIC
+    );
+    expect(onEntitySync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageSchema: {
+          schemaFields: [
+            expect.objectContaining({ extension: { owner: 'inline' } }),
+          ],
+        },
+      })
+    );
   });
 
   it('should render children and provide context values', () => {

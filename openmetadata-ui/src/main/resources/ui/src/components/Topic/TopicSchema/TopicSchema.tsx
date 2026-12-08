@@ -59,20 +59,15 @@ import {
   MessageSchemaObject,
   Topic,
 } from '../../../generated/entity/data/topic';
-import { Type } from '../../../generated/entity/type';
-import { CustomProperty } from '../../../generated/type/customProperty';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
 import { useTableFilters } from '../../../hooks/useTableFilters';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
-import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
-import {
-  getTopicSchemaFieldsByFQN,
-  updateTopicSchemaField,
-} from '../../../rest/topicsAPI';
+import { getTopicSchemaFieldsByFQN } from '../../../rest/topicsAPI';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
@@ -82,7 +77,6 @@ import { getVersionedSchema } from '../../../utils/SchemaVersionUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
   getAllRowKeysByKeyName,
-  getCustomPropertyColumnKey,
   getExpandAllKeysToDepth,
   getHighlightedRowClassName,
   getSafeExpandAllKeys,
@@ -91,7 +85,6 @@ import {
   isLargeSchema,
   shouldCollapseSchema,
   updateFieldDescription,
-  updateFieldExtension,
   updateFieldTags,
 } from '../../../utils/TablePureUtils';
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
@@ -113,7 +106,7 @@ import Table from '../../common/Table/TableV2';
 import ToggleExpandButton from '../../common/ToggleExpandButton/ToggleExpandButton';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
-import { ColumnCustomPropertyCell } from '../../Database/SchemaTable/ColumnCustomPropertyCell';
+import { getCustomPropertyColumns } from '../../Database/SchemaTable/ColumnCustomPropertyCell.utils';
 import TableDescription from '../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../Database/TableTags/TableTags.component';
 import { FIELD_SORT_ORDERS } from './TopicSchema.constants';
@@ -147,7 +140,6 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
   );
   const [paginatedFields, setPaginatedFields] = useState<Field[]>([]);
   const [fieldsLoading, setFieldsLoading] = useState(true);
-  const [fieldTypeDetail, setFieldTypeDetail] = useState<Type>();
 
   const {
     currentPage,
@@ -186,6 +178,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     openColumnDetailPanel,
     selectedColumn,
     setDisplayedColumns,
+    onColumnFieldUpdate,
   } = useGenericContext<Topic>();
 
   const {
@@ -218,6 +211,30 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     [isVersionView, messageSchema?.schemaFields, paginatedFields]
   );
 
+  // Consumer via useGenericContext() (Task 8 rule 2). Ungated: `isReadOnly` above
+  // (currentVersionData or topicDetails.deleted) is passed separately to each
+  // TableDescription/TableTags render site below, never folded into these edit
+  // flags in the old code — same isReadOnly-vs-deleted separation as the sibling
+  // SearchIndexFieldsTab/SchemaTable family. All 3 raw `EditAll || EditField`
+  // OR-expressions are explicit-deny-wins fixes.
+  const flags = useMemo(
+    () => getDerivedPermissionFlags(permissions),
+    [permissions]
+  );
+
+  const { canViewCustomFields, canEditCustomFields } = flags;
+
+  const { customProperties, error: entityTypeDetailError } =
+    useEntityTypeCustomProperties(
+      canViewCustomFields ? ENTITY_PATH.topicFields : undefined
+    );
+
+  useEffect(() => {
+    if (entityTypeDetailError) {
+      showErrorToast(entityTypeDetailError as AxiosError);
+    }
+  }, [entityTypeDetailError]);
+
   const latestFetchId = useRef(0);
 
   const fetchSchemaFields = useCallback(
@@ -234,7 +251,9 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
           {
             limit: pageSize,
             offset: (page - 1) * pageSize,
-            fields: `${TabSpecificField.TAGS},${TabSpecificField.EXTENSION}`,
+            fields: canViewCustomFields
+              ? `${TabSpecificField.TAGS},${TabSpecificField.EXTENSION}`
+              : TabSpecificField.TAGS,
             q: searchQuery,
             sortOrder: nameSortOrder,
           }
@@ -262,6 +281,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
       pageSize,
       handlePagingChange,
       nameSortOrder,
+      canViewCustomFields,
     ]
   );
 
@@ -323,17 +343,6 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     ]
   );
 
-  // Consumer via useGenericContext() (Task 8 rule 2). Ungated: `isReadOnly` above
-  // (currentVersionData or topicDetails.deleted) is passed separately to each
-  // TableDescription/TableTags render site below, never folded into these edit
-  // flags in the old code — same isReadOnly-vs-deleted separation as the sibling
-  // SearchIndexFieldsTab/SchemaTable family. All 3 raw `EditAll || EditField`
-  // OR-expressions are explicit-deny-wins fixes.
-  const flags = useMemo(
-    () => getDerivedPermissionFlags(permissions),
-    [permissions]
-  );
-
   const {
     hasDescriptionEditAccess,
     hasTagEditAccess,
@@ -347,60 +356,17 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     [flags]
   );
 
-  const { canViewCustomFields, canEditCustomFields } = flags;
-
-  // The version view shows the stored schema diff, which carries no custom-property columns.
-  const showCustomProperties = canViewCustomFields && !isVersionView;
-
-  useEffect(() => {
-    if (!showCustomProperties) {
-      setFieldTypeDetail(undefined);
-
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchFieldTypeDetail = async () => {
-      try {
-        const res = await getTypeByFQN(ENTITY_PATH.topicFields);
-        if (!cancelled) {
-          setFieldTypeDetail(res);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setFieldTypeDetail(undefined);
-          showErrorToast(error as AxiosError);
-        }
-      }
-    };
-
-    void fetchFieldTypeDetail();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [showCustomProperties]);
-
   const handleExtensionUpdate = useCallback(
     async (record: Field, updatedExtension: Field['extension']) => {
-      const fieldFqn = record.fullyQualifiedName;
-      if (!fieldFqn) {
-        return;
+      if (record.fullyQualifiedName) {
+        await onColumnFieldUpdate(
+          record.fullyQualifiedName,
+          { extension: updatedExtension ?? {} },
+          true
+        );
       }
-
-      const response = await updateTopicSchemaField(fieldFqn, {
-        extension: updatedExtension ?? {},
-      });
-
-      setPaginatedFields((prev) => {
-        const fields = cloneDeep(prev);
-        updateFieldExtension(fieldFqn, response.extension ?? {}, fields);
-
-        return fields;
-      });
     },
-    []
+    [onColumnFieldUpdate]
   );
 
   const schemaAllRowKeys = useMemo(() => {
@@ -642,25 +608,20 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     [topicFqn, handleFieldTagsChange, hasGlossaryTermEditAccess, isReadOnly]
   );
 
-  const customPropertyColumns: ColumnsType<Field> = useMemo(
+  // The version view shows the stored schema diff, which carries no custom-property columns.
+  const customPropertyColumns = useMemo(
     () =>
-      (fieldTypeDetail?.customProperties ?? []).map(
-        (property: CustomProperty) => ({
-          title: getEntityName(property),
-          dataIndex: 'extension',
-          key: getCustomPropertyColumnKey(property.name),
-          width: 230,
-          render: (_: Field['extension'], record: Field) => (
-            <ColumnCustomPropertyCell<Field>
-              hasEditPermissions={canEditCustomFields && !isReadOnly}
-              property={property}
-              record={record}
-              onExtensionUpdate={handleExtensionUpdate}
-            />
-          ),
-        })
-      ),
-    [fieldTypeDetail, canEditCustomFields, isReadOnly, handleExtensionUpdate]
+      getCustomPropertyColumns<Field>(isVersionView ? [] : customProperties, {
+        canEdit: canEditCustomFields && !isReadOnly,
+        onExtensionUpdate: handleExtensionUpdate,
+      }),
+    [
+      customProperties,
+      isVersionView,
+      canEditCustomFields,
+      isReadOnly,
+      handleExtensionUpdate,
+    ]
   );
 
   const descendingNameSort = nameSortOrder === 'desc' ? 'descend' : null;

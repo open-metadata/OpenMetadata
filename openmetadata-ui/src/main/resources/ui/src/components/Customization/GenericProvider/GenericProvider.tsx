@@ -23,8 +23,7 @@ import { EntityReference } from '../../../generated/entity/type';
 import { useChangeSummary } from '../../../hooks/useChangeSummary';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { WidgetConfig } from '../../../pages/CustomizablePage/CustomizablePage.interface';
-import { updateTableColumn } from '../../../rest/tableAPI';
-import { updateTopicSchemaField } from '../../../rest/topicsAPI';
+import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { handleColumnFieldUpdate as handleColumnFieldUpdateUtil } from '../../../utils/ColumnUpdateUtils';
 import { EntityDataMapValue } from '../../../utils/ColumnUpdateUtils.interface';
 import {
@@ -316,10 +315,11 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       // This ensures custom properties and other column fields are updated correctly
       if (type === EntityType.TABLE || type === EntityType.TOPIC) {
         try {
-          apiResponseColumn =
-            type === EntityType.TABLE
-              ? await updateTableColumn(fqn, update)
-              : await updateTopicSchemaField(fqn, update);
+          apiResponseColumn = await updateColumnByFQN<Column | Field>(
+            fqn,
+            update,
+            type
+          );
         } catch (error) {
           // If called from ColumnDetailPanel, re-throw error so it can show local toast
           if (skipGlobalError) {
@@ -454,6 +454,7 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       openColumnDetailPanel,
       closeColumnDetailPanel,
       setDisplayedColumns,
+      onColumnFieldUpdate: handleColumnFieldUpdate,
       changeSummary,
     }),
     [
@@ -477,6 +478,7 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       openColumnDetailPanel,
       closeColumnDetailPanel,
       setDisplayedColumns,
+      handleColumnFieldUpdate,
       changeSummary,
     ]
   );
