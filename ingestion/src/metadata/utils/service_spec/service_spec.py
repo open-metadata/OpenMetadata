@@ -60,6 +60,7 @@ class BaseSpec(BaseModel):
     metadata_source_class: str
     lineage_source_class: str | None = None
     usage_source_class: str | None = None
+    usage_life_cycle_query_type: str | None = None
     sampler_class: str | None = None
     data_diff: str | None = None
     connection_class: str | None = None

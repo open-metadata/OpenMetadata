@@ -23,4 +23,5 @@ ServiceSpec = DefaultDatabaseSpec(
     sampler_class=SnowflakeSampler,
     data_diff=SnowflakeTableParameter,
     connection_class=SnowflakeConnection,
+    usage_life_cycle_query_type="metadata.utils.life_cycle_utils.get_read_only_query_type",
 )

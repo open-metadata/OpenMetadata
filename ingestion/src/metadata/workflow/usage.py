@@ -16,11 +16,15 @@ from metadata.config.common import WorkflowExecutionError
 from metadata.ingestion.api.steps import BulkSink, Processor, Source, Stage
 from metadata.ingestion.bulksink.metadata_usage import MetadataUsageBulkSink
 from metadata.utils.importer import (
+    DynamicImportException,
     import_bulk_sink_type,
+    import_from_module,
     import_processor_class,
     import_stage_class,
 )
+from metadata.utils.life_cycle_utils import get_read_only_query_type
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.service_spec.service_spec import BaseSpec
 from metadata.workflow.ingestion import IngestionWorkflow
 
 logger = ingestion_logger()
@@ -93,6 +97,22 @@ class UsageWorkflow(IngestionWorkflow):
             if connection is None or connection.root.config is None or connection.root.config.type is None:
                 raise WorkflowExecutionError("A service connection type is required for usage table resolution")
             bulk_sink.table_service_types = {self.config.source.serviceName: connection.root.config.type.value}
+            self._set_life_cycle_query_type(bulk_sink, connection.root.config.type.value)
         logger.info("BulkSink type:%s,%s configured", bulk_sink_type, bulk_sink_class)
 
         return bulk_sink
+
+    def _set_life_cycle_query_type(self, bulk_sink: MetadataUsageBulkSink, service_type: str) -> None:
+        """An unavailable provider policy must not restore unsupported source-change inference."""
+        try:
+            service_spec = BaseSpec.get_for_source(self.service_type, service_type.lower())
+        except DynamicImportException as exc:
+            logger.warning(
+                "Unable to load usage lifecycle policy for %s; only access observations will be inferred: %s",
+                service_type,
+                exc,
+            )
+            bulk_sink.life_cycle_query_type = get_read_only_query_type
+        else:
+            if service_spec.usage_life_cycle_query_type:
+                bulk_sink.life_cycle_query_type = import_from_module(service_spec.usage_life_cycle_query_type)

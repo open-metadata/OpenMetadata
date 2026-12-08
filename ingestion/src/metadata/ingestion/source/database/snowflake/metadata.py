@@ -78,6 +78,7 @@ from metadata.ingestion.source.database.incremental_metadata_extraction import (
     IncrementalConfig,
 )
 from metadata.ingestion.source.database.life_cycle_query_mixin import (
+    LifeCycleQueryByTable,
     LifeCycleQueryMixin,
 )
 from metadata.ingestion.source.database.multi_db_source import MultiDBSource
@@ -91,6 +92,7 @@ from metadata.ingestion.source.database.snowflake.constants import (
 from metadata.ingestion.source.database.snowflake.identifiers import (
     quote_account_usage_schema,
 )
+from metadata.ingestion.source.database.snowflake.lifecycle import read_updated_at
 from metadata.ingestion.source.database.snowflake.models import (
     STORED_PROC_LANGUAGE_MAP,
     SnowflakeStoredProcedure,
@@ -1357,6 +1359,19 @@ class SnowflakeSource(
             logger.debug(f"Failed to fetch schema definition for {table_name}: {exc}")
 
         return None
+
+    def _read_life_cycle_query(self, query: str) -> dict[str, LifeCycleQueryByTable]:
+        observations = super()._read_life_cycle_query(query=query)
+        if observations:
+            updates = read_updated_at(
+                engine=self.engine,
+                account_usage_schema=self.service_connection.accountUsageSchema,
+                database_name=self.context.get().database,
+                schema_name=self.context.get().database_schema,
+            )
+            for name, observation in observations.items():
+                observation.updated_at = updates.get(name)
+        return observations
 
     def get_life_cycle_query(self):
         """
