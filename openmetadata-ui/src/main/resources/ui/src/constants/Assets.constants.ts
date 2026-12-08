@@ -737,6 +737,12 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_ORANGE_200,
     icon: AuditReport,
   },
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]: {
+    iconClass: TEXT_UTILITY_INDIGO_600,
+    bgClass: BG_UTILITY_INDIGO_50,
+    borderClass: BORDER_UTILITY_INDIGO_200,
+    icon: LineChartUp01,
+  },
   [EntityType.INCIDENT]: {
     iconClass: TEXT_UTILITY_ERROR_600,
     bgClass: BG_UTILITY_ERROR_50,

@@ -202,6 +202,7 @@ export const EntityTypeName: Partial<Record<EntityType, string>> = {
   [EntityType.USER]: t('label.user'),
   [EntityType.BOT]: t('label.bot'),
   [EntityType.DATA_INSIGHT_CHART]: t('label.data-insight-chart'),
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]: t('label.data-insight-chart'),
   [EntityType.KPI]: t('label.kpi'),
   [EntityType.ALERT]: t('label.alert'),
   [EntityType.SUBSCRIPTION]: t('label.subscription'),

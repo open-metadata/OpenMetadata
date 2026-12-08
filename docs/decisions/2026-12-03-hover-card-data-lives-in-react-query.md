@@ -110,9 +110,11 @@ read, plus one live fact:
   Schedule pill. Its pass rate comes from `summary` in `fields`.
 - **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
 - **A Data Insights chart** such as "Owner coverage by team" is a custom chart
-  (`DataInsightCustomChart`), whose API has no GET by name (only `/name/{fqn}/data`), so it has no
-  card yet: these cards use existing endpoints only. The legacy `dataInsightChart` type, which has
-  one, keeps the minimal card in the quality family.
+  (`DataInsightCustomChart`, what a KPI measures against), whose API has no GET by name (only
+  `/name/{fqn}/data`). These cards use existing endpoints only, so its card is built from the name
+  alone and sends no request: a name in the app's `SystemChartType` list is a system chart, badged
+  "Data Insights" and titled in words; any other is badged "Custom" and keeps its name. The legacy
+  `dataInsightChart` type keeps the minimal card in the quality family.
 - **A suite's schedule** is shown only for a suite with exactly one pipeline: the server lists
   pipelines in no fixed order, so with several no one schedule is the suite's.
 

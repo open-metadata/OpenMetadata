@@ -382,7 +382,7 @@ describe('quality hover cards', () => {
     ).not.toHaveTextContent(STATE_ID);
   });
 
-  test('a KPI behind target: amber, a 62% amber bar, Target and Ends', async () => {
+  test('a KPI behind target: amber, a 62% amber ring, Target and Ends', async () => {
     const requests = serve('/api/v1/kpi/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0450',
       name: 'description-coverage',
@@ -412,9 +412,13 @@ describe('quality hover cards', () => {
 
     await expectPills(['Target:80%', 'Ends:Dec 31, 2099']);
 
+    await expect
+      .element(page.getByRole('progressbar', { name: '62%' }))
+      .toHaveAttribute('aria-valuenow', '62');
+
     expect(
-      page.getByRole('progressbar').element().firstElementChild
-    ).toHaveClass('tw:bg-fg-warning-secondary');
+      page.getByRole('progressbar').element().querySelectorAll('circle')[1]
+    ).toHaveClass('tw:stroke-fg-warning-primary');
     expect(requests[0].get('fields')).toBe('kpiResult');
   });
 
@@ -488,5 +492,40 @@ describe('quality hover cards', () => {
     await expect
       .element(page.getByTestId('context-card-pills'))
       .not.toHaveTextContent('Destinations');
+  });
+
+  test('a system Data Insights chart: its name in words and a Data Insights badge, with no request', async () => {
+    const requests: string[] = [];
+    worker.events.on('request:start', ({ request }) => {
+      requests.push(request.url);
+    });
+    await openCard(EntityType.DATA_INSIGHT_CUSTOM_CHART, 'assets_with_owners');
+
+    await expect
+      .element(page.getByTestId('context-card-title'))
+      .toHaveTextContent('Assets with owners');
+    await expect
+      .element(page.getByTestId('context-card-visual'))
+      .toHaveTextContent('Data Insights');
+    await expect.element(card()).toHaveAttribute('data-family', 'quality');
+
+    expect(requests.filter((url) => url.includes('dataInsights'))).toEqual([]);
+
+    worker.events.removeAllListeners('request:start');
+  });
+
+  test('a custom chart keeps its name and is badged Custom', async () => {
+    await openCard(
+      EntityType.DATA_INSIGHT_CUSTOM_CHART,
+      'Owner coverage by team'
+    );
+
+    await expect
+      .element(page.getByTestId('context-card-title'))
+      .toHaveTextContent('Owner coverage by team');
+    await expect
+      .element(page.getByTestId('context-card-visual'))
+      .toHaveTextContent('Custom');
+    expect(page.getByTestId('context-card-pills').query()).toBeNull();
   });
 });

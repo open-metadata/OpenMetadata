@@ -12,7 +12,16 @@
  */
 import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
-import { compact, isNil, maxBy, minBy, startCase, uniq } from 'lodash';
+import {
+  compact,
+  isNil,
+  lowerCase,
+  maxBy,
+  minBy,
+  startCase,
+  uniq,
+  upperFirst,
+} from 'lodash';
 import { INCIDENT_STATUS_CONFIG } from '../../../components/DataQuality/IncidentManager/IncidentManagerPageHeader/TestCaseLastRunBanner.constants';
 import {
   formatExpectation,
@@ -21,6 +30,7 @@ import {
 } from '../../../components/DataQuality/IncidentManager/RunDetailsCard/RunDetailsCard.utils';
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import { NO_VALUE } from '../../../components/Database/Profiler/TestSummary/TestSummary.constants';
+import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { Kpi, KpiTargetType } from '../../../generated/dataInsight/kpi/kpi';
 import {
@@ -532,6 +542,7 @@ const getKpiProgress = (
         max: isPercentage ? 100 : kpi.targetValue,
         valueText: formatKpiValue(current, kpi.metricType),
         tone,
+        shape: 'circle',
       }
     : undefined;
 };
@@ -625,3 +636,49 @@ export const ALERT_HOVER_CARD_CONFIG: HoverCardConfig<EventSubscription> = {
       ],
     }),
 };
+
+// ------------------------------------------------------- data insight chart
+
+const SYSTEM_CHART_NAMES = new Set<string>(Object.values(SystemChartType));
+
+export interface DataInsightChartHoverCardEntity {
+  name: string;
+  isSystemChart: boolean;
+}
+
+/**
+ * A Data Insights chart has no read endpoint by name (only its data), so the
+ * card is built from the name alone and sends no request. A chart the app
+ * ships (a `SystemChartType`) is "Data Insights", any other is "Custom".
+ */
+export const DATA_INSIGHT_CHART_HOVER_CARD_CONFIG: HoverCardConfig<DataInsightChartHoverCardEntity> =
+  {
+    fields: '',
+    fetch: (fqn) =>
+      Promise.resolve({
+        name: fqn,
+        isSystemChart: SYSTEM_CHART_NAMES.has(fqn),
+      }),
+    viewMoreHref: () => undefined,
+    toCard: ({ name, isSystemChart }, fqn, t) =>
+      getQualityHoverCardView(
+        {},
+        EntityType.DATA_INSIGHT_CUSTOM_CHART,
+        fqn,
+        t,
+        {
+          // System charts are named in snake case ("assets_with_owners").
+          title: isSystemChart ? upperFirst(lowerCase(name)) : name,
+          path: [],
+          badges: [
+            {
+              id: 'source',
+              label: isSystemChart
+                ? t('label.data-insight-plural')
+                : t('label.custom'),
+              color: isSystemChart ? 'blue' : 'gray',
+            },
+          ],
+        }
+      ),
+  };

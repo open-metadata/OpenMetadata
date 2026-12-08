@@ -43,6 +43,7 @@ const EXTERNAL_LINK_PATTERN = /^https?:\/\//i;
 const PAGELESS_ENTITY_TYPES = new Set<string>([
   EntityType.TEST_DEFINITION,
   EntityType.INCIDENT,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
 ]);
 
 const parseEntityLink = (href: string): ParsedEntityLink => {

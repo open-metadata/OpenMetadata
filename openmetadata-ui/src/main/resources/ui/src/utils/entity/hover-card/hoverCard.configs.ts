@@ -64,6 +64,7 @@ import {
 } from './peopleHoverCard.configs';
 import {
   ALERT_HOVER_CARD_CONFIG,
+  DATA_INSIGHT_CHART_HOVER_CARD_CONFIG,
   INCIDENT_HOVER_CARD_CONFIG,
   KPI_HOVER_CARD_CONFIG,
   TEST_CASE_HOVER_CARD_CONFIG,
@@ -203,6 +204,8 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
   [EntityType.TEST_DEFINITION]:
     TEST_DEFINITION_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.INCIDENT]: INCIDENT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]:
+    DATA_INSIGHT_CHART_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.KPI]: KPI_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.EVENT_SUBSCRIPTION]: ALERT_HOVER_CARD_CONFIG as HoverCardConfig,
   ...Object.fromEntries(

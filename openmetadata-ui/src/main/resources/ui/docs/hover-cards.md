@@ -14,7 +14,7 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | Services (13 kinds, one config), database, schema, ingestion pipeline | `src/utils/entity/hover-card/serviceHoverCard.configs.ts` |
 | Governance: domain, data product, glossary, glossary term, classification, tag, data contract, policy, ontology concept | `src/utils/entity/hover-card/governanceHoverCard.configs.ts` |
 | People: user, team, role, persona, bot | `src/utils/entity/hover-card/peopleHoverCard.configs.ts` |
-| Quality: test case, test suite, test definition, incident, KPI, alert | `src/utils/entity/hover-card/qualityHoverCard.configs.ts` |
+| Quality: test case, test suite, test definition, incident, KPI, alert, Data Insights chart | `src/utils/entity/hover-card/qualityHoverCard.configs.ts` |
 | The owner hover card (`UserPopOverCard`, for owner chips and avatars): the user or team card with a profile link as its title | `src/components/common/PopOverCard/UserPopOverCard.tsx` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
@@ -83,11 +83,12 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   server refuses a hierarchy past its 10,000-axiom cap. People counts are in the v4 amendment.
 - Quality cards (`getQualityHoverCardView`) set `tintByStatus`: an error, warning or success status
   tints the header through `ContextCard.Tone`, as on the quality board (a failed test red, a suite
-  with failures amber). `progress` draws a bar in the visual slot, such as a suite's pass rate or a
-  KPI against its target. An incident is opened by its `stateId` (its header reads "Incident" until
-  it loads), and a test definition has no View more (it has no page). A markdown link to a type
-  with no page keeps its hover card but does not navigate. A Data Insights custom chart has no card
-  yet (ADR v5 amendment).
+  with failures amber). `progress` draws a bar in the visual slot, such as a suite's pass rate, or a
+  ring (`shape: 'circle'`), such as a KPI against its target. An incident is opened by its
+  `stateId` (its header reads "Incident" until it loads), and a test definition has no View more (it
+  has no page). A Data Insights chart (`dataInsightCustomChart`) is built from its name alone, with
+  no request: a system chart is badged "Data Insights", any other "Custom" (ADR v5 amendment). A
+  markdown link to a type with no page keeps its hover card but does not navigate.
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

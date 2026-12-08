@@ -45,6 +45,8 @@ import type { HoverCardView } from './hoverCard.types';
 import { getHoverCardViewMoreHref } from './hoverCardViewMore.utils';
 import {
   ALERT_HOVER_CARD_CONFIG,
+  DATA_INSIGHT_CHART_HOVER_CARD_CONFIG,
+  type DataInsightChartHoverCardEntity,
   INCIDENT_HOVER_CARD_CONFIG,
   KPI_HOVER_CARD_CONFIG,
   TEST_CASE_HOVER_CARD_CONFIG,
@@ -99,12 +101,13 @@ const QUALITY_TYPES = [
   EntityType.INCIDENT,
   EntityType.KPI,
   EntityType.EVENT_SUBSCRIPTION,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
 ];
 
 describe('quality hover-card configs', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('registers six types in the quality family; the Data Insight chart takes the family alone', () => {
+  it('registers seven types in the quality family; the legacy Data Insight chart takes the family alone', () => {
     for (const type of QUALITY_TYPES) {
       expect(HOVER_CARD_CONFIGS[type]).toBeDefined();
       expect(HOVER_CARD_FAMILY_BY_TYPE[type]).toBe('quality');
@@ -541,6 +544,7 @@ describe('quality hover-card configs', () => {
         max: 100,
         valueText: '62%',
         tone: 'warning',
+        shape: 'circle',
       });
       expect(pillValues(view)).toEqual({
         target: '80%',
@@ -689,6 +693,51 @@ describe('quality hover-card configs', () => {
       expect(getAlertsFromName).toHaveBeenCalledWith('x', {
         fields: 'filteringRules',
       });
+    });
+  });
+
+  describe('data insight chart', () => {
+    it('a system chart: its name in words and a Data Insights badge, with no request', async () => {
+      const chart = (await DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.fetch?.(
+        'assets_with_owners',
+        ''
+      )) as DataInsightChartHoverCardEntity;
+      const view = DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.toCard(
+        chart,
+        'assets_with_owners',
+        t
+      );
+
+      expect(view.title).toBe('Assets with owners');
+      expect(view.path).toEqual([]);
+      expect(view.badges).toEqual([
+        { id: 'source', label: 'label.data-insight-plural', color: 'blue' },
+      ]);
+      expect(view.pills).toEqual([]);
+      expect(
+        getHoverCardViewMoreHref(
+          EntityType.DATA_INSIGHT_CUSTOM_CHART,
+          'assets_with_owners',
+          HOVER_CARD_CONFIGS[EntityType.DATA_INSIGHT_CUSTOM_CHART]
+        )
+      ).toBeUndefined();
+    });
+
+    it('a custom chart keeps its name and is badged Custom', async () => {
+      const chart = (await DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.fetch?.(
+        'Owner coverage by team',
+        ''
+      )) as DataInsightChartHoverCardEntity;
+      const view = DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.toCard(
+        chart,
+        'Owner coverage by team',
+        t
+      );
+
+      expect(view.title).toBe('Owner coverage by team');
+      expect(view.badges).toEqual([
+        { id: 'source', label: 'label.custom', color: 'gray' },
+      ]);
     });
   });
 });

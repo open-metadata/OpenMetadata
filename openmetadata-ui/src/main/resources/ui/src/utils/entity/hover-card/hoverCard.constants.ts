@@ -61,6 +61,7 @@ export const HOVER_CARD_FAMILY_BY_TYPE: Partial<
   [EntityType.EVENT_SUBSCRIPTION]: 'quality',
   [EntityType.ALERT]: 'quality',
   [EntityType.DATA_INSIGHT_CHART]: 'quality',
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]: 'quality',
   [EntityType.BOT]: 'ai',
   [EntityType.APPLICATION]: 'app',
   [EntityType.APP_MARKET_PLACE_DEFINITION]: 'app',

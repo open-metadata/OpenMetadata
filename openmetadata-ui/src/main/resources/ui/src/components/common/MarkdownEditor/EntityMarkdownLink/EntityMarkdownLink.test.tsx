@@ -305,6 +305,7 @@ describe('EntityMarkdownLink', () => {
       '#testCaseResolutionStatus/7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0440',
       'Incident',
     ],
+    ['#dataInsightCustomChart/assets_with_owners', 'Owner coverage'],
   ])(
     'keeps the hover card but no link for %s, a type with no page',
     (href, text) => {
