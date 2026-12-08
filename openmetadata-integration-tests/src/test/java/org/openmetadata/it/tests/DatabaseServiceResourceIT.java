@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -1578,9 +1580,12 @@ public class DatabaseServiceResourceIT
     assertThrows(OpenMetadataException.class, () -> admin.tables().getByName(tableFqn));
   }
 
-  @Test
-  void test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions(TestNamespace ns)
-      throws IOException, InterruptedException {
+  // An unchanged row fails too: a row the import does not write still names a column, and passing
+  // it would tell the caller which guesses match a table they cannot edit.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions(
+      boolean rewritten, TestNamespace ns) throws IOException, InterruptedException {
     OpenMetadataClient admin = SdkClients.adminClient();
     String userName = ns.shortPrefix("csvColOwner");
     User owner =
@@ -1626,17 +1631,17 @@ public class DatabaseServiceResourceIT
                                 .withDescription("Original column description"))));
 
     // Only the column rows of the foreign table, so the table-level check does not run
+    String description = rewritten ? "Rewritten column" : "Original column description";
     List<String> lines =
         exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column description", "Rewritten column")
+            .replace("Original column description", description)
             .lines()
             .toList();
     String columnRows =
         lines.getFirst()
             + "\n"
             + String.join(
-                "\n",
-                lines.stream().skip(1).filter(line -> line.contains("Rewritten column")).toList());
+                "\n", lines.stream().skip(1).filter(line -> line.contains(description)).toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);

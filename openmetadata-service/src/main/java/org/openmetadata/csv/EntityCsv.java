@@ -121,6 +121,7 @@ import org.openmetadata.service.jdbi3.DatabaseSchemaRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ServiceAssetsCsv;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
@@ -1728,8 +1729,17 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   private void authorizeColumnPatch(TableUpdateContext context, Supplier<JsonPatch> patch) {
     String tableFqn = createdKey(context.updatedTable.getFullyQualifiedName());
     if (checksRowWrites() && !(createdByImport.get(tableFqn) instanceof Table)) {
+      JsonPatch changes = patch.get();
+      // Rows that change nothing send no PATCH, but are still the importer's write to the table:
+      // EDIT_ALL, as for any row that changes nothing, so an unchanged row tells a caller nothing
+      // about a column they cannot edit
+      // (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write).
+      OperationContext operation =
+          changes.toJsonArray().isEmpty()
+              ? new OperationContext(TABLE, MetadataOperation.EDIT_ALL)
+              : new OperationContext(TABLE, changes);
       authorize(
-          new OperationContext(TABLE, patch.get()),
+          operation,
           new ResourceContext<>(TABLE, context.originalTable.getId(), null, Include.ALL));
     }
   }
@@ -2480,12 +2490,19 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
 
   /**
    * A column's tags as a row gives them. Parsed labels carry only a tag's name and source; when
-   * they name exactly the column's stored tags, the stored labels stay, so a row that leaves its
-   * tags as they are does not turn its table's PATCH into a rewrite of every tag.
+   * they name exactly the column's own stored tags, the stored labels stay, so a row that leaves its
+   * tags as they are does not turn its table's PATCH into a rewrite of every tag. Derived labels,
+   * which a column reads back from its table's or its own glossary terms, are not the column's own
+   * and an export does not write them, so they are left out of the comparison: a row naming one
+   * makes it the column's own.
    */
   static List<TagLabel> sameTagsKept(List<TagLabel> stored, List<TagLabel> parsed) {
     List<TagLabel> tags = nullOrEmpty(parsed) ? null : parsed;
-    if (tagKeys(stored).equals(tagKeys(parsed))) {
+    List<TagLabel> own =
+        stored == null
+            ? List.of()
+            : stored.stream().filter(label -> !TagLabelUtil.isSystemGenerated(label)).toList();
+    if (tagKeys(own).equals(tagKeys(parsed))) {
       tags = stored;
     }
     return tags;
@@ -2678,10 +2695,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     String tableFQN = context.updatedTable.getFullyQualifiedName();
     try {
       JsonPatch jsonPatch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
+      authorizeColumnPatch(context, () -> jsonPatch);
       // Column rows equal to the stored columns change nothing: an import that does not skip
       // unchanged rows (a non-admin's) sends no PATCH for them.
       if (!jsonPatch.toJsonArray().isEmpty()) {
-        authorizeColumnPatch(context, () -> jsonPatch);
         PatchResponse<Table> response =
             searchBatch.patch(
                 context.updatedTable,
@@ -2703,16 +2720,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   @SuppressWarnings("unchecked")
   private void previewTableUpdate(TableRepository tableRepo, TableUpdateContext context) {
     boolean authorized = true;
-    // A PATCH that changes nothing is not sent, so it is neither authorized nor held.
-    boolean changes =
-        !JsonUtils.getJsonPatch(context.originalTable, context.updatedTable)
-            .toJsonArray()
-            .isEmpty();
+    JsonPatch patch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
+    // A PATCH that changes nothing is not sent, so it is not held; its rows are still authorized.
+    boolean changes = !patch.toJsonArray().isEmpty();
     try {
-      if (changes) {
-        authorizeColumnPatch(
-            context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
-      }
+      authorizeColumnPatch(context, () -> patch);
     } catch (Exception ex) {
       failTableRows(context, failureMessage(ex));
       authorized = false;

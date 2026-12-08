@@ -2159,23 +2159,38 @@ public class EntityCsvTest {
 
   @Test
   void test_aRowNamingAColumnsStoredTagsKeepsTheirLabels() {
-    TagLabel storedPii =
+    TagLabel storedEmail =
+        new TagLabel()
+            .withTagFQN("Glossary.Email")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withName("Email")
+            .withStyle(new org.openmetadata.schema.entity.type.Style().withColor("#fff"));
+    TagLabel derivedPii =
         new TagLabel()
             .withTagFQN("PII.Sensitive")
             .withSource(TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(TagLabel.LabelType.DERIVED)
-            .withName("Sensitive");
+            .withLabelType(TagLabel.LabelType.DERIVED);
+    TagLabel parsedEmail =
+        new TagLabel().withTagFQN("Glossary.Email").withSource(TagLabel.TagSource.GLOSSARY);
     TagLabel parsedPii =
         new TagLabel().withTagFQN("PII.Sensitive").withSource(TagLabel.TagSource.CLASSIFICATION);
-    TagLabel parsedOther =
-        new TagLabel().withTagFQN("PII.None").withSource(TagLabel.TagSource.CLASSIFICATION);
+    TagLabel parsedEmailAsClassification =
+        new TagLabel().withTagFQN("Glossary.Email").withSource(TagLabel.TagSource.CLASSIFICATION);
+    List<TagLabel> stored = List.of(storedEmail, derivedPii);
 
-    // Kept whole: the stored label's type and name differ from what the row could give.
+    // The column's own tags, as the export writes them: the stored labels stay whole.
+    assertEquals(stored, EntityCsv.sameTagsKept(stored, List.of(parsedEmail)));
+    // Naming a derived tag makes it the column's own.
     assertEquals(
-        List.of(storedPii), EntityCsv.sameTagsKept(List.of(storedPii), List.of(parsedPii)));
+        List.of(parsedEmail, parsedPii),
+        EntityCsv.sameTagsKept(stored, List.of(parsedEmail, parsedPii)));
+    // A tag of the same name from the other source is another tag.
     assertEquals(
-        List.of(parsedOther), EntityCsv.sameTagsKept(List.of(storedPii), List.of(parsedOther)));
-    assertNull(EntityCsv.sameTagsKept(List.of(storedPii), List.of()), "a blank cell clears them");
+        List.of(parsedEmailAsClassification),
+        EntityCsv.sameTagsKept(stored, List.of(parsedEmailAsClassification)));
+    assertNull(EntityCsv.sameTagsKept(stored, List.of()), "a blank cell clears them");
+    assertEquals(List.of(), EntityCsv.sameTagsKept(List.of(), List.of()), "none stays none");
   }
 
   @Test
