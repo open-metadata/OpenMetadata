@@ -62,9 +62,10 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
 
   const showToggle = hasReadMore && showReadMoreBtn;
 
+  // A reused previewer (drawer prev/next) must not carry the expanded state to new text.
   useEffect(() => {
     setReadMore(Boolean(isDescriptionExpanded));
-  }, [isDescriptionExpanded]);
+  }, [isDescriptionExpanded, markdown]);
 
   // if markdown is empty then show no description placeholder
   if (isDescriptionContentEmpty(markdown)) {

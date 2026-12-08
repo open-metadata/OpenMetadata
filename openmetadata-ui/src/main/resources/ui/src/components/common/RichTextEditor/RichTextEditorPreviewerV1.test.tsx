@@ -278,6 +278,42 @@ describe('RichTextEditorPreviewerV1', () => {
     expect(mockT).toHaveBeenCalledWith('label.show-less-lowercase');
   });
 
+  it('should collapse again when the previewer receives a new description', () => {
+    const { rerender } = render(
+      <RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />
+    );
+
+    fireEvent.click(screen.getByTestId('read-more-button'));
+
+    expect(screen.getByTestId('read-less-button')).toBeInTheDocument();
+
+    rerender(
+      <RichTextEditorPreviewerV1
+        {...mockProp}
+        markdown={`Another description. ${mockLongMarkdown}`}
+        maxLength={50}
+      />
+    );
+
+    expect(screen.getByTestId('read-more-button')).toBeInTheDocument();
+  });
+
+  it('should place the toggle inline only when there is more text to show', () => {
+    const { rerender } = render(
+      <RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />
+    );
+
+    expect(screen.getByTestId('viewer-container')).toHaveClass(
+      'has-inline-toggle'
+    );
+
+    rerender(<RichTextEditorPreviewerV1 {...mockProp} markdown="Short text" />);
+
+    expect(screen.getByTestId('viewer-container')).not.toHaveClass(
+      'has-inline-toggle'
+    );
+  });
+
   it('should pass extensionOptions to BlockEditor', () => {
     const BlockEditor = require('../../BlockEditor/BlockEditor');
     const extensionOptions = {
