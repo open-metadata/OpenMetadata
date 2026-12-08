@@ -29,6 +29,8 @@ def history_event(**changes) -> dict[str, object]:
     values = {
         "table_name": "ORDERS",
         "table_id": 101,
+        "source_created_at": START - timedelta(days=1),
+        "current_created_at": START - timedelta(days=1),
         "query_id": "query-1",
         "query_type": "UPDATE",
         "query_text": "ALTER TABLE ORDERS ADD COLUMN EXTRA INT",
@@ -106,6 +108,28 @@ def test_latest_commit_wins_even_when_statement_order_differs():
         [later_statement, history_event()],
         {123: committed(), 456: committed(transaction_id=456, ended_on=END + timedelta(seconds=2))},
     )
+
+    assert values == {"ORDERS": COMMITTED}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"current_created_at": START - timedelta(hours=12)},
+        {"current_created_at": None},
+        {"source_created_at": None},
+        {"source_created_at": START + timedelta(seconds=1), "current_created_at": START + timedelta(seconds=1)},
+    ],
+)
+def test_stale_incarnations_and_unverified_current_identity_are_absent(changes):
+    values, statements = read_history([history_event(**changes)], {123: committed()})
+
+    assert values == {}
+    assert not any(sql.startswith("DESCRIBE TRANSACTION ") for sql in statements)
+
+
+def test_committed_row_write_counts_even_when_assigned_values_are_unchanged():
+    values, _ = read_history([history_event(query_text="UPDATE ORDERS SET V=V")], {123: committed()})
 
     assert values == {"ORDERS": COMMITTED}
 
@@ -368,3 +392,12 @@ def test_query_quotes_configured_schema_and_literals():
     assert "LAST_ALTERED" not in query
     assert "LAST_DDL" not in query
     assert "LIMIT 10001" in query
+
+
+def test_query_checks_current_information_schema_identity():
+    query = lifecycle.get_lifecycle_history_query("SNOWFLAKE.ACCOUNT_USAGE", "database.with.dots", "PUBLIC")
+
+    assert '"database.with.dots".INFORMATION_SCHEMA.TABLES' in query
+    assert "t.CREATED = current_tables.CREATED" in query
+    assert 't.CREATED AS "source_created_at"' in query
+    assert 'current_tables.CREATED AS "current_created_at"' in query

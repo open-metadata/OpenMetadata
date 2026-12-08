@@ -8,7 +8,9 @@
 
 ## Context
 
-The requested source modification time describes changes to data or table structure. Snowflake
+The requested source modification time describes writes to data or changes to table structure.
+The user explicitly selected committed row writes, including updates that retain the same value;
+no claim of a net content difference is made. Snowflake
 `LAST_ALTERED` also includes maintenance and zero-row statements. `LAST_DDL` misses data changes
 and includes configuration changes. Live investigation demonstrated a rolled-back update in
 Query History with success status and a positive affected-row count, and in Access History's
@@ -18,7 +20,9 @@ modified objects. Statement success alone cannot establish a committed source ch
 
 Keep source creation from the configured Account Usage `TABLES.CREATED`. Read modification
 observations during metadata ingestion by joining Query History and Access History to the
-current, non-dropped table's physical `TABLE_ID`. Do not infer a target from the query's current
+current, non-dropped table's physical `TABLE_ID`. Also require its creation time to match
+live `INFORMATION_SCHEMA.TABLES`, because Account Usage can temporarily expose a replaced
+incarnation as alive. Reject events that predate the matched creation time. Do not infer a target from the query's current
 schema or reuse observations from a dropped physical table with the same name.
 
 Accept supported single-target INSERT, UPDATE, DELETE and MERGE statements with positive row

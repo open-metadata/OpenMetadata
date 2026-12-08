@@ -26,7 +26,9 @@ known creation time, as described in
 
 Metadata ingestion also reads the configured Account Usage `ACCESS_HISTORY` and
 `QUERY_HISTORY` views. It joins their write targets to current `TABLES.TABLE_ID`
-values, so dropped and recreated objects do not share historical write evidence.
+values and checks their creation time against live `INFORMATION_SCHEMA.TABLES`.
+A stale Account Usage row for a replaced table supplies no update observation.
+Events before the current table was created are also excluded.
 The result follows
 ADR:2026-12-08-snowflake-lifecycle-uses-verified-history.
 
@@ -35,7 +37,10 @@ Supported observations are:
 - INSERT, UPDATE, DELETE and MERGE with positive affected-row counts and exactly
   one modified table, after `DESCRIBE TRANSACTION` confirms that transaction
   committed. The timestamp is the transaction's `ended_on`, including for
-  explicit transactions committed after their statements finish.
+  explicit transactions committed after their statements finish. A committed
+  row write counts even if it writes the same value; the affected-row count
+  must still be positive. This records writes, not a comparison of before/after
+  table contents.
 - Successful ALTER TABLE operations with explicit column ADD/DROP history
   properties and unconditional SQL. Conditional `IF EXISTS`/`IF NOT EXISTS`
   statements and unavailable SQL text supply no observation. The timestamp is the statement's end time. Snowflake executes

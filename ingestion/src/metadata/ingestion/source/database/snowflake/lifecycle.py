@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from metadata.ingestion.source.database.snowflake.identifiers import quote_account_usage_schema
+from metadata.ingestion.source.database.snowflake.identifiers import quote_account_usage_schema, quote_identifier
 from metadata.ingestion.source.database.snowflake.queries import _snowflake_string_literal
 from metadata.utils.logger import ingestion_logger
 
@@ -79,6 +79,8 @@ def _changed_column(column: object) -> bool:
 class _HistoryEvent(BaseModel):
     table_name: str
     table_id: Annotated[StrictInt, Field(gt=0)]
+    source_created_at: AwareDatetime | None = None
+    current_created_at: AwareDatetime | None = None
     query_id: str
     query_type: str
     query_text: str | None = None
@@ -126,6 +128,8 @@ def get_lifecycle_history_query(account_usage_schema: str, database_name: str, s
 SELECT
     t.TABLE_NAME AS "table_name",
     t.TABLE_ID AS "table_id",
+    t.CREATED AS "source_created_at",
+    current_tables.CREATED AS "current_created_at",
     q.QUERY_ID AS "query_id",
     q.QUERY_TYPE AS "query_type",
     q.QUERY_TEXT AS "query_text",
@@ -145,6 +149,11 @@ JOIN {account_usage}.TABLES t ON (
         AND TRY_TO_NUMBER(a.OBJECTS_MODIFIED[0]:objectId::STRING) = t.TABLE_ID)
     OR TRY_TO_NUMBER(a.OBJECT_MODIFIED_BY_DDL:objectId::STRING) = t.TABLE_ID
 )
+JOIN {quote_identifier(database_name)}.INFORMATION_SCHEMA.TABLES current_tables ON
+    t.TABLE_CATALOG = current_tables.TABLE_CATALOG
+    AND t.TABLE_SCHEMA = current_tables.TABLE_SCHEMA
+    AND t.TABLE_NAME = current_tables.TABLE_NAME
+    AND t.CREATED = current_tables.CREATED
 WHERE t.TABLE_CATALOG = {_snowflake_string_literal(database_name)}
     AND t.TABLE_SCHEMA = {_snowflake_string_literal(schema_name)}
     AND t.DELETED IS NULL
@@ -224,6 +233,13 @@ def _verified_updates(connection: Connection, rows: Sequence[Mapping[str, Any]])
             invalid += 1
             continue
         if event.execution_status.casefold() != "success" or event.end_time < event.start_time:
+            continue
+        if (
+            event.source_created_at is None
+            or event.current_created_at is None
+            or event.source_created_at != event.current_created_at
+            or event.start_time < event.source_created_at
+        ):
             continue
         updated_at = None
         if event.is_structural_change():

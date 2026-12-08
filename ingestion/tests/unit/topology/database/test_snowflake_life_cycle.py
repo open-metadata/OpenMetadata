@@ -189,6 +189,8 @@ def history_boundary(source_and_tables, monkeypatch):
     event = {
         "table_name": "ORDERS",
         "table_id": 42,
+        "source_created_at": CREATED.replace(tzinfo=timezone.utc),
+        "current_created_at": CREATED.replace(tzinfo=timezone.utc),
         "query_id": "write-query",
         "query_text": "ALTER TABLE ORDERS ADD COLUMN ADDED INT",
         "query_type": "UPDATE",
@@ -287,3 +289,13 @@ def test_metadata_stage_preserves_creation_when_history_is_inaccessible(history_
     assert records[0].left is None
     assert records[0].right.life_cycle.created.timestamp.root == CREATED_MILLISECONDS
     assert records[0].right.life_cycle.updated is None
+
+
+def test_metadata_stage_omits_history_from_stale_alive_incarnation(history_boundary):
+    source, state, _ = history_boundary
+    state["events"][0]["current_created_at"] = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+    record = next(iter(source.yield_life_cycle_data(None))).right
+
+    assert record.life_cycle.created.timestamp.root == CREATED_MILLISECONDS
+    assert record.life_cycle.updated is None
