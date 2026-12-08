@@ -82,7 +82,7 @@ class TestLoginOidcHandlerTest {
   }
 
   @Test
-  void authorizeIgnoresMaxAgeZeroAsTheLiveLoginDoes() {
+  void authorizeSendsMaxAgeAsTheLiveLoginDoes() {
     Map<String, String> forcedReauthentication =
         FakeOidcProvider.queryOf(
             TestLoginOidcHandler.authorize(provider.confidentialClient().withMaxAge("0"), MARKER)
@@ -94,7 +94,7 @@ class TestLoginOidcHandlerTest {
                     MARKER)
                 .authorizationUrl());
 
-    assertFalse(forcedReauthentication.containsKey("max_age"));
+    assertEquals("0", forcedReauthentication.get("max_age"));
     assertEquals("3600", bounded.get("max_age"));
     assertEquals("login", bounded.get("prompt"));
   }
