@@ -27,6 +27,10 @@ import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
@@ -41,6 +45,8 @@ import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
  * check: the run that proposes every check, and the run that finds nothing to write. The numbers
  * are printed, and the second run is asserted to write nothing.
  */
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SqlQueryCounter.JDBI_DECORATORS)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
   private static final String JOB = "ontology-check-reconcile";

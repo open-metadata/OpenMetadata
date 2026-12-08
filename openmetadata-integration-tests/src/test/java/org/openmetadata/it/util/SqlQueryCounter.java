@@ -11,6 +11,12 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 /** Decorates the real SQL logger for isolated tests, excluding background-job statements. */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
+  /**
+   * The resource lock of every class that swaps the live Jdbi's SQL logger or transaction handler.
+   * Each decorator restores the one it replaced, so two classes swapping at once drop each other's.
+   */
+  public static final String JDBI_DECORATORS = "jdbi.decorators";
+
   private final Jdbi jdbi;
   private final SqlLogger delegate;
   private final String fragment;

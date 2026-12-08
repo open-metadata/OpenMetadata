@@ -27,7 +27,7 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT,DomainLineageRebuildIT,DomainLineageRecoveryIT,DomainLineageConcurrencyIT,DataInsightAiAssetCoverageIT,IncidentWorkflowUpgradeIT,SecretsManagerNullSecretIT,WorkflowTriggeringBotsIT,EntityCacheMemoryIT</integrationTests.globalStateTests>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
@@ -482,6 +482,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -572,6 +580,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
@@ -695,6 +711,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -785,6 +809,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -909,6 +941,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -1000,6 +1040,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -1124,6 +1172,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -1214,6 +1270,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -1337,6 +1401,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -1427,6 +1499,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -1549,6 +1629,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -1640,6 +1728,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -1779,6 +1875,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -1871,6 +1975,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
@@ -2001,6 +2113,14 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/DomainLineageRebuildIT.java</include>
+                    <include>**/DomainLineageRecoveryIT.java</include>
+                    <include>**/DomainLineageConcurrencyIT.java</include>
+                    <include>**/DataInsightAiAssetCoverageIT.java</include>
+                    <include>**/IncidentWorkflowUpgradeIT.java</include>
+                    <include>**/SecretsManagerNullSecretIT.java</include>
+                    <include>**/WorkflowTriggeringBotsIT.java</include>
+                    <include>**/EntityCacheMemoryIT.java</include>
                     <include>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</include>
                     <include>**/OntologyConcurrentHardDeleteIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
@@ -2092,6 +2212,14 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/DomainLineageRebuildIT.java</exclude>
+                    <exclude>**/DomainLineageRecoveryIT.java</exclude>
+                    <exclude>**/DomainLineageConcurrencyIT.java</exclude>
+                    <exclude>**/DataInsightAiAssetCoverageIT.java</exclude>
+                    <exclude>**/IncidentWorkflowUpgradeIT.java</exclude>
+                    <exclude>**/SecretsManagerNullSecretIT.java</exclude>
+                    <exclude>**/WorkflowTriggeringBotsIT.java</exclude>
+                    <exclude>**/EntityCacheMemoryIT.java</exclude>
                     <exclude>**/TaskAssigneeCleanupConcurrentEdgeEditIT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>

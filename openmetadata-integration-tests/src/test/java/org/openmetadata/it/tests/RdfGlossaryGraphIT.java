@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -90,6 +91,9 @@ public class RdfGlossaryGraphIT {
 
   @BeforeAll
   static void enableRdf() {
+    // Runs in the rdf lane, where the server already has RDF on; outside it the class would start
+    // its own Fuseki and switch the shared server's RDF on for every concurrent class.
+    assumeTrue(TestSuiteBootstrap.isFusekiEnabled(), "Requires the RDF integration-test profile");
     String fusekiEndpoint;
     if (TestSuiteBootstrap.isFusekiEnabled()) {
       fusekiEndpoint = TestSuiteBootstrap.getFusekiEndpoint();

@@ -45,10 +45,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
@@ -60,7 +61,7 @@ import org.openmetadata.service.ontology.RelationshipTypeIds;
  * test pauses the import at one registry statement and runs the competing request there, so each
  * of the importer's claim checks has a test that fails without it.
  */
-@Isolated("Temporarily replaces the global SQL logger to gate registry statements")
+@ResourceLock(SqlQueryCounter.JDBI_DECORATORS)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryRdfImportConcurrencyIT {

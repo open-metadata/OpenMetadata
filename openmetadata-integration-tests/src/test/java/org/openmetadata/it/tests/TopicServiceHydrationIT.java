@@ -12,7 +12,9 @@ import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.OssTestServer;
@@ -30,7 +32,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FreshReadScope;
 
 /** Bulk topic hydration resolves every messaging service in one batch and rejects missing ones. */
-@Isolated("Counts the embedded server's SQL statements while hydrating topics")
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SqlQueryCounter.JDBI_DECORATORS)
 @ExtendWith(TestNamespaceExtension.class)
 class TopicServiceHydrationIT {
   @Test

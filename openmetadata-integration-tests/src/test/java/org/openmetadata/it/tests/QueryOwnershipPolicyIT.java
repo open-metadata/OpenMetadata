@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
@@ -24,7 +26,8 @@ import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.util.FreshReadScope;
 
-@Isolated("Counts SQL while resolving query creation owners")
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SqlQueryCounter.JDBI_DECORATORS)
 @ExtendWith(TestNamespaceExtension.class)
 class QueryOwnershipPolicyIT {
   @Test
