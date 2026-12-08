@@ -926,7 +926,6 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           isLoading={isAboutLoading}
           task={task}
         />
-        <TaskAgentEvidence task={task} />
         {LegacyPanel ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (
@@ -937,6 +936,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
             rows={descriptor.rows}
           />
         )}
+        <TaskAgentEvidence task={task} />
         <TaskReviewVotes currentUserId={currentUserId} task={task} />
       </>
     );

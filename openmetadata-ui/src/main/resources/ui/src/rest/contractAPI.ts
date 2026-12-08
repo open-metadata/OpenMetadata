@@ -70,9 +70,10 @@ export const searchContracts = async (
   return response.data.data;
 };
 
-export const getContract = async (fqn: string) => {
-  const response = await APIClient.get<CreateDataContract>(
-    `/dataContracts/name/${getEncodedFqn(fqn)}`
+export const getContract = async (fqn: string, params?: ListParams) => {
+  const response = await APIClient.get<DataContract>(
+    `${BASE_URL}/name/${getEncodedFqn(fqn)}`,
+    { params }
   );
 
   return response.data;

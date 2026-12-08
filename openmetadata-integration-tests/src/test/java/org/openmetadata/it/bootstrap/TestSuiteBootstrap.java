@@ -463,6 +463,10 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       opensearch.withEnv("DISABLE_SECURITY_PLUGIN", "true");
       opensearch.withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true");
       opensearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
+      // The clause limit the shipped OpenSearch compose files set (#21301): OpenSearch keeps a
+      // fixed
+      // 1024 default, which a long free-text search exceeds; Elasticsearch sizes it from heap.
+      opensearch.withEnv("indices.query.bool.max_clause_count", "4096");
       // The search-it suite reindexes the full shared catalog on every test (beforeEach recreate),
       // and heavy-seed tests (ReindexStopUnderLoadIT seeds 10k tables) leave thousands of entities
       // in the DB that every later recreate re-indexes. With only 1g heap / 1g tmpfs the

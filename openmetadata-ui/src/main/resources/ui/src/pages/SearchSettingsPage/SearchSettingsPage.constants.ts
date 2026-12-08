@@ -1,5 +1,5 @@
 /*
- *  Copyright 2025 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -10,22 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-@import '../../../styles/variables.less';
 
-.global-settings-item {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--om-font-size-sm);
-  font-weight: var(--om-font-weight-medium);
-
-  .inline-edit-container {
-    min-width: 145px;
-    width: 50px;
-  }
-}
-
-.global-settings-item-value {
-  background-color: var(--tw-color-utility-brand-50);
-  color: var(--tw-color-utility-brand-700);
-  border-radius: var(--om-radius-sm);
-}
+export const GLOBAL_SETTING_CARD_CLASS_NAME = [
+  'layout-column global-setting-card',
+  'tw:flex tw:min-h-15 tw:min-w-62.5 tw:shrink-0 tw:grow-0 tw:basis-[calc(25%-15px)] tw:items-center tw:overflow-hidden',
+  'tw:rounded-xl tw:border tw:border-tertiary tw:bg-secondary tw:px-5 tw:py-8',
+].join(' ');
