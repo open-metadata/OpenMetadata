@@ -728,6 +728,27 @@ public class TeamDefaultPersonaIT {
     assertEquals(teamPersona.getId(), fetched.getInheritedPersonas().get(0).getId());
   }
 
+  /**
+   * A member with no default of their own resolves to the system default (global state this test
+   * does not own), so only the invariant is asserted: the team persona is never promoted to it.
+   */
+  @Test
+  void test_teamPersonaIsNotAppliedAsDefaultOfMemberWithoutOne(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Persona teamPersona = createPersona(ns, "noOwnDefaultTeamPersona");
+    Team team = createGroupTeam(ns, "noOwnDefaultTeam", teamPersona.getId());
+
+    User user = createTestUser(ns, "noOwnDefaultUser", List.of(team.getId()));
+    User fetched = client.users().get(user.getId().toString(), "personas,defaultPersona,teams");
+
+    assertEquals(
+        List.of(teamPersona.getId()),
+        fetched.getInheritedPersonas().stream().map(EntityReference::getId).toList());
+    assertTrue(
+        fetched.getDefaultPersona() == null
+            || !teamPersona.getId().equals(fetched.getDefaultPersona().getId()));
+  }
+
   @Test
   void test_userWithoutDefaultPersonaStillGetsSystemDefault(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();

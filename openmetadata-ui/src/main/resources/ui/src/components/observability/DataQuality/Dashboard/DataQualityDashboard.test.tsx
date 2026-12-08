@@ -138,11 +138,6 @@ jest.mock('./DqSectionCard', () => ({
   ),
 }));
 
-jest.mock(
-  'openmetadata-ui/src/components/DataQuality/DataQualityDashboard/data-quality-dashboard.style.less',
-  () => ({})
-);
-
 const baseHookReturn = {
   defaultFilters: { foo: 'bar' },
   pieChartFilters: { baz: 'qux' },
@@ -174,7 +169,8 @@ describe('DataQualityDashboard', () => {
 
     expect(cards[1]).toHaveClass(
       'tw:[&_.status-card-widget-container]:border-0',
-      'tw:[&_.status-card-widget-container]:bg-secondary_subtle'
+      'tw:[&_.status-card-widget-container]:bg-secondary_subtle',
+      'tw:[&_.status-card-widget-container]:dark:bg-surface'
     );
     expect(cards[2]).not.toHaveClass(
       'tw:[&_.status-card-widget-container]:border-0',
@@ -182,7 +178,8 @@ describe('DataQualityDashboard', () => {
     );
     expect(cards[3]).toHaveClass(
       'tw:[&_.custom-chart-background]:border-0',
-      'tw:[&_.custom-chart-background]:bg-secondary_subtle'
+      'tw:[&_.custom-chart-background]:bg-secondary_subtle',
+      'tw:[&_.custom-chart-background]:dark:bg-surface'
     );
   });
 

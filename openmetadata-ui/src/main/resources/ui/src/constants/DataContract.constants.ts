@@ -155,3 +155,7 @@ export const CONTRACT_RESULT_BUTTON_CLASS: Partial<
   [ContractExecutionStatus.Running]:
     'tw:bg-utility-brand-50! tw:text-utility-brand-700! tw:after:outline-utility-brand-200!',
 };
+
+/** Title row of a data contract detail card: the label, then its rule or badges. */
+export const CONTRACT_CARD_HEADER_CONTAINER_CLASS =
+  'contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap';

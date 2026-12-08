@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateDataContract;
@@ -77,6 +78,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
+import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSImportAnalyzer;
 import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
@@ -94,6 +96,7 @@ import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -1156,7 +1159,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getInternal(uriInfo, securityContext, id, fields, Include.NON_DELETED);
-    return toODCS(dataContract, odcsVersion);
+    return toODCS(securityContext, dataContract, odcsVersion);
   }
 
   @GET
@@ -1197,7 +1200,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getInternal(uriInfo, securityContext, id, fields, Include.NON_DELETED);
-    JsonNode odcs = toODCS(dataContract, odcsVersion);
+    JsonNode odcs = toODCS(securityContext, dataContract, odcsVersion);
     try {
       String yamlContent = YAML_MAPPER.writeValueAsString(odcs);
       return Response.ok(yamlContent, "application/yaml").build();
@@ -1251,7 +1254,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getByNameInternal(uriInfo, securityContext, fqn, fields, Include.NON_DELETED);
-    return toODCS(dataContract, odcsVersion);
+    return toODCS(securityContext, dataContract, odcsVersion);
   }
 
   @GET
@@ -1294,7 +1297,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getByNameInternal(uriInfo, securityContext, fqn, fields, Include.NON_DELETED);
-    JsonNode odcs = toODCS(dataContract, odcsVersion);
+    JsonNode odcs = toODCS(securityContext, dataContract, odcsVersion);
     try {
       String yamlContent = YAML_MAPPER.writeValueAsString(odcs);
       return Response.ok(yamlContent, "application/yaml").build();
@@ -1875,8 +1878,38 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     contract.setUpdatedAt(System.currentTimeMillis());
   }
 
-  private JsonNode toODCS(DataContract contract, String version) {
-    return exportService.export(contract, version).requireValid();
+  private JsonNode toODCS(SecurityContext securityContext, DataContract contract, String version) {
+    EntityReference target = contract.getEntity();
+    ODCSExportContext context =
+        canViewGovernedAsset(securityContext, target)
+            ? ODCSExportContext.fromEntity(loadExportEntity(target), target)
+            : ODCSExportContext.EMPTY;
+    return exportService.export(contract, version, context).requireValid();
+  }
+
+  /**
+   * The data product and domain names come from the governed asset, so a caller who may not view
+   * it gets the export without them; reading the contract alone was always enough to export it.
+   */
+  private boolean canViewGovernedAsset(SecurityContext securityContext, EntityReference target) {
+    boolean visible = isResolvableReference(target);
+    if (visible) {
+      try {
+        authorizeContractTargetView(securityContext, target);
+      } catch (AuthorizationException | EntityNotFoundException e) {
+        visible = false;
+      }
+    }
+    return visible;
+  }
+
+  private static EntityInterface<?> loadExportEntity(EntityReference target) {
+    Set<String> allowed = Entity.getEntityRepository(target.getType()).getAllowedFields();
+    String fields =
+        Stream.of(Entity.FIELD_DATA_PRODUCTS, Entity.FIELD_DOMAINS)
+            .filter(allowed::contains)
+            .collect(Collectors.joining(","));
+    return Entity.getEntityOrNull(target, fields, Include.NON_DELETED);
   }
 
   private DataContract loadExistingContract(EntityReference entityRef) {
