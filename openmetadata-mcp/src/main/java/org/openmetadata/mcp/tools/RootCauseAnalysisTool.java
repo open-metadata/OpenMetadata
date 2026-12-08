@@ -144,11 +144,12 @@ public class RootCauseAnalysisTool implements McpTool {
     result.put("upstreamDepth", request.upstreamDepth());
     result.put("downstreamDepth", request.downstreamDepth());
 
+    UUID rootId = rootId(request);
     Response upstreamResponse =
         Entity.getSearchRepository()
             .searchDataQualityLineage(
                 request.fqn(),
-                rootId(request),
+                rootId,
                 request.upstreamDepth(),
                 request.queryFilter(),
                 request.includeDeleted(),
@@ -163,7 +164,7 @@ public class RootCauseAnalysisTool implements McpTool {
     boolean hasFailures = failureCount > 0 || rootFails;
     result.put(
         "downstreamAnalysis",
-        hasFailures ? buildDownstreamAnalysis(request) : noFailuresDownstream());
+        hasFailures ? buildDownstreamAnalysis(request, rootId) : noFailuresDownstream());
     result.put("status", hasFailures ? "failed" : "success");
     result.put("summary", summarize(request.fqn(), failureCount, rootFails));
     return enforceSizeBudget(result);
@@ -286,21 +287,26 @@ public class RootCauseAnalysisTool implements McpTool {
     return producer;
   }
 
-  private Map<String, Object> buildDownstreamAnalysis(RcaRequest request) {
+  @VisibleForTesting
+  static SearchLineageRequest downstreamRequest(RcaRequest request, UUID rootId) {
+    return new SearchLineageRequest()
+        .withFqn(request.fqn())
+        .withEntityType(request.entityType())
+        .withRootId(rootId)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(request.downstreamDepth())
+        .withQueryFilter(request.queryFilter())
+        .withIsConnectedVia(isConnectedVia(request.entityType()))
+        .withIncludeDeleted(request.includeDeleted());
+  }
+
+  private Map<String, Object> buildDownstreamAnalysis(RcaRequest request, UUID rootId) {
     Map<String, Object> downstreamAnalysis = new HashMap<>();
     downstreamAnalysis.put(
         "description", "Downstream entities that may be impacted by the identified failures");
     try {
-      SearchLineageRequest downstreamRequest =
-          new SearchLineageRequest()
-              .withFqn(request.fqn())
-              .withEntityType(request.entityType())
-              .withDirection(LineageDirection.DOWNSTREAM)
-              .withUpstreamDepth(0)
-              .withDownstreamDepth(request.downstreamDepth())
-              .withQueryFilter(request.queryFilter())
-              .withIsConnectedVia(isConnectedVia(request.entityType()))
-              .withIncludeDeleted(request.includeDeleted());
+      SearchLineageRequest downstreamRequest = downstreamRequest(request, rootId);
       SearchLineageResult downstreamResult =
           Entity.getSearchRepository()
               .searchLineageWithDirection(downstreamRequest, request.subject());

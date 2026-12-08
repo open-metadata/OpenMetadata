@@ -495,6 +495,7 @@ class LineageSceneResolverTest {
             new LineageSceneRequest(
                 null,
                 null,
+                null,
                 LineageLens.SERVICE,
                 LineageBand.ASSET,
                 1,
@@ -567,6 +568,7 @@ class LineageSceneResolverTest {
         JsonUtils.readTree(
                 LineageSceneQuery.rootLineageParticipantQuery(
                     new LineageSceneRequest(
+                        null,
                         null,
                         null,
                         LineageLens.SERVICE,

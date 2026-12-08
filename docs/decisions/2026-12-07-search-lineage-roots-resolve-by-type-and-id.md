@@ -46,7 +46,8 @@ check on one entity and a graph of the other, and one entity's cached graph serv
 - The id-keyed first hop relies on the dynamic `.keyword` mapping of `upstreamLineage.*.id`, which
   every lineage index mapping inherits (none sets `dynamic: false` on `upstreamLineage`).
 - Nodes in a response are still keyed by FQN, so a graph that reaches both entities sharing an FQN
-  shows one node for them. Fixing that needs a response shape change.
+  shows one node for them, and the walk does not continue past the second one. Fixing that needs a
+  response shape change.
 - The untyped lookup reads two hits. With three or more entities sharing an FQN and only one live,
   the live one can sit outside those two; send the type.
 
@@ -68,3 +69,5 @@ v2 (2026-12-07):
 - An untyped pipeline or stored procedure root traverses pipeline edges, as a typed one does,
   because the edge mode comes from the resolved type.
 - The Java SDK has typed overloads of `searchLineageWithDirection` and `getLineageByEntityCount`.
+- The lineage scene (its focus and child seeds) and the MCP root cause tool pass the root's id as
+  well as its type, so a same-type copy left in the index never becomes their root.

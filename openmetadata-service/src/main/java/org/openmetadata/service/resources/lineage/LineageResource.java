@@ -166,18 +166,21 @@ public class LineageResource {
     }
   }
 
-  private void authorizeLineageSceneFocus(
+  /** Authorizes the scene's focus and returns its id, or null for an unfocused scene. */
+  private UUID authorizeLineageSceneFocus(
       SecurityContext securityContext, String focusFqn, String entityType, boolean includeDeleted) {
     boolean hasFocus = !nullOrEmpty(focusFqn);
     boolean hasEntityType = !nullOrEmpty(entityType);
     if (hasFocus != hasEntityType) {
       throw new IllegalArgumentException("focusFqn and entityType must be provided together");
     }
-    if (hasFocus) {
-      Include include = includeDeleted ? Include.DELETED : Include.NON_DELETED;
-      EntityReference focus = getLineageReferenceByName(entityType, focusFqn, include);
-      authorizeLineageReference(securityContext, focus, MetadataOperation.VIEW_BASIC);
+    if (!hasFocus) {
+      return null;
     }
+    Include include = includeDeleted ? Include.DELETED : Include.NON_DELETED;
+    EntityReference focus = getLineageReferenceByName(entityType, focusFqn, include);
+    authorizeLineageReference(securityContext, focus, MetadataOperation.VIEW_BASIC);
+    return focus.getId();
   }
 
   private void authorizeLineageReference(
@@ -411,10 +414,12 @@ public class LineageResource {
           @QueryParam("includeDeleted")
           boolean includeDeleted)
       throws IOException {
-    authorizeLineageSceneFocus(securityContext, focusFqn, entityType, includeDeleted);
+    UUID focusId =
+        authorizeLineageSceneFocus(securityContext, focusFqn, entityType, includeDeleted);
     return sceneResolver.getScene(
         focusFqn,
         entityType,
+        focusId,
         LineageLens.fromValue(lens),
         LineageBand.fromValue(band),
         upstreamDepth,

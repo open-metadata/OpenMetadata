@@ -262,6 +262,17 @@ public class LineageRootTypeIT {
                       "1"))
               .path("nodes");
       assertTrue(page.has(downstream.getFullyQualifiedName()));
+      JsonNode scene =
+          lineage(
+              admin(),
+              "scene",
+              Map.of("focusFqn", fqn, "entityType", Entity.TABLE, "downstreamDepth", "1"));
+      Map<String, String> sceneIds = new HashMap<>();
+      scene
+          .path("nodes")
+          .forEach(n -> sceneIds.put(n.path("fullyQualifiedName").asText(), n.path("id").asText()));
+      assertEquals(Entity.TABLE + ":" + root.getId(), sceneIds.get(fqn), "scene focus");
+      assertTrue(sceneIds.containsKey(downstream.getFullyQualifiedName()), "scene " + sceneIds);
     } finally {
       new SearchClient(OssTestServer.defaultHandle()).delete(orphanPath + "?refresh=true");
     }

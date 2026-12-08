@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.UUID;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
 import org.openmetadata.schema.type.Include;
@@ -25,6 +26,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 record LineageSceneRequest(
     String focusFqn,
     String entityType,
+    UUID focusId,
     LineageLens lens,
     LineageBand band,
     int upstreamDepth,

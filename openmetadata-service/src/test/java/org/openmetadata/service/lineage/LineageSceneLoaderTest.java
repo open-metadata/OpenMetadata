@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
@@ -128,10 +129,53 @@ class LineageSceneLoaderTest {
     assertTrue(loaded.lineage().getNodes().containsKey(FOCUS + ".success"));
   }
 
+  @Test
+  void focusAndChildWalksStartAtTheirOwnIds() throws Exception {
+    UUID focusId = UUID.randomUUID();
+    UUID childId = UUID.randomUUID();
+    SearchRepository repository = mock(SearchRepository.class);
+    List<SearchLineageRequest> walks = new ArrayList<>();
+    when(repository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    when(repository.search(any(SearchRequest.class), isNull()))
+        .thenAnswer(
+            call ->
+                response(
+                    ((SearchRequest) call.getArgument(0))
+                            .getIncludeSourceFields()
+                            .equals(List.of("upstreamLineage"))
+                        ? List.of()
+                        : List.of(
+                            Map.of(
+                                "id",
+                                childId.toString(),
+                                "fullyQualifiedName",
+                                FOCUS + ".child",
+                                "entityType",
+                                Entity.TABLE))));
+    when(repository.searchLineage(any(SearchLineageRequest.class), isNull()))
+        .thenAnswer(
+            call -> {
+              walks.add(call.getArgument(0));
+              return LineageSceneLoader.emptyLineage();
+            });
+
+    new LineageSceneLoader(repository, request(FOCUS + ".table", Entity.TABLE, focusId)).load();
+    new LineageSceneLoader(repository, request()).load();
+
+    assertEquals(focusId, walks.getFirst().getRootId());
+    assertEquals(childId, walks.getLast().getRootId());
+    assertEquals(FOCUS + ".child", walks.getLast().getFqn());
+  }
+
   private static LineageSceneRequest request() {
+    return request(FOCUS, Entity.DATABASE_SCHEMA, null);
+  }
+
+  private static LineageSceneRequest request(String focusFqn, String entityType, UUID focusId) {
     return new LineageSceneRequest(
-        FOCUS,
-        Entity.DATABASE_SCHEMA,
+        focusFqn,
+        entityType,
+        focusId,
         LineageLens.SERVICE,
         LineageBand.ASSET,
         1,

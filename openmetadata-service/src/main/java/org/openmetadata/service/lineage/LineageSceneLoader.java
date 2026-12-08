@@ -46,6 +46,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageBand;
@@ -132,22 +133,24 @@ final class LineageSceneLoader {
           request.includeDeleted(),
           request.subjectContext());
     }
-    return fetchFocusedLineage(request.focusFqn(), request.entityType(), request.size());
+    return fetchFocusedLineage(
+        new LineageSeed(request.focusFqn(), request.entityType(), request.focusId()),
+        request.size());
   }
 
-  private SearchLineageResult fetchFocusedLineage(String focusFqn, String entityType, int size)
-      throws IOException {
+  private SearchLineageResult fetchFocusedLineage(LineageSeed seed, int size) throws IOException {
     return repository.searchLineage(
         new SearchLineageRequest()
-            .withFqn(focusFqn)
-            .withEntityType(entityType)
+            .withFqn(seed.fqn())
+            .withEntityType(seed.entityType())
+            .withRootId(seed.id())
             .withUpstreamDepth(request.upstreamDepth())
             .withDownstreamDepth(request.downstreamDepth())
             .withQueryFilter(request.queryFilterJson())
             .withPreservePaths(true)
             .withIncludeDeleted(request.includeDeleted())
             .withLayerSize(size)
-            .withIsConnectedVia(isConnectedVia(entityType))
+            .withIsConnectedVia(isConnectedVia(seed.entityType()))
             .withIncludeSourceFields(getRequiredLineageFields(sourceFieldsForBand(request.band()))),
         request.subjectContext());
   }
@@ -279,7 +282,8 @@ final class LineageSceneLoader {
         continue;
       }
       lineage.getNodes().putIfAbsent(fqn, new NodeInformation().withEntity(asset));
-      seedsByFqn.put(fqn, new LineageSeed(fqn, assetEntityType));
+      seedsByFqn.put(
+          fqn, new LineageSeed(fqn, assetEntityType, LineageHydrator.uuidValue(asset.get("id"))));
       added++;
       if (added >= limit) {
         break;
@@ -319,9 +323,7 @@ final class LineageSceneLoader {
                 seed ->
                     bestEffortTask(
                         "child lineage for " + seed.entityType() + " " + seed.fqn(),
-                        () ->
-                            fetchFocusedLineage(
-                                seed.fqn(), seed.entityType(), FOCUSED_CHILD_LINEAGE_SIZE)))
+                        () -> fetchFocusedLineage(seed, FOCUSED_CHILD_LINEAGE_SIZE)))
             .toList();
     List<SearchLineageResult> results = runBounded(tasks, FOCUSED_CHILD_LINEAGE_PARALLELISM);
     for (SearchLineageResult childLineage : results) {
@@ -431,7 +433,8 @@ final class LineageSceneLoader {
 
   record LoadedScene(SearchLineageResult lineage, boolean sampled) {}
 
-  record LineageSeed(String fqn, String entityType) {}
+  /** A lineage root to walk from; the id pins it when other documents share its FQN. */
+  record LineageSeed(String fqn, String entityType, UUID id) {}
 
   record FocusedAssetsResult(List<LineageSeed> seeds, boolean sampled) {}
 }
