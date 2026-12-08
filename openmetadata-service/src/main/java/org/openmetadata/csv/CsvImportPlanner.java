@@ -277,7 +277,8 @@ public final class CsvImportPlanner {
             hasCurrent,
             ambiguity(headers, allKeys, keys),
             pass.headerColumns,
-            treeColumn(request, keys, outputHeaders)),
+            treeColumn(request, keys, outputHeaders),
+            treeTypeColumn(request, keys, outputHeaders)),
         new CsvImportPlan.Columns(
             hasCurrent ? absentHeaders(headers, match) : List.of(), unclaimed));
   }
@@ -294,6 +295,13 @@ public final class CsvImportPlanner {
         keyHeaders.equals(List.of(ENTITY_TYPE_HEADER, FULLY_QUALIFIED_NAME_HEADER))
             && !keys.isEmpty();
     return hierarchy ? outputHeaders.indexOf(request.expectedHeaders().get(keys.getLast())) : -1;
+  }
+
+  // The output column holding a hierarchy row's entityType, when the file has it; else -1.
+  private static int treeTypeColumn(
+      Request request, List<Integer> keys, List<String> outputHeaders) {
+    boolean typed = treeColumn(request, keys, outputHeaders) >= 0 && keys.size() > 1;
+    return typed ? outputHeaders.indexOf(request.expectedHeaders().get(keys.getFirst())) : -1;
   }
 
   private static List<String> absentHeaders(List<String> headers, CsvHeaderMatcher.Match match) {

@@ -411,6 +411,40 @@ class CsvImportPlannerTest {
         merged.subList(1, merged.size()).stream().map(record -> record.get(fqn)).toList());
   }
 
+  @Test
+  void blankedRecordsCountRowsInImportOrder() throws Exception {
+    // NEW's table u is named after t, so t's rows import first and NEW becomes record 4.
+    CsvImportPlan plan =
+        plan(
+            "FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.u.NEW,y\nsvc.db.sch.t.B,z\n",
+            () -> CURRENT_EXPORT,
+            true);
+
+    assertEquals(Set.of(4L), plan.blankedRecords());
+    assertEquals("svc.db.sch.u.NEW", namesOf(parse(plan.csvToImport())).get(2));
+  }
+
+  @Test
+  void aStoredProcedureFollowsTheTableOfItsNameWhicheverComesFirst() throws Exception {
+    List<String> tableFirst =
+        List.of(
+            "x,,x,,table,svc.db.sch.x,",
+            "c,,x,,column,svc.db.sch.x.c,INT",
+            "x,,x,,storedProcedure,svc.db.sch.x,");
+    List<String> procedureFirst = List.of(tableFirst.get(2), tableFirst.get(0), tableFirst.get(1));
+    int type = HEADERS.indexOf("entityType*");
+
+    for (List<String> rows : List.of(tableFirst, procedureFirst)) {
+      String upload = String.join(",", HEADERS) + "\n" + String.join("\n", rows) + "\n";
+      List<CSVRecord> imported = parse(plan(upload, null, false).csvToImport());
+
+      assertEquals(
+          List.of("table", "column", "storedProcedure"),
+          imported.subList(1, imported.size()).stream().map(r -> r.get(type)).toList(),
+          rows.toString());
+    }
+  }
+
   // Past the rows read for the header, a malformed record is found by the pass over the rows.
   private static final String FIVE_ROWS = "svc.db.sch.t.A_BEZ,x\n".repeat(5);
 

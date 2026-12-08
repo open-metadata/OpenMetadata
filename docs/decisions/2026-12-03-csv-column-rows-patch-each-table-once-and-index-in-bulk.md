@@ -1,9 +1,10 @@
 # A CSV import patches each table once and indexes the patched tables in one bulk request per batch
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-08 (a hierarchy's rows are imported in tree order)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `EntityCsvTableBatchTest`, `CsvBatchBoundaryTest`, `TableSearchBatchTest`
+- **Guard:** `EntityCsvTableBatchTest`, `CsvBatchBoundaryTest`, `TableSearchBatchTest`,
+  `CsvImportPlannerTest` (the tree order, its blanked-row numbers, results in file order)
 - **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows,
   ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
@@ -46,5 +47,23 @@ session edit.
   columns, never renames or removes them; if it ever does, its tables need the delete-and-rebuild
   the single PATCH does.
 - A batch is as large as its widest table's changed rows, which is bounded by that table's width.
-- Rows of one table spread through a file are still patched once per run of adjacent rows.
+- Rows of one table spread through a file were patched once per run of adjacent rows, until v2
+  put a hierarchy's rows in tree order (Amendment).
 - Revisit if PATCH gains a search side effect the bulk request does not make.
+
+## Amendment
+
+v2, 2026-12-08: a hierarchy's rows are imported in tree order.
+
+A file sorted in a spreadsheet scatters each table's column rows through the file, so decision 3
+alone patched a table once per batch that held one of its rows: on a 78,005-row service, 7,560
+edited column rows of 210 tables, sorted by name, took about 7,560 PATCHes and 91 s.
+
+The plan now gives the pipeline a hierarchy's changed rows (an importer keyed by entityType and
+fullyQualifiedName: a database service, database or schema, or a service's assets) in tree order:
+each entity before its descendants, siblings in the order the file first names them, and rows of
+one name in file order. A stored procedure named like a table in its schema follows that table's
+rows. A table's rows are therefore adjacent however the file is sorted, and decision 3 patches each
+table once: the same sorted file imports in 12 s. A file in export order keeps its order, apart
+from such a stored procedure. The record numbers the blanked-row check uses count rows in this
+order, and the results return to file order, matched by their values.
