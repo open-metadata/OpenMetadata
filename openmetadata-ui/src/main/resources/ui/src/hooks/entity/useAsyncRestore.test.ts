@@ -119,6 +119,22 @@ describe('useAsyncRestore', () => {
     expect(props.onRestored).not.toHaveBeenCalled();
   });
 
+  it('completes at once when the endpoint restores in the request and returns the entity', async () => {
+    const { props, result } = setup({
+      restoreEntity: jest.fn().mockResolvedValue(RESTORED),
+    });
+
+    expect(await startRestore(result)).toBe(true);
+    expect(props.onRestored).toHaveBeenCalledTimes(1);
+    expect(props.onRestored).toHaveBeenCalledWith(RESTORED);
+    expect(result.current.isRestoring).toBe(false);
+    expect(showInfoToast).not.toHaveBeenCalled();
+
+    await advancePolls(2);
+
+    expect(props.fetchEntity).not.toHaveBeenCalled();
+  });
+
   it('runs the success path with the re-read entity on a COMPLETED event', async () => {
     const { props, result } = setup();
     await startRestore(result);

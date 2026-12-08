@@ -37,13 +37,19 @@ interface RestorableEntity {
   deleted?: boolean;
 }
 
+const isRestoreJob = (response: unknown): response is AsyncRestoreResponse =>
+  Boolean((response as AsyncRestoreResponse | undefined)?.jobId);
+
 export interface UseAsyncRestoreProps<T extends RestorableEntity> {
   /** Translated entity type shown in the toasts, e.g. "Database". */
   entityLabel: string;
   /** A change ends the tracked restore, e.g. when the page switches to another entity. */
   entityId?: string;
-  /** Starts the restore with `async=true`. */
-  restoreEntity: () => Promise<AsyncRestoreResponse>;
+  /**
+   * Starts the restore with `async=true`. An endpoint without async support restores in the
+   * request and returns the restored entity instead of a job.
+   */
+  restoreEntity: () => Promise<AsyncRestoreResponse | T>;
   /** Reads the entity with `include=all`, so it resolves while the entity is still deleted. */
   fetchEntity: () => Promise<T>;
   /** The page's success path, called once with the restored entity. */
@@ -211,7 +217,7 @@ export const useAsyncRestore = <T extends RestorableEntity>(
 
   const handleRestore = useCallback(async () => {
     awaitingResponse.current = true;
-    let response: AsyncRestoreResponse | undefined;
+    let response: AsyncRestoreResponse | T | undefined;
     let restoreError: AxiosError | undefined;
     try {
       response = await latestProps.current.restoreEntity();
@@ -220,13 +226,16 @@ export const useAsyncRestore = <T extends RestorableEntity>(
     }
     awaitingResponse.current = false;
 
-    if (response) {
+    if (isRestoreJob(response)) {
       startJob(response);
+    } else if (response) {
+      endJob();
+      completeRestore(response);
     }
     bufferedEvents.current.clear();
 
     return response ? true : handleRestoreError(restoreError as AxiosError);
-  }, [handleRestoreError, startJob]);
+  }, [completeRestore, endJob, handleRestoreError, startJob]);
 
   useEffect(() => {
     const handleRestoreMessage = (message: string) => {

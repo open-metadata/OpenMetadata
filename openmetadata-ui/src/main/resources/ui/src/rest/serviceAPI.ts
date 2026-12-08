@@ -270,7 +270,7 @@ export function restoreService(
   serviceCategory: string,
   id: string,
   options: AsyncRestoreOptions
-): Promise<AsyncRestoreResponse>;
+): Promise<AsyncRestoreResponse | ServicesType>;
 export async function restoreService(
   serviceCategory: string,
   id: string,
