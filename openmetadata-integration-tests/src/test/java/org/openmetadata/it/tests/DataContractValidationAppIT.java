@@ -57,7 +57,7 @@ public class DataContractValidationAppIT {
       new SemanticsRule()
           .withName("Has one owner")
           .withDescription("The asset has exactly one owner")
-          .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}")
+          .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}")
           .withEnabled(true);
 
   private static ServerHandle server;

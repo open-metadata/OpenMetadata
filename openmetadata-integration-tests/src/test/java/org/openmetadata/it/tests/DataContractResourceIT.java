@@ -490,7 +490,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                         new SemanticsRule()
                             .withName("Has one owner")
                             .withDescription("Exactly one owner")
-                            .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}"))));
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
 
     SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
 
@@ -528,7 +528,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                         new SemanticsRule()
                             .withName("Has one owner")
                             .withDescription("Exactly one owner")
-                            .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}"))));
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
     SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
     String firstResult = awaitLatestResultOf(table, null);
 
