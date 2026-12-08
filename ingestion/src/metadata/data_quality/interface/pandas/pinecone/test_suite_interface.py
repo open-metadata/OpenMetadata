@@ -13,7 +13,9 @@ Pinecone test suite interface.
 
 Data quality tests run over the same bounded read of a namespace as the profiler. A row
 count does not need that read: Pinecone's namespace statistics hold the exact count, so the
-row-count tests answer from them and say they measured the whole namespace.
+row-count tests answer from them and say they measured the whole namespace, unless a partition
+or sample query narrows the table to some of its records. The read never holds vector values,
+so a column test on the vector column is aborted rather than run over an empty column.
 """
 
 from __future__ import annotations
@@ -23,17 +25,22 @@ from typing import TYPE_CHECKING
 from metadata.data_quality.interface.pandas.pandas_test_suite_interface import (
     PandasTestSuiteInterface,
 )
+from metadata.data_quality.validations.base_test_handler import BaseTestValidator
 from metadata.data_quality.validations.table.pandas.tableRowCountToBeBetween import (
     TableRowCountToBeBetweenValidator,
 )
 from metadata.data_quality.validations.table.pandas.tableRowCountToEqual import (
     TableRowCountToEqualValidator,
 )
+from metadata.generated.schema.tests.basic import TestCaseStatus
+from metadata.ingestion.source.database.pinecone.utils import is_vector_column
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.processor.runner import PandasRunner
+from metadata.utils.entity_link import get_decoded_column
 
 if TYPE_CHECKING:
     from metadata.data_quality.builders.validator_builder import ValidatorBuilder
+    from metadata.generated.schema.tests.basic import TestCaseResult
     from metadata.generated.schema.tests.testCase import TestCase
     from metadata.sampler.pandas.pinecone.sampler import PineconeSampler
 
@@ -79,6 +86,15 @@ NAMESPACE_VALIDATORS = {
     TableRowCountToEqualValidator: NamespaceRowCountToEqualValidator,
 }
 
+VECTOR_NOT_READ = "Vector values are never read from Pinecone, so a test on the vector column cannot run."
+
+
+class VectorColumnNotRead(BaseTestValidator):
+    """Stands in for any column test on the vector column, which every read leaves empty."""
+
+    def _run_validation(self) -> TestCaseResult:
+        return self.get_test_case_result_object(self.execution_date, TestCaseStatus.Aborted, VECTOR_NOT_READ, [])
+
 
 class PineconeTestSuiteInterface(PandasTestSuiteInterface):
     """Runs data quality tests on a Pinecone namespace."""
@@ -96,8 +112,17 @@ class PineconeTestSuiteInterface(PandasTestSuiteInterface):
 
     def _get_validator_builder(self, test_case: TestCase, entity_type: str) -> ValidatorBuilder:
         builder = super()._get_validator_builder(test_case, entity_type)
-        namespace_validator = NAMESPACE_VALIDATORS.get(builder.validator_cls)
-        if namespace_validator is not None:
-            builder.validator_cls = namespace_validator
+        if entity_type == "COLUMN" and self._is_vector_column(get_decoded_column(test_case.entityLink.root)):
+            replacement = VectorColumnNotRead
+        elif self.sampler.sample_query or self.sampler.partition_details:
+            # The namespace's count is not the count of the records a partition or query keeps.
+            replacement = None
+        else:
+            replacement = NAMESPACE_VALIDATORS.get(builder.validator_cls)
+        if replacement is not None:
+            builder.validator_cls = replacement
             builder.reset()
         return builder
+
+    def _is_vector_column(self, name: str) -> bool:
+        return any(column.name.root == name and is_vector_column(column) for column in self.table_entity.columns)

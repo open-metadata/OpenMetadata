@@ -33,6 +33,7 @@ from metadata.core.connections.test_connection.check import collect_checks
 from metadata.data_quality.builders.validator_builder import ValidatorBuilder
 from metadata.data_quality.interface.pandas.pinecone.test_suite_interface import (
     NAMESPACE_COUNT_SCOPE,
+    VECTOR_NOT_READ,
     PineconeTestSuiteInterface,
 )
 from metadata.data_quality.validations.runtime_param_setter.evaluation_scope_params_setter import (
@@ -1034,17 +1035,20 @@ def profile(
     return interface.get_all_metrics(funcs)
 
 
-def suite_test(sampler: PineconeSampler, definition: str, parameters: dict[str, str]) -> TestCaseResult:
-    """Run a table-level data quality test through the Pinecone test suite interface, as the runner does."""
+def suite_test(
+    sampler: PineconeSampler, definition: str, parameters: dict[str, str], column: str | None = None
+) -> TestCaseResult:
+    """Run a table test, or a test of ``column``, through the Pinecone test suite interface, as the runner does."""
+    column_link = f"::columns::{column}" if column else ""
     test_case = TestCase(
         name=definition,
-        entityLink=f"<#E::table::{model_str(sampler.entity.fullyQualifiedName)}>",
+        entityLink=f"<#E::table::{model_str(sampler.entity.fullyQualifiedName)}{column_link}>",
         testSuite=EntityReference(id=uuid4(), type="testSuite"),
         testDefinition=EntityReference(id=uuid4(), type="testDefinition", fullyQualifiedName=definition),
         parameterValues=[TestCaseParameterValue(name=name, value=value) for name, value in parameters.items()],
     )
     test_definition = SimpleNamespace(
-        entityType=SimpleNamespace(value="TABLE"),
+        entityType=SimpleNamespace(value="COLUMN" if column else "TABLE"),
         fullyQualifiedName=SimpleNamespace(root=definition),
         validatorClass=f"{definition[0].upper()}{definition[1:]}Validator",
     )
@@ -1086,6 +1090,38 @@ class TestDataQuality:
         assert "SQL" not in result.result
         assert result.evaluationScope is not None
         assert result.evaluationScope.sampled is False
+
+    @pytest.mark.parametrize(
+        "narrow",
+        [
+            {"sample_query": "doc_id == 'expenses'"},
+            {
+                "partition_details": PartitionProfilerConfig(
+                    enablePartitioning=True,
+                    partitionColumnName="doc_id",
+                    partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+                    partitionValues=["expenses"],
+                )
+            },
+        ],
+        ids=["sample query", "partition"],
+    )
+    def test_row_count_tests_count_the_records_a_partition_or_query_keeps(self, client, narrow):
+        sampler = make_sampler(client)
+        for name, value in narrow.items():
+            setattr(sampler, name, value)
+        result = suite_test(sampler, "tableRowCountToEqual", {"value": "2"})
+        assert result.testCaseStatus == TestCaseStatus.Success, result.result
+        assert not result.result.endswith(NAMESPACE_COUNT_SCOPE), result.result
+
+    def test_a_column_test_on_the_vector_column_is_aborted(self, client, pinecone):
+        sampler = make_sampler(client)
+        vector = suite_test(sampler, "columnValuesToBeNotNull", {}, column="values")
+        assert (vector.testCaseStatus, vector.result) == (TestCaseStatus.Aborted, VECTOR_NOT_READ)
+        assert vector.evaluationScope is None
+        # A metadata field holding a list is an array too, and is tested over the records read.
+        tags = suite_test(sampler, "columnValuesToBeNotNull", {}, column="tags")
+        assert tags.testCaseStatus == TestCaseStatus.Success, tags.result
 
     def test_a_suite_of_row_count_tests_reads_no_records(self, client, pinecone):
         result = suite_test(make_sampler(client), "tableRowCountToEqual", {"value": "5"})

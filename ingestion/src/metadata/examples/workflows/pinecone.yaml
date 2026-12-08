@@ -10,15 +10,15 @@ source:
       # sampleSize: 100  # records read per namespace to infer its metadata fields
       # sourceUriField: source_uri  # metadata field holding each record's source file, for lineage
       # lineageRecordLimit: 1000  # records read per namespace to collect source files
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
       # schemaFilterPattern:  # indexes
       #   includes:
       #     - "prod-.*"
       # tableFilterPattern:  # namespaces
       #   excludes:
       #     - "__default__"
-  sourceConfig:
-    config:
-      type: DatabaseMetadata
 sink:
   type: metadata-rest
   config: {}

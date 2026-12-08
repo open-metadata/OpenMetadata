@@ -26,8 +26,13 @@ what was read.
 - Sample data and auto-classification read `sampleDataCount` records (default 50).
 - Row count and size come from Pinecone's namespace statistics, not from the read, and so do the
   `tableRowCountToBeBetween` and `tableRowCountToEqual` data quality tests, whose results say they
-  measured the whole namespace. A size of 0 for a namespace holding records is left blank: Pinecone
-  has been seen reporting it. Column count is the table's catalog columns, vector included.
+  measured the whole namespace. A table with a partition or a sample query set counts the records
+  that keeps instead, from the read, since the namespace's count is not theirs. A size of 0 for a
+  namespace holding records is left blank: Pinecone has been seen reporting it. Column count is
+  the table's catalog columns, vector included.
+- Vector values are never read, so the vector column is empty in every read. The profiler leaves
+  it out, and a column data quality test on it is aborted, saying so, rather than run over the
+  empty column.
 - The read actually made is reported as the sample, in rows, whenever it is smaller than the
   namespace (`_resolve_sample_config`, `applies_sampling`), so table profiles and data quality
   results say what they were measured on.
@@ -42,5 +47,5 @@ what was read.
 
 Read-unit spend follows the configuration, not the namespace's size. Column metrics and data
 quality verdicts on a larger namespace describe the records read, and say so; row-count tests are
-exact, since the count costs no read. Raise the defaults only after measuring the read units a
+exact, since the count costs no read, unless a partition or sample query narrows the table. Raise the defaults only after measuring the read units a
 larger read costs.
