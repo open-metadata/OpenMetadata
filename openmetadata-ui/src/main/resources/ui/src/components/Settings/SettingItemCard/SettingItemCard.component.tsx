@@ -18,7 +18,6 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getLandingIconColor } from '../../../constants/LandingIcon.constants';
 import { SettingMenuItem } from '../../../utils/GlobalSettingsUtils';
-import './setting-item-card.style.less';
 
 interface SettingMenuItemProps {
   data: SettingMenuItem;
@@ -44,11 +43,12 @@ const SettingItemCard = ({
 
   return (
     <Card
-      className={classNames('setting-card-item', className)}
+      isClickable
+      className={classNames('setting-card-item tw:h-full tw:w-full', className)}
       data-testid={data.key}
       onClick={handleOnClick}>
       <Card.Content className="tw:flex tw:items-center tw:gap-4">
-        <div className="setting-card-icon">
+        <div className="setting-card-icon tw:relative tw:flex-none">
           <Box
             align="center"
             className={classNames(
@@ -59,18 +59,21 @@ const SettingItemCard = ({
             <SettingIcon className="tw:size-8" />
           </Box>
           {Boolean(data?.isBeta) && (
-            <Badge className="service-beta-tag" color="brand" size="sm">
+            <Badge
+              className="service-beta-tag tw:absolute tw:top-[10%] tw:-right-[15%]"
+              color="brand"
+              size="sm">
               {t('label.beta')}
             </Badge>
           )}
         </div>
-        <div className="setting-card-content">
-          <Typography className="setting-card-title font-semibold">
+        <div className="setting-card-content tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2 tw:leading-5">
+          <Typography className="setting-card-title font-semibold tw:text-secondary">
             {data.category ?? data.label}
           </Typography>
           <Typography
             as="p"
-            className="setting-card-description font-normal text-sm"
+            className="setting-card-description font-normal text-sm tw:mb-0 tw:text-secondary"
             ellipsis={{ rows: 2 }}>
             {data.description}
           </Typography>

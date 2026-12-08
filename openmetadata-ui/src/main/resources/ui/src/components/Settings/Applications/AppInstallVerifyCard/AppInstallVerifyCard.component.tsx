@@ -36,7 +36,6 @@ import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 import BrandImage from '../../../common/BrandImage/BrandImage';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import AppLogo from '../AppLogo/AppLogo.component';
-import './app-install-verify-card.less';
 import { AppInstallVerifyCardProps } from './AppInstallVerifyCard.interface';
 
 const AppInstallVerifyCard = ({
@@ -62,7 +61,7 @@ const AppInstallVerifyCard = ({
           className="tw:w-44 tw:gap-0 app-card-divider"
           label={
             <CheckCircle
-              className="tw:shrink-0"
+              className="tw:size-6 tw:shrink-0"
               color={LIGHT_GREEN_COLOR}
               size={14}
             />
@@ -74,7 +73,7 @@ const AppInstallVerifyCard = ({
           placeholder={
             <BrandImage
               isMonoGram
-              className="vertical-middle"
+              className="vertical-middle tw:size-13.5 tw:object-contain"
               dataTestId="image"
               height={56}
               width={56}

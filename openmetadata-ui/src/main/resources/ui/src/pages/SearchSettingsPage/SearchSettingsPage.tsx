@@ -61,8 +61,8 @@ import { getSettingsPathWithFqn } from '../../utils/RouterUtils';
 import searchSettingsClassBase from '../../utils/SearchSettingsClassBase';
 import { getSearchSettingCategories } from '../../utils/SearchSettingsUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
-import './search-settings.less';
 import { UpdateConfigParams } from './searchSettings.interface';
+import { GLOBAL_SETTING_CARD_CLASS_NAME } from './SearchSettingsPage.constants';
 
 interface SearchBoostsSectionProps {
   searchConfig?: SearchSettings;
@@ -102,7 +102,7 @@ const SearchBoostsSection = ({
       className="layout-row boosts-section m-t-lg"
       style={getLayoutGutter(0, 16)}
       wrap="wrap">
-      <Accordion className="w-full search-settings-collapse">
+      <Accordion className="w-full search-settings-collapse tw:bg-transparent">
         <AccordionItem className="term-boost-panel" id="1" key="1">
           <Box align="center" className="tw:w-full" gap={2}>
             {/* The core header's flex child is its heading wrapper, so give
@@ -116,7 +116,7 @@ const SearchBoostsSection = ({
                     <Typography className="text-sm font-semibold m-0 tw:text-primary">
                       {t('label.term-boost')}
                     </Typography>
-                    <Typography className="count-label">
+                    <Typography className="count-label tw:rounded-2xl tw:bg-utility-brand-50 tw:px-2 tw:py-0.5 tw:text-sm tw:font-medium tw:text-utility-brand-700">
                       {searchConfig?.globalSettings?.termBoosts?.length ?? 0}
                     </Typography>
                   </Box>
@@ -167,7 +167,7 @@ const SearchBoostsSection = ({
                     <Typography className="text-sm font-semibold m-0 tw:text-primary">
                       {t('label.field-value-boost')}
                     </Typography>
-                    <Typography className="count-label">
+                    <Typography className="count-label tw:rounded-2xl tw:bg-utility-brand-50 tw:px-2 tw:py-0.5 tw:text-sm tw:font-medium tw:text-utility-brand-700">
                       {searchConfig?.globalSettings?.fieldValueBoosts?.length ??
                         0}
                     </Typography>
@@ -190,7 +190,7 @@ const SearchBoostsSection = ({
           </Box>
           <AccordionPanel>
             <Box className="layout-row p-t-sm w-full" wrap="wrap">
-              <div className="field-value-boost-table-container">
+              <div className="field-value-boost-table-container tw:w-full tw:overflow-x-auto">
                 <FieldValueBoostList
                   dataTestId="field-value-boost-table"
                   fieldValueBoosts={
@@ -547,11 +547,11 @@ const SearchSettingsPage = () => {
 
   return (
     <PageLayoutV1
-      className="search-settings"
+      className="search-settings tw:bg-utility-gray-blue-50"
       mainContainerClassName="p-t-0"
       pageTitle={t('label.search')}>
       <Grid
-        className="layout-row layout-grid p-md settings-row m-0"
+        className="layout-row layout-grid p-md settings-row m-0 tw:rounded-xl tw:border tw:border-secondary tw:bg-surface"
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <TitleBreadcrumb titleLinks={breadcrumbs} />
@@ -566,7 +566,7 @@ const SearchSettingsPage = () => {
         </Grid.Item>
       </Grid>
       <Grid
-        className="layout-row layout-grid p-md settings-row m-x-0"
+        className="layout-row layout-grid p-md settings-row m-x-0 tw:mt-4.5 tw:mb-6 tw:rounded-xl tw:border tw:border-secondary tw:bg-surface"
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <Box
@@ -594,14 +594,14 @@ const SearchSettingsPage = () => {
         </Grid.Item>
         <Grid.Item className="layout-column" span={24}>
           <Box
-            className="layout-row p-x-xs global-settings-cards-container"
+            className="layout-row p-x-xs global-settings-cards-container tw:-mx-2.5 tw:-mt-2.5 tw:mb-2 tw:gap-5"
             wrap="wrap">
-            <Box className="layout-column tw:block global-setting-card">
-              <Typography className="global-setting-card__content">
+            <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
+              <Typography className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
                 {t('label.enable-roles-polices-in-search')}
               </Typography>
               <Toggle
-                className="m-l-xlg global-setting-card__action"
+                className="m-l-xlg global-setting-card__action tw:shrink-0"
                 data-testid="enable-roles-polices-in-search-switch"
                 isDisabled={isUpdating}
                 isSelected={Boolean(
@@ -615,8 +615,8 @@ const SearchSettingsPage = () => {
                 }
               />
             </Box>
-            <Box className="layout-column tw:block global-setting-card">
-              <Typography className="global-setting-card__content">
+            <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
+              <Typography className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
                 {t('label.enable-entity', {
                   entity: t('label.column-indexing'),
                 })}
@@ -625,7 +625,7 @@ const SearchSettingsPage = () => {
                 aria-label={t('label.enable-entity', {
                   entity: t('label.column-indexing'),
                 })}
-                className="global-setting-card__action tw:ml-12"
+                className="global-setting-card__action tw:ml-12 tw:shrink-0"
                 data-testid="enable-column-indexing-switch"
                 isDisabled={isUpdating}
                 isSelected={isColumnIndexingEnabled(searchConfig)}
@@ -633,9 +633,7 @@ const SearchSettingsPage = () => {
               />
             </Box>
             {globalSettings.map(({ key, label, max, min }) => (
-              <Box
-                className="layout-column tw:block global-setting-card"
-                key={key}>
+              <Box className={GLOBAL_SETTING_CARD_CLASS_NAME} key={key}>
                 <GlobalSettingItem
                   label={t(label)}
                   max={max}

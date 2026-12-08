@@ -19,9 +19,7 @@ import { Edit01 } from '@openmetadata/ui-core-components/icons';
 import { clamp } from 'lodash';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import '../../../pages/SearchSettingsPage/search-settings.less';
 import InlineEdit from '../../common/InlineEdit/InlineEdit.component';
-import './global-settings-item.less';
 
 interface GlobalSettingItemProps {
   label: string;
@@ -103,14 +101,15 @@ export const GlobalSettingItem = ({
   };
 
   return (
-    <div className="d-flex items-center justify-between p-y-xs global-settings-item">
+    <div className="d-flex items-center justify-between p-y-xs global-settings-item tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
       <Typography data-testid="global-setting-label">{label}</Typography>
 
       {isEditing ? (
         <div
-          className="m-l-md d-flex justify-end flex-wrap inline-edit-container"
+          className="m-l-md d-flex justify-end flex-wrap inline-edit-container tw:w-12.5 tw:min-w-36.25"
           ref={editorRef}>
           <InlineEdit
+            className="tw:w-12.5 tw:min-w-36.25"
             isLoading={isUpdating}
             onCancel={handleCancel}
             onSave={handleSave}>
@@ -135,7 +134,7 @@ export const GlobalSettingItem = ({
           className="d-flex items-center justify-end tw:shrink-0"
           ref={valueContainerRef}>
           <span
-            className="m-l-md font-semibold p-x-xss global-settings-item-value"
+            className="m-l-md font-semibold p-x-xss global-settings-item-value tw:rounded-sm tw:bg-utility-brand-50 tw:text-utility-brand-700"
             data-testid={`global-setting-value-${label}`}>
             {value}
           </span>
