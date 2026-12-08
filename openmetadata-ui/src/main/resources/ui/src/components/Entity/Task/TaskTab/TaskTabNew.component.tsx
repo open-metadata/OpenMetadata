@@ -221,6 +221,20 @@ const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
 const isProposedChangesIncomplete = (payload: unknown): boolean =>
   isPlainRecord(payload) && payload.proposedChangesIncomplete === true;
 
+const TASK_TITLE_BUTTON_CLASS = classNames(
+  'task-feed-message font-medium text-md tw:-mt-2 tw:flex tw:h-full',
+  'tw:w-[90%] tw:flex-wrap tw:items-center tw:justify-start tw:text-left',
+  'tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap',
+  'tw:*:data-text:items-center'
+);
+const ACTION_REQUIRED_CARD_CLASS = classNames(
+  'action-required-card d-flex flex-wrap justify-between items-center',
+  'tw:my-6 tw:rounded-xl tw:border-[0.5px]',
+  'tw:border-utility-gray-blue-100 tw:bg-linear-270',
+  'tw:from-utility-blue-400/20 tw:from-[0.56%] tw:via-utility-blue-400/20',
+  'tw:via-[16.47%] tw:to-utility-gray-100/20 tw:to-[99.98%] tw:p-4',
+  'tw:shadow-none tw:dark:bg-none tw:dark:bg-brand-primary'
+);
 const PROPOSED_CHANGES_CLASS =
   'task-proposed-changes tw:rounded-xl tw:border-[0.5px] tw:border-utility-gray-blue-100 tw:bg-utility-gray-blue-50 tw:p-4';
 const CHIP_CLASS =
@@ -713,7 +727,7 @@ export const TaskTabNew = ({
       isEntityDetailsAvailable ? (
         <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
           <Button
-            className="task-feed-message font-medium text-md tw:-mt-2 tw:flex tw:h-full tw:w-[90%] tw:flex-wrap tw:items-center tw:justify-start tw:text-left tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap tw:*:data-text:items-center"
+            className={TASK_TITLE_BUTTON_CLASS}
             color="link-color"
             data-testid="task-title"
             onPress={handleTaskLinkClick}>
@@ -733,9 +747,9 @@ export const TaskTabNew = ({
 
             <Typography
               className="break-all entity-link header-link whitespace-normal tw:text-link"
+              data-testid="entity-link"
               size="text-sm"
-              weight="semibold"
-              data-testid="entity-link">
+              weight="semibold">
               {getNameFromFQN(entityFQN)}
             </Typography>
 
@@ -1748,7 +1762,7 @@ export const TaskTabNew = ({
     }
 
     return (
-      <div className="action-required-card d-flex flex-wrap justify-between items-center tw:my-6 tw:rounded-xl tw:border-[0.5px] tw:border-utility-gray-blue-100 tw:bg-linear-270 tw:from-utility-blue-400/20 tw:from-[0.56%] tw:via-utility-blue-400/20 tw:via-[16.47%] tw:to-utility-gray-100/20 tw:to-[99.98%] tw:p-4 tw:shadow-none tw:dark:bg-none tw:dark:bg-brand-primary">
+      <div className={ACTION_REQUIRED_CARD_CLASS}>
         <div>
           <Typography
             className="action-required-text tw:grow tw:text-secondary"
@@ -1888,9 +1902,9 @@ export const TaskTabNew = ({
         <div>
           <div className={PROPOSED_CHANGES_CLASS}>
             <Typography
-            className="task-proposed-changes-title tw:mb-2 tw:block tw:text-primary"
-            size="text-sm"
-            weight="semibold">
+              className="task-proposed-changes-title tw:mb-2 tw:block tw:text-primary"
+              size="text-sm"
+              weight="semibold">
               {t('label.proposed-change-plural')}
             </Typography>
             <ChangeRequestChangesById
