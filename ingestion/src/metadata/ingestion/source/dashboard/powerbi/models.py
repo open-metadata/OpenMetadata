@@ -15,7 +15,7 @@ PowerBI Models
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Tile(BaseModel):
@@ -45,6 +45,7 @@ class PowerBIUser(BaseModel):
     dataflowUserAccessRight: str | None = None  # noqa: N815
     dashboardUserAccessRight: str | None = None  # noqa: N815
     datamartUserAccessRight: str | None = None  # noqa: N815
+    artifactUserAccessRight: str | None = None  # noqa: N815
 
 
 class PowerBIDashboard(BaseModel):
@@ -236,6 +237,14 @@ class UpstreaDataset(BaseModel):
     targetDatasetId: str | None = None  # noqa: N815
 
 
+class ArtifactRelation(BaseModel):
+    """Scan link from an item to one it depends on, e.g. a semantic model to a Dataflow Gen2 with CI/CD"""
+
+    dependentOnArtifactId: str | None = None  # noqa: N815
+    workspaceId: str | None = None  # noqa: N815
+    relationType: str | None = None  # noqa: N815
+
+
 class UpstreamDatamart(BaseModel):
     groupId: str | None = None  # noqa: N815
     targetDatamartId: str | None = None  # noqa: N815
@@ -256,6 +265,7 @@ class Dataset(BaseModel):
     configuredBy: str | None = None  # noqa: N815
     upstreamDataflows: list[UpstreaDataflow] | None = []  # noqa: N815
     upstreamDatasets: list[UpstreaDataset] | None = []  # noqa: N815
+    relations: list[ArtifactRelation] | None = []
 
 
 class DatasetResponse(BaseModel):
@@ -275,6 +285,16 @@ class Dataflow(BaseModel):
     users: list[PowerBIUser] | None = []
     modifiedBy: str | None = None  # noqa: N815
     upstreamDataflows: list[UpstreaDataflow] | None = []  # noqa: N815
+
+
+class FabricDataflow(Dataflow):
+    """
+    Dataflow Gen2 with CI/CD, a Fabric item. The admin scan lists it under the workspace's
+    `Dataflow` key with an `id` instead of `objectId`, and the admin export API rejects it.
+    Definition: https://learn.microsoft.com/en-us/rest/api/fabric/dataflow/items/get-dataflow-definition
+    """
+
+    id: str
 
 
 class Datamart(BaseModel):
@@ -298,6 +318,8 @@ class Group(BaseModel):
     Definition: https://learn.microsoft.com/en-us/rest/api/power-bi/groups/get-groups#group
     """
 
+    model_config = ConfigDict(populate_by_name=True)
+
     id: str
     name: str | None = None
     type: str | None = None
@@ -306,6 +328,7 @@ class Group(BaseModel):
     reports: list[PowerBIReport] | None = []
     datasets: list[Dataset] | None = []
     dataflows: list[Dataflow] | None = []
+    fabric_dataflows: list[FabricDataflow] | None = Field(default=[], alias="Dataflow")
     datamarts: list[Datamart] | None = []
 
 
