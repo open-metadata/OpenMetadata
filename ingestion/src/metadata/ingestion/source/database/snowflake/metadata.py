@@ -1363,11 +1363,12 @@ class SnowflakeSource(
     def _read_life_cycle_query(self, query: str) -> dict[str, LifeCycleQueryByTable]:
         observations = super()._read_life_cycle_query(query=query)
         if observations and self.service_connection.includeTableUpdateHistory:
+            context = vars(self.context.get())
             updates = read_updated_at(
                 engine=self.engine,
                 account_usage_schema=self.service_connection.accountUsageSchema,
-                database_name=self.context.get().database,
-                schema_name=self.context.get().database_schema,
+                database_name=context["database"],
+                schema_name=context["database_schema"],
             )
             for name, observation in observations.items():
                 observation.updated_at = updates.get(name)
@@ -1377,9 +1378,10 @@ class SnowflakeSource(
         """
         Get the life cycle query
         """
+        context = vars(self.context.get())
         return self.life_cycle_query.format(
-            database_name=_snowflake_string_literal(self.context.get().database),
-            schema_name=_snowflake_string_literal(self.context.get().database_schema),
+            database_name=_snowflake_string_literal(context["database"]),
+            schema_name=_snowflake_string_literal(context["database_schema"]),
             account_usage=quote_account_usage_schema(self.service_connection.accountUsageSchema),
         )
 

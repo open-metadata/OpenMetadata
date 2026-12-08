@@ -12,7 +12,7 @@
 """Extract bounded, verified Snowflake modification observations from history."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from functools import lru_cache
 from typing import Annotated, Any
@@ -121,7 +121,7 @@ class _TransactionDescription(BaseModel):
     ended_on: AwareDatetime | None = None
 
 
-def get_lifecycle_history_query(account_usage_schema: str, database_name: str, schema_name: str) -> str:
+def get_lifecycle_history_query(account_usage_schema: str | None, database_name: str, schema_name: str) -> str:
     """Resolve history targets by physical identity, rather than query session context."""
     account_usage = quote_account_usage_schema(account_usage_schema)
     return f"""
@@ -168,7 +168,7 @@ LIMIT {MAX_HISTORY_ROWS + 1}
 
 
 def read_updated_at(
-    engine: Engine, account_usage_schema: str, database_name: str, schema_name: str
+    engine: Engine, account_usage_schema: str | None, database_name: str, schema_name: str
 ) -> dict[str, datetime]:
     """Return latest verified observations; unavailable history supplies no update."""
     query = get_lifecycle_history_query(account_usage_schema, database_name, schema_name)
@@ -195,7 +195,7 @@ def read_updated_at(
         return {}
 
 
-def _verified_updates(connection: Connection, rows: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
+def _verified_updates(connection: Connection, rows: Sequence[object]) -> dict[str, datetime]:
     descriptions = 0
     unavailable = 0
     invalid = 0
