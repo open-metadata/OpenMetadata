@@ -68,7 +68,9 @@ const TEST_CASE = makeTestCase(1, {
   column: PROFILED.name,
   status: TestCaseStatus.Failed,
   testCaseResult: {
-    timestamp: PROFILE_TIMESTAMP,
+    // Inside the results tab's default date range, which the results list
+    // is read for.
+    timestamp: Date.now() - 60_000,
     testCaseStatus: TestCaseStatus.Failed,
     result: 'Found min=10001, max=27809 vs. the expected min=90001, max=96162.',
     testResultValue: [
