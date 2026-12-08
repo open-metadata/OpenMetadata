@@ -13,6 +13,7 @@
 import { Operation as PatchOperation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import {
   Task,
@@ -457,18 +458,35 @@ export const TEST_SUITE_EDITOR = persona('test_suite_editor', 14, {
   [ResourceEntity.TEST_SUITE]: [Operation.EditAll, Operation.ViewAll],
 });
 
+/** A failed-rows sample as GET …/testCases/:id/failedRowsSample returns it. */
+export const makeFailedRowsSample = (): TableData => ({
+  columns: ['id', 'amount'],
+  rows: [
+    ['1', '-10'],
+    ['2', '-20'],
+  ],
+});
+
 /**
  * Serves what the test case details page (`/test-case/:fqn`) reads: the test
- * case, its definition and results, and the incident (with its task) when one
- * is given. There is no failed-rows sample: TestCaseResource answers 404.
- * Records each incident status JSON patch, applied like the server does.
+ * case, its definition and results, the incident (with its task) when one is
+ * given, and the failed-rows sample when one is given (404 otherwise, as
+ * TestCaseResource answers). Records each incident status JSON patch, applied
+ * like the server does, and each failed-rows sample DELETE.
  */
 export const serveTestCasePage = (
   testCase: TestCase,
-  { incident }: { incident?: TestCaseResolutionStatus } = {}
+  {
+    incident,
+    failedRows,
+  }: { incident?: TestCaseResolutionStatus; failedRows?: TableData } = {}
 ) => {
   let storedIncident = incident;
-  const server = { incidentPatches: [] as PatchOperation[][] };
+  let storedSample = failedRows;
+  const server = {
+    incidentPatches: [] as PatchOperation[][],
+    deletedSamples: [] as string[],
+  };
   const testDefinition: TestDefinition = {
     ...testCase.testDefinition,
     name: testCase.testDefinition.name ?? '',
@@ -532,7 +550,18 @@ export const serveTestCasePage = (
         : HttpResponse.json({ code: 404 }, { status: 404 })
     ),
     http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () =>
-      HttpResponse.json({ code: 404 }, { status: 404 })
+      storedSample
+        ? HttpResponse.json(storedSample)
+        : HttpResponse.json({ code: 404 }, { status: 404 })
+    ),
+    http.delete(
+      '/api/v1/dataQuality/testCases/:id/failedRowsSample',
+      ({ params }) => {
+        server.deletedSamples.push(String(params.id));
+        storedSample = undefined;
+
+        return HttpResponse.json(testCase);
+      }
     )
   );
 
