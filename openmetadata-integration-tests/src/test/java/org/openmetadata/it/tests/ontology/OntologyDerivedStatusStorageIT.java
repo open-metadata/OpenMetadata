@@ -12,11 +12,11 @@ import java.net.URI;
 import java.time.Clock;
 import java.util.UUID;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.tests.ontology.OntologyCaptureFixture.Fixture;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -36,20 +36,17 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 import org.openmetadata.service.ontology.OntologyReleaseComparison;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RequestEntityCache;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyDerivedStatusStorageIT {
   @Test
-  void reviewLocksNeverReachStorageOrVersionHistory() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void reviewLocksNeverReachStorageOrVersionHistory(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final OntologyPublicationStatus supplied =
               new OntologyPublicationStatus()
@@ -65,9 +62,9 @@ class OntologyDerivedStatusStorageIT {
                   null,
                   new Ontology()
                       .withId(UUID.randomUUID())
-                      .withName("SuppliedLock")
-                      .withIri(URI.create("urn:supplied:lock"))
-                      .withNamespace(URI.create("urn:supplied:"))
+                      .withName(ns.prefix("suppliedLock"))
+                      .withIri(URI.create("urn:supplied:" + ns.prefix("lock")))
+                      .withNamespace(URI.create("urn:supplied:" + ns.prefix("lock") + ":"))
                       .withVersion(0.1)
                       .withUpdatedAt(1L)
                       .withUpdatedBy("admin")
@@ -100,13 +97,12 @@ class OntologyDerivedStatusStorageIT {
   }
 
   @Test
-  void capturesPersistDisjointConceptAndPropertyDeprecationCounts() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void capturesPersistDisjointConceptAndPropertyDeprecationCounts(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final OntologyConcept concept = concept(fixture, "Deprecated");
-          final OntologyPropertyRepository properties = new OntologyPropertyRepository();
+          final OntologyPropertyRepository properties = fixture.properties;
           final OntologyProperty property =
               properties.create(
                   null,
@@ -151,10 +147,9 @@ class OntologyDerivedStatusStorageIT {
   }
 
   @Test
-  void definitionStatusFollowsTheReleaseThatHoldsTheDefinition() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void definitionStatusFollowsTheReleaseThatHoldsTheDefinition(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final UUID a = concept(fixture, "A").getId();
           final UUID b = concept(fixture, "B").getId();
@@ -191,10 +186,9 @@ class OntologyDerivedStatusStorageIT {
   }
 
   @Test
-  void publicationStatusCountsExactlyTheRowsOfTheWorkingDiff() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void publicationStatusCountsExactlyTheRowsOfTheWorkingDiff(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final UUID a = concept(fixture, "A").getId();
           final UUID b = concept(fixture, "B").getId();
@@ -260,12 +254,11 @@ class OntologyDerivedStatusStorageIT {
   }
 
   @Test
-  void publicationStatusCountsPropertyAndOntologyEditsAfterActivation() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void publicationStatusCountsPropertyAndOntologyEditsAfterActivation(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final OntologyPropertyRepository properties = new OntologyPropertyRepository();
+          final OntologyPropertyRepository properties = fixture.properties;
           final OntologyProperty property =
               properties.create(
                   null,

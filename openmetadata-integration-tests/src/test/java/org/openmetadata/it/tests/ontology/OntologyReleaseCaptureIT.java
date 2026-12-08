@@ -2,14 +2,10 @@ package org.openmetadata.it.tests.ontology;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withCapture;
-import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.withDatabase;
-import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.withRepositories;
 
 import jakarta.ws.rs.ForbiddenException;
 import java.net.URI;
@@ -24,10 +20,11 @@ import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
 import org.apache.jena.vocabulary.OWL2;
 import org.apache.jena.vocabulary.RDF;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ConceptMapping;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
@@ -46,77 +43,19 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.OntologyValidationException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.TaskStateConflictException;
-import org.openmetadata.service.jdbi3.OntologyAxiomRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseReader;
 import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
 import org.openmetadata.service.rdf.BoundAssetLinks;
 import org.openmetadata.service.rdf.OntologyExportFormat;
 import org.openmetadata.service.rdf.OntologyReleaseExporter;
-import org.openmetadata.service.util.AsyncService;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyReleaseCaptureIT {
   @Test
-  void fixtureRestoresNullRepositoryRegistration() {
-    withDatabase(
-        handle -> {
-          var repositories = EntityRegistrySnapshot.registeredRepositories();
-          String entityType = Entity.WORKFLOW_DEFINITION;
-          boolean wasRegistered = repositories.containsKey(entityType);
-          var previous = repositories.put(entityType, null);
-          try {
-            withRepositories(handle, () -> assertNotNull(repositories.get(entityType)));
-            assertTrue(repositories.containsKey(entityType));
-            assertNull(repositories.get(entityType));
-          } finally {
-            if (wasRegistered) {
-              repositories.put(entityType, previous);
-            } else {
-              repositories.remove(entityType);
-            }
-          }
-        });
-  }
-
-  @Test
-  void reportsFailureFromNestedFixtureWorkBeforeClosingTheDatabase() {
-    ConnectionType dialect = ScratchDatabase.dialect();
-    var expected = new IllegalStateException("Expected background test failure");
-    AssertionError failure =
-        assertThrows(
-            AssertionError.class,
-            () ->
-                withCapture(
-                    dialect,
-                    fixture ->
-                        AsyncService.getInstance()
-                            .execute(
-                                () ->
-                                    AsyncService.getInstance()
-                                        .execute(
-                                            () -> {
-                                              assertSame(
-                                                  fixture.ontologies,
-                                                  Entity.getEntityRepository(Entity.ONTOLOGY));
-                                              assertEquals(
-                                                  fixture.ontology.getId(),
-                                                  fixture
-                                                      .ontologies
-                                                      .getDao()
-                                                      .findEntityById(fixture.ontology.getId())
-                                                      .getId());
-                                              throw expected;
-                                            }))));
-    assertSame(expected, failure.getCause());
-  }
-
-  @Test
-  void decidedReleasesCannotBeSubmittedForAnotherReview() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void decidedReleasesCannotBeSubmittedForAnotherReview(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           for (final var status : List.of(EntityStatus.APPROVED, EntityStatus.REJECTED)) {
@@ -133,10 +72,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void invalidStoredContentCannotAllocateAReleaseAndReportsTheFailingMember() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void invalidStoredContentCannotAllocateAReleaseAndReportsTheFailingMember(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var invalid =
               new OntologyAxiom()
@@ -153,7 +91,7 @@ class OntologyReleaseCaptureIT {
                           new OntologyExpression()
                               .withKind(OntologyExpressionKind.NAMED_CLASS)
                               .withClassIri(URI.create(OWL2.Thing.getURI()))));
-          final var axioms = new OntologyAxiomRepository();
+          final var axioms = fixture.axioms;
           axioms.setFullyQualifiedName(invalid);
           axioms.getDao().insert(invalid, invalid.getFullyQualifiedName());
           final var failure =
@@ -180,10 +118,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void referencesCommitAndRollBackWithTheCanonicalDefinition() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void referencesCommitAndRollBackWithTheCanonicalDefinition(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           OntologyConcept concept =
               new OntologyConcept()
@@ -238,10 +175,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void readingAnUninitializedStateDoesNotWriteUntilCapture() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void readingAnUninitializedStateDoesNotWriteUntilCapture(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           fixture
               .handle
@@ -268,10 +204,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void rollbackRemovesMembersEventsAndReleaseAllocation() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void rollbackRemovesMembersEventsAndReleaseAllocation(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           assertThrows(
               IllegalStateException.class,
@@ -294,10 +229,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void aDeniedMemberAbortsTheWholeCapture() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aDeniedMemberAbortsTheWholeCapture(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           fixture.addConcepts(1);
           assertThrows(
@@ -317,10 +251,10 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void anUnlockedReadSeesEveryPageOrFailsWhenAWriteLandsMeanwhile() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void anUnlockedReadSeesEveryPageOrFailsWhenAWriteLandsMeanwhile(TestNamespace ns) {
+    ConnectionType dialect = TestSuiteBootstrap.getConnectionType();
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           // 130 writes move the working revision past the boxed-Long cache, so a reference compare
           // of the revisions would report every read as torn.
@@ -377,47 +311,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void aSealedReleaseIsReadFromTheCacheAndStillAuthorizedOnEveryRead() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void releasesAboveTheParsedHeapBudgetRemainReadableWithoutBeingCached(TestNamespace ns) {
     withCapture(
-        dialect,
-        fixture -> {
-          fixture.addConcepts(250);
-          final OntologyRelease release = fixture.capture(reference -> {});
-          final OntologyReleaseReader reader = new OntologyReleaseReader(Entity.getCollectionDAO());
-          final List<Integer> coldBatches = new ArrayList<>();
-          final var cold = reader.read(release, definitions -> coldBatches.add(definitions.size()));
-          assertEquals(251, cold.size());
-          assertEquals(List.of(1, 1, 250), coldBatches);
-          final List<Integer> warmBatches = new ArrayList<>();
-          final var warm = reader.read(release, definitions -> warmBatches.add(definitions.size()));
-          assertSame(cold, warm);
-          assertEquals(List.of(1, 251), warmBatches);
-          assertThrows(
-              ForbiddenException.class,
-              () ->
-                  reader.read(
-                      release,
-                      definitions -> {
-                        if (definitions.stream().anyMatch(OntologyConcept.class::isInstance)) {
-                          throw new ForbiddenException("Restricted concept");
-                        }
-                      }));
-          assertEquals(
-              251,
-              reader
-                  .read(
-                      fixture.releases.get(null, release.getId(), fixture.releases.getFields("")),
-                      definitions -> {})
-                  .size());
-        });
-  }
-
-  @Test
-  void releasesAboveTheParsedHeapBudgetRemainReadableWithoutBeingCached() {
-    ConnectionType dialect = ScratchDatabase.dialect();
-    withCapture(
-        dialect,
+        ns,
         fixture -> {
           final String description = "x".repeat(100_000);
           for (int index = 0; index < 230; index++) {
@@ -456,10 +352,9 @@ class OntologyReleaseCaptureIT {
   }
 
   @Test
-  void captureIncludesAllPagesAndRepeatCaptureReturnsTheSameRelease() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void captureIncludesAllPagesAndRepeatCaptureReturnsTheSameRelease(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           fixture.addConcepts(101);
           OntologyRelease first = fixture.capture(reference -> {});

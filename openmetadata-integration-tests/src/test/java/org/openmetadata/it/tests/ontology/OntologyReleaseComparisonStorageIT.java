@@ -9,10 +9,10 @@ import jakarta.ws.rs.ForbiddenException;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.EntityStatus;
@@ -21,18 +21,15 @@ import org.openmetadata.schema.type.OntologyReleaseChangeType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.PreconditionFailedException;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 import org.openmetadata.service.ontology.OntologyReleaseComparison;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyReleaseComparisonStorageIT {
   @Test
-  void groupedWorkingPagesKeepTheirRevisionAndCursorKind() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void groupedWorkingPagesKeepTheirRevisionAndCursorKind(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           fixture.addConcepts(2);
           final var comparison = new OntologyReleaseComparison(fixture.releases);
@@ -91,10 +88,9 @@ class OntologyReleaseComparisonStorageIT {
   }
 
   @Test
-  void workingChangesPreviewActiveReleaseWithoutAllocatingAnotherRelease() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void workingChangesPreviewActiveReleaseWithoutAllocatingAnotherRelease(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var concept =
               fixture.concepts.create(
@@ -142,10 +138,9 @@ class OntologyReleaseComparisonStorageIT {
   }
 
   @Test
-  void changesRetainBothSnapshotsAndTheirPermissions() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void changesRetainBothSnapshotsAndTheirPermissions(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var root = fixture.ontology;
           final var concept =
