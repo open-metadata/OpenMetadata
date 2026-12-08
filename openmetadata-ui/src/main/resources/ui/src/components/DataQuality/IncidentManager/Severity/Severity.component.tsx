@@ -13,8 +13,6 @@
 
 import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
 import { Edit01 } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
-import { toLower } from 'lodash';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
@@ -23,11 +21,9 @@ import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import { Severities } from '../../../../generated/tests/testCaseResolutionStatus';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
-import AppBadge from '../../../common/Badge/Badge.component';
-import '../incident-manager.style.less';
+import IncidentSeverityBadge from '../../../observability/IncidentManager/IncidentGroups/IncidentSeverityBadge';
 import InlineSeverity from './InlineSeverity.component';
 import { SeverityProps } from './Severity.interface';
-import { getSeverityLabel } from './Severity.utils';
 import SeverityModal from './SeverityModal.component';
 
 const Severity = ({
@@ -101,10 +97,7 @@ const Severity = ({
         </div>
         <div className="tw:flex tw:items-center">
           {severity ? (
-            <AppBadge
-              className={classNames('severity', toLower(severity))}
-              label={getSeverityLabel(severity, t)}
-            />
+            <IncidentSeverityBadge severity={severity} />
           ) : (
             NO_DATA_PLACEHOLDER
           )}
@@ -119,10 +112,7 @@ const Severity = ({
     <>
       <div className="tw:flex tw:items-center tw:gap-2">
         {severity ? (
-          <AppBadge
-            className={classNames('severity', toLower(severity))}
-            label={getSeverityLabel(severity, t)}
-          />
+          <IncidentSeverityBadge severity={severity} />
         ) : (
           NO_DATA_PLACEHOLDER
         )}

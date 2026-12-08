@@ -30,7 +30,6 @@ import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameMo
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
 import { ROUTES } from '../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import { EntityTabs, EntityType, FqnPart } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
@@ -43,10 +42,10 @@ import { PageType } from '../../generated/system/ui/page';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   storedProcedureQueryFn,
   storedProcedureQueryKey,
@@ -65,11 +64,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
@@ -134,9 +128,14 @@ const StoredProcedurePage = () => {
   const { customizedPage, isLoading: loading } = useCustomPages(
     PageType.StoredProcedure
   );
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.STORED_PROCEDURE,
+      decodedStoredProcedureFQN,
+      {
+        enabled: viewBasicPermission,
+      }
+    );
 
   const storedProcedureCacheKey = useMemo(
     () =>
@@ -241,34 +240,6 @@ const StoredProcedurePage = () => {
       isFollowing: followers?.some(({ id }) => id === USER_ID),
     };
   }, [followers, USER_ID]);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.STORED_PROCEDURE,
-      decodedStoredProcedureFQN,
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedStoredProcedureFQN) {
-      fetchEntityTaskCountsInto(decodedStoredProcedureFQN, setFeedCount);
-    }
-  }, [decodedStoredProcedureFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedStoredProcedureFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.STORED_PROCEDURE,
-        decodedStoredProcedureFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedStoredProcedureFQN]);
 
   const versionHandler = useCallback(() => {
     version &&
@@ -617,13 +588,6 @@ const StoredProcedurePage = () => {
     },
     [storedProcedure, handleStoreProcedureUpdate]
   );
-
-  useEffect(() => {
-    if (viewBasicPermission) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [decodedStoredProcedureFQN, viewBasicPermission]);
 
   const isPageLoading = useMemo(
     () => permissionsLoading || loading || storedProcedureLoading,

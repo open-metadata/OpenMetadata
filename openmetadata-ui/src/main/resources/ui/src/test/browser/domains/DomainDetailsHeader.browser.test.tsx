@@ -137,6 +137,14 @@ describe('Domain details header', suiteTimeout(150_000), () => {
     await expect.element(editor).toHaveTextContent(owned.description);
 
     await userEvent.fill(editor, 'test description');
+    // The content and editable-state timers can still land during that fill and
+    // leave the old text in front of the new; refill only when it did not stick.
+    if (editor.element().textContent !== 'test description') {
+      await userEvent.fill(editor, 'test description');
+    }
+
+    await expect.element(editor).toHaveTextContent(/^test description$/);
+
     await userEvent.click(page.getByTestId('save'));
 
     await expect

@@ -15,17 +15,9 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
 import { EntityTags } from 'Models';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
@@ -36,7 +28,7 @@ import { TagLabel } from '../../../generated/type/tagLabel';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
-import { FeedCounts } from '../../../interface/feed.interface';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -47,11 +39,6 @@ import {
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -102,10 +89,6 @@ function WorksheetDetails({
   const navigate = useNavigate();
   const { customizedPage, isLoading } = useCustomPages(PageType.Worksheet);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
-
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const {
     owners,
@@ -248,30 +231,11 @@ function WorksheetDetails({
     await onWorksheetUpdate(updatedWorksheetDetails, 'dataProducts');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
       EntityType.WORKSHEET,
-      worksheetDetails.fullyQualifiedName ?? '',
-      handleFeedCount
+      worksheetDetails.fullyQualifiedName
     );
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = worksheetDetails.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [worksheetDetails.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = worksheetDetails.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.WORKSHEET, fqn, setFeedCount);
-    }
-  }, [worksheetDetails.fullyQualifiedName]);
 
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
@@ -303,13 +267,6 @@ function WorksheetDetails({
     () => getDerivedPermissionFlags(worksheetPermissions, deleted),
     [worksheetPermissions, deleted]
   );
-
-  useEffect(() => {
-    if (worksheetDetails.fullyQualifiedName) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [worksheetPermissions, worksheetDetails.fullyQualifiedName]);
 
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);

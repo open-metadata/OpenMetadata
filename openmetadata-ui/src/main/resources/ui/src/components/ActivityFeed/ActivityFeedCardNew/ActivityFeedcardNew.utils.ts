@@ -12,7 +12,11 @@
  */
 import classNames from 'classnames';
 import { Conversation } from '../../../generated/entity/feed/conversation';
-import { canManageFeedPost } from '../../../utils/FeedUtilsPure';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
+import {
+  canDeleteFeedPost,
+  canManageFeedPost,
+} from '../../../utils/FeedUtilsPure';
 import {
   DEFAULT_HEADER_LAYOUT,
   HEADER_ITEM_CLASS_NAME,
@@ -122,10 +126,14 @@ export const getFullCardBaseClassName = (isThreadPanel?: boolean): string =>
   );
 
 // A root conversation's menu, and the header room kept clear for it, show only
-// when ActivityFeedActions' own rule would render the menu.
+// when ActivityFeedActions' own rules would render the menu.
 export const canManageConversation = (
   currentUser: Parameters<typeof canManageFeedPost>[0],
   feed: Conversation | undefined,
-  isRoot: boolean
+  isRoot: boolean,
+  deleteAccess: Access | undefined
 ): feed is Conversation =>
-  Boolean(feed) && isRoot && canManageFeedPost(currentUser, feed?.createdBy);
+  Boolean(feed) &&
+  isRoot &&
+  (canManageFeedPost(currentUser, feed?.createdBy) ||
+    canDeleteFeedPost(currentUser, deleteAccess, feed?.createdBy));

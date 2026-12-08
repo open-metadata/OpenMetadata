@@ -533,6 +533,34 @@ describe('ActivityFeedProvider', () => {
     });
   });
 
+  it("loads every page of an activity's replies, past the first 100", async () => {
+    (listActivityReplies as jest.Mock)
+      .mockResolvedValueOnce({
+        data: [{ ...activityReply, id: 'reply-page-1' }],
+        paging: { after: 'cursor-2' },
+      })
+      .mockResolvedValueOnce({
+        data: [{ ...activityReply, id: 'reply-page-2' }],
+        paging: {},
+      });
+
+    render(
+      <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('2')
+    );
+
+    expect(listActivityReplies).toHaveBeenLastCalledWith(activity.id, {
+      limit: 100,
+      after: 'cursor-2',
+    });
+  });
+
   it('posts the first activity reply exactly once and renders it once', async () => {
     (createActivityReply as jest.Mock).mockResolvedValue(activityReply);
 
@@ -833,6 +861,35 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('true');
+  });
+
+  it("reads a conversation thread's replies page by page", async () => {
+    (listConversationReplies as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: 'cursor-2' } })
+      .mockResolvedValueOnce({ data: [], paging: {} });
+
+    render(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 150,
+              replies: [],
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    await waitFor(() =>
+      expect(listConversationReplies).toHaveBeenLastCalledWith('thread-1', {
+        limit: 100,
+        after: 'cursor-2',
+      })
+    );
   });
 
   it('keeps the replies loading while a conversation drawer fetches them', async () => {

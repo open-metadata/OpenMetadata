@@ -167,7 +167,7 @@ const TestCaseSchedulerSection: FC<TestCaseSchedulerSectionProps> = ({
       )}
 
       <Card
-        className="form-card-section scheduler-card"
+        className="scheduler-card tw:mb-5"
         id="root/cron"
         role="presentation"
         onClick={() => onActiveFieldChange?.('root/cron')}>

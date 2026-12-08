@@ -98,3 +98,16 @@ export const DQ_FILTER_KEYS = {
   GLOSSARY_TERMS: 'glossaryTerms',
   DATA_PRODUCTS: 'dataProducts',
 } as const;
+
+/**
+ * Compact description editor for the test case and bundle suite forms. The
+ * `!` beats block-editor.less, whose unlayered bar-menu rules are more specific.
+ */
+export const COMPACT_RICH_TEXT_EDITOR_CLASS = [
+  'tw:[&_.om-block-editor]:max-h-30!',
+  'tw:[&_.om-block-editor]:p-3!',
+  'tw:[&_.om-block-editor_p:last-child]:pb-18.75!',
+  'tw:[&_.bar-menu-wrapper]:p-1!',
+  'tw:[&_.bar-menu-wrapper--format--button--icon]:size-5!',
+  'tw:[&_.bar-menu-wrapper--format--button--icon]:p-0.5!',
+].join(' ');

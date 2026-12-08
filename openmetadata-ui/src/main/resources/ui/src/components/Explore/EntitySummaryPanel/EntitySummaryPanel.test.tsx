@@ -421,6 +421,29 @@ describe('EntitySummaryPanel component tests', () => {
     });
   });
 
+  it('adds containerClassName to the summary panel card', async () => {
+    const { container } = render(
+      <EntitySummaryPanel
+        containerClassName="tw:border"
+        entityDetails={{
+          details: {
+            ...mockTableEntityDetails,
+            entityType: EntityType.TABLE,
+          },
+        }}
+        handleClosePanel={mockHandleClosePanel}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+    });
+
+    expect(container.querySelector('.summary-panel-container')).toHaveClass(
+      'tw:border'
+    );
+  });
+
   it('TableSummary should render for table data', async () => {
     render(
       <EntitySummaryPanel
