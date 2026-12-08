@@ -1291,6 +1291,21 @@ describe('CSVUtils', () => {
       expect(screen.getByTestId('failure-badge')).toBeInTheDocument();
     });
 
+    it('should render no badge for a note row with an empty status', () => {
+      const result = renderColumnDataEditor('status', {
+        value: '' as Status,
+        data: {
+          details: 'Not listed: 66,005 unchanged rows',
+          glossaryStatus: '',
+        },
+      });
+
+      render(<div>{result}</div>);
+
+      expect(screen.queryByTestId('success-badge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('failure-badge')).not.toBeInTheDocument();
+    });
+
     it('should show the status for glossaryStatus column', () => {
       const glossaryStatus = 'Draft';
       const result = renderColumnDataEditor('glossaryStatus', {

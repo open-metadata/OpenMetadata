@@ -373,6 +373,11 @@ export const isMetricBulkEditHiddenColumn = (
 };
 
 const statusRenderer = (value: Status) => {
+  // A row with no status is a note, such as a bulk-import version's count of rows not listed.
+  if (!value) {
+    return null;
+  }
+
   return value === Status.Failure ? (
     <XCircle
       className="m-t-xss tw:text-utility-error-600"
