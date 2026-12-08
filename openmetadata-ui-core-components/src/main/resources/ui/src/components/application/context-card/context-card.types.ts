@@ -156,6 +156,10 @@ export interface ContextCardCodeProps {
   children?: string;
 }
 
+export interface ContextCardToneProps {
+  tone: ContextCardTone;
+}
+
 export interface ContextCardStripProps {
   /** @default 'error' */
   tone?: ContextCardTone;
