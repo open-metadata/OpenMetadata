@@ -24,10 +24,10 @@ what was read.
 - A pod index is sampled with one top-K query, so every read of it stops at 1,000 records,
   whatever the settings ask for.
 - Sample data and auto-classification read `sampleDataCount` records (default 50).
-- Row count, column count and size come from Pinecone's namespace statistics, not from the read.
-  So do the `tableRowCountToBeBetween` and `tableRowCountToEqual` data quality tests, whose results
-  say they measured the whole namespace, whatever was read.
-  A size of 0 for a namespace holding records is left blank: Pinecone has been seen reporting it.
+- Row count and size come from Pinecone's namespace statistics, not from the read, and so do the
+  `tableRowCountToBeBetween` and `tableRowCountToEqual` data quality tests, whose results say they
+  measured the whole namespace. A size of 0 for a namespace holding records is left blank: Pinecone
+  has been seen reporting it. Column count is the table's catalog columns, vector included.
 - The read actually made is reported as the sample, in rows, whenever it is smaller than the
   namespace (`_resolve_sample_config`, `applies_sampling`), so table profiles and data quality
   results say what they were measured on.

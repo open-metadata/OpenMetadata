@@ -75,6 +75,7 @@ import org.openmetadata.schema.services.connections.database.MongoDBConnection;
 import org.openmetadata.schema.services.connections.database.MssqlConnection;
 import org.openmetadata.schema.services.connections.database.MyDbConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.PineconeConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.database.QuestDBConnection;
 import org.openmetadata.schema.services.connections.database.RedshiftConnection;
@@ -276,6 +277,11 @@ public final class ClassConverterFactory {
               OpenMetadataConnection.class,
               new NestedConfigClassConverter(
                   OpenMetadataConnection.class,
+                  Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              PineconeConnection.class,
+              new NestedConfigClassConverter(
+                  PineconeConnection.class,
                   Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               PowerBIConnection.class,
