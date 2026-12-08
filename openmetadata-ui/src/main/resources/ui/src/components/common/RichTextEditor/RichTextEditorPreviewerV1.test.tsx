@@ -259,7 +259,7 @@ describe('RichTextEditorPreviewerV1', () => {
 
     render(<RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />);
 
-    expect(mockT).toHaveBeenCalledWith('label.more-lowercase');
+    expect(mockT).toHaveBeenCalledWith('label.show-more-lowercase');
   });
 
   it('should render read less button with correct translation', () => {
@@ -275,7 +275,7 @@ describe('RichTextEditorPreviewerV1', () => {
       fireEvent.click(screen.getByTestId('read-more-button'));
     });
 
-    expect(mockT).toHaveBeenCalledWith('label.less-lowercase');
+    expect(mockT).toHaveBeenCalledWith('label.show-less-lowercase');
   });
 
   it('should pass extensionOptions to BlockEditor', () => {
