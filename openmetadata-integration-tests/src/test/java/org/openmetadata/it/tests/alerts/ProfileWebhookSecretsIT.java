@@ -4,33 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
-import org.openmetadata.schema.api.events.AlertFilteringInput;
-import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
-import org.openmetadata.schema.entity.events.AlertType;
-import org.openmetadata.schema.entity.events.Argument;
-import org.openmetadata.schema.entity.events.ArgumentsInput;
-import org.openmetadata.schema.entity.events.Effect;
-import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Profile;
@@ -51,11 +37,8 @@ import org.openmetadata.service.jdbi3.AccessControlDAOs.UserDAO;
  * webhook, and keep them the same way: stored encrypted, never read back, restored when the mask is
  * sent back, and decrypted only to send.
  */
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ProfileWebhookSecretsIT {
-  private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
-  private static final int ONE_DAY_SECONDS = 86400;
   private static final String TOKEN_URL = "https://login.example.com/token";
 
   @Test
@@ -221,78 +204,6 @@ class ProfileWebhookSecretsIT {
                                 "/description")))));
   }
 
-  @Test
-  void aTeamWebhookStillReceivesItsMessagesSignedWithItsKey(TestNamespace ns) throws Exception {
-    try (RecordingReceiver receiver = new RecordingReceiver()) {
-      String signingKey = ns.prefix("delivery-key");
-      Team team =
-          SdkClients.adminClient()
-              .teams()
-              .create(
-                  new CreateTeam()
-                      .withName(ns.prefix("delivery_team"))
-                      .withTeamType(CreateTeam.TeamType.GROUP)
-                      .withProfile(
-                          profileWith(
-                              new Webhook()
-                                  .withEndpoint(URI.create(receiver.url("/team")))
-                                  .withAuthType(
-                                      Map.of("type", "bearer", "secretKey", signingKey)))));
-      EventSubscription alert =
-          createAlert(
-              ns,
-              new SubscriptionDestination()
-                  .withType(WEBHOOK)
-                  .withCategory(SubscriptionDestination.SubscriptionCategory.TEAMS)
-                  .withConfig(Map.of("receivers", List.of(team.getName()))));
-      QuietAlert.settle(alert);
-
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(alert);
-
-      Awaitility.await("the team webhook receives the alert")
-          .atMost(Duration.ofSeconds(60))
-          .until(() -> receiver.received().stream().anyMatch(it -> "/team".equals(it.path())));
-      receiver.received().stream()
-          .filter(it -> "/team".equals(it.path()))
-          .forEach(
-              received ->
-                  assertEquals(
-                      "sha256=" + CommonUtil.calculateHMAC(signingKey, received.body()),
-                      headerOf(received, "X-OM-Signature")));
-    }
-  }
-
-  private static String headerOf(RecordingReceiver.Received received, String name) {
-    return received.headers().entrySet().stream()
-        .filter(header -> header.getKey().equalsIgnoreCase(name))
-        .map(Map.Entry::getValue)
-        .findFirst()
-        .orElse(null);
-  }
-
-  private static EventSubscription createAlert(
-      TestNamespace ns, SubscriptionDestination destination) {
-    ArgumentsInput onlyTheFixtureTable =
-        new ArgumentsInput()
-            .withName("filterByFqn")
-            .withEffect(Effect.INCLUDE)
-            .withArguments(
-                List.of(new Argument().withName("fqnList").withInput(List.of(TABLE_FQN))));
-    CreateEventSubscription request =
-        new CreateEventSubscription()
-            .withName(ns.prefix("profile_webhook_alert"))
-            .withAlertType(AlertType.NOTIFICATION)
-            .withResources(List.of(Entity.TABLE))
-            .withInput(new AlertFilteringInput().withFilters(List.of(onlyTheFixtureTable)))
-            .withEnabled(true)
-            .withBatchSize(100)
-            .withPollInterval(ONE_DAY_SECONDS)
-            .withDestinations(List.of(destination));
-    UUID id = SdkClients.adminClient().eventSubscriptions().create(request).getId();
-    return AlertFixtures.stored(id);
-  }
-
   private static JsonNode storedTeam(UUID id) {
     TeamDAO dao = Entity.getCollectionDAO().teamDAO();
     return JsonUtils.readTree(dao.findById(dao.getTableName(), id, ""));
@@ -326,7 +237,7 @@ class ProfileWebhookSecretsIT {
     return JsonUtils.valueToTree(List.of(Map.of("op", op, "path", path, "value", value)));
   }
 
-  private static Profile profileWith(Webhook webhook) {
+  static Profile profileWith(Webhook webhook) {
     return new Profile().withSubscription(new SubscriptionConfig().withGeneric(webhook));
   }
 
