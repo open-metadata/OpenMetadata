@@ -25,6 +25,11 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../generated/tests/testCaseResolutionStatus';
+import {
+  makeIncident,
+  makeTestCase,
+  serveIncidents as serveIncidentStatuses,
+} from '../../test/browser/fixtures/dataQuality';
 import { many, named } from '../../test/browser/fixtures/entities';
 import { worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
@@ -143,6 +148,45 @@ describe('Incident Manager pagination', () => {
       await networkIdle();
 
       expect(list.offsets).toEqual([PAGE_SIZE_BASE]);
+    },
+    scaled(90_000)
+  );
+});
+
+describe('Incident Manager incident list', () => {
+  test(
+    'lists each incident once, at its latest status',
+    async () => {
+      const acknowledged = makeTestCase(1);
+      const open = makeTestCase(2);
+      const calls = serveIncidentStatuses([
+        makeIncident(acknowledged),
+        makeIncident(acknowledged, TestCaseResolutionStatusTypes.ACK, {
+          id: named('ack', 1).id,
+          timestamp: 1_800_000_000_000,
+        }),
+        makeIncident(open),
+      ]);
+      await renderApp('/incident-manager');
+
+      await expect
+        .element(page.getByRole('link', { name: open.name }), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await networkIdle();
+
+      expect(calls.at(-1)?.searchParams.get('latest')).toBe('true');
+      expect(
+        page.getByRole('link', { name: acknowledged.name }).all()
+      ).toHaveLength(1);
+      await expect
+        .element(page.getByText('Ack', { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(page.getByText('New', { exact: true }))
+        .toBeVisible();
     },
     scaled(90_000)
   );

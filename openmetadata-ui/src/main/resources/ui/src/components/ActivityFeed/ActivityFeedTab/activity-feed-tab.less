@@ -12,10 +12,6 @@
  */
 @import '../../../styles/variables.less';
 
-.feed-explore-heading {
-  background-color: @grey-1;
-}
-
 .activity-feed-tab {
   display: flex;
   width: 100%;
@@ -66,13 +62,6 @@
       margin: var(--om-space-20) 0 0 0;
       border: 0.5px solid @grey-15;
       background: @grey-9;
-    }
-
-    .activity-feed-reply-button {
-      border-radius: var(--om-radius-3xl);
-      border: 1px solid var(--om-legacy-color-d4d4d8);
-      color: var(--om-legacy-color-52525b);
-      font-size: var(--om-font-size-xs);
     }
 
     .comments-input-field {
@@ -142,11 +131,6 @@
     }
   }
 
-  .activity-feed-card-message-right-panel {
-    background: var(--om-legacy-color-239-244-250-0-25);
-    margin-top: var(--om-space-10);
-  }
-
   .activity-feed-reply-card {
     border-radius: var(--om-radius-lg);
 
@@ -163,18 +147,6 @@
       background: var(--om-legacy-color-239-244-250-0-25);
 
       padding-bottom: var(--om-space-16);
-    }
-
-    .activity-feed-reply-card-message {
-      padding-left: var(--om-space-50);
-      border: none;
-      background: var(--om-legacy-color-239-244-250-0-25);
-
-      .activity-feed-comment-text {
-        word-wrap: break-word;
-        white-space: normal;
-        color: var(--om-color-gray-600);
-      }
     }
   }
 
@@ -199,7 +171,6 @@
 }
 
 // Widget feed cards keep their compact, unpadded body layout.
-.feed-widget-container,
 .widget-wrapper-container {
   .activity-feed-card-new .activity-feed-card-new-body {
     display: flex;
@@ -214,54 +185,6 @@
 
 .activity-feed-task {
   background-color: @grey-1;
-}
-
-.activity-feed-editor-container-new {
-  background-color: var(--tw-color-bg-surface);
-  border: 1px solid var(--tw-color-border-subtle);
-  border-radius: var(--om-radius-10);
-  width: 100%;
-
-  .ql-container {
-    background-color: var(--tw-color-bg-surface);
-    border: none;
-    width: 100%;
-
-    &:focus-within {
-      outline: 1px solid var(--tw-color-border-brand);
-      outline-offset: -1px;
-    }
-  }
-
-  .ql-toolbar {
-    background-color: var(--tw-color-bg-surface);
-    border: none;
-    border-bottom: 1px solid var(--tw-color-border-subtle);
-    flex-wrap: wrap;
-
-    &:focus-within {
-      outline: 1px solid var(--tw-color-border-brand);
-      outline-offset: -1px;
-    }
-  }
-
-  .ql-toolbar button {
-    color: var(--tw-color-text-secondary);
-  }
-}
-
-.activity-feed-editor-send-btn {
-  color: var(--tw-color-text-white);
-
-  .send-button {
-    position: absolute;
-    bottom: 8px;
-    right: 8px;
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border-radius: 50%;
-  }
 }
 
 .activity-feed-user-name {
@@ -282,10 +205,6 @@
   font-weight: var(--om-font-weight-medium);
   line-height: 24px;
   color: var(--om-legacy-color-373e44);
-}
-
-.activity-feed-reply-card-footer {
-  margin-left: var(--om-space-45);
 }
 
 .active-card {
@@ -380,18 +299,6 @@
   line-height: 20px;
 }
 
-.close-tab-icon {
-  position: absolute;
-  top: 24px;
-  right: 20px;
-}
-
-.reply-feed-editor {
-  .editor-container {
-    margin: 0;
-  }
-}
-
 .profile-picture {
   width: 32px;
 }
@@ -410,14 +317,6 @@
   .dark-mode & {
     border-bottom-color: var(--om-color-border-secondary);
   }
-}
-
-.reply-message {
-  color: var(--om-legacy-color-4a4a4a);
-  white-space: normal;
-  word-break: break-word;
-  display: block;
-  font-size: var(--om-font-size-xs);
 }
 
 .reply-card-user-name.activity-feed-user-name a {
@@ -467,10 +366,6 @@
   padding: var(--om-space-4) var(--om-space-8);
   margin-right: @margin-xs;
   border: 1px solid @grey-15;
-
-  .owner-team-icon {
-    font-size: var(--om-font-size-display-xs) !important;
-  }
 }
 
 .owner-chip-text {
@@ -482,9 +377,6 @@
   margin-left: @margin-xss;
 }
 
-.feed-filter-icon {
-  cursor: pointer;
-}
 .no-data-placeholder-container-right-panel {
   margin-top: @size-xl;
 }

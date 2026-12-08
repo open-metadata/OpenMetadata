@@ -157,6 +157,13 @@ const subscribeStoreHash = (onStoreChange: () => void): (() => void) => {
 const getStoreHash = (): string => storeHash;
 
 /**
+ * Test-only: forget the settings hash. Browser tests share one page
+ * (`isolate: false`), and the mount sync keeps a non-empty hash on purpose, so
+ * a hash one test left would reopen the profile modal in the next.
+ */
+export const resetSettingsHashForTests = (): void => setStoreHash('');
+
+/**
  * Hook that syncs settings modal navigation with `location.hash`.
  *
  * The modal overlays the current page — the pathname stays untouched.

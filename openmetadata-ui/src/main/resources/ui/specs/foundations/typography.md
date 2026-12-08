@@ -4,6 +4,12 @@ Font families, sizes, weights, and line heights. `font-size` and `font-weight`
 raw values are flagged as warnings by `yarn token-audit` and should be
 tokenized.
 
+**Which size and weight each element gets** is decided in the core-components
+Storybook, Foundations → Typography rules
+(`openmetadata-ui-core-components/src/main/resources/ui/src/docs/TypographyRules.mdx`,
+ADR:2026-12-02-ui-text-uses-six-sizes-and-three-weights): 14px regular by
+default, only 400/500/600, nothing below 12px. The tables below list the tokens.
+
 ## Families
 
 | Token | Value |
@@ -18,15 +24,15 @@ Inter is the product typeface (loaded as a variable font via
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--om-font-size-xs` | 12px | captions, metadata, badges |
+| `--om-font-size-xs` | 12px | metadata, timestamps, table column headers, badges, tags |
 | `--om-font-size-sm` | 14px | **body default** |
-| `--om-font-size-md` | 16px | emphasized body |
-| `--om-font-size-lg` | 18px | small headings |
-| `--om-font-size-xl` | 20px | headings |
-| `--om-font-size-display-xs` | 24px | page titles |
-| `--om-font-size-display-sm` | 30px | |
+| `--om-font-size-md` | 16px | subsection headings, modal and drawer titles |
+| `--om-font-size-lg` | 18px | section headings |
+| `--om-font-size-xl` | 20px | page title (one per page) |
+| `--om-font-size-display-xs` | 24px | KPI numbers, sign-in and onboarding titles |
+| `--om-font-size-display-sm` | 30px | 404 and welcome screens only |
 | `--om-font-size-display-md` | 36px | |
-| `--om-font-size-display-lg` | 48px | hero |
+| `--om-font-size-display-lg` | 48px | 404 and welcome screens only |
 | `--om-font-size-display-xl` | 60px | |
 | `--om-font-size-display-2xl` | 72px | |
 

@@ -150,8 +150,7 @@ the deferred sink needed a new wire field or a Snowflake special case.
 Collate's Snowflake ServiceSpec copies the upstream specification and replaces
 only its connection class. A focused import check with the current extension and
 PR ingestion source confirmed that the metadata source and usage lifecycle policy
-are retained. Collate consumes the upstream table header; no separate lifecycle
-UI or extension wire contract is introduced.
+are retained. No extension wire contract is introduced.
 
 `TableProfile.createDateTime` can record the same source creation concept when
 profiling runs. `TableProfile.timestamp` records profile execution time, and
@@ -165,7 +164,7 @@ times can differ from the transaction completion time used by lifecycle. Metadat
 ingestion populated lifecycle before any profiler ran, and a table-metrics
 profiler repeat preserved the recorded lifecycle values.
 
-The final current-source Docker backend also passed two full Snowflake profiler
+A source-built Docker backend also passed two full Snowflake profiler
 CLI runs, including system metrics. Both runs had zero source/sink errors or
 warnings; stored INSERT/UPDATE times and affected-row counts matched native Query
 History exactly, with no duplicated system events. Before Account Usage creation
@@ -195,17 +194,6 @@ The existing server merge preserves previously stored later updates even if an
 older usage run inferred them incorrectly. This change prevents new unverified
 writes; it does not silently reset existing values.
 
-### Table details
-
-The existing header shows `lifeCycle.created` as **Created at source** and
-`lifeCycle.updated` as **Updated at source**. Missing or invalid table timestamps
-show **Unavailable**; catalog creation/edit time and profile execution time are
-never substituted. Exact-date tooltips use the browser timezone consistently.
-Accessible help explains the source meaning, including Snowflake's same-value
-writes and delayed/incomplete history. The real-server UI regression checks
-values across midnight in Asia/Kolkata, catalog description edits, independent
-profile writes, missing observations and legacy invalid placeholders.
-
 ### Reproducing the supported checks
 
 1. Use an authorized test schema and an ingestion role with the view and transaction
@@ -226,8 +214,7 @@ profile writes, missing observations and legacy invalid placeholders.
 5. Run profiling and edit a catalog description independently. Check that neither
    advances the source lifecycle. Compare system-profile operation times with
    statement history, keeping their meaning separate from commit time.
-6. Check the table-details labels, unavailable states, exact-date tooltips and
-   timezone formatting. Remove only the owned source fixtures and verify cleanup.
+6. Remove only the owned source fixtures and verify cleanup.
 
 The live runs used an administrative Snowflake role; minimum-role/cross-user
 verification and production credit benchmarking are not claimed. Additional

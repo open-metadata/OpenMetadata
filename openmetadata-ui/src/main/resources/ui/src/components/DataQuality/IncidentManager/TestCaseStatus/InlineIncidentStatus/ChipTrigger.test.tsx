@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { ChipTrigger } from './ChipTrigger.component';
 
@@ -85,5 +86,33 @@ describe('ChipTrigger', () => {
 
     expect(label).not.toHaveClass('tw:truncate');
     expect(screen.getByTestId('severity-chip')).toHaveTextContent(LONG_LABEL);
+  });
+
+  it('opens the full-label tooltip from the chip button, which can announce it', async () => {
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn');
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const advance = (ms: number) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    renderChip({ maxChipWidth: 'tw:max-w-44' });
+    const chip = screen.getByTestId('severity-chip');
+
+    // react-aria needs one warm-up hover before the delayed open.
+    await user.hover(chip);
+    await advance(1000);
+    await user.unhover(chip);
+    await user.hover(chip);
+    await advance(1000);
+
+    expect(screen.getByRole('tooltip')).toHaveTextContent(LONG_LABEL);
+    expect(chip).toHaveAttribute('aria-describedby');
+    expect(warn.mock.calls.flat().map(String).join('\n')).not.toContain(
+      'Focusable'
+    );
+
+    warn.mockRestore();
+    jest.useRealTimers();
   });
 });

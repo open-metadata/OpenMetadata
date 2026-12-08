@@ -36,22 +36,36 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
   /** {@code cleanup} is what the chunk index is checked against, and runs its cleanups. */
   public OpenSearchVectorService(
       OpenSearchClient client, EmbeddingClient embeddingClient, ChunkIndexCleanup cleanup) {
-    this(client, embeddingClient, VectorSearchMemoryAccess::readableAnchorIds, cleanup);
+    this(
+        client,
+        embeddingClient,
+        VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forOpenSearch,
+        cleanup);
   }
 
   OpenSearchVectorService(
       OpenSearchClient client,
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
-    this(client, embeddingClient, readableAnchors, ChunkIndexCleanup.forCluster());
+    this(client, embeddingClient, readableAnchors, ignored -> null, ChunkIndexCleanup.forCluster());
+  }
+
+  OpenSearchVectorService(
+      OpenSearchClient client,
+      EmbeddingClient embeddingClient,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter) {
+    this(client, embeddingClient, readableAnchors, rbacFilter, ChunkIndexCleanup.forCluster());
   }
 
   private OpenSearchVectorService(
       OpenSearchClient client,
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter,
       ChunkIndexCleanup cleanup) {
-    super(embeddingClient, readableAnchors, Clock.systemUTC(), cleanup);
+    super(embeddingClient, readableAnchors, rbacFilter, Clock.systemUTC(), cleanup);
     this.client = client;
   }
 
@@ -81,8 +95,12 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnQueryClause(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    return VectorSearchQueryBuilder.buildQueryClause(vector, parameters, readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildQueryClause(
+        vector, parameters, readableAnchorIds, rbacFilterJson);
   }
 
   @Override
@@ -141,8 +159,18 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnSearch(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    return VectorSearchQueryBuilder.build(vector, parameters, readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
+    return VectorSearchQueryBuilder.build(vector, parameters, readableAnchorIds, rbacFilterJson);
+  }
+
+  @Override
+  protected String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+        vector, parameters, rbacFilterJson);
   }
 
   @Override

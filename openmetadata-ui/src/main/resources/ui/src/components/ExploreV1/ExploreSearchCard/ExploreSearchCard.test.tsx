@@ -161,7 +161,10 @@ jest.mock('@openmetadata/ui-core-components', () => {
       </nav>
     )),
     Button: actual.Button,
-    Card: jest.fn(({ children, ...props }) => <div {...props}>{children}</div>),
+    Card: Object.assign(
+      jest.fn(({ children, ...props }) => <div {...props}>{children}</div>),
+      { Content: actual.Card.Content }
+    ),
     Checkbox: actual.Checkbox,
     Owner: jest.fn().mockReturnValue(null),
     toOwnerRef: actual.toOwnerRef,

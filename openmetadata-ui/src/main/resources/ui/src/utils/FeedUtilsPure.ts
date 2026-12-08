@@ -14,7 +14,6 @@
 import type { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
 import { Marked } from 'marked';
-import type { Dispatch, SetStateAction } from 'react';
 import TurndownService from 'turndown';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { ROUTES } from '../constants/constants';
@@ -30,8 +29,7 @@ import {
   teamsLinkRegEx,
 } from '../constants/Feeds.constants';
 import { EntityType, FqnPart, TabSpecificField } from '../enums/entity.enum';
-import type { EntityTestResultSummaryObject } from '../generated/entity/feed/testCaseResult';
-import { TestCaseStatus } from '../generated/entity/feed/testCaseResult';
+import { Access } from '../generated/entity/policies/accessControl/resourcePermission';
 import type { FeedCounts } from '../interface/feed.interface';
 import { getEntityActivityByFqn } from '../rest/activityAPI';
 import { listConversations } from '../rest/conversationsAPI';
@@ -69,7 +67,7 @@ export const getEntityField = (entityLink: string) => {
  * Task entities have about as EntityReference: { id, type, fullyQualifiedName }
  * Conversations have about as string: <#E::table::fqn>
  */
-export const isEntityReferenceAbout = (
+const isEntityReferenceAbout = (
   about: string | { type?: string; fullyQualifiedName?: string } | undefined
 ): about is { type?: string; fullyQualifiedName?: string } => {
   return typeof about === 'object' && about !== null;
@@ -109,21 +107,6 @@ export const getEntityFQNFromAbout = (
   }
 
   return EntityLink.getEntityFqn(about);
-};
-
-export const getReplyText = (
-  count: number,
-  singular?: string,
-  plural?: string
-) => {
-  if (count === 0) {
-    return t('label.reply-in-conversation');
-  }
-  if (count === 1) {
-    return `${count} ${singular ?? t('label.older-reply-lowercase')}`;
-  }
-
-  return `${count} ${plural ?? t('label.older-reply-plural-lowercase')}`;
 };
 
 export const buildMentionLink = (entityType: string, entityFqn: string) => {
@@ -309,53 +292,6 @@ export const getFeedChangeFieldLabel = (fieldName?: EntityField) => {
   return isUndefined(fieldName) ? '' : fieldNameLabelMapping[fieldName];
 };
 
-export const getTestCaseNameListForResult = (
-  testResultSummary: Array<EntityTestResultSummaryObject>,
-  status: TestCaseStatus
-) =>
-  testResultSummary.reduce((acc, curr) => {
-    if (curr.status === status) {
-      acc.push(curr.testCaseName ?? '');
-    }
-
-    return acc;
-  }, [] as Array<string>);
-
-export const formatTestStatusData = (
-  testResultSummary: Array<EntityTestResultSummaryObject>
-) => {
-  const successCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Success
-  );
-  const failedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Failed
-  );
-  const abortedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Aborted
-  );
-
-  return {
-    success: {
-      status: TestCaseStatus.Success,
-      count: successCases.length,
-      testCases: successCases,
-    },
-    failed: {
-      status: TestCaseStatus.Failed,
-      count: failedCases.length,
-      testCases: failedCases,
-    },
-    aborted: {
-      status: TestCaseStatus.Aborted,
-      count: abortedCases.length,
-      testCases: abortedCases,
-    },
-  };
-};
-
 export const HTMLToMarkdown = new TurndownService({
   bulletListMarker: '-',
   fence: '```',
@@ -477,130 +413,76 @@ export const getFeedTotalCount = ({
 }: Pick<FeedCounts, 'conversationCount' | 'activityCount' | 'openTaskCount'>) =>
   conversationCount + activityCount + openTaskCount;
 
+type EntityTaskCounts = Pick<
+  FeedCounts,
+  'openTaskCount' | 'closedTaskCount' | 'totalTasksCount'
+>;
+
+type EntityActivityCounts = Pick<
+  FeedCounts,
+  'conversationCount' | 'activityCount'
+>;
+
+export const fetchEntityTaskCounts = async (
+  entityFqn: string
+): Promise<EntityTaskCounts> => {
+  const taskCounts = await getTaskCounts({ aboutEntity: entityFqn });
+
+  return {
+    openTaskCount: taskCounts.open ?? 0,
+    closedTaskCount: taskCounts.completed ?? 0,
+    totalTasksCount: taskCounts.total ?? 0,
+  };
+};
+
+/**
+ * Conversations and activity change-events live in separate stores; the
+ * entity feed shows both, so the count must include both.
+ */
+export const fetchEntityActivityCounts = async (
+  entityType: string,
+  entityFqn: string
+): Promise<EntityActivityCounts> => {
+  const [activityRes, conversations] = await Promise.all([
+    getEntityActivityByFqn(entityType, entityFqn, { days: 30, limit: 0 }),
+    listConversations({
+      entityLink: getEntityFeedLink(entityType, entityFqn),
+      includeFields: true,
+      limit: 1,
+    }),
+  ]);
+
+  return {
+    activityCount: activityRes?.paging?.total ?? 0,
+    conversationCount: conversations.paging.total ?? 0,
+  };
+};
+
+export const buildFeedCounts = (
+  tasks: EntityTaskCounts,
+  activity: EntityActivityCounts
+): FeedCounts => ({
+  ...tasks,
+  ...activity,
+  mentionCount: 0,
+  totalCount: getFeedTotalCount({
+    ...activity,
+    openTaskCount: tasks.openTaskCount,
+  }),
+});
+
+/** Kept for openmetadata-collate; new code uses useEntityFeedCounts. */
 export const getFeedCounts = async (
   entityType: string,
   entityFQN: string,
-  domainOrCallback: string | undefined | ((countValue: FeedCounts) => void),
-  callback?: (countValue: FeedCounts) => void
+  callback: (countValue: FeedCounts) => void
 ) => {
   try {
-    const domain =
-      typeof domainOrCallback === 'string' || domainOrCallback === undefined
-        ? domainOrCallback
-        : undefined;
-    const feedCountCallback =
-      typeof domainOrCallback === 'function' ? domainOrCallback : callback;
-
-    if (!feedCountCallback) {
-      return;
-    }
-
-    const [conversations, activityRes, taskCounts] = await Promise.all([
-      listConversations({
-        entityLink: getEntityFeedLink(entityType, entityFQN),
-        includeFields: true,
-        limit: 1,
-      }),
-      getEntityActivityByFqn(entityType, entityFQN, {
-        days: 30,
-        limit: 0,
-        domain,
-      }),
-      getTaskCounts({ aboutEntity: entityFQN, domain }),
+    const [tasks, activity] = await Promise.all([
+      fetchEntityTaskCounts(entityFQN),
+      fetchEntityActivityCounts(entityType, entityFQN),
     ]);
-
-    const conversationCount = conversations.paging.total ?? 0;
-    const mentionCount = 0;
-    const activityCount = activityRes?.paging?.total ?? 0;
-
-    const openTaskCount = taskCounts.open ?? 0;
-    const closedTaskCount = taskCounts.completed ?? 0;
-    const totalTasksCount = taskCounts.total ?? 0;
-
-    feedCountCallback({
-      conversationCount,
-      activityCount,
-      totalTasksCount,
-      openTaskCount,
-      closedTaskCount,
-      totalCount: getFeedTotalCount({
-        conversationCount,
-        activityCount,
-        openTaskCount,
-      }),
-      mentionCount,
-    });
-  } catch (err) {
-    showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
-  }
-};
-
-export const fetchEntityTaskCountsInto = async (
-  entityFqn: string,
-  setFeedCount: Dispatch<SetStateAction<FeedCounts>>,
-  domain?: string
-) => {
-  try {
-    const taskCounts = await getTaskCounts({ aboutEntity: entityFqn, domain });
-    setFeedCount((prev) => {
-      const openTaskCount = taskCounts.open ?? 0;
-      const closedTaskCount = taskCounts.completed ?? 0;
-      const totalTasksCount = taskCounts.total ?? 0;
-
-      return {
-        ...prev,
-        openTaskCount,
-        closedTaskCount,
-        totalTasksCount,
-        totalCount: getFeedTotalCount({
-          conversationCount: prev.conversationCount ?? 0,
-          activityCount: prev.activityCount ?? 0,
-          openTaskCount,
-        }),
-      };
-    });
-  } catch (err) {
-    showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
-  }
-};
-
-export const fetchEntityActivityCountInto = async (
-  entityType: string,
-  entityFqn: string,
-  setFeedCount: Dispatch<SetStateAction<FeedCounts>>,
-  domain?: string
-) => {
-  try {
-    // Conversations and activity change-events live in separate stores; the
-    // entity feed shows both, so the count must include both.
-    const [activityRes, conversations] = await Promise.all([
-      getEntityActivityByFqn(entityType, entityFqn, {
-        days: 30,
-        limit: 0,
-        domain,
-      }),
-      listConversations({
-        entityLink: getEntityFeedLink(entityType, entityFqn),
-        includeFields: true,
-        limit: 1,
-      }),
-    ]);
-    setFeedCount((prev) => {
-      const activityCount = activityRes?.paging?.total ?? 0;
-      const conversationCount = conversations.paging.total ?? 0;
-
-      return {
-        ...prev,
-        activityCount,
-        conversationCount,
-        mentionCount: 0,
-        totalCount: getFeedTotalCount({
-          conversationCount,
-          activityCount,
-          openTaskCount: prev.openTaskCount ?? 0,
-        }),
-      };
-    });
+    callback(buildFeedCounts(tasks, activity));
   } catch (err) {
     showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
   }
@@ -624,7 +506,7 @@ export const isFeedPostAuthor = (
 };
 
 /**
- * Who may edit or delete a conversation or its reply: the author or an admin.
+ * Who may edit a conversation or its reply: the author or an admin.
  * ActivityFeedActions falls back to this rule, and a card that has to know
  * beforehand whether that menu renders asks it too, so the two cannot drift.
  */
@@ -633,3 +515,20 @@ export const canManageFeedPost = (
   author: Parameters<typeof isFeedPostAuthor>[1]
 ): boolean =>
   isFeedPostAuthor(currentUser, author) || Boolean(currentUser?.isAdmin);
+
+/**
+ * Who may delete a conversation or its reply, in both feeds: an admin, anyone
+ * whose policy allows Delete on conversations, or the author when it allows
+ * Delete conditionally (the default isOwner() rule). `deleteAccess` comes from
+ * useFeedDeleteAccess; the backend re-authorizes the delete itself.
+ * ADR:2026-12-04-feed-delete-follows-the-conversation-delete-policy
+ */
+export const canDeleteFeedPost = (
+  currentUser: Parameters<typeof canManageFeedPost>[0],
+  deleteAccess: Access | undefined,
+  author: Parameters<typeof isFeedPostAuthor>[1]
+): boolean =>
+  Boolean(currentUser?.isAdmin) ||
+  deleteAccess === Access.Allow ||
+  (deleteAccess === Access.ConditionalAllow &&
+    isFeedPostAuthor(currentUser, author));
