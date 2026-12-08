@@ -89,7 +89,7 @@ if TYPE_CHECKING:
     from metadata.generated.schema.entity.data.table import TableType
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
     from metadata.ingestion.source.database.pinecone.client import PineconeClient
-    from metadata.ingestion.source.database.pinecone.models import IndexDescription
+    from metadata.ingestion.source.database.pinecone.models import IndexDescription, RecordRead
 
 logger = ingestion_logger()
 
@@ -145,7 +145,6 @@ class PineconeSource(CommonNoSQLSource):
         # Earlier edges the records no longer support, removed once every namespace has been read.
         self._stale_edges: list[EntitiesEdge] = []
         # Listed record counts by (index, namespace), held from the listing until lineage reads the namespace.
-        # Keyed by index, since with threads another index can be listed in between.
         self._record_counts: dict[tuple[str, str], int] = {}
         # Indexes whose namespaces could not be listed, which fail the run once it is done.
         self._unlisted_indexes: list[str] = []
@@ -250,16 +249,16 @@ class PineconeSource(CommonNoSQLSource):
         index = self._indexes.get(schema_name)
         if index is None:
             return []
-        records = self.client.sample_records(index, table_name, self.records_to_read)
+        read = self.client.read_records(index, table_name, self.records_to_read)
         uri_field = self.service_connection.sourceUriField
         if self._resolver is not None and uri_field:
-            self._collect_lineage(schema_name, table_name, records, uri_field, self._resolver)
-        return [record.as_row() for record in records[: self.sample_size]]
+            self._collect_lineage(schema_name, table_name, read, uri_field, self._resolver)
+        return [record.as_row() for record in read.records[: self.sample_size]]
 
     def _collect_lineage(
-        self, schema_name: str, table_name: str, records: list, uri_field: str, resolver: ContainerResolver
+        self, schema_name: str, table_name: str, read: RecordRead, uri_field: str, resolver: ContainerResolver
     ) -> None:
-        sources = collect_sources(records, uri_field, resolver)
+        sources = collect_sources(read.records, uri_field, resolver)
         if sources.unresolved:
             example, _ = sources.unresolved.most_common(1)[0]
             logger.info(
@@ -271,15 +270,15 @@ class PineconeSource(CommonNoSQLSource):
                 example,
             )
         database_name = self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
-        # Absence proves nothing unless every record was read; a short read means the listing ran out.
+        # Absence proves nothing unless every record was read: the read reached the end of the namespace
+        # and found at least as many records as the listing counted.
         listed = self._record_counts.pop((schema_name, table_name), None)
-        read_all = listed is not None and listed <= len(records) < self.records_to_read
-        if read_all:
+        if read.complete and listed is not None and listed <= len(read.records):
             self._stale_edges.extend(self._stale_edges_of(database_name, schema_name, table_name, sources))
         else:
             logger.debug(
                 "Read %d records of namespace [%s.%s], not all of them; its earlier lineage is kept",
-                len(records),
+                len(read.records),
                 schema_name,
                 table_name,
             )

@@ -33,6 +33,7 @@ from metadata.ingestion.source.database.pinecone.models import (
     IndexDescription,
     NamespaceStats,
     PineconeRecord,
+    RecordRead,
 )
 
 if TYPE_CHECKING:
@@ -153,14 +154,19 @@ class PineconeClient:
         ]
 
     def sample_records(self, index: IndexDescription, namespace: str, limit: int) -> list[PineconeRecord]:
-        """Up to ``limit`` records of a namespace, metadata only.
+        """Up to ``limit`` records of a namespace, metadata only."""
+        return self.read_records(index, namespace, limit).records
 
-        Serverless indexes list record IDs in order, so the sample is the first
+    def read_records(self, index: IndexDescription, namespace: str, limit: int) -> RecordRead:
+        """Up to ``limit`` records of a namespace, and whether they reach the end of it.
+
+        Serverless indexes list record IDs in order, so the read is the first
         IDs. Pod indexes cannot list, so a similarity query stands in, which
-        skews the sample towards whatever sits near the query vector.
+        skews the read towards whatever sits near the query vector.
         """
         if index.is_serverless:
-            return self.fetch_records(index, namespace, self.list_record_ids(index, namespace, limit))
+            ids, complete = self._list_record_ids(index, namespace, limit)
+            return RecordRead(records=self.fetch_records(index, namespace, ids), complete=complete)
         return self._query_sample(index, namespace, limit)
 
     def max_sample_size(self, index: IndexDescription) -> int | None:
@@ -172,7 +178,8 @@ class PineconeClient:
             return None
         return QUERY_TOP_K_LIMIT if index.is_dense and index.dimension else 0
 
-    def list_record_ids(self, index: IndexDescription, namespace: str, limit: int) -> list[str]:
+    def _list_record_ids(self, index: IndexDescription, namespace: str, limit: int) -> tuple[list[str], bool]:
+        """Up to ``limit`` record IDs, and whether the listing ran out before the limit cut it off."""
         ids: list[str] = []
         token: str | None = None
         while len(ids) < limit:
@@ -183,8 +190,8 @@ class PineconeClient:
             ids.extend(vector["id"] for vector in body.get("vectors") or [])
             token = (body.get("pagination") or {}).get("next")
             if not token:
-                break
-        return ids[:limit]
+                return ids[:limit], len(ids) <= limit
+        return ids[:limit], False
 
     def fetch_records(self, index: IndexDescription, namespace: str, ids: list[str]) -> list[PineconeRecord]:
         fetched: dict[str, PineconeRecord] = {}
@@ -206,25 +213,30 @@ class PineconeClient:
         listed = self._request("POST", f"{self._data_url(index)}/describe_index_stats", json={}).get("namespaces") or {}
         return "" if DEFAULT_NAMESPACE not in listed and "" in listed else namespace
 
-    def _query_sample(self, index: IndexDescription, namespace: str, limit: int) -> list[PineconeRecord]:
+    def _query_sample(self, index: IndexDescription, namespace: str, limit: int) -> RecordRead:
         if not (index.is_dense and index.dimension):
-            return []
+            return RecordRead()
         # A uniform unit vector is a valid query under every metric, unlike the zero vector under cosine.
         component = 1 / math.sqrt(index.dimension)
+        top_k = min(limit, QUERY_TOP_K_LIMIT)
         body = self._request(
             "POST",
             f"{self._data_url(index)}/query",
             json={
                 "namespace": self._wire_namespace(index, namespace),
                 "vector": [component] * index.dimension,
-                "topK": min(limit, QUERY_TOP_K_LIMIT),
+                "topK": top_k,
                 "includeMetadata": True,
                 "includeValues": False,
             },
         )
-        return [
-            PineconeRecord(id=match["id"], metadata=match.get("metadata") or {}) for match in body.get("matches") or []
-        ]
+        matches = body.get("matches") or []
+        # Only a query that came back short of its top K ran out of records; one capped at the
+        # query limit says nothing of the records past it.
+        return RecordRead(
+            records=[PineconeRecord(id=match["id"], metadata=match.get("metadata") or {}) for match in matches],
+            complete=len(matches) < top_k,
+        )
 
     def close(self) -> None:
         self._session.close()

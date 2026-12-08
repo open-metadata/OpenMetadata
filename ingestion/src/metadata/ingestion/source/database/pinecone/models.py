@@ -91,3 +91,10 @@ class PineconeRecord(BaseModel):
     def as_row(self) -> dict[str, Any]:
         """The record as one row: its metadata fields plus the ID, which wins over a metadata field of that name."""
         return {**self.metadata, ID_COLUMN: self.id}
+
+
+class RecordRead(BaseModel):
+    """Records read from a namespace, and whether the read reached the end of the namespace."""
+
+    records: list[PineconeRecord] = Field(default_factory=list)
+    complete: bool = False

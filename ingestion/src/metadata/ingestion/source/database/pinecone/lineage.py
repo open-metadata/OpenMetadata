@@ -121,14 +121,15 @@ class ContainerResolver:
             hits = self._metadata.es_search_container_by_path(
                 full_path=candidate, fields="fullPath", raise_on_error=True
             )
+            # The search reads * and ? in a path as wildcards, so a hit counts only when its path is the one asked for.
             found = {
                 model_str(hit.id): SourceContainer(
                     id=model_str(hit.id),
                     fully_qualified_name=model_str(hit.fullyQualifiedName),
-                    full_path=hit.fullPath or candidate,
+                    full_path=candidate,
                 )
                 for hit in hits or []
-                if hit
+                if hit and hit.fullPath == candidate
             }
             if found:
                 return tuple(found.values())

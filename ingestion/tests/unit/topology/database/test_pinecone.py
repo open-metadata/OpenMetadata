@@ -15,6 +15,7 @@ project.
 """
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +73,7 @@ from metadata.ingestion.source.database.pinecone.client import (
     FETCH_BATCH_SIZE,
     LIST_PAGE_LIMIT,
     NAMESPACE_PAGE_LIMIT,
+    QUERY_TOP_K_LIMIT,
     NoPrivateEndpointError,
     PineconeClient,
 )
@@ -501,6 +503,18 @@ class TestClient:
         dense = client.describe_index("om-test-dense")
         assert len(client.sample_records(dense, "clinical-sops", 100)) == 3
         assert len(pinecone.calls_to("GET", "/vectors/list")) == 1
+
+    def test_a_read_says_whether_it_reached_the_end_of_the_namespace(self, client, pinecone):
+        dense = client.describe_index("om-test-dense")
+        pods = client.describe_index("legacy-pods")
+        pinecone.records[DENSE_HOST]["bulk"] = {f"r{n:04d}": {"n": n} for n in range(100)}
+        pinecone.records[POD_HOST]["bulk"] = {f"r{n:04d}": {"n": n} for n in range(QUERY_TOP_K_LIMIT)}
+        assert client.read_records(dense, "bulk", 100).complete
+        assert not client.read_records(dense, "bulk", 99).complete
+        # A query capped at its top K cannot tell a namespace of exactly that size from a larger one.
+        assert not client.read_records(pods, "bulk", 5000).complete
+        del pinecone.records[POD_HOST]["bulk"]["r0000"]
+        assert client.read_records(pods, "bulk", 5000).complete
 
     def test_pod_index_samples_with_a_unit_vector_query(self, client, pinecone):
         pods = client.describe_index("legacy-pods")
@@ -1222,11 +1236,17 @@ class FakeCatalog:
             if raise_on_error:
                 raise RuntimeError(f"search failed for {full_path}")
             return None
-        found = self.containers.get(full_path) if full_path not in self.unsearchable else None
+        # Like the server's wildcard query on the keyword fullPath, * and ? in the path are patterns.
+        pattern = re.compile("".join({"*": ".*", "?": "."}.get(char, re.escape(char)) for char in full_path))
+        found = [
+            container
+            for path, container in self.containers.items()
+            if pattern.fullmatch(path) and path not in self.unsearchable
+        ]
         if found and full_path in self.duplicated:
             twin = SimpleNamespace(id=uuid4(), fullyQualifiedName=f"s3_other.{full_path}", fullPath=full_path)
-            return [found, twin]
-        return [found] if found else None
+            return [*found, twin]
+        return found or None
 
     def get_by_name(self, entity, fqn: str, *args, **kwargs):
         return self.tables.setdefault(fqn, SimpleNamespace(id=Uuid(uuid4())))
@@ -1360,7 +1380,7 @@ class TestContainerResolver:
             "_search_es_entity",
             lambda _self, entity_type, query_string, fields=None: queries.append(query_string),
         )
-        path = "s3://acme-rag-raw/R&D/team#2/a+b c%.pdf"
+        path = "s3://acme-rag-raw/R&D/team#2/a+b c%?*.pdf"
         object.__new__(OpenMetadata).es_search_container_by_path(full_path=path)
         (query,) = queries
         assert parse_qs(urlsplit(query).query)["fieldValue"] == [path]
@@ -1374,6 +1394,11 @@ class TestContainerResolver:
         assert metadata.es_search_container_by_path(full_path=f"{BUCKET}/hr") is None
         with pytest.raises(RuntimeError):
             metadata.es_search_container_by_path(full_path=f"{BUCKET}/hr", raise_on_error=True)
+
+    def test_a_path_the_search_reads_as_a_wildcard_resolves_only_to_itself(self):
+        catalog = FakeCatalog([BUCKET, f"{BUCKET}/hr", f"{BUCKET}/hr/faq1.pdf"])
+        found = ContainerResolver(catalog).resolve(f"{BUCKET}/hr/faq?.pdf")
+        assert found.full_path == f"{BUCKET}/hr"
 
     def test_a_path_two_storage_services_catalog_does_not_resolve(self):
         catalog = FakeCatalog([BUCKET, f"{BUCKET}/hr"], duplicated=(f"{BUCKET}/hr",))
@@ -1604,18 +1629,20 @@ class TestStaleLineage:
         assert stale_catalog.deleted == []
         assert set(edges["large"]) == {f"{BUCKET}/clinical"}
 
-    def test_another_index_listed_before_a_pod_namespace_is_read_keeps_its_edges(self, client, stale_catalog, pinecone):
-        # With threads, a worker can list one index while another reads the namespaces it listed.
-        records = {f"r{i:04d}": {"source_uri": f"{BUCKET}/clinical/doc-{i}.pdf"} for i in range(1500)}
-        records["z9999"] = {"source_uri": f"{BUCKET}/hr/retired.pdf"}
-        pinecone.records[POD_HOST]["large"] = records
-        stale_catalog.earlier_edge("large", f"{BUCKET}/hr/retired.pdf", index="legacy-pods")
+    def test_a_pod_namespace_that_outgrows_one_query_before_it_is_read_keeps_its_edges(
+        self, client, stale_catalog, pinecone
+    ):
+        records = {f"r{i:04d}": {"source_uri": f"{BUCKET}/clinical/doc-{i}.pdf"} for i in range(985)}
+        records.update({f"z{i}": {"source_uri": f"{BUCKET}/hr/retired.pdf"} for i in range(5)})
+        pinecone.records[POD_HOST]["live"] = records
+        stale_catalog.earlier_edge("live", f"{BUCKET}/hr/retired.pdf", index="legacy-pods")
         source = build_source(client, sourceUriField="source_uri", lineageRecordLimit=2000)
         source.get_schema_name_list()
         source.context.get().upsert("database_schema", "legacy-pods")
-        pod_tables = list(source.get_tables_name_and_type() or [])
-        source.query_table_names_and_types("om-test-dense")
-        for table in pod_tables:
+        tables = list(source.get_tables_name_and_type() or [])
+        # Upserted after the listing counted 990 records, these push the z records past the query's top K.
+        records.update({f"a{i:03d}": {"source_uri": f"{BUCKET}/clinical/new-{i}.pdf"} for i in range(20)})
+        for table in tables:
             list(source.yield_table(table))
         list(source.yield_external_table_lineage())
         assert stale_catalog.deleted == []
