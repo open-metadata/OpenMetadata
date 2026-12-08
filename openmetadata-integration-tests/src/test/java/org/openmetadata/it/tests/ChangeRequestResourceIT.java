@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -21,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +37,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -45,8 +50,10 @@ import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
+import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.api.tasks.CreateTaskComment;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
@@ -73,6 +80,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestKeys;
@@ -83,7 +91,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
     value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
     mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
-class ChangeRequestResourceIT {
+class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void mcpApprovalOutputsAreMaskedWhileTheApprovedConnectionIsPreserved(TestNamespace ns)
       throws Exception {
@@ -327,12 +335,44 @@ class ChangeRequestResourceIT {
     assertEquals(PUBLISHED, descriptionOf(glossary.getId()));
   }
 
-  @Test
-  void anUngatedPreviewIsRefusedToACallerWhoCannotMakeTheEdit(TestNamespace ns) throws Exception {
-    Glossary glossary = gatedGlossary(ns);
-    String email = SharedEntities.get().USER3.getEmail();
+  /**
+   * A preview is refused exactly when the edit would be: a caller who cannot make the edit gets 403
+   * on both. Row "ungated": the glossary holds no edits. Row "gated": its description is held, and
+   * for an owner the preview then reports which edits would be held, without submitting any.
+   */
+  @ParameterizedTest(name = "{0} glossary")
+  @ValueSource(strings = {"ungated", "gated"})
+  void aPreviewIsRefusedToACallerWhoCannotMakeTheEdit(String gate, TestNamespace ns)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    boolean gated = "gated".equals(gate);
+    Glossary glossary;
+    String patch;
+    if (gated) {
+      // Owned by USER2 only, so USER3 is an ordinary non-owner here.
+      glossary =
+          SdkClients.adminClient()
+              .glossaries()
+              .create(
+                  new CreateGlossary()
+                      .withName(ns.prefix("previewAuth"))
+                      .withDescription(PUBLISHED_DESCRIPTION)
+                      .withOwners(List.of(shared.USER2_REF))
+                      .withReviewers(List.of(shared.USER1_REF)));
+      deployEntityGate(
+          SdkClients.adminClient(),
+          "glossary",
+          glossary.getFullyQualifiedName(),
+          List.of("description"));
+      patch =
+          "[{\"op\":\"add\",\"path\":\"/owners/0\",\"value\":{\"id\":\"%s\",\"type\":\"user\"}}]"
+              .formatted(shared.USER1.getId());
+    } else {
+      glossary = gatedGlossary(ns);
+      patch = "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"previewed\"}]";
+    }
+    String email = shared.USER3.getEmail();
     String consumer = JwtAuthProvider.tokenFor(email, email, new String[] {}, 600);
-    String patch = "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"previewed\"}]";
 
     var save =
         sendWithToken(
@@ -351,6 +391,13 @@ class ChangeRequestResourceIT {
 
     assertEquals(403, save.statusCode(), "the caller must lack the edit for this test to mean it");
     assertEquals(403, preview.statusCode(), preview.body());
+    if (gated) {
+      JsonNode allowed = preview(SdkClients.user2Client(), glossary, patch);
+      assertFalse(allowed.get("requiresApproval").asBoolean(), "owners are not gated here");
+      JsonNode held = preview(SdkClients.user2Client(), glossary, descriptionPatch("gated"));
+      assertTrue(held.get("requiresApproval").asBoolean(), "description is gated here");
+      assertEquals(0, changeRequestsOn(glossary).size(), "a preview never submits");
+    }
   }
 
   @Test
@@ -769,5 +816,159 @@ class ChangeRequestResourceIT {
             .executeForString(
                 HttpMethod.GET, "/v1/metadata/types/workflows/approvalEnforcedEntityTypes", null);
     return List.of(JsonUtils.readValue(body, String[].class));
+  }
+
+  @Test
+  void test_changeRequestHistoryListsRevisionsDecisionsAndEvents(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "history");
+    String requestId = submitDescription(glossary, "first draft");
+    awaitRequestTask(requestId, glossary);
+    assertEquals(requestId, submitDescription(glossary, "second draft"));
+    await("revision 2 of " + requestId)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals(2, changeRequest(requestId).get("activeRevisionNumber").asInt()));
+    approve(awaitRequestTask(requestId, glossary));
+    awaitRequestStatus(requestId, "Applied");
+
+    JsonNode revisions = requestHistory(requestId, "revisions");
+    assertEquals(2, revisions.size());
+    assertEquals("Superseded", revisions.get(0).get("status").asText());
+    assertEquals(2, revisions.get(1).get("revisionNumber").asInt());
+
+    JsonNode decisions = requestHistory(requestId, "decisions");
+    assertEquals(1, decisions.size());
+    assertEquals("Approve", decisions.get(0).get("decision").asText());
+    assertEquals(SharedEntities.get().USER1.getName(), decisions.get(0).get("decidedBy").asText());
+
+    JsonNode events = requestHistory(requestId, "events");
+    assertEquals(List.of("Submitted", "Revised", "Approved", "Applied"), eventTypes(events));
+    for (int i = 0; i < events.size(); i++) {
+      assertEquals(i + 1, events.get(i).get("sequence").asInt());
+    }
+    assertEquals("Applied", events.get(events.size() - 1).get("toStatus").asText());
+  }
+
+  @Test
+  void test_previewReportsWhetherAnEditWouldBeHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "preview");
+    String workflowId =
+        deployEntityGate(
+            client, "glossary", glossary.getFullyQualifiedName(), List.of("description"));
+
+    JsonNode held = preview(SdkClients.user2Client(), glossary, descriptionPatch("previewed"));
+    assertTrue(held.get("requiresApproval").asBoolean());
+    assertEquals(workflowId, held.get("workflowDefinitionId").asText());
+    assertEquals("description", held.get("ops").get(0).get("field").asText());
+
+    JsonNode published =
+        preview(
+            SdkClients.user2Client(),
+            glossary,
+            "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"previewed\"}]");
+    assertFalse(published.get("requiresApproval").asBoolean());
+    assertFalse(
+        preview(SdkClients.ingestionBotClient(), glossary, descriptionPatch("by bot"))
+            .get("requiresApproval")
+            .asBoolean());
+
+    assertEquals(PUBLISHED_DESCRIPTION, currentDescriptionOf(glossary));
+    assertEquals(0, changeRequestsOn(glossary).size(), "A preview must not submit anything");
+  }
+
+  @Test
+  void test_taskReadsShowAPendingValueOnlyToWhoMaySeeItsChangeRequest(TestNamespace ns)
+      throws Exception {
+    SharedEntities shared = SharedEntities.get();
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("taskReadVisibility"))
+                    .withDescription(PUBLISHED_DESCRIPTION)
+                    .withReviewers(List.of(shared.USER1_REF)));
+    deployDescriptionGate(glossary, 1, true);
+    Task task = awaitRequestTask(submitDescription(glossary, "held proposal"), glossary);
+    String taskPath = "/v1/tasks/" + task.getId();
+    String entityTasksPath =
+        "/v1/tasks?statusGroup=open&limit=100&aboutEntity="
+            + URLEncoder.encode(glossary.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    // USER3 neither made the edit nor owns, reviews or may resolve its task: it sees the task, as
+    // every viewer of the glossary does, but not the proposed value.
+    OpenMetadataClient reader = SdkClients.user3Client();
+    String readerTask = reader.getHttpClient().executeForString(HttpMethod.GET, taskPath, null);
+    assertTrue(readerTask.contains(task.getId().toString()));
+    assertFalse(readerTask.contains("held proposal"));
+    String readerList =
+        reader.getHttpClient().executeForString(HttpMethod.GET, entityTasksPath, null);
+    assertTrue(readerList.contains(task.getId().toString()));
+    assertFalse(readerList.contains("held proposal"));
+    String countPath =
+        "/v1/tasks/count?aboutEntity="
+            + URLEncoder.encode(glossary.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    assertEquals(1, openTaskCount(reader, countPath));
+    OpenMetadataException commentRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                reader
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST,
+                        taskPath + "/comments",
+                        new CreateTaskComment().withMessage("a comment")));
+    assertEquals(403, commentRefused.getStatusCode(), commentRefused.getMessage());
+    OpenMetadataException versionsRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                reader
+                    .getHttpClient()
+                    .executeForString(HttpMethod.GET, taskPath + "/versions", null));
+    assertEquals(403, versionsRefused.getStatusCode(), versionsRefused.getMessage());
+
+    // The requester and the reviewer the task is assigned to read the proposed value.
+    for (OpenMetadataClient allowed : List.of(SdkClients.user2Client(), SdkClients.user1Client())) {
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, taskPath, null)
+              .contains("held proposal"));
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, entityTasksPath, null)
+              .contains("held proposal"));
+      assertEquals(1, openTaskCount(allowed, countPath));
+      assertTrue(
+          allowed
+              .getHttpClient()
+              .executeForString(
+                  HttpMethod.POST,
+                  taskPath + "/comments",
+                  new CreateTaskComment().withMessage("a comment"))
+              .contains("held proposal"));
+    }
+
+    // A revision closes the first review task and unlinks it from the request; its value still
+    // reaches only those who may read the request.
+    Task revised = awaitRequestTask(submitDescription(glossary, "revised proposal"), glossary);
+    assertNotEquals(task.getId(), revised.getId());
+    assertFalse(
+        reader
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, taskPath, null)
+            .contains("held proposal"));
+    assertTrue(
+        SdkClients.user2Client()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, taskPath, null)
+            .contains("held proposal"));
   }
 }
