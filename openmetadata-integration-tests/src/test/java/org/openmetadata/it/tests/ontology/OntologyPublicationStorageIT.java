@@ -8,28 +8,25 @@ import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withCapt
 
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease.VersionBump;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.PreconditionFailedException;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseCapture;
 import org.openmetadata.service.ontology.OntologyReleaseHistory;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyPublicationStorageIT {
   @Test
-  void rejectedCandidatesKeepTheirVersionAcrossLegacyCaptures() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void rejectedCandidatesKeepTheirVersionAcrossLegacyCaptures(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final String notes = " \nExact notes\t\n ";
           final var first =
@@ -51,10 +48,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void staleLatestRevisionCannotAllocateAnotherVersion() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void staleLatestRevisionCannotAllocateAnotherVersion(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var stale = request(fixture).withVersionBump(VersionBump.MAJOR);
           capture(fixture, stale);
@@ -68,10 +64,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void chronologicalPagesKeepTheOriginalHighWaterAndNumericOrder() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void chronologicalPagesKeepTheOriginalHighWaterAndNumericOrder(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           for (int index = 0; index < 12; index++) {
             fixture.addConcept("Edit" + index);
@@ -115,10 +110,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void fiveCapturesAtOneRevisionAndVersionReturnOneRelease() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void fiveCapturesAtOneRevisionAndVersionReturnOneRelease(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var first = capture(fixture, request(fixture).withVersionBump(VersionBump.MAJOR));
           for (int index = 0; index < 4; index++) {
@@ -134,10 +128,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void aDifferentVersionCreatesANewDraft() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aDifferentVersionCreatesANewDraft(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var major = capture(fixture, request(fixture).withVersionBump(VersionBump.MAJOR));
           final var minor = capture(fixture, request(fixture).withVersionBump(VersionBump.MINOR));
@@ -152,10 +145,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void anEditedOntologyCapturesANewRelease() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void anEditedOntologyCapturesANewRelease(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var first = capture(fixture, request(fixture).withVersionBump(VersionBump.MAJOR));
           fixture.addConcept("Edited");
@@ -167,10 +159,9 @@ class OntologyPublicationStorageIT {
   }
 
   @Test
-  void aRejectedReleaseIsNotReusedByTheNextCapture() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aRejectedReleaseIsNotReusedByTheNextCapture(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var first = capture(fixture, request(fixture).withVersionBump(VersionBump.MAJOR));
           fixture.releases.getDao().update(first.withEntityStatus(EntityStatus.REJECTED));
