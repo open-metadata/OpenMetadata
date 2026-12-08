@@ -646,7 +646,8 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
           case PORT_ADD_BY_A_BOT -> "portBot";
           case PORT_ADD_OUTSIDE_INCLUDE -> "portInclude";
           case PORT_ADD_EXCLUDED -> "portExclude";
-          default -> "portFiltered";
+          case PORT_ADD_FILTERED_OUT -> "portFiltered";
+          default -> throw new IllegalArgumentException("No row named " + row);
         };
     DataProduct product = reviewedDataProduct(admin, ns, tag);
     Table table = portTable(admin, ns, PORT_ADD_EXCLUDED.equals(row) ? "portExcludeIn" : tag);
@@ -667,11 +668,12 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
         addAsAsset(admin, product, outputTable);
         deployEntityGate(admin, DATA_PRODUCT, productFqn, List.of(), List.of(INPUT_PORTS), null);
       }
-      default -> {
+      case PORT_ADD_FILTERED_OUT -> {
         patchEntityDescription(admin, product, "Experimental product, no-approval");
         deployEntityGate(
             admin, DATA_PRODUCT, productFqn, List.of(), List.of(), NO_APPROVAL_MARKER_RULE);
       }
+      default -> throw new IllegalArgumentException("No row named " + row);
     }
 
     BulkOperationResult written =
@@ -699,9 +701,10 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
       }
       case PORT_ADD_FILTERED_OUT -> assertEquals(
           0, changeRequestsOf(admin, product.getId()).size());
-      default -> {
+      case PORT_ADD_BY_A_BOT -> {
         // A bot's edit is written as is.
       }
+      default -> throw new IllegalArgumentException("No row named " + row);
     }
   }
 

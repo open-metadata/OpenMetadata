@@ -55,7 +55,9 @@ R9 is U5 and E7 in `java-tests.md`.
     counts over the shared change-event stream; a server setting; or a seeded default. Such a
     class carries `@Tag(TestTags.SERIAL)` and runs in the `global-state` lane, one class at a
     time; its Javadoc names the shared state it touches and why it cannot be scoped; the PR body
-    says why. Move only the method that needs it into a small serial class.
+    says why. Move only the method that needs it into a small serial class. The serial lane has
+    no RDF store: an RDF class that needs the server to itself keeps `@Isolated` in the `rdf`
+    lane, with the same Javadoc reason.
 - R6. No locks, no order. No @Isolated, @ResourceLock, @Execution(SAME_THREAD), @Order or
   @TestMethodOrder. Every class runs concurrently with every other. Methods run concurrently,
   except in a world declared sequential (R5). Static fields are static final and hold immutable

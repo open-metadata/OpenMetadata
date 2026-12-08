@@ -94,6 +94,23 @@ record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
         .getEntity();
   }
 
+  /** Deletes every row {@link #create} stored, so the live database keeps none of them. */
+  void delete() {
+    CollectionDAO dao = Entity.getCollectionDAO();
+    UUID releaseId = task.getAbout().getId();
+    dao.relationshipDAO()
+        .delete(
+            releaseId,
+            Entity.ONTOLOGY_RELEASE,
+            task.getId(),
+            Entity.TASK,
+            Relationship.MENTIONED_IN.ordinal());
+    // The row-count form: a test may already have removed a row, and cleanup must not fail it.
+    dao.taskDAO().delete(dao.taskDAO().getTableName(), task.getId());
+    dao.ontologyReleaseDAO().delete(dao.ontologyReleaseDAO().getTableName(), releaseId);
+    dao.ontologyEntityDAO().delete(dao.ontologyEntityDAO().getTableName(), ontologyId);
+  }
+
   OntologyRelease definition() {
     return Entity.getCollectionDAO().ontologyReleaseDAO().findEntityById(task.getAbout().getId());
   }
