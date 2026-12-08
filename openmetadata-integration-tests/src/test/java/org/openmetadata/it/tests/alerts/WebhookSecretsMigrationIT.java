@@ -2,7 +2,6 @@ package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
@@ -12,14 +11,15 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
@@ -45,10 +45,15 @@ import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
  * The 2.1.0 migration brings stored webhook configurations to the form new writes store, and a
  * second run changes nothing.
  *
- * <p>Isolated: the migration rewrites every user, team and alert row, which another test may be
- * writing behind the server on purpose.
+ * <p>The migration reads every stored user, team and alert row that holds a webhook and rewrites
+ * the ones in the old form. Rows the server writes are already in the new form; only rows written
+ * behind the server are not, here and in other classes on purpose, so this class and every class
+ * that writes such rows share {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION}. The case that
+ * stops the step on an unreadable change event lives in {@link WebhookSecretsMigrationSerialIT}.
  */
-@Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WebhookSecretsMigrationIT {
 
@@ -240,44 +245,6 @@ class WebhookSecretsMigrationIT {
     assertTrue(upgraded.stream().allMatch(SubscriptionDestination::getEnabled));
   }
 
-  /**
-   * A step that stops part way leaves every row as it was and records nothing, so the next run
-   * starts from what releases before 2.1 stored. Here it stops on a stored change event it cannot
-   * read, after it has rewritten the team rows.
-   */
-  @Test
-  void aStepThatStopsPartWayLeavesNothingBehind(TestNamespace ns) {
-    String endpoint = "https://hooks.example.com/" + ns.shortPrefix();
-    Team team =
-        SdkClients.adminClient()
-            .teams()
-            .create(
-                new CreateTeam()
-                    .withName(ns.prefix("stopped_team"))
-                    .withTeamType(CreateTeam.TeamType.GROUP));
-    TeamDAO dao = Entity.getCollectionDAO().teamDAO();
-    Team stored =
-        JsonUtils.readValue(dao.findById(dao.getTableName(), team.getId(), ""), Team.class);
-    dao.update(stored.withProfile(legacyProfile(endpoint, ns.prefix("secret"))));
-    EntityRepository.invalidateCacheForEntity(
-        Entity.TEAM, team.getId(), team.getFullyQualifiedName());
-    String rowBefore = dao.findById(dao.getTableName(), team.getId(), "");
-    UUID unreadable = insertChangeEvent(Entity.TEAM, "{\"endpoint\": \"" + endpoint);
-
-    try {
-      assertThrows(RuntimeException.class, () -> runProfileStep(stepVersion(ns)));
-      assertEquals(rowBefore, dao.findById(dao.getTableName(), team.getId(), ""));
-      deleteChangeEvent(unreadable);
-      runProfileStep(stepVersion(ns));
-    } finally {
-      deleteChangeEvent(unreadable);
-      deleteMarkersOf(stepVersion(ns));
-    }
-
-    JsonNode row = JsonUtils.readTree(dao.findById(dao.getTableName(), team.getId(), ""));
-    assertEquals(endpoint, openedProfileValue(row, "/endpoint"));
-  }
-
   // A profile webhook value releases before 2.1 sent as stored is still sent as it was.
   @Test
   void aProfileWebhookValueIsEncryptedAsItIsStored(TestNamespace ns) {
@@ -339,7 +306,7 @@ class WebhookSecretsMigrationIT {
   }
 
   // Each test runs the steps under a version of its own, so its markers are its own.
-  private static String stepVersion(TestNamespace ns) {
+  static String stepVersion(TestNamespace ns) {
     return "2.1.0-webhookit" + ns.shortPrefix();
   }
 
@@ -350,46 +317,14 @@ class WebhookSecretsMigrationIT {
                 WebhookSecretsMigration.encryptAlertDestinationSecrets(handle, version, dialect()));
   }
 
-  private static void runProfileStep(String version) {
+  static void runProfileStep(String version) {
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle ->
                 WebhookSecretsMigration.encryptProfileWebhookSecrets(handle, version, dialect()));
   }
 
-  // A change event as releases before 2.1 stored it, carrying {@code entity} as written: inserted
-  // directly, since the event DAO of 2.1 masks every event it stores.
-  private static UUID insertChangeEvent(String entityType, String entity) {
-    UUID id = UUID.randomUUID();
-    String json =
-        JsonUtils.pojoToJson(
-            new ChangeEvent()
-                .withId(id)
-                .withEventType(EventType.ENTITY_UPDATED)
-                .withEntityType(entityType)
-                .withEntityId(UUID.randomUUID())
-                .withUserName("admin")
-                .withTimestamp(System.currentTimeMillis())
-                .withEntity(entity));
-    String sql =
-        dialect() == ConnectionType.MYSQL
-            ? "INSERT INTO change_event (json) VALUES (:json)"
-            : "INSERT INTO change_event (json) VALUES (:json::jsonb)";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(handle -> handle.createUpdate(sql).bind("json", json).execute());
-    return id;
-  }
-
-  private static void deleteChangeEvent(UUID eventId) {
-    String sql =
-        dialect() == ConnectionType.MYSQL
-            ? "DELETE FROM change_event WHERE json ->> '$.id' = :id"
-            : "DELETE FROM change_event WHERE json ->> 'id' = :id";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(handle -> handle.createUpdate(sql).bind("id", eventId.toString()).execute());
-  }
-
-  private static void deleteMarkersOf(String version) {
+  static void deleteMarkersOf(String version) {
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle ->
@@ -410,7 +345,7 @@ class WebhookSecretsMigrationIT {
                 handle.createQuery(sql).bind("id", eventId.toString()).mapTo(String.class).one());
   }
 
-  private static Profile legacyProfile(String endpoint, String secret) {
+  static Profile legacyProfile(String endpoint, String secret) {
     return new Profile()
         .withSubscription(
             new SubscriptionConfig()
@@ -448,7 +383,7 @@ class WebhookSecretsMigrationIT {
         .asText();
   }
 
-  private static String openedProfileValue(JsonNode teamRow, String field) {
+  static String openedProfileValue(JsonNode teamRow, String field) {
     String value = teamRow.at("/profile/subscription/generic" + field).asText();
     assertTrue(Fernet.isTokenized(value), "not encrypted: " + value);
     Profile profile = JsonUtils.treeToValue(teamRow.path("profile"), Profile.class);
@@ -457,7 +392,7 @@ class WebhookSecretsMigrationIT {
         .asText();
   }
 
-  private static ConnectionType dialect() {
+  static ConnectionType dialect() {
     return "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
         ? ConnectionType.MYSQL
         : ConnectionType.POSTGRES;

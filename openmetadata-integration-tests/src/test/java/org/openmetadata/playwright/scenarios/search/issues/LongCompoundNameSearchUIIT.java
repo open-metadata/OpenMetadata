@@ -13,6 +13,7 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchAssertions;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.playwright.ui.UiSession;
@@ -41,7 +42,7 @@ import org.openmetadata.service.Entity;
 // READ lock: asserts a live-indexed table is present and findable, so it must not run while a
 // sibling's recreate reindex (READ_WRITE) swaps the alias and drops the freshly-indexed doc.
 @ExtendWith({UiSessionExtension.class, TestNamespaceExtension.class})
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ)
 class LongCompoundNameSearchUIIT {
 
   // ~160 chars, many underscore segments — the shape that multiplies compound-field clauses.

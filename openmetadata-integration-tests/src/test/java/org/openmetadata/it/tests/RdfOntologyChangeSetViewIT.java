@@ -32,8 +32,11 @@ import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
@@ -51,8 +54,14 @@ import org.openmetadata.service.Entity;
 /**
  * A change set is a draft, read with the draft read right and with its evidence masked per reader,
  * so the knowledge graph holds none of it and its RDF view refuses every caller.
+ *
+ * <p>It marks the shared projection ready and asks agent SPARQL as a plain user, so it holds {@link
+ * SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS}.
  */
 @Tag(TestTags.RDF)
+@ResourceLock(
+    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {
   private static final String COLUMN = "hidden_evidence_column";
