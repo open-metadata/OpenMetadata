@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -25,6 +26,7 @@ import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 
 /**
  * Integration tests for the RDF SQL resource ({@code POST /v1/rdf/sql/query} and {@code POST
@@ -38,6 +40,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
  * endpoints, they are admin-only. {@link #testNonAdminIsDeniedSqlQuery} and {@link
  * #testNonAdminIsDeniedSqlTranslate} pin that a non-privileged user is denied.
  */
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfSqlResourceIT {

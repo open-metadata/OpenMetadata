@@ -30,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -44,6 +45,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateDashboard;
@@ -71,6 +73,7 @@ import org.openmetadata.service.rdf.RdfUpdater;
  * left it is cleaned by the next Recreate run. Recreate clears the shared graph, so this class runs
  * alone and reindexes every entity type.
  */
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

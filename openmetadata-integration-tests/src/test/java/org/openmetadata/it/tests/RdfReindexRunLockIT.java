@@ -21,9 +21,11 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.rdf.RdfReindexRunLock;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
@@ -32,6 +34,7 @@ import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
  * The lock that keeps two RDF reindex runs apart, against the real rdf_reindex_lock table on MySQL
  * and Postgres. Each test uses its own key, so a real reindex elsewhere in the suite is unaffected.
  */
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.CONCURRENT)
 public class RdfReindexRunLockIT {
   private RdfReindexLockDAO locks;

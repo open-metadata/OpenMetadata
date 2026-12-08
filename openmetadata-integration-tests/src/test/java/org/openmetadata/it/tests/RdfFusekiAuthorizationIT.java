@@ -14,10 +14,12 @@ import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.testcontainers.containers.GenericContainer;
 
@@ -25,6 +27,7 @@ import org.testcontainers.containers.GenericContainer;
  * The access contract of the published Fuseki image as OpenMetadata configures it: only the admin
  * account reaches any dataset, and every anonymous read or write is refused before it touches data.
  */
+@Tag(TestTags.RDF)
 class RdfFusekiAuthorizationIT {
   private static final String BOUNDARY = "rdf-upload-test";
   private static final String GRAPH = "urn:review:upload";

@@ -62,6 +62,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.app.AppRunRecord;
@@ -105,6 +106,8 @@ import org.slf4j.LoggerFactory;
  * lineage API and a real reindex to show the synthetic data matches real output; it runs last
  * because a reindex clears the shared dataset.
  */
+// Fully qualified: the catalog Tag entity is imported too.
+@org.junit.jupiter.api.Tag(TestTags.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
