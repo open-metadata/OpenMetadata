@@ -505,6 +505,9 @@ describe('quality hover cards', () => {
       .element(page.getByTestId('context-card-title'))
       .toHaveTextContent('Assets with owners');
     await expect
+      .element(page.getByRole('img', { name: 'Data Insight Chart' }))
+      .toBeVisible();
+    await expect
       .element(page.getByTestId('context-card-visual'))
       .toHaveTextContent('Data Insights');
     await expect.element(card()).toHaveAttribute('data-family', 'quality');

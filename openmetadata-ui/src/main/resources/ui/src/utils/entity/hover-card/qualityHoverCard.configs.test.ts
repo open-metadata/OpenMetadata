@@ -723,6 +723,31 @@ describe('quality hover-card configs', () => {
       ).toBeUndefined();
     });
 
+    it.each([
+      [
+        'percentage_of_data_asset_with_description_kpi',
+        'Percentage of data asset with description KPI',
+      ],
+      ['assets_with_pii', 'Assets with PII'],
+      ['pipeline_status_live', 'Pipeline status live'],
+    ])(
+      'the system chart %s, which a KPI or the server names, is Data Insights',
+      async (name, title) => {
+        const chart = (await DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.fetch?.(
+          name,
+          ''
+        )) as DataInsightChartHoverCardEntity;
+        const view = DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.toCard(
+          chart,
+          name,
+          t
+        );
+
+        expect(view.title).toBe(title);
+        expect(view.badges?.[0].label).toBe('label.data-insight-plural');
+      }
+    );
+
     it('a custom chart keeps its name and is badged Custom', async () => {
       const chart = (await DATA_INSIGHT_CHART_HOVER_CARD_CONFIG.fetch?.(
         'Owner coverage by team',

@@ -31,6 +31,7 @@ import {
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import { NO_VALUE } from '../../../components/Database/Profiler/TestSummary/TestSummary.constants';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
+import { DataInsightChart } from '../../../generated/api/dataInsight/kpi/createKpiRequest';
 import { EntityType } from '../../../enums/entity.enum';
 import { Kpi, KpiTargetType } from '../../../generated/dataInsight/kpi/kpi';
 import {
@@ -639,7 +640,27 @@ export const ALERT_HOVER_CARD_CONFIG: HoverCardConfig<EventSubscription> = {
 
 // ------------------------------------------------------- data insight chart
 
-const SYSTEM_CHART_NAMES = new Set<string>(Object.values(SystemChartType));
+// The charts the server seeds as system charts: the Data Insights page's, the
+// charts a KPI measures against, and two live charts the UI does not name.
+const SYSTEM_CHART_NAMES = new Set<string>([
+  ...Object.values(SystemChartType),
+  ...Object.values(DataInsightChart),
+  'assets_with_tier_bar_live',
+  'pipeline_status_live',
+]);
+
+const UPPERCASE_CHART_WORDS = new Set(['kpi', 'pii']);
+
+// "percentage_of_data_asset_with_owner_kpi" → "Percentage of data asset with owner KPI"
+const getSystemChartTitle = (name: string) =>
+  upperFirst(
+    lowerCase(name)
+      .split(' ')
+      .map((word) =>
+        UPPERCASE_CHART_WORDS.has(word) ? word.toUpperCase() : word
+      )
+      .join(' ')
+  );
 
 export interface DataInsightChartHoverCardEntity {
   name: string;
@@ -648,8 +669,8 @@ export interface DataInsightChartHoverCardEntity {
 
 /**
  * A Data Insights chart has no read endpoint by name (only its data), so the
- * card is built from the name alone and sends no request. A chart the app
- * ships (a `SystemChartType`) is "Data Insights", any other is "Custom".
+ * card is built from the name alone and sends no request. A chart the server
+ * seeds as a system chart is "Data Insights", any other is "Custom".
  */
 export const DATA_INSIGHT_CHART_HOVER_CARD_CONFIG: HoverCardConfig<DataInsightChartHoverCardEntity> =
   {
@@ -668,7 +689,7 @@ export const DATA_INSIGHT_CHART_HOVER_CARD_CONFIG: HoverCardConfig<DataInsightCh
         t,
         {
           // System charts are named in snake case ("assets_with_owners").
-          title: isSystemChart ? upperFirst(lowerCase(name)) : name,
+          title: isSystemChart ? getSystemChartTitle(name) : name,
           path: [],
           badges: [
             {
