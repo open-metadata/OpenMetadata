@@ -39,31 +39,8 @@
   }
 }
 
-.timeline-drawer {
-  height: 100%;
-  background: var(--tw-color-bg-primary);
-  position: fixed;
-  display: none;
-  top: 64px;
-  right: 0;
-  width: 330px;
-  overflow-y: auto;
-  padding: var(--om-space-16);
-  border-left: @global-border;
-  transition: display var(--om-duration-300) ease-out;
-}
-.timeline-drawer.open {
-  display: block;
-}
-
 .timeline-content {
   display: flex;
-
-  &.limit-reached {
-    opacity: 0.5;
-
-    cursor: not-allowed;
-  }
 }
 .timeline-wrapper {
   padding-right: var(--om-space-16);

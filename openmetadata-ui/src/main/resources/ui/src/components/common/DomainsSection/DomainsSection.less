@@ -36,61 +36,6 @@
         flex-wrap: wrap;
         gap: var(--om-space-8);
 
-        .domain-item {
-          display: flex;
-          align-items: center;
-          height: 26px;
-          border: 1px solid @grey-40;
-          border-radius: var(--om-radius-md) !important;
-          background-color: var(--tw-color-bg-primary);
-          min-width: 0;
-          transition: all var(--om-duration-200) ease;
-          overflow: hidden;
-
-          .domain-card-bar {
-            height: 100%;
-            border-left: 6px solid @primary-color;
-            display: flex;
-            align-items: center;
-            width: 100%;
-            min-width: 0;
-            padding-top: var(--om-space-3);
-            padding-bottom: var(--om-space-3);
-
-            .domain-card-content {
-              display: flex;
-              align-items: center;
-              width: 100%;
-              min-width: 0;
-              gap: var(--om-space-4);
-
-              .domain-card-icon {
-                width: 14px;
-                height: 14px;
-                border-radius: var(--om-radius-xs);
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                flex-shrink: 0;
-
-                svg {
-                  width: 14px;
-                  height: 14px;
-                }
-              }
-
-              .domain-name {
-                font-size: var(--om-font-size-xs);
-                font-weight: var(--om-font-weight-regular);
-                color: @grey-700;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-              }
-            }
-          }
-        }
-
         .show-more-domains-button {
           display: flex;
           align-items: center;
