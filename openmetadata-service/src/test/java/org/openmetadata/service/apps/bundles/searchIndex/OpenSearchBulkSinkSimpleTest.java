@@ -174,6 +174,53 @@ class OpenSearchBulkSinkSimpleTest {
   }
 
   @SuppressWarnings("unchecked")
+  /**
+   * A flush returns as the last in-flight bulk finishes, not at the waiter's next polling tick. A
+   * CSV import flushes after every batch; 100 ms ticks cost it about 200 ms a batch. The median
+   * over several trials keeps one slow trial on a busy machine from failing the test.
+   */
+  @Test
+  void aFlushReturnsAsSoonAsTheLastInFlightBulkFinishes() throws Exception {
+    OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000000L);
+    try {
+      OpenSearchBulkSink.CustomBulkProcessor processor = getCustomBulkProcessor(sink);
+      BulkSendPermits sendPermits = getField(processor, "sendPermits", BulkSendPermits.class);
+      Semaphore slots = getField(sendPermits, "processorSlots", Semaphore.class);
+      AtomicInteger active = getField(processor, "activeBulkRequests", AtomicInteger.class);
+      Method finishBulk =
+          OpenSearchBulkSink.CustomBulkProcessor.class.getDeclaredMethod("finishBulk");
+      finishBulk.setAccessible(true);
+      List<Long> waits = new java.util.ArrayList<>();
+      for (int trial = 0; trial < 15; trial++) {
+        slots.acquire(); // the in-flight bulk holds a slot, which finishBulk releases
+        active.incrementAndGet();
+        java.util.concurrent.CompletableFuture<Long> returnedAt =
+            java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> {
+                  try {
+                    assertTrue(processor.flushAndWait(10, java.util.concurrent.TimeUnit.SECONDS));
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                  }
+                  return System.nanoTime();
+                });
+        Thread.sleep(30 + 7L * trial % 70); // lands anywhere in a 100 ms polling tick
+        long finishedAt = System.nanoTime();
+        finishBulk.invoke(processor);
+        waits.add(
+            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                returnedAt.get(5, java.util.concurrent.TimeUnit.SECONDS) - finishedAt));
+      }
+      List<Long> sorted = waits.stream().sorted().toList();
+      long median = sorted.get(sorted.size() / 2);
+      assertTrue(
+          median < 25, "median wait after the last bulk finished: " + median + " ms " + waits);
+    } finally {
+      sink.close();
+    }
+  }
+
   private static <T> T getField(Object target, String name, Class<T> type) throws Exception {
     Class<?> cls = target.getClass();
     while (cls != null) {

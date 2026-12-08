@@ -1207,6 +1207,11 @@ public class OpenSearchBulkSink implements BulkSink {
     private final long maxPayloadSizeBytes;
     private final BulkSendPermits sendPermits;
     private final AtomicInteger activeBulkRequests = new AtomicInteger(0);
+    // Notified when the last in-flight bulk finishes, so a flush waits as long as its bulks take
+    // rather than until the next polling tick (a CSV import flushes once per batch).
+    private final Object bulksDrained = new Object();
+    // The longest a waiter sleeps without a notification; only a missed one would need it.
+    private static final long MAX_DRAIN_WAIT_MILLIS = 1000;
     private final AtomicLong executionIdCounter = new AtomicLong(0);
     private final ScheduledExecutorService scheduler;
     private final AtomicLong totalSubmitted;
@@ -1338,9 +1343,14 @@ public class OpenSearchBulkSink implements BulkSink {
       return awaitActiveBulks(System.currentTimeMillis() + unit.toMillis(timeout));
     }
 
+    /** Waits until no bulk is in flight or the deadline passes, woken as the last one finishes. */
     private boolean awaitActiveBulks(long deadlineMillis) throws InterruptedException {
-      while (activeBulkRequests.get() > 0 && System.currentTimeMillis() < deadlineMillis) {
-        Thread.sleep(100);
+      synchronized (bulksDrained) {
+        long remaining = deadlineMillis - System.currentTimeMillis();
+        while (activeBulkRequests.get() > 0 && remaining > 0) {
+          bulksDrained.wait(Math.min(remaining, MAX_DRAIN_WAIT_MILLIS));
+          remaining = deadlineMillis - System.currentTimeMillis();
+        }
       }
       boolean drained = activeBulkRequests.get() == 0;
       if (!drained) {
@@ -1556,7 +1566,11 @@ public class OpenSearchBulkSink implements BulkSink {
     }
 
     private void finishBulk() {
-      activeBulkRequests.decrementAndGet();
+      if (activeBulkRequests.decrementAndGet() == 0) {
+        synchronized (bulksDrained) {
+          bulksDrained.notifyAll();
+        }
+      }
       sendPermits.releaseSlot();
       ReindexingMetrics metrics = ReindexingMetrics.getInstance();
       if (metrics != null) {
