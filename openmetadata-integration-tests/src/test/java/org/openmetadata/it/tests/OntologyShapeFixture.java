@@ -248,9 +248,22 @@ final class OntologyShapeFixture implements AutoCloseable {
     return bindAll(admin());
   }
 
-  /** Writes every binding of the shape as {@code writer}. */
+  /**
+   * Writes every binding of the shape as {@code writer}. Each write answers with its class's new
+   * revision, so only a class's first write reads the revision it writes over.
+   */
   OntologyShapeFixture bindAll(final OpenMetadataClient writer) {
-    shape.bindings().forEach(spec -> bind(writer, spec));
+    final Map<UUID, Long> revisions = new HashMap<>();
+    shape
+        .bindings()
+        .forEach(
+            spec -> {
+              final OntologyConcept type = type(spec.type());
+              final long revision =
+                  revisions.computeIfAbsent(
+                      type.getId(), ignored -> bindings(writer, type).getRevision());
+              revisions.put(type.getId(), put(writer, type, asset(spec), revision).getRevision());
+            });
     return this;
   }
 
@@ -262,6 +275,10 @@ final class OntologyShapeFixture implements AutoCloseable {
   private OntologyConceptBindingsResponse bind(
       final OpenMetadataClient writer, final BindingSpec spec) {
     final OntologyConcept type = type(spec.type());
+    return put(writer, type, asset(spec), bindings(writer, type).getRevision());
+  }
+
+  private OntologyAssetBinding asset(final BindingSpec spec) {
     final Table table = tables.get(spec.table());
     final OntologyAssetBinding asset =
         spec.role() == null
@@ -272,7 +289,7 @@ final class OntologyShapeFixture implements AutoCloseable {
       asset.withRowFilter(
           filter(spec.filter().column(), spec.filter().operator(), spec.filter().value()));
     }
-    return put(writer, type, asset, bindings(writer, type).getRevision());
+    return asset;
   }
 
   private OntologyColumnBinding column(final ColumnBindingSpec spec) {

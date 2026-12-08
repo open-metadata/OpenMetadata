@@ -146,6 +146,58 @@ class GenericBackgroundWorkerTest {
     }
   }
 
+  /**
+   * An idle poller waits {@link GenericBackgroundWorker#NO_JOB_SLEEP_SECONDS} between empty polls; a
+   * job inserted on this server must start at once, not after that wait.
+   */
+  @Test
+  void aJobInsertedWhileIdleStartsBeforeTheIdleWaitEnds() throws InterruptedException {
+    JobDAO jobDao = mock(JobDAO.class);
+    BackgroundJob inserted = job(7L, "DOWNSTREAM_REINDEX");
+    AtomicBoolean available = new AtomicBoolean();
+    CountDownLatch polledEmpty = new CountDownLatch(1);
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              Optional<BackgroundJob> next =
+                  available.getAndSet(false) ? Optional.of(inserted) : Optional.empty();
+              if (next.isEmpty()) {
+                polledEmpty.countDown();
+              }
+              return next;
+            });
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    CountDownLatch ran = new CountDownLatch(1);
+    JobHandlerRegistry registry = new JobHandlerRegistry();
+    registry.register(
+        "test",
+        new JobHandler() {
+          @Override
+          public void runJob(BackgroundJob job) {
+            ran.countDown();
+          }
+
+          @Override
+          public boolean sendStatusToWebSocket() {
+            return false;
+          }
+        });
+
+    GenericBackgroundWorker worker = new GenericBackgroundWorker(jobDao, registry);
+    worker.start();
+    try {
+      assertTrue(polledEmpty.await(5, TimeUnit.SECONDS));
+      available.set(true);
+      GenericBackgroundWorker.signalJobInserted();
+      assertTrue(
+          ran.await(GenericBackgroundWorker.NO_JOB_SLEEP_SECONDS / 2, TimeUnit.SECONDS),
+          "an inserted job waited out the idle poll");
+    } finally {
+      worker.stop();
+    }
+  }
+
   /** The handler reports the stop as a job failure; any other error takes the unexpected path. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})

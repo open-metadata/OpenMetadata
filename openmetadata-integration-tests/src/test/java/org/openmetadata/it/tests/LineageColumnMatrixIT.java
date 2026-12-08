@@ -340,7 +340,8 @@ public class LineageColumnMatrixIT {
       ColumnEndpoint from, ColumnEndpoint to, Set<String> expectedPairs) {
     Awaitility.await("canvas edge carries " + expectedPairs)
         .atMost(INDEX_TIMEOUT)
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(() -> Optional.of(expectedPairs).equals(canvasColumnPairs(from, to)));
   }

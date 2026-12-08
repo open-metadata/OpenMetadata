@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -115,6 +116,7 @@ import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -576,10 +578,16 @@ public class AssetsTabVersioningIT {
     GlossaryTerm held = createTerm(glossary, "held");
     GlossaryTerm added = createTerm(glossary, "added");
     DatabaseSchema schema = createSchema(ns, null);
-    List<Table> tables =
-        IntStream.range(0, LARGE_SELECTION)
-            .mapToObj(i -> createTable(ns, schema, "t" + i, null, null))
-            .toList();
+    BulkOperationResult created =
+        SdkClients.adminClient()
+            .tables()
+            .bulkCreateOrUpdate(
+                IntStream.range(0, LARGE_SELECTION)
+                    .mapToObj(i -> tableRequest(ns, schema, "t" + i, null, null))
+                    .toList());
+    assertEquals(ApiStatus.SUCCESS, created.getStatus(), () -> String.valueOf(created));
+    List<Table> tables = tablesOf(schema, TAGS_FIELD);
+    assertEquals(LARGE_SELECTION, tables.size());
     Table conflicting = createTable(ns, schema, "conflicting", glossaryLabel(held), null);
     List<EntityReference> refs = new ArrayList<>();
     tables.forEach(table -> refs.add(table.getEntityReference()));
@@ -592,8 +600,11 @@ public class AssetsTabVersioningIT {
     assertEquals(LARGE_SELECTION, result.getNumberOfRowsPassed());
     assertEquals(List.of(conflicting.getId()), requestIds(result.getFailedRequest()));
     Map<UUID, Long> eventsByTable = updateEventCounts(Entity.TABLE, since);
+    Map<UUID, Table> updatedById =
+        tablesOf(schema, TAGS_FIELD).stream()
+            .collect(Collectors.toMap(Table::getId, Function.identity()));
     for (Table table : tables) {
-      Table updated = fetchTable(table, TAGS_FIELD);
+      Table updated = updatedById.get(table.getId());
       assertEquals(FIRST_EDIT_VERSION, updated.getVersion(), table.getName());
       assertTrue(hasLabel(updated.getTags(), added.getFullyQualifiedName()), table.getName());
       assertEquals(1L, eventsByTable.get(table.getId()), table.getName());
@@ -832,20 +843,40 @@ public class AssetsTabVersioningIT {
       String name,
       TagLabel tableLabel,
       TagLabel columnLabel) {
+    return SdkClients.adminClient()
+        .tables()
+        .create(tableRequest(ns, schema, name, tableLabel, columnLabel));
+  }
+
+  private static CreateTable tableRequest(
+      TestNamespace ns,
+      DatabaseSchema schema,
+      String name,
+      TagLabel tableLabel,
+      TagLabel columnLabel) {
     Column column =
         new Column()
             .withName(COLUMN)
             .withDataType(ColumnDataType.BIGINT)
             .withTags(labels(columnLabel));
     Column otherColumn = new Column().withName(OTHER_COLUMN).withDataType(ColumnDataType.STRING);
+    return new CreateTable()
+        .withName(ns.shortPrefix(name))
+        .withDatabaseSchema(schema.getFullyQualifiedName())
+        .withColumns(List.of(column, otherColumn))
+        .withTags(labels(tableLabel));
+  }
+
+  /** Every table of the schema, read in one list call with {@code fields}. */
+  private static List<Table> tablesOf(DatabaseSchema schema, String fields) {
     return SdkClients.adminClient()
         .tables()
-        .create(
-            new CreateTable()
-                .withName(ns.shortPrefix(name))
-                .withDatabaseSchema(schema.getFullyQualifiedName())
-                .withColumns(List.of(column, otherColumn))
-                .withTags(labels(tableLabel)));
+        .list(
+            new ListParams()
+                .setDatabaseSchema(schema.getFullyQualifiedName())
+                .setFields(fields)
+                .setLimit(LARGE_SELECTION + 10))
+        .getData();
   }
 
   private static Table createAssetTable(

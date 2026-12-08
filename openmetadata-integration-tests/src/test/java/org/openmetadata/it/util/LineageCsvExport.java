@@ -46,6 +46,7 @@ public final class LineageCsvExport {
     final String csv =
         Awaitility.await("lineage export of " + fqn)
             .atMost(EXPORT_TIMEOUT)
+            .pollDelay(Duration.ZERO)
             .pollInterval(Duration.ofSeconds(1))
             .until(() -> exportOnce(entityType, fqn), Optional::isPresent)
             .orElseThrow();

@@ -41,8 +41,10 @@ public interface JobDAO {
     } catch (Exception e) {
       throw new IllegalArgumentException("jobArgs must be a valid JSON string");
     }
-    return insertJobInternal(
-        jobType, handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    long jobId =
+        insertJobInternal(jobType, handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    GenericBackgroundWorker.signalJobInserted();
+    return jobId;
   }
 
   @ConnectionAwareSqlUpdate(

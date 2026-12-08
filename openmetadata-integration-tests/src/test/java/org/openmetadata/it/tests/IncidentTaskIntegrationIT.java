@@ -1019,6 +1019,7 @@ public class IncidentTaskIntegrationIT {
     UUID[] secondStateId = new UUID[1];
     await()
         .atMost(TASK_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
@@ -1173,6 +1174,7 @@ public class IncidentTaskIntegrationIT {
       OpenMetadataClient client, TestCase testCase, UUID expectedIncidentId) {
     await()
         .atMost(TASK_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
@@ -1207,6 +1209,7 @@ public class IncidentTaskIntegrationIT {
 
     await()
         .atMost(TASK_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
@@ -1230,6 +1233,7 @@ public class IncidentTaskIntegrationIT {
 
     await()
         .atMost(TASK_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
@@ -1295,6 +1299,7 @@ public class IncidentTaskIntegrationIT {
       String expectedAssignee) {
     await()
         .atMost(TASK_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {

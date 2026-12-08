@@ -379,7 +379,8 @@ public class TestCaseExportFilterIT {
   private void awaitIndexed(String tableFqn, int total, int failed) {
     Awaitility.await("test cases and their results are indexed")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -450,7 +451,8 @@ public class TestCaseExportFilterIT {
   private JsonNode awaitExport(String jobId) throws Exception {
     return Awaitility.await("export " + jobId + " completes")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .until(
             () -> MAPPER.readTree(exportBody("/v1/csvAsyncJobs/" + jobId)),
             job -> "COMPLETED".equals(job.path("status").asText()));

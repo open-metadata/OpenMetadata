@@ -35,7 +35,7 @@ public final class CsvJobClient {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
   private static final Duration JOB_TIMEOUT = Duration.ofMinutes(2);
-  private static final Duration POLL_INTERVAL = Duration.ofSeconds(2);
+  private static final Duration POLL_INTERVAL = Duration.ofMillis(250);
 
   private final String baseUrl;
 
@@ -76,6 +76,7 @@ public final class CsvJobClient {
   public JsonNode awaitJobStatus(String jobId, String expectedStatus) {
     Awaitility.await()
         .atMost(JOB_TIMEOUT)
+        .pollDelay(Duration.ZERO)
         .pollInterval(POLL_INTERVAL)
         .until(() -> expectedStatus.equals(fetchJob(jobId).path("status").asText()));
     return fetchJob(jobId);
