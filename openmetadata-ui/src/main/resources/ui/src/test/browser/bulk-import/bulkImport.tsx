@@ -524,6 +524,18 @@ export const previewChanges = async (
   return csv.requests[sent];
 };
 
+/**
+ * Next on a grid nobody edited: the preview already validated exactly these rows, so the page moves
+ * on with that dry run's result, sends no other, and shows the Update button.
+ */
+export const continueWithPreview = async (csv: CsvImportServer) => {
+  const sent = csv.requests.length;
+  await userEvent.click(button('Next'));
+
+  await expect.element(button('Update')).toBeVisible();
+  expect(csv.requests).toHaveLength(sent);
+};
+
 /** The result step: the counts, then each row's detail, in order. */
 export const expectResult = async (details: string[]) => {
   const count = String(details.length);
