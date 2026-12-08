@@ -76,6 +76,7 @@ const AppModeSwitcherTrigger: FC<AppModeSwitcherTriggerProps> = ({
       onClick={onClick}>
       {isAiMode ? (
         <AppModeAi
+          aria-hidden={false}
           aria-label={aiLabel}
           data-testid="app-mode-trigger-icon-ai"
           role="img"

@@ -146,9 +146,8 @@ import securitydefault from '../assets/img/service-icon-security-default.svg';
 import synapse from '../assets/img/service-icon-synapse.webp';
 import brandClassBase from './BrandData/BrandClassBase';
 
-// Same blue as the remaining legacy default-service logos; an image URL cannot
-// read theme tokens.
-const DEFAULT_SERVICE_ICON_COLOR = '#0968DA';
+// Same blue as the remaining legacy default-service logos.
+const DEFAULT_SERVICE_ICON_COLOR = '#0968DA'; // style-guard-allow: an image URL cannot read theme tokens
 const dashboarddefault = Dashboard;
 const pipelinedefault = PipelineFilled;
 const topicdefault = Topic;
