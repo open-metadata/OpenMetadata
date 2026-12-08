@@ -1122,44 +1122,29 @@ class AuthenticationCodeFlowHandlerTest {
     assertDoesNotThrow(() -> handler.handleLogin(request, response));
   }
 
-  @Test
-  void handleLogin_mcpFlow_dropsPromptNone() throws Exception {
-    // prompt=none tells the IdP to fail rather than interact. An MCP client just opened a fresh
-    // browser context so the user can log in, so propagating it guarantees login_required and
-    // the MCP OAuth flow can never complete (#32671).
+  @ParameterizedTest
+  @ValueSource(strings = {MCP_CALLBACK, "/auth/callback"})
+  void handleLogin_configuredPromptNone_isNotSent(String redirectPath) throws Exception {
+    // Sent on every sign-in, prompt=none leaves a user without a provider session no way to log in:
+    // login_required lands on /signin and auto-redirect repeats the request. The browser's own
+    // one-off silent request is a different path, covered by the promptNoneRequest tests below.
     stubOidcConfigForLogin();
     stubProviderMetadataForLogin();
     when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
-        .thenReturn(TEST_SERVER_URL + MCP_CALLBACK);
+        .thenReturn(TEST_SERVER_URL + redirectPath);
     AuthenticationCodeFlowHandler handler = createLoginHandler();
-    setField(handler, "promptType", "none");
+    setField(handler, "promptType", AuthenticationCodeFlowHandler.normalizePrompt("none"));
 
     handler.handleLogin(request, response);
 
-    assertFalse(capturedLoginRedirect().contains("prompt=none"));
-  }
-
-  @Test
-  void handleLogin_webFlow_keepsPromptNone() throws Exception {
-    // Silent auth stays available to the browser app, where the /signin fallback handles a
-    // login_required response.
-    stubOidcConfigForLogin();
-    stubProviderMetadataForLogin();
-    when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
-        .thenReturn(TEST_SERVER_URL + "/auth/callback");
-    AuthenticationCodeFlowHandler handler = createLoginHandler();
-    setField(handler, "promptType", "none");
-
-    handler.handleLogin(request, response);
-
-    assertTrue(capturedLoginRedirect().contains("prompt=none"));
+    String location = capturedLoginRedirect();
+    assertFalse(location.contains("prompt="), location);
   }
 
   @Test
   void handleLogin_mcpFlow_keepsNonSilentPromptValues() throws Exception {
-    // prompt=login/consent are deliberate admin policy (force re-auth or re-consent). Only the
-    // silent-auth value is suppressed for MCP; suppressing all of them would silently bypass a
-    // compliance setting.
+    // prompt=login/consent are deliberate admin policy (force re-auth or re-consent), so MCP keeps
+    // them; dropping them would silently bypass a compliance setting.
     stubOidcConfigForLogin();
     stubProviderMetadataForLogin();
     when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
@@ -1185,10 +1170,13 @@ class AuthenticationCodeFlowHandlerTest {
   }
 
   @Test
-  void normalizePrompt_treatsBlankAsUnset() {
+  void normalizePrompt_treatsBlankAndNoneAsUnset() {
     assertNull(AuthenticationCodeFlowHandler.normalizePrompt(null));
     assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" "));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt("none"));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" NONE "));
     assertEquals("login", AuthenticationCodeFlowHandler.normalizePrompt("login"));
+    assertEquals("consent", AuthenticationCodeFlowHandler.normalizePrompt(" consent "));
   }
 
   @Test

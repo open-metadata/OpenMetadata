@@ -39,11 +39,29 @@ import {
   TOPIC_HOVER_CARD_CONFIG,
   WORKSHEET_HOVER_CARD_CONFIG,
 } from './dataAssetHoverCard.configs';
+import {
+  CLASSIFICATION_HOVER_CARD_CONFIG,
+  DATA_CONTRACT_HOVER_CARD_CONFIG,
+  DATA_PRODUCT_HOVER_CARD_CONFIG,
+  DOMAIN_HOVER_CARD_CONFIG,
+  GLOSSARY_HOVER_CARD_CONFIG,
+  GLOSSARY_TERM_HOVER_CARD_CONFIG,
+  ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG,
+  POLICY_HOVER_CARD_CONFIG,
+  TAG_HOVER_CARD_CONFIG,
+} from './governanceHoverCard.configs';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
   getTableHoverCardView,
 } from './hoverCard.utils';
+import {
+  createServiceHoverCardConfig,
+  DATABASE_HOVER_CARD_CONFIG,
+  DATABASE_SCHEMA_HOVER_CARD_CONFIG,
+  INGESTION_PIPELINE_HOVER_CARD_CONFIG,
+  SERVICE_HOVER_CARD_TYPES,
+} from './serviceHoverCard.configs';
 
 // The live facts load their builders on first use: see hoverCard.facts.
 const loadFacts = () => import('./hoverCard.facts');
@@ -142,4 +160,28 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
   [EntityType.FILE]: FILE_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.SPREADSHEET]: SPREADSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.WORKSHEET]: WORKSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE]: DATABASE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE_SCHEMA]:
+    DATABASE_SCHEMA_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.INGESTION_PIPELINE]:
+    INGESTION_PIPELINE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DOMAIN]: DOMAIN_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATA_PRODUCT]: DATA_PRODUCT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.GLOSSARY]: GLOSSARY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.GLOSSARY_TERM]:
+    GLOSSARY_TERM_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.CLASSIFICATION]:
+    CLASSIFICATION_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TAG]: TAG_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATA_CONTRACT]:
+    DATA_CONTRACT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.POLICY]: POLICY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.ONTOLOGY_CONCEPT]:
+    ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG as HoverCardConfig,
+  ...Object.fromEntries(
+    SERVICE_HOVER_CARD_TYPES.map((entityType) => [
+      entityType,
+      createServiceHoverCardConfig(entityType) as HoverCardConfig,
+    ])
+  ),
 };

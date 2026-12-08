@@ -45,6 +45,14 @@ interface TagGroupProps
   size?: 'sm' | 'md' | 'lg';
 }
 
+/**
+ * **What it is:** selectable or removable tags (`TagGroup` > `TagList` > `Tag`).
+ *
+ * **Use for** values the user picks or removes. **Don't use** for read-only labels (`Badge`) or
+ * entity tags (`ClassificationTag`, `GlossaryTag`, …).
+ *
+ * **Typography:** `size="sm"` 12/500.
+ */
 export const TagGroup = ({
   label,
   selectionMode = 'none',

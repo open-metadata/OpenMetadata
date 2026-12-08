@@ -11,6 +11,8 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | Config and view types | `src/utils/entity/hover-card/hoverCard.types.ts` |
 | The registry, and the Table and Column configs | `src/utils/entity/hover-card/hoverCard.configs.ts` |
 | The other data asset configs (topic … worksheet) | `src/utils/entity/hover-card/dataAssetHoverCard.configs.ts` |
+| Services (13 kinds, one config), database, schema, ingestion pipeline | `src/utils/entity/hover-card/serviceHoverCard.configs.ts` |
+| Governance: domain, data product, glossary, glossary term, classification, tag, data contract, policy, ontology concept | `src/utils/entity/hover-card/governanceHoverCard.configs.ts` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
 | Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
@@ -51,6 +53,19 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 - Row kinds: `people`, `tags`, `domains`, `metrics` (MetricTag chips) and `text` (one value, such as
   a storage path; `getTextRows` omits it when there is no value). `badges` with `visualText` draw an
   endpoint's method and path; `code` draws a one-line preview such as a query's SQL.
+  `visualTags` draws tag chips in the same slot, such as a tag card's own chip in its colour.
+- Governance types are not data assets: their cards (`getGovernanceHoverCardView`) show no Owner
+  row unless the type lists one, and hide an empty people row.
+- `iconSrc` puts a logo in the icon tile in place of the type glyph (a service's connector logo
+  from `serviceUtilClassBase.getServiceLogo`); the glyph stays the fallback if the image fails.
+- A count of children is a live fact reading the list endpoint's `paging.total`, never a `fields`
+  array that would list every child: schemas and tables ask with `limit=0`; a service's pipeline
+  count comes from the same request as its last run (see the cache record's v2 amendment). A
+  count the entity carries (`termCount`, `usageCount`) is asked for in `fields`; a domain's
+  sub-domains and a domain's or data product's assets are counted by search, as on their pages
+  (v3 amendment). The one exception is an ontology concept's hierarchy: its API has no count
+  endpoint, so the card lists `superClasses`/`subClasses`, and re-fetches without them when the
+  server refuses a hierarchy past its 10,000-axiom cap.
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

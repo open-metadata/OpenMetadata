@@ -44,7 +44,7 @@ export type HoverCardRow =
       id: string;
       label: string;
       people: EntityReference[];
-      /** The owner row of a data asset stays and shows "—". */
+      /** The owner row of a data asset stays and shows "--". */
       showWhenEmpty?: boolean;
     }
   | {
@@ -80,6 +80,8 @@ export type HoverCardRow =
 export interface HoverCardView {
   /** Picks the icon in the tile; the card component owns the type → icon map. */
   entityType: string;
+  /** A logo in the icon tile in place of the type glyph, such as a service's connector. */
+  iconSrc?: string;
   typeLabel: string;
   title: string;
   path: string[];
@@ -88,6 +90,8 @@ export interface HoverCardView {
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
   visualText?: string;
+  /** Tag chips beside the badges, such as a tag card's own chip in its colour. */
+  visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
   pills: ContextCardPill[];
