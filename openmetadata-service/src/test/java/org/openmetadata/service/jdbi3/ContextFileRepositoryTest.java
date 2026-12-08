@@ -329,15 +329,16 @@ class ContextFileRepositoryTest {
     EntityReference table = asset(Entity.TABLE);
     EntityReference dashboard = asset(Entity.DASHBOARD);
 
-    List<EntityReference> linked =
-        ContextFileRepository.withRelatedEntities(List.of(table), List.of(table, dashboard));
-    List<EntityReference> unlinked =
-        ContextFileRepository.withoutRelatedEntities(linked, List.of(table));
-
-    assertEquals(List.of(table, dashboard), linked);
-    assertEquals(linked, ContextFileRepository.withRelatedEntities(linked, List.of(dashboard)));
-    assertEquals(List.of(dashboard), unlinked);
-    assertEquals(unlinked, ContextFileRepository.withoutRelatedEntities(unlinked, List.of(table)));
+    assertEquals(
+        List.of(dashboard),
+        ContextFileRepository.assetsToLink(List.of(table), List.of(table, dashboard, dashboard)));
+    assertEquals(
+        List.of(), ContextFileRepository.assetsToLink(List.of(table, dashboard), List.of(table)));
+    assertEquals(
+        List.of(table),
+        ContextFileRepository.assetsToUnlink(List.of(table, dashboard), List.of(table)));
+    assertEquals(
+        List.of(), ContextFileRepository.assetsToUnlink(List.of(dashboard), List.of(table)));
   }
 
   @Test

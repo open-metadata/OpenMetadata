@@ -2,11 +2,12 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial); v2 2026-12-07 (allow-listed types, unknown assets 404,
-  links kept out of search)
+  links kept out of search); v3 2026-12-08 (link endpoints write one edge per asset, unversioned)
 - **Deciders:** Karan Hotchandani
 - **Guard:** `ContextFileIT` (`testRelatedEntitiesLinkAFileToAnAsset`,
   `testAnAssetListsOnlyTheLinkedFilesTheCallerMaySee`,
-  `testRelatedEntitiesEndpointsAddAndRemoveIdempotently`, `testRelatedEntitiesRejectAUser`,
+  `testRelatedEntitiesEndpointsAddAndRemoveIdempotently`,
+  `testConcurrentLinkAndUnlinkCallsKeepEveryChange`, `testRelatedEntitiesRejectAUser`,
   `testRelatedEntitiesRejectKnowledgeEntities`, `testRelatedEntitiesRefuseAnAssetThatDoesNotExist`,
   `testRelatedEntitiesEndpointsNeedEditAllOnTheFile`,
   `testALinkToAnAssetTheCallerMayNotViewIsHiddenAndKept`,
@@ -51,10 +52,13 @@ not be found from the table.
 - **Linking from the asset.** `PUT` and `DELETE /v1/contextCenter/drive/files/{id}/relatedEntities`
   take a list of asset references and add or remove them; an asset already linked, or not linked,
   changes nothing. They need `EditAll` on the file, as an article's usage endpoints need on the
-  article, and a caller the file's sharing hides gets the same refusal as a read. They apply the
-  change as a PATCH of `relatedEntities`, so it is versioned, evented and reindexed, and a link to
-  an asset the caller may not view is kept. Both answer 200 with the file as the Documents list
-  reads it.
+  article, and a caller the file's sharing hides gets the same refusal as a read. Each inserts or
+  deletes only the requested assets' edges, as an article's usage endpoints and a follow do, never
+  a rewrite of the whole list: two calls on one file at once would otherwise both read the old
+  list, and the later write would drop the earlier call's link. So, like a follow, a link records
+  a change event and reindexes the file but is not a new version of it. A link to an asset the
+  caller may not view is never touched. Both answer 200 with the file as the Documents list reads
+  it. A PATCH of `relatedEntities` still replaces the whole list as a versioned edit.
 - **Reading.** `relatedEntities` needs `ViewBasic`, like the other relationship fields, and lists
   only assets the caller may view.
 - **Never from search.** The `contextFile` search document leaves `relatedEntities` out

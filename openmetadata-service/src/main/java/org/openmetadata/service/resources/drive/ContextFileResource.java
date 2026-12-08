@@ -10,8 +10,6 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.json.Json;
-import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -47,7 +45,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.UnaryOperator;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
@@ -965,11 +962,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       List<EntityReference> assets) {
-    return changeRelatedEntities(
-        uriInfo,
-        securityContext,
-        id,
-        linked -> ContextFileRepository.withRelatedEntities(linked, assets));
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.linkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
   }
 
   @DELETE
@@ -997,24 +992,18 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       List<EntityReference> assets) {
-    return changeRelatedEntities(
-        uriInfo,
-        securityContext,
-        id,
-        linked -> ContextFileRepository.withoutRelatedEntities(linked, assets));
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.unlinkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
   }
 
   /**
-   * Links or unlinks assets as a PATCH of relatedEntities, so the change is versioned, evented and
-   * reindexed like any other edit, and a link the caller cannot see is kept. EditAll on the file,
-   * as an article's usage endpoints ask of the article
+   * EditAll on the file, as an article's usage endpoints ask of the article, and a file its sharing
+   * hides is refused as a read would be
    * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
    */
-  private Response changeRelatedEntities(
-      UriInfo uriInfo,
-      SecurityContext securityContext,
-      UUID id,
-      UnaryOperator<List<EntityReference>> change) {
+  private void authorizeRelatedEntitiesChange(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id) {
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.EDIT_ALL),
@@ -1024,22 +1013,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             uriInfo,
             securityContext,
             id,
-            ContextFileVisibility.guardFields(FIELD_RELATED_ENTITIES),
+            ContextFileVisibility.guardFields(""),
             Include.NON_DELETED);
     ContextFileVisibility.enforceVisibility(file, securityContext);
-    Response patched =
-        patchInternal(
-            uriInfo,
-            securityContext,
-            id,
-            relatedEntitiesPatch(change.apply(file.getRelatedEntities())));
-    return Response.fromResponse(patched).entity(listRow(uriInfo, securityContext, id)).build();
-  }
-
-  private static JsonPatch relatedEntitiesPatch(List<EntityReference> assets) {
-    return Json.createPatchBuilder()
-        .add("/" + FIELD_RELATED_ENTITIES, JsonUtils.readJson(JsonUtils.pojoToJson(assets)))
-        .build();
   }
 
   private Asset resolveAsset(ContextFile file) {

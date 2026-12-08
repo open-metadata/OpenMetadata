@@ -5,6 +5,8 @@ import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.context.center.MemoryExtractionState.NEVER_EXTRACTED;
 import static org.openmetadata.service.jdbi3.FolderRepository.FOLDER_ENTITY;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
+import static org.openmetadata.service.util.EntityUtil.fieldAdded;
+import static org.openmetadata.service.util.EntityUtil.fieldDeleted;
 import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescription;
 
 import com.google.common.collect.Lists;
@@ -31,6 +33,7 @@ import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
@@ -47,6 +50,7 @@ import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
 import org.openmetadata.service.context.center.MemorySourceSharing;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -172,9 +176,13 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
     file.setRelatedEntities(
         fields.contains(FIELD_RELATED_ENTITIES)
-            ? findFrom(file.getId(), CONTEXT_FILE_ENTITY, Relationship.RELATED_TO, null)
+            ? linkedAssets(file.getId())
             : file.getRelatedEntities());
     fetchAndSetNeverExtracted(List.of(file), fields);
+  }
+
+  private List<EntityReference> linkedAssets(UUID fileId) {
+    return findFrom(fileId, CONTEXT_FILE_ENTITY, Relationship.RELATED_TO, null);
   }
 
   @Override
@@ -544,24 +552,90 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
                 .values());
   }
 
-  /** {@code linked} with {@code assets} added; an asset already linked changes nothing. */
-  public static List<EntityReference> withRelatedEntities(
-      List<EntityReference> linked, List<EntityReference> assets) {
-    Set<UUID> linkedIds =
-        listOrEmpty(linked).stream().map(EntityReference::getId).collect(Collectors.toSet());
-    List<EntityReference> all = new ArrayList<>(listOrEmpty(linked));
-    listOrEmpty(assets).stream()
-        .filter(asset -> asset.getId() == null || !linkedIds.contains(asset.getId()))
-        .forEach(all::add);
-    return all;
+  /**
+   * Links each asset through its own relationship row, so concurrent calls on one file never undo
+   * each other; an asset already linked is skipped. Like a follow, it records a change event but
+   * not a new version (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  @Transaction
+  public void linkRelatedEntities(String updatedBy, UUID fileId, List<EntityReference> assets) {
+    ContextFile file = find(fileId, Include.NON_DELETED);
+    List<EntityReference> added =
+        assetsToLink(
+            linkedAssets(fileId), requireExistingAssets(requireAssets(listOrEmpty(assets))));
+    added.forEach(
+        asset ->
+            addRelationship(
+                asset.getId(),
+                fileId,
+                asset.getType(),
+                CONTEXT_FILE_ENTITY,
+                Relationship.RELATED_TO));
+    recordLinkChange(updatedBy, file, linkChange(file, added, List.of()));
   }
 
-  /** {@code linked} without {@code assets}; an asset that is not linked changes nothing. */
-  public static List<EntityReference> withoutRelatedEntities(
+  /** Deletes only the requested assets' relationship rows; an asset not linked is skipped. */
+  @Transaction
+  public void unlinkRelatedEntities(String updatedBy, UUID fileId, List<EntityReference> assets) {
+    ContextFile file = find(fileId, Include.NON_DELETED);
+    List<EntityReference> removed = assetsToUnlink(linkedAssets(fileId), assets);
+    removed.forEach(
+        asset ->
+            deleteRelationship(
+                asset.getId(),
+                asset.getType(),
+                fileId,
+                CONTEXT_FILE_ENTITY,
+                Relationship.RELATED_TO));
+    recordLinkChange(updatedBy, file, linkChange(file, List.of(), removed));
+  }
+
+  /** {@code assets} not in {@code linked}, each once. */
+  static List<EntityReference> assetsToLink(
       List<EntityReference> linked, List<EntityReference> assets) {
-    Set<UUID> removed =
-        listOrEmpty(assets).stream().map(EntityReference::getId).collect(Collectors.toSet());
-    return listOrEmpty(linked).stream().filter(ref -> !removed.contains(ref.getId())).toList();
+    Set<UUID> linkedIds = idsOf(linked);
+    return listOrEmpty(distinctById(assets)).stream()
+        .filter(asset -> !linkedIds.contains(asset.getId()))
+        .toList();
+  }
+
+  /** The links in {@code linked} that {@code assets} names. */
+  static List<EntityReference> assetsToUnlink(
+      List<EntityReference> linked, List<EntityReference> assets) {
+    Set<UUID> requestedIds = idsOf(assets);
+    return listOrEmpty(linked).stream().filter(ref -> requestedIds.contains(ref.getId())).toList();
+  }
+
+  private static Set<UUID> idsOf(List<EntityReference> refs) {
+    return listOrEmpty(refs).stream().map(EntityReference::getId).collect(Collectors.toSet());
+  }
+
+  private static ChangeDescription linkChange(
+      ContextFile file, List<EntityReference> added, List<EntityReference> removed) {
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(file.getVersion());
+    if (!added.isEmpty()) {
+      fieldAdded(change, FIELD_RELATED_ENTITIES, added);
+    }
+    if (!removed.isEmpty()) {
+      fieldDeleted(change, FIELD_RELATED_ENTITIES, removed);
+    }
+    return change;
+  }
+
+  /**
+   * Reindexes the file and records the change event the request would have, timed now: the
+   * response is the file, so the event filter cannot take it from the body.
+   */
+  private void recordLinkChange(String updatedBy, ContextFile file, ChangeDescription change) {
+    if (!isNullOrEmptyChangeDescription(change)) {
+      file.setChangeDescription(change);
+      file.setIncrementalChangeDescription(change);
+      postUpdate(file, file);
+      ChangeEvent event =
+          ChangeEventHandler.entityChangeEvent(updatedBy, EventType.ENTITY_UPDATED, file)
+              .withTimestamp(System.currentTimeMillis());
+      daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(event));
+    }
   }
 
   @Override

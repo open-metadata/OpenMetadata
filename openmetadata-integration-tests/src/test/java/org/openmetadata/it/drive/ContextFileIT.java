@@ -20,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -842,6 +847,51 @@ class ContextFileIT {
     assertEquals(
         removed.getVersion(), removedAgain.getVersion(), "unlinking twice changes nothing");
     assertTrue(getFile(rest, file.getId(), "relatedEntities").getRelatedEntities().isEmpty());
+  }
+
+  @Test
+  void testConcurrentLinkAndUnlinkCallsKeepEveryChange(TestNamespace ns) throws Exception {
+    List<Table> tables =
+        List.of(createTable(ns), createTable(ns), createTable(ns), createTable(ns));
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("concurrent-links")));
+    EntityReference unlinked = tables.getFirst().getEntityReference();
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(unlinked));
+    List<Table> linked = tables.subList(1, tables.size());
+    List<Callable<ContextFile>> calls = new ArrayList<>();
+    calls.add(() -> changeLinks(HttpMethod.DELETE, file.getId(), List.of(unlinked)));
+    linked.forEach(
+        table ->
+            calls.add(
+                () ->
+                    changeLinks(
+                        HttpMethod.PUT, file.getId(), List.of(table.getEntityReference()))));
+    long since = System.currentTimeMillis();
+
+    ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+    try {
+      for (Future<ContextFile> call : pool.invokeAll(calls)) {
+        call.get();
+      }
+    } finally {
+      pool.shutdown();
+    }
+
+    ContextFile stored = getFile(RestClient.admin(), file.getId(), "relatedEntities");
+    assertEquals(
+        linked.stream().map(Table::getId).collect(Collectors.toSet()),
+        Set.copyOf(linkedIds(stored)),
+        "no call may drop or bring back another call's link");
+    assertEquals(file.getVersion(), stored.getVersion(), "a link is not a new version");
+    assertEquals(
+        calls.size(),
+        ChangeEventLog.awaitUpdateAuthors(
+                Entity.CONTEXT_FILE,
+                file.getId(),
+                ContextFileRepository.FIELD_RELATED_ENTITIES,
+                since,
+                calls.size())
+            .size(),
+        "every link and unlink is still recorded as a change event");
   }
 
   @Test
