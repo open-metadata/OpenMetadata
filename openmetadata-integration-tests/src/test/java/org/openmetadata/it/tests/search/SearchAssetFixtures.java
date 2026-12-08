@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
@@ -17,6 +18,8 @@ import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.factories.GlossaryTermTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
@@ -36,9 +39,19 @@ import org.openmetadata.schema.api.data.CreateMlModel;
 import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.data.CreateStoredProcedure;
 import org.openmetadata.schema.api.data.StoredProcedureCode;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TagLabel.TagSource;
+import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -53,7 +66,16 @@ import org.openmetadata.service.Entity;
 public final class SearchAssetFixtures {
 
   public static final String DATA_ASSET_INDEX = "dataAsset";
-  private static final String DELETED = "deleted";
+  public static final String DELETED = "deleted";
+  public static final String QUERY = "query";
+  public static final String HITS = "hits";
+  public static final String AGGREGATIONS = "aggregations";
+  public static final String BUCKETS = "buckets";
+  public static final String KEY = "key";
+
+  /** The prefix the server's typed-keys response puts on a terms aggregation's name. */
+  public static final String TERMS_AGGREGATION_PREFIX = "sterms#";
+
   private static final String BOOL = "bool";
   private static final String VALUES = "values";
   private static final String VALUE = "value";
@@ -142,18 +164,44 @@ public final class SearchAssetFixtures {
   }
 
   static String createApiCollectionFqn(TestNamespace ns) {
+    return createApiCollection(ns).getFullyQualifiedName();
+  }
+
+  static EntityInterface<?> createApiCollection(TestNamespace ns) {
     return client()
         .apiCollections()
         .create(
             new CreateAPICollection()
                 .withName(ns.prefix("collection"))
-                .withService(APIServiceTestFactory.createRest(ns).getFullyQualifiedName()))
-        .getFullyQualifiedName();
+                .withService(APIServiceTestFactory.createRest(ns).getFullyQualifiedName()));
+  }
+
+  static EntityInterface<?> createDataProduct(TestNamespace ns) {
+    return createDataProduct(ns, createDomain(ns, "ProductDomain"));
+  }
+
+  /** A term in its own glossary, so repeated calls in one test never collide on the name. */
+  static EntityInterface<?> createGlossaryTerm(TestNamespace ns) {
+    return GlossaryTermTestFactory.createSimple(
+        ns, GlossaryTestFactory.createWithName(ns, uniqueName("glossary")));
   }
 
   static EntityInterface<?> createMetric(TestNamespace ns) {
+    return createMetric(ns, ns.prefix(uniqueName("metric")));
+  }
+
+  static EntityInterface<?> createMetric(TestNamespace ns, String name) {
     return ns.trackRoot(
-        Entity.METRIC, client().metrics().create(new CreateMetric().withName(ns.prefix("metric"))));
+        Entity.METRIC, client().metrics().create(new CreateMetric().withName(name)));
+  }
+
+  /** A tag in its own classification, so repeated calls in one test never collide on the name. */
+  static Tag createTag(TestNamespace ns) {
+    return createTag(ns, uniqueName("tag"));
+  }
+
+  static String uniqueName(String base) {
+    return base + "_" + UUID.randomUUID().toString().substring(0, 8);
   }
 
   static Tag createTag(TestNamespace ns, String name) {
@@ -194,11 +242,19 @@ public final class SearchAssetFixtures {
   }
 
   /** {@code filter} ANDed with an ids query, in the {@code query.bool.must} shape Explore sends. */
-  static Map<String, Object> pinned(Map<String, Object> filter, Collection<String> ids) {
-    return Map.of("query", must(List.of(filter, Map.of("ids", Map.of(VALUES, List.copyOf(ids))))));
+  public static Map<String, Object> pinned(Map<String, Object> filter, Collection<String> ids) {
+    return query(must(List.of(filter, idsQuery(ids))));
   }
 
-  static Map<String, Object> term(String field, Object value) {
+  public static Map<String, Object> query(Map<String, Object> clause) {
+    return Map.of(QUERY, clause);
+  }
+
+  public static Map<String, Object> idsQuery(Collection<String> ids) {
+    return Map.of("ids", Map.of(VALUES, List.copyOf(ids)));
+  }
+
+  public static Map<String, Object> term(String field, Object value) {
     return Map.of("term", Map.of(field, value));
   }
 
@@ -206,11 +262,11 @@ public final class SearchAssetFixtures {
     return Map.of("exists", Map.of("field", field));
   }
 
-  static Map<String, Object> must(List<Map<String, Object>> clauses) {
+  public static Map<String, Object> must(List<Map<String, Object>> clauses) {
     return Map.of(BOOL, Map.of("must", clauses));
   }
 
-  static Map<String, Object> should(List<Map<String, Object>> clauses) {
+  public static Map<String, Object> should(List<Map<String, Object>> clauses) {
     return Map.of(BOOL, Map.of("should", clauses));
   }
 
@@ -232,6 +288,24 @@ public final class SearchAssetFixtures {
   /** Ids {@code GET /v1/search/query} returns for the query text, filter and extra params. */
   public static Set<String> searchIds(
       String index, String query, String queryFilter, Map<String, String> params) {
+    Set<String> ids = new HashSet<>();
+    hits(search(index, query, queryFilter, params))
+        .forEach(hit -> ids.add(hit.path("_id").asText()));
+    return ids;
+  }
+
+  public static JsonNode hits(JsonNode response) {
+    return response.path(HITS).path(HITS);
+  }
+
+  /** The buckets of the terms aggregation the server named after {@code field}. */
+  public static JsonNode termsBuckets(JsonNode response, String field) {
+    return response.path(AGGREGATIONS).path(TERMS_AGGREGATION_PREFIX + field).path(BUCKETS);
+  }
+
+  /** The raw {@code GET /v1/search/query} response for the query text, filter and extra params. */
+  public static JsonNode search(
+      String index, String query, String queryFilter, Map<String, String> params) {
     RequestOptions options =
         RequestOptions.builder()
             .queryParam("q", query)
@@ -240,17 +314,21 @@ public final class SearchAssetFixtures {
             .queryParam("query_filter", queryFilter)
             .queryParams(params)
             .build();
-    JsonNode response =
-        client()
-            .getHttpClient()
-            .execute(HttpMethod.GET, "/v1/search/query", null, JsonNode.class, options);
-    Set<String> ids = new HashSet<>();
-    response.path("hits").path("hits").forEach(hit -> ids.add(hit.path("_id").asText()));
-    return ids;
+    return client()
+        .getHttpClient()
+        .execute(HttpMethod.GET, "/v1/search/query", null, JsonNode.class, options);
   }
 
   static Set<String> awaitIds(Map<String, Object> queryFilter, Predicate<Set<String>> expected) {
     return awaitResult("dataAsset hits for " + queryFilter, () -> searchIds(queryFilter), expected);
+  }
+
+  /**
+   * Polls until every id is searchable. An exact-set check passes as soon as the excluded docs are
+   * missing, so it proves an exclusion only after those docs are known to be in the index.
+   */
+  static void awaitIndexed(Collection<String> ids) {
+    awaitIds(query(idsQuery(ids)), found -> found.containsAll(ids));
   }
 
   /** Polls {@code probe} until {@code expected} accepts its result, while indexing settles. */
@@ -279,6 +357,97 @@ public final class SearchAssetFixtures {
             "/v1/" + collection + "/" + entity.getId(),
             operations,
             JsonNode.class);
+  }
+
+  /** Applies the JSON-patch {@code operations} to {@code entity} and returns its id. */
+  @SafeVarargs
+  static String patched(
+      String collection, EntityInterface<?> entity, Map<String, Object>... operations) {
+    patch(collection, entity, operations(operations));
+    return entity.getId().toString();
+  }
+
+  @SafeVarargs
+  static JsonNode operations(Map<String, Object>... operations) {
+    return JsonUtils.valueToTree(List.of(operations));
+  }
+
+  static Map<String, Object> tagsOp(TagLabel... labels) {
+    return addOperation("/tags", List.of(labels));
+  }
+
+  static Map<String, Object> domainOp(Domain domain) {
+    return addOperation("/domains", List.of(reference(domain.getId().toString(), Entity.DOMAIN)));
+  }
+
+  static Map<String, Object> ownerOp(User owner) {
+    return addOperation("/owners", List.of(reference(owner.getId().toString(), Entity.USER)));
+  }
+
+  static Map<String, Object> displayNameOp(String displayName) {
+    return addOperation("/displayName", displayName);
+  }
+
+  static Map<String, Object> certificationOp(String tagFqn) {
+    return addOperation(
+        "/certification", new AssetCertification().withTagLabel(classification(tagFqn)));
+  }
+
+  static Map<String, Object> reference(String id, String type) {
+    return Map.of("id", id, "type", type);
+  }
+
+  static TagLabel classification(String tagFqn) {
+    return label(tagFqn, TagSource.CLASSIFICATION);
+  }
+
+  static Domain createDomain(TestNamespace ns, String displayName) {
+    return ns.trackRoot(
+        Entity.DOMAIN,
+        client()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix(uniqueName("domain")))
+                    .withDisplayName(uniqueName(displayName))
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription(DESCRIPTION)));
+  }
+
+  static DataProduct createDataProduct(TestNamespace ns, Domain domain) {
+    return ns.trackRoot(
+        Entity.DATA_PRODUCT,
+        client()
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix(uniqueName("product")))
+                    .withDisplayName(uniqueName("ExploreProduct"))
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withDescription(DESCRIPTION)));
+  }
+
+  static void addAsset(DataProduct product, Table table) {
+    client()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + product.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference())),
+            Void.class);
+  }
+
+  static User createOwner(TestNamespace ns) {
+    String name = uniqueName("exploreowner");
+    return ns.trackRoot(
+        Entity.USER,
+        client()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.om.org")
+                    .withDisplayName(uniqueName("ExploreOwner"))));
   }
 
   static OpenMetadataClient client() {

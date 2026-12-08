@@ -22,7 +22,7 @@ import { Locator, page, userEvent } from 'vitest/browser';
 import { EntityStatus } from '../../../generated/entity/data/searchIndex';
 import { User } from '../../../generated/entity/teams/user';
 import '../entity-matrix/entityMatrix';
-import { SearchCorpus, serveSearch } from '../fixtures/search';
+import { SearchCorpus, serveSearch, TermsBucket } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
@@ -169,6 +169,13 @@ export const pickOperator = (index: number, operator: string) =>
     }
   );
 
+/** A quick filter option: its key, doc count and the `_source` its label is read from. */
+export interface FieldBucket {
+  key: string;
+  count?: number;
+  source?: Record<string, unknown>;
+}
+
 export interface Explore {
   /** Every search the page sent, in order. */
   searches: URLSearchParams[];
@@ -191,6 +198,12 @@ export interface Explore {
  * (await in it to hold the answer back; return false to fail it with a 503).
  * The open tab's badge shows its own results' total, so a test keeps that
  * tab's corpus the size of its count.
+ *
+ * `buckets` gives a field its own options instead of `values`: each with its
+ * doc count and the `_source` its `top_hits` carries, which is where the
+ * quick filters read an option's label (original casing). `aggregations`
+ * answers the terms aggregations of every `/search/query` (Explore's tree and
+ * its counts) and of the tree's `POST /search/aggregate` (the service level).
  */
 export const serveExplore = ({
   corpus = {},
@@ -199,6 +212,9 @@ export const serveExplore = ({
   counts = {},
   beforeCounts,
   suggestFrom,
+  buckets = {},
+  aggregations,
+  applyQueryFilter,
 }: {
   corpus?: SearchCorpus;
   values?: string[];
@@ -207,12 +223,30 @@ export const serveExplore = ({
   customProperties?: Record<string, unknown[]>;
   counts?: Record<string, number>;
   beforeCounts?: () => boolean | Promise<boolean>;
+  buckets?: Record<string, FieldBucket[]>;
+  aggregations?: (params: URLSearchParams) => Record<string, TermsBucket[]>;
+  /** Narrow search hits by each request's `query_filter` (see `serveSearch`). */
+  applyQueryFilter?: boolean;
 } = {}): Explore => {
   const explore: Explore = {
-    searches: serveSearch(corpus),
+    searches: serveSearch(corpus, aggregations, { applyQueryFilter }),
     aggregates: [],
     counts: [],
   };
+  const termsOf = (field: string, include: RegExp, suggests: boolean) =>
+    buckets[field]
+      ? buckets[field]
+          .filter(({ key }) => include.test(key))
+          .map(({ key, count = 1, source }) => ({
+            key,
+            doc_count: count,
+            ...(source && {
+              'top_hits#top': { hits: { hits: [{ _source: source }] } },
+            }),
+          }))
+      : values
+          .filter((key) => suggests && include.test(key))
+          .map((key) => ({ key, doc_count: 1 }));
 
   worker.use(
     http.get('/api/v1/search/aggregate', ({ request }) => {
@@ -228,10 +262,22 @@ export const serveExplore = ({
       return HttpResponse.json({
         hits: { total: { value: 0 }, hits: [] },
         aggregations: {
+          [`sterms#${field}`]: { buckets: termsOf(field, include, suggests) },
+        },
+      });
+    }),
+    // The tree's service level: the field and its filter come in the body.
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.json()) as Record<string, string>;
+      const params = new URLSearchParams(body);
+      explore.aggregates.push(params);
+      const field = body.fieldName ?? '';
+
+      return HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
           [`sterms#${field}`]: {
-            buckets: values
-              .filter((key) => suggests && include.test(key))
-              .map((key) => ({ key, doc_count: 1 })),
+            buckets: aggregations?.(params)[field] ?? [],
           },
         },
       });

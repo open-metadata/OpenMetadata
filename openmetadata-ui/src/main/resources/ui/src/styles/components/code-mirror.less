@@ -45,7 +45,7 @@
 
 // These are descendant selectors, not `> .cm-editor`: @uiw/react-codemirror
 // renders a wrapper div (.cm-theme-*) around the editor, and the class can land
-// either on that wrapper (editorClass) or on .schema-editor-container
+// either on that wrapper (editorClass) or on the SchemaEditor root
 // (className), so the editor is a child in one case and a grandchild in the
 // other. CodeMirror 5 needed two selectors for the same reason.
 .table-query-editor .cm-editor {
