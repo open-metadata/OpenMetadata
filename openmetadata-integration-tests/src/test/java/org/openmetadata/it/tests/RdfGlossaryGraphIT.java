@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +32,7 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -47,12 +49,12 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.testcontainers.containers.GenericContainer;
 
 /**
  * Integration tests for {@code GET /v1/rdf/glossary/graph} (the SPARQL-backed
@@ -67,9 +69,9 @@ import org.testcontainers.containers.GenericContainer;
  * glossary came back. The UI then rendered group containers for every glossary
  * instead of just the requested one.
  *
- * <p>See {@link GlossaryOntologyExportIT} for the parallelization and Fuseki
- * container rationale — same pattern applies here.
+ * <p>Runs in the rdf lane, which starts Fuseki and turns RDF on for the server.
  */
+@Tag(TestTags.RDF)
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
@@ -80,30 +82,15 @@ public class RdfGlossaryGraphIT {
   private static final HttpClient HTTP_CLIENT =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-  private static final int FUSEKI_PORT = 3030;
   private static final String FUSEKI_DATASET = "openmetadata";
   private static final String FUSEKI_ADMIN_PASSWORD = "test-admin";
-
-  private static GenericContainer<?> localFusekiContainer;
 
   private static boolean enabledServerRdf;
 
   @BeforeAll
   static void enableRdf() {
-    String fusekiEndpoint;
-    if (TestSuiteBootstrap.isFusekiEnabled()) {
-      fusekiEndpoint = TestSuiteBootstrap.getFusekiEndpoint();
-    } else {
-      localFusekiContainer = TestSuiteBootstrap.createFusekiContainer();
-      localFusekiContainer.start();
-      fusekiEndpoint =
-          String.format(
-              "http://%s:%d/%s",
-              localFusekiContainer.getHost(),
-              localFusekiContainer.getMappedPort(FUSEKI_PORT),
-              FUSEKI_DATASET);
-      LOG.info("Started local Fuseki container: {}", fusekiEndpoint);
-    }
+    assumeTrue(RdfTestUtils.isRdfEnabled(), "RDF runs only in the rdf lane");
+    String fusekiEndpoint = TestSuiteBootstrap.getFusekiEndpoint();
 
     RdfConfiguration rdfConfig = new RdfConfiguration();
     rdfConfig.setEnabled(true);
@@ -119,10 +106,6 @@ public class RdfGlossaryGraphIT {
   @AfterAll
   static void disableRdf() {
     RdfTestUtils.disableServerRdf(enabledServerRdf);
-    if (localFusekiContainer != null) {
-      localFusekiContainer.stop();
-      localFusekiContainer = null;
-    }
   }
 
   @Test

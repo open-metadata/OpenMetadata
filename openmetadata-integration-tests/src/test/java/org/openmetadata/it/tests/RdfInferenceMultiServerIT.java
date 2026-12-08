@@ -36,6 +36,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.service.Entity;
@@ -55,7 +56,7 @@ import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
  * for a lock key of their own, while each test holds the real one, so the server's scheduled
  * RdfInferenceApp run stops instead of clearing dirty flags or rule graphs underneath the test.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 // Every RDF write through the server marks all rules dirty, so whether a run cleared a rule's dirty
 // flag is only observable while no other test is writing.

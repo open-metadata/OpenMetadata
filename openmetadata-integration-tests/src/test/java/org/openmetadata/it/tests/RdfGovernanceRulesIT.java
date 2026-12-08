@@ -31,6 +31,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -48,7 +49,7 @@ import org.openmetadata.service.rdf.RdfUtils;
  * The starter governance rules over the live projection: conclusions chain across rules and
  * lineage hops within one run, and disappear once the facts behind them are removed.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")

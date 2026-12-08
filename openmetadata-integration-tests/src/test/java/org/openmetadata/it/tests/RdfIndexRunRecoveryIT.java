@@ -23,11 +23,13 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -47,6 +49,7 @@ import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
  * run one at a time: they share the same small run timestamps, and on MySQL the interrupt UPDATE
  * scans by timestamp, so a concurrent test's cleanup DELETE can deadlock it.
  */
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @ResourceLock(SharedResourceLocks.APP_RUN_RECORDS)
 public class RdfIndexRunRecoveryIT {

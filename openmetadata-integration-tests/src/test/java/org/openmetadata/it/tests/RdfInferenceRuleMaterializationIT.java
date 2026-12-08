@@ -33,6 +33,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
@@ -44,7 +45,7 @@ import org.openmetadata.sdk.services.ontology.InferenceRuleService;
  * cleared. Every RDF write through the server marks all rules dirty, so the clean state right after
  * materializing is only observable while no other test is writing.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @Isolated("Asserts the clean rule state that any concurrent RDF write would mark dirty")
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")

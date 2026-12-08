@@ -146,7 +146,7 @@ mvn -B verify -pl :openmetadata-integration-tests -am -DskipBootJar=true \
 ```
 
 - Lane: `parallel` by default. Classes tagged `@Tag(TestTags.SERIAL)`, and those in the IT pom's
-  `multiNodeTests` and `retryQueueTests`, use `global-state`; `rdfTests` use `rdf`.
+  `multiNodeTests` and `retryQueueTests`, use `global-state`; `@Tag(TestTags.RDF)` classes use `rdf`.
   `tests/search/*IT` use `-Psearch-it -DdatabaseType=postgres -DsearchType=opensearch` instead
   of an engine profile.
 - Engine: `-Pmysql-elasticsearch`, or `-Ppostgres-opensearch` for Postgres SQL and OpenSearch

@@ -30,9 +30,9 @@ import org.apache.jena.rdf.model.Model;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -43,6 +43,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
@@ -68,8 +69,12 @@ import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.testcontainers.containers.GenericContainer;
 
-/** Real metadata requests, durable live hooks and the public projection status contract. */
-@Isolated
+/**
+ * Real metadata requests, durable live hooks and the public projection status contract.
+ *
+ * <p>Serial: it starts its own Fuseki and replaces the server-wide RDF writer while it runs.
+ */
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfLiveProjectionIT {
   private static final UUID APP_ID = UUID.randomUUID();
