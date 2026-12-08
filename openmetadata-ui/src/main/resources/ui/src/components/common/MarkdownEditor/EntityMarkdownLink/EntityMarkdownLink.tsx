@@ -114,16 +114,25 @@ const EntityLinkAnchor: React.FC<{
     }
   };
 
+  // A type with no page of its own (a test definition, an incident) would get
+  // getEntityLink's Table fallback, a page that does not exist: it keeps its
+  // hover card but is not a link.
+  const hasPage =
+    Boolean(entityInfo.serviceFqn) ||
+    entityUtilClassBase.hasEntityLink(entityInfo.entityType);
+  const linkClassName = `entity-markdown-link ${className || ''}`;
+
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      <Link
-        className={`entity-markdown-link ${className || ''}`}
-        to={entityPath}
-        onClick={handleClick}>
-        {children}
-      </Link>
+      {hasPage ? (
+        <Link className={linkClassName} to={entityPath} onClick={handleClick}>
+          {children}
+        </Link>
+      ) : (
+        <span className={linkClassName}>{children}</span>
+      )}
     </EntityPopOverCard>
   );
 };
