@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -40,7 +39,6 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.governance.WorkflowConfiguration;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
@@ -72,15 +70,12 @@ import org.openmetadata.sdk.network.RequestOptions;
  * the incident must land on the workflow's {@code assigned} stage rather than sitting in {@code
  * new} with an assignee no consumer of the TCRS time series can see.
  */
-// The disabled-flag test mutates the shared workflow definition, so no other class may run beside
-// it.
-@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class AutoAssignIncidentIT {
 
   private static final String WORKFLOW_NAME = "TestCaseResolutionTaskWorkflow";
-  private static final String NEW_STAGE_ID = "new";
+  static final String NEW_STAGE_ID = "new";
   private static final String ASSIGNED_STAGE_ID = "assigned";
   private static final Duration PIPELINE_TIMEOUT = Duration.ofSeconds(120);
 
@@ -150,29 +145,6 @@ public class AutoAssignIncidentIT {
     assertNull(
         findTcrsOfType(client, stateId, TestCaseResolutionStatusTypes.Assigned),
         "An unowned incident must not produce an Assigned record");
-  }
-
-  @Test
-  void ownedTestCase_autoAssignDisabled_incidentStaysNew(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    String id = ns.shortPrefix();
-
-    User owner = UserTestFactory.createUser(ns, "dis" + id);
-    setWorkflowAutoAssignOwners(client, false);
-    try {
-      TestCase testCase = createFailingTestCaseOwnedBy(client, ns, id, owner);
-
-      Task task = awaitIncidentTask(client, testCase);
-      assertEquals(
-          NEW_STAGE_ID,
-          task.getWorkflowStageId(),
-          "With owner auto-assignment off, an owned test case's incident must stay New");
-      assertTrue(
-          task.getAssignees() == null || task.getAssignees().isEmpty(),
-          "With owner auto-assignment off, the incident must not be assigned to the owner");
-    } finally {
-      setWorkflowAutoAssignOwners(client, true);
-    }
   }
 
   @ParameterizedTest
@@ -246,7 +218,7 @@ public class AutoAssignIncidentIT {
             });
   }
 
-  private CreateWorkflowDefinition incidentWorkflowRequest(OpenMetadataClient client) {
+  static CreateWorkflowDefinition incidentWorkflowRequest(OpenMetadataClient client) {
     var workflow = client.workflowDefinitions().getByName(WORKFLOW_NAME);
     return new CreateWorkflowDefinition()
         .withName(workflow.getName())
@@ -256,13 +228,6 @@ public class AutoAssignIncidentIT {
         .withNodes(workflow.getNodes())
         .withEdges(workflow.getEdges())
         .withConfig(JsonUtils.convertValue(workflow.getConfig(), WorkflowConfiguration.class));
-  }
-
-  private void setWorkflowAutoAssignOwners(OpenMetadataClient client, boolean enabled) {
-    CreateWorkflowDefinition request = incidentWorkflowRequest(client);
-    request.getConfig().setAutoAssignOwners(enabled);
-    assertEquals(
-        enabled, client.workflowDefinitions().upsert(request).getConfig().getAutoAssignOwners());
   }
 
   @Test
@@ -377,7 +342,7 @@ public class AutoAssignIncidentIT {
         .orElse(null);
   }
 
-  private TestCase createFailingTestCaseOwnedBy(
+  static TestCase createFailingTestCaseOwnedBy(
       OpenMetadataClient client, TestNamespace ns, String id, User owner) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgresWithName("sv" + id, ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimpleWithName("sc" + id, ns, service);
@@ -401,7 +366,7 @@ public class AutoAssignIncidentIT {
     return testCase;
   }
 
-  private void setTableOwner(OpenMetadataClient client, Table table, User owner) {
+  private static void setTableOwner(OpenMetadataClient client, Table table, User owner) {
     String patchJson =
         String.format(
             "[{\"op\": \"add\", \"path\": \"/owners\", \"value\": "
@@ -416,7 +381,7 @@ public class AutoAssignIncidentIT {
             RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
   }
 
-  private void awaitWorkflowDeployed(OpenMetadataClient client) {
+  private static void awaitWorkflowDeployed(OpenMetadataClient client) {
     await()
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -431,7 +396,7 @@ public class AutoAssignIncidentIT {
             });
   }
 
-  private void createFailedTestResult(OpenMetadataClient client, TestCase testCase) {
+  private static void createFailedTestResult(OpenMetadataClient client, TestCase testCase) {
     CreateTestCaseResult result = new CreateTestCaseResult();
     result.setTimestamp(System.currentTimeMillis());
     result.setTestCaseStatus(TestCaseStatus.Failed);
@@ -439,7 +404,7 @@ public class AutoAssignIncidentIT {
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
   }
 
-  private Task awaitIncidentTask(OpenMetadataClient client, TestCase testCase) {
+  static Task awaitIncidentTask(OpenMetadataClient client, TestCase testCase) {
     AtomicReference<Task> taskRef = new AtomicReference<>();
     await()
         .atMost(PIPELINE_TIMEOUT)
@@ -456,7 +421,7 @@ public class AutoAssignIncidentIT {
     return taskRef.get();
   }
 
-  private Task findIncidentTaskForTestCase(OpenMetadataClient client, TestCase testCase) {
+  private static Task findIncidentTaskForTestCase(OpenMetadataClient client, TestCase testCase) {
     ListParams params =
         new ListParams()
             .addFilter("category", "Incident")

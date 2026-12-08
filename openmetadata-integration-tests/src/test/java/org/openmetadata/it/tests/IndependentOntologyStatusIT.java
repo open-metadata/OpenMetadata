@@ -6,25 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.SharedEntities;
-import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -43,8 +37,6 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
-// Counts SQL statements while listing definitions over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
   @Test
@@ -144,21 +136,39 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
                               null,
                               JsonNode.class))
               .getStatusCode());
-      assertTrue(
+      assertEquals(
+          release.getId(),
+          listed(reader, ontology)
+              .getPublicationStatus()
+              .getReviewLock()
+              .getInReview()
+              .getReleaseId());
+    }
+  }
+
+  /**
+   * The test's own ontology as the listing returns it. Other tests create ontologies at the same
+   * time, so it can be on any page: follow the cursor until it appears.
+   */
+  private static Ontology listed(OpenMetadataClient reader, Ontology ontology) {
+    Ontology found = null;
+    String after = null;
+    boolean morePages = true;
+    while (found == null && morePages) {
+      final var page =
           reader
               .ontologies()
-              .list(new ListParams().setLimit(100).setFields("publicationStatus"))
-              .getData()
-              .stream()
-              .anyMatch(
-                  item ->
-                      item.getId().equals(ontology.getId())
-                          && item.getPublicationStatus()
-                              .getReviewLock()
-                              .getInReview()
-                              .getReleaseId()
-                              .equals(release.getId())));
+              .list(new ListParams().setLimit(100).setFields("publicationStatus").setAfter(after));
+      found =
+          page.getData().stream()
+              .filter(item -> item.getId().equals(ontology.getId()))
+              .findFirst()
+              .orElse(null);
+      after = page.getPaging() == null ? null : page.getPaging().getAfter();
+      morePages = after != null;
     }
+    assertNotNull(found, "The listing should contain ontology " + ontology.getFullyQualifiedName());
+    return found;
   }
 
   @Test
@@ -334,99 +344,6 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
             .getTotal());
   }
 
-  @Test
-  void listingStatusesCostsTheSameNumberOfReleaseReadsForAnyPageSize(TestNamespace ns) {
-    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");
-    final Ontology ontology = createOntology(ns);
-    final OntologyConcept edited = declareClass(ontology, "Edited0", iri(ontology, "Edited0"));
-    addConcepts(ontology, 1, 4);
-    final OntologyRelease release = capture(ontology);
-    approve(ns, release);
-    edit(edited, "forces a payload comparison");
-    listConceptStatuses(ontology, 4);
-    final int narrow = releaseReads(() -> listConceptStatuses(ontology, 4));
-    addConcepts(ontology, 4, 40);
-    listConceptStatuses(ontology, 40);
-    final int wide = releaseReads(() -> listConceptStatuses(ontology, 40));
-
-    assertTrue(narrow > 0, "The SQL probe must observe the status reads");
-    assertEquals(narrow, wide, "A longer page must not add release reads");
-    assertTrue(wide <= 4, "Roles, member versions and member payloads only: " + wide);
-  }
-
-  @Test
-  void listingPublicationStatusCostsTheSameNumberOfReleaseReadsForAnyNumberOfOntologies(
-      TestNamespace ns) {
-    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");
-    final Ontology first = createOntology(ns, "one");
-    declareClass(first, "A", iri(first, "A"));
-    final OntologyRelease review = capture(first);
-    submit(ns, Entity.ONTOLOGY_RELEASE, review.getFullyQualifiedName());
-    for (int index = 0; index < 24; index++) {
-      capture(first);
-    }
-    final int narrow = releaseReads(() -> listPublicationStatuses(first));
-    for (int index = 0; index < 5; index++) {
-      final Ontology other = createOntology(ns, "other" + index);
-      declareClass(other, "A", iri(other, "A"));
-      final OntologyRelease otherReview = capture(other);
-      submit(ns, Entity.ONTOLOGY_RELEASE, otherReview.getFullyQualifiedName());
-    }
-    final int wide = releaseReads(() -> listPublicationStatuses(first));
-
-    assertTrue(narrow > 0, "The SQL probe must observe the status reads");
-    assertEquals(narrow, wide, "More ontologies on a page must not add release reads");
-    assertEquals(review.getId(), publication(first).getReviewLock().getInReview().getReleaseId());
-  }
-
-  private static int releaseReads(Runnable request) {
-    try (var tasks = SqlQueryCounter.forRequests(Entity.getJdbi(), "task_entity");
-        var history = SqlQueryCounter.forRequests(Entity.getJdbi(), "from ontology_release_event");
-        var queries =
-            SqlQueryCounter.forRequests(
-                Entity.getJdbi(),
-                "select",
-                statement -> {
-                  final String sql = statement.getRenderedSql().toLowerCase(Locale.ROOT);
-                  return sql.contains("ontology_release_") || sql.contains("ontology_state");
-                })) {
-      request.run();
-      assertEquals(0, tasks.count(), "Projection reads must not load tasks");
-      assertEquals(0, history.count(), "Projection reads must not load event history");
-      return queries.count();
-    }
-  }
-
-  private static void listConceptStatuses(Ontology ontology, int expected) {
-    final var page =
-        SdkClients.adminClient()
-            .ontologyConcepts()
-            .list(
-                new ListParams()
-                    .setLimit(100)
-                    .setFields("lifecycleStatus")
-                    .addFilter("ontology", ontology.getFullyQualifiedName()));
-    assertEquals(expected, page.getData().size());
-    page.getData().forEach(concept -> assertNotNull(concept.getLifecycleStatus()));
-  }
-
-  private static void listPublicationStatuses(Ontology ontology) {
-    final var page =
-        SdkClients.adminClient()
-            .ontologies()
-            .list(new ListParams().setLimit(100).setFields("publicationStatus"));
-    assertTrue(page.getData().stream().allMatch(o -> o.getPublicationStatus() != null));
-    assertTrue(
-        page.getData().stream().allMatch(o -> o.getPublicationStatus().getReviewLock() != null));
-    assertTrue(page.getData().stream().anyMatch(o -> o.getId().equals(ontology.getId())));
-  }
-
-  private static void addConcepts(Ontology ontology, int from, int to) {
-    for (int index = from; index < to; index++) {
-      declareClass(ontology, "Concept" + index, iri(ontology, "Concept" + index));
-    }
-  }
-
   private static int workingDiffRows(Ontology ontology) {
     final Set<String> seen = new HashSet<>();
     String after = null;
@@ -446,7 +363,7 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
         .getLifecycleStatus();
   }
 
-  private static OntologyPublicationStatus publication(Ontology ontology) {
+  static OntologyPublicationStatus publication(Ontology ontology) {
     return SdkClients.adminClient()
         .ontologies()
         .get(ontology.getId().toString(), "publicationStatus")
@@ -469,13 +386,13 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
         OpenMetadataConfig.builder().serverUrl(SdkClients.baseUrl()).accessToken(token).build());
   }
 
-  private static void edit(OntologyConcept concept, String description) {
+  static void edit(OntologyConcept concept, String description) {
     final var service = SdkClients.adminClient().ontologyConcepts();
     final OntologyConcept loaded = service.get(concept.getId().toString(), "lifecycleStatus");
     service.update(concept.getId().toString(), loaded.withDescription(description));
   }
 
-  private static void approve(TestNamespace ns, OntologyRelease release) {
+  static void approve(TestNamespace ns, OntologyRelease release) {
     resolve(
         submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName()),
         TaskResolutionType.Approved);
@@ -495,7 +412,7 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
                 service.state(ontology.getId()).getActivationRevision()));
   }
 
-  private static URI iri(Ontology ontology, String name) {
+  static URI iri(Ontology ontology, String name) {
     return URI.create(ontology.getNamespace() + name);
   }
 }

@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -12,10 +11,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,12 +20,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
-import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.AcquireOntologyEditLock;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
@@ -73,40 +67,9 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-// Counts SQL statements while exercising release authorization over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
-  private static final Logger LOG =
-      LoggerFactory.getLogger(IndependentOntologyAuthorizationIT.class);
-
-  @Test
-  void captureAndReleaseReadsLoadPermissionsPerPageInsteadOfPerDefinition(TestNamespace ns) {
-    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");
-    final Ontology ontology = createOntology(ns);
-    addConcepts(ontology, 0, 4);
-    final Reads narrow = reads(ontology, 5);
-    addConcepts(ontology, 4, 40);
-    final Reads wide = reads(ontology, 41);
-    LOG.info("Release SQL reads for 4 versus 40 concepts: {} -> {}", narrow, wide);
-
-    assertTrue(
-        narrow.capture() > 0 && narrow.structure() > 0,
-        "The SQL probe must observe both requests: " + narrow);
-    assertTrue(
-        wide.capture() <= narrow.capture() + 12,
-        "Definitions on the same page must not add authorization queries: "
-            + narrow
-            + " -> "
-            + wide);
-    assertTrue(
-        wide.structure() <= narrow.structure() + 12,
-        "Reading a sealed page must batch current permissions: " + narrow + " -> " + wide);
-  }
-
   @ParameterizedTest
   @CsvSource({
     "DataConsumer,Approved",
@@ -768,39 +731,4 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
         .withDisplayName(name)
         .withDescription("Pattern term " + name);
   }
-
-  private static void addConcepts(Ontology ontology, int from, int to) {
-    for (int index = from; index < to; index++) {
-      declareClass(
-          ontology, "Concept" + index, URI.create(ontology.getNamespace() + "Concept" + index));
-    }
-  }
-
-  private static Reads reads(Ontology ontology, int members) {
-    final OntologyRelease release;
-    final int captureQueries;
-    try (var queries = countReads()) {
-      release = capture(ontology);
-      captureQueries = queries.count();
-    }
-    assertEquals(members, release.getMemberCount());
-    try (var queries = countReads()) {
-      assertTrue(SdkClients.adminClient().ontologyReleases().structure(release.getId()).getValid());
-      return new Reads(captureQueries, queries.count());
-    }
-  }
-
-  private static SqlQueryCounter countReads() {
-    // Each sealed member uses INSERT ... SELECT; those writes are not authorization reads.
-    return SqlQueryCounter.forRequests(
-        Entity.getJdbi(),
-        "select",
-        statement ->
-            !statement
-                .getRenderedSql()
-                .toLowerCase(Locale.ROOT)
-                .contains("insert into ontology_release_member"));
-  }
-
-  private record Reads(int capture, int structure) {}
 }
