@@ -18,7 +18,6 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.file.Path;
 import java.util.UUID;
 import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
@@ -146,17 +145,7 @@ public class CsvImportExportJobHandler implements JobHandler {
   }
 
   private CsvImportRunner.Upload jobUpload(CsvAsyncJobArgs args) {
-    return new CsvImportRunner.Upload() {
-      @Override
-      public void copyTo(Path file) throws IOException {
-        jobManager.copyImportCsvTo(args, file);
-      }
-
-      @Override
-      public String read() throws IOException {
-        return jobManager.readImportCsv(args);
-      }
-    };
+    return file -> jobManager.copyImportCsvTo(args, file);
   }
 
   CsvImportProgressCallback importProgressCallback(BackgroundJob job) {

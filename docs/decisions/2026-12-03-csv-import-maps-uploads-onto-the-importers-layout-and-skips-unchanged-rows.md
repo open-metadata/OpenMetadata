@@ -109,11 +109,16 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is
    `csvImportExport.maxImportBytes`; the entity import has no row cap (the column search import
-   keeps its own 100,000-row cap). An import holds its file in the heap several times over (upload,
-   its parsed rows, export, its parsed rows, filtered CSV, results: about ten times, estimated from
-   the code, not measured; an empty cell costs no string of its own) and up to three
-   import jobs run at once, so unless set the limit is 1/32 of the heap, at most 1 GB: 32 MB at the
-   default 1 GB heap. An operator who raises it sizes the heap to match.
+   keeps its own 100,000-row cap). The planner streams the upload and the export: it holds an index
+   of the export's rows and each upload row as the CSV line the pipeline is given, never a whole
+   file as separate strings. Measured as the smallest heap that completes the in-memory chain
+   (plan, the pipeline's parsed rows and results, merge) for database service exports of 8 and 33
+   MB, an import needs about 5 bytes of heap per byte of an unchanged file and about 16 when every
+   row changes; main's pipeline alone needs about 14.5 for the same file. Up to three import jobs
+   run at once, so unless set the limit is 1/96 of the heap, at most 1 GB, and three such imports
+   fit in half the heap: about 10.7 MB at the default 1 GB heap, some 120,000 rows of a database
+   service export (main capped an import at 100,000 rows). An operator who raises it sizes the heap
+   to match.
 6. **The browser does the same reading first** (papaparse, with the server's delimiter choice and
    column cap): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
    and blank rows, renames recognisable headers, and lists per-row problems before upload. It never

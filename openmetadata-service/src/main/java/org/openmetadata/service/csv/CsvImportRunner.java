@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
@@ -77,24 +78,13 @@ public final class CsvImportRunner {
    */
   public record Outcome(CsvImportResult result, int skippedRows) {}
 
-  /** The uploaded CSV, which may be too large to hold as a string twice. */
+  /** The uploaded CSV, copied to a file so the import reads it as a stream. */
+  @FunctionalInterface
   public interface Upload {
     void copyTo(Path file) throws IOException;
 
-    String read() throws IOException;
-
     static Upload of(String csv) {
-      return new Upload() {
-        @Override
-        public void copyTo(Path file) throws IOException {
-          Files.writeString(file, csv == null ? "" : csv);
-        }
-
-        @Override
-        public String read() {
-          return csv;
-        }
-      };
+      return file -> Files.writeString(file, csv == null ? "" : csv);
     }
   }
 
@@ -117,18 +107,7 @@ public final class CsvImportRunner {
 
   private Outcome runPlanned(Path file, CsvImportProgressCallback callback) throws IOException {
     report(callback, 0, 0, "Comparing the file with the catalog.");
-    String export = currentExport();
-    CsvImportPlan plan =
-        CsvImportPlanner.plan(
-            new CsvImportPlanner.Request(
-                file,
-                export == null ? List.of() : headerOf(export),
-                export == null ? null : () -> export,
-                request.skipUnchanged(),
-                new CsvImportPlanner.Importer(
-                    repository.getCsvKeyHeaders(request.recursive()),
-                    repository.getCsvUpdatableHeadersByRowType()),
-                CsvLayouts.all()));
+    CsvImportPlan plan = plan(file);
     Outcome outcome;
     if (plan.refusal() == null) {
       int skipped = plan.skippedRows();
@@ -183,6 +162,25 @@ public final class CsvImportRunner {
   }
 
   // Without the export the import still runs, only without skipping or filling columns.
+  /**
+   * Plans the import against the target's export. The export is handed over once, so that after the
+   * planner has indexed it nothing holds the whole text while the rows import.
+   */
+  private CsvImportPlan plan(Path file) throws IOException {
+    AtomicReference<String> export = new AtomicReference<>(currentExport());
+    List<String> headers = export.get() == null ? List.of() : headerOf(export.get());
+    return CsvImportPlanner.plan(
+        new CsvImportPlanner.Request(
+            file,
+            headers,
+            export.get() == null ? null : () -> export.getAndSet(null),
+            request.skipUnchanged(),
+            new CsvImportPlanner.Importer(
+                repository.getCsvKeyHeaders(request.recursive()),
+                repository.getCsvUpdatableHeadersByRowType()),
+            CsvLayouts.all()));
+  }
+
   private String currentExport() {
     String export = null;
     try {

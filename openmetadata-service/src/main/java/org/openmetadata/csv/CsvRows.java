@@ -21,20 +21,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
- * The records of an uploaded CSV, every value as text, in file order. The delimiter is detected
- * ({@link CsvDelimiter}), so a semicolon- or tab-separated file saved by a spreadsheet reads the
- * same as the comma-separated one OpenMetadata writes.
+ * Reads an uploaded CSV one record at a time, every value as text, in file order, holding only the
+ * record in progress. The delimiter is detected ({@link CsvDelimiter}), so a semicolon- or
+ * tab-separated file saved by a spreadsheet reads the same as the comma-separated one OpenMetadata
+ * writes.
  *
  * <p>Values are read as RFC 4180 and Commons CSV read them: a quote opens a quoted value only as its
  * first character, and inside one a doubled quote is a quote and a line break is part of the value.
  * Text after a closing quote stays in its value, as a lenient reader keeps it. A quote that is never
  * closed refuses the file ({@link UnclosedQuoteException}): read on, it would turn every later row
  * into one value. A byte-order mark is dropped and empty lines are skipped. Each record keeps its
- * own length; {@link #value} reads past a record's end as empty, so one wide record costs only its
+ * own length; {@link #valueOf} reads past a record's end as empty, so one wide record costs only its
  * own values.
  */
 public final class CsvRows {
@@ -43,14 +43,15 @@ public final class CsvRows {
 
   private static final int HEAD_CHARS = 64 * 1024;
   private static final char QUOTE = '"';
-  private static final char BYTE_ORDER_MARK = '﻿';
+  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
-  private final List<List<String>> rows;
-  private final int width;
+  private CsvRows() {}
 
-  private CsvRows(List<List<String>> rows, int width) {
-    this.rows = rows;
-    this.width = width;
+  /** Takes each record as it is read. */
+  @FunctionalInterface
+  public interface RecordSink {
+    /** Takes the next record, which it may keep; false stops the reading. */
+    boolean accept(List<String> record) throws IOException;
   }
 
   /**
@@ -77,48 +78,41 @@ public final class CsvRows {
     }
   }
 
-  public static CsvRows read(Path file) throws IOException {
+  /** Reads every record of {@code file}, in file order, unless {@code sink} stops it. */
+  public static void forEach(Path file, RecordSink sink) throws IOException {
     char delimiter = CsvDelimiter.detect(readHead(file));
-    CsvRows rows;
     try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      rows = parse(reader, delimiter);
+      parse(reader, delimiter, sink);
     }
-    return rows;
   }
 
-  public static CsvRows read(String csv) throws IOException {
+  /** Reads every record of {@code csv}, in order, unless {@code sink} stops it. */
+  public static void forEach(String csv, RecordSink sink) throws IOException {
     String text = csv == null ? "" : csv;
     char delimiter = CsvDelimiter.detect(text.substring(0, Math.min(text.length(), HEAD_CHARS)));
-    return parse(new StringReader(text), delimiter);
+    parse(new StringReader(text), delimiter, sink);
   }
 
-  /** The number of values in the widest record. */
-  public int width() {
-    return width;
-  }
-
-  public int size() {
-    return rows.size();
-  }
-
-  /** Record {@code index} (0-based, in file order), as long as it was read. */
-  public List<String> row(int index) {
-    return rows.get(index);
-  }
-
-  /** The value at {@code column} of record {@code row}, or empty past the record's end. */
-  public String value(int row, int column) {
-    return valueOf(rows.get(row), column);
+  /**
+   * The first {@code limit} records of {@code file}. A malformed record further on is found only
+   * when the whole file is read.
+   */
+  public static List<List<String>> head(Path file, int limit) throws IOException {
+    List<List<String>> head = new ArrayList<>();
+    if (limit > 0) {
+      forEach(
+          file,
+          record -> {
+            head.add(record);
+            return head.size() < limit;
+          });
+    }
+    return head;
   }
 
   /** The value at {@code column} of {@code record}, or empty past its end. */
   public static String valueOf(List<String> record, int column) {
     return column < record.size() ? record.get(column) : "";
-  }
-
-  /** The first {@code limit} records. */
-  public List<List<String>> head(int limit) {
-    return rows.subList(0, Math.min(limit, rows.size()));
   }
 
   private static String readHead(Path file) throws IOException {
@@ -130,40 +124,41 @@ public final class CsvRows {
     return read > 0 ? new String(head, 0, read) : "";
   }
 
-  static CsvRows parse(Reader input, char delimiter) throws IOException {
-    Parser parser = new Parser(delimiter);
+  private static void parse(Reader input, char delimiter, RecordSink sink) throws IOException {
+    Parser parser = new Parser(delimiter, sink);
     try (BufferedReader reader = new BufferedReader(input)) {
       int next = reader.read();
       if (next == BYTE_ORDER_MARK) {
         next = reader.read();
       }
-      while (next != -1) {
+      while (next != -1 && !parser.stopped) {
         parser.accept((char) next);
         next = reader.read();
       }
     }
-    return parser.finish();
+    parser.finish();
   }
 
-  /** Reads one character at a time, holding only the record in progress besides the result. */
+  /** Reads one character at a time, holding only the record in progress. */
   private static final class Parser {
     private final char delimiter;
-    private final List<List<String>> rows = new ArrayList<>();
+    private final RecordSink sink;
     private List<String> record = new ArrayList<>();
     private final StringBuilder value = new StringBuilder();
     private long recordNumber = 1;
-    private int widest;
+    private boolean stopped;
     private boolean lineHasContent;
     private boolean atValueStart = true;
     private boolean quoted;
     private boolean quoteInQuoted;
     private boolean afterCarriageReturn;
 
-    Parser(char delimiter) {
+    Parser(char delimiter, RecordSink sink) {
       this.delimiter = delimiter;
+      this.sink = sink;
     }
 
-    void accept(char character) throws TooWideException {
+    void accept(char character) throws IOException {
       boolean consumed = false;
       if (quoted) {
         consumed = acceptQuoted(character);
@@ -193,7 +188,7 @@ public final class CsvRows {
       return consumed;
     }
 
-    private void acceptUnquoted(char character) throws TooWideException {
+    private void acceptUnquoted(char character) throws IOException {
       // A line feed right after a carriage return ends nothing more: the pair is one line break.
       boolean secondHalfOfCrLf = character == '\n' && afterCarriageReturn;
       afterCarriageReturn = character == '\r';
@@ -224,11 +219,10 @@ public final class CsvRows {
       }
     }
 
-    private void endRecord() {
+    private void endRecord() throws IOException {
       if (lineHasContent) {
         record.add(value.toString());
-        widest = Math.max(widest, record.size());
-        rows.add(record);
+        stopped = !sink.accept(record);
         record = new ArrayList<>();
       }
       value.setLength(0);
@@ -237,13 +231,14 @@ public final class CsvRows {
       recordNumber++;
     }
 
-    CsvRows finish() throws UnclosedQuoteException {
+    void finish() throws IOException {
       // A quote as the file's last character closes its value; any other open quote never closed.
-      if (quoted && !quoteInQuoted) {
+      if (quoted && !quoteInQuoted && !stopped) {
         throw new UnclosedQuoteException(recordNumber);
       }
-      endRecord();
-      return new CsvRows(Collections.unmodifiableList(rows), widest);
+      if (!stopped) {
+        endRecord();
+      }
     }
   }
 }

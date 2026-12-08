@@ -21,10 +21,11 @@ import lombok.Setter;
 /**
  * Bounds for CSV bulk import.
  *
- * <p>The heap is bounded only through the upload size. An import holds its file several times over
- * (the upload, the target's export, the filtered CSV, the parsed rows and the results: roughly ten
- * times the file, an estimate from the code), and up to three import jobs run at once. So unless
- * set, the limit is 1/32 of the heap, at most 1 GB: 32 MB at the default 1 GB heap.
+ * <p>The heap is bounded only through the upload size. An import whose every row changes needs
+ * about 16 bytes of heap per byte of its file (measured: the planner's index of the export, its
+ * rows, then the pipeline's parsed rows and results; an unchanged file needs about 5), and up to
+ * three import jobs run at once. So unless set, the limit is 1/96 of the heap, at most 1 GB, so that
+ * three such imports at once fit in half the heap: about 10.7 MB at the default 1 GB heap.
  */
 @Getter
 @Setter
@@ -33,7 +34,7 @@ public class CsvImportExportConfiguration {
   public static final long HEAP_DERIVED_MAX_IMPORT_BYTES = 0;
 
   public static final long MAX_IMPORT_BYTES_CEILING = 1024L * 1024 * 1024;
-  static final int HEAP_PER_IMPORT_BYTE = 32;
+  static final int HEAP_PER_IMPORT_BYTE = 96;
 
   /** The largest upload accepted, in bytes; 0 derives it from the heap. */
   @JsonProperty("maxImportBytes")

@@ -21,17 +21,16 @@ import static org.openmetadata.csv.EntityCsv.IMPORT_SUCCESS;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.io.StringWriter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVPrinter;
+import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.csv.CsvImportResult;
@@ -43,7 +42,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
  * puts those rows back, in file order, so the import result still has one row per uploaded row.
  */
 public final class CsvImportPlan {
-  private static final String CONTENT_SEPARATOR = "\u0000";
+  private static final String RECORD_SEPARATOR = "\r\n";
 
   private final List<Row> rows;
   private final List<String> headers;
@@ -98,28 +97,23 @@ public final class CsvImportPlan {
   }
 
   /**
-   * One uploaded row below the header, in file order.
+   * One uploaded row below the header, in file order. Its values are held as one CSV line, the one
+   * the pipeline is given: a row of separate strings would cost several times its bytes in the heap
+   * for every row of the file, for the whole import.
    *
-   * @param row the row's position in the upload
    * @param unchanged every value equals the stored one
    * @param ambiguous how many catalog entries its key matches, when more than one; else 0
    * @param overflow how many values it has, when more than the header names; else 0
    * @param blanked the export does not hold it, so its absent columns are blank
-   * @param cells its values in the output headers' order
+   * @param line its values in the output headers' order, as {@link #encode} writes them
    */
-  record Row(
-      int row,
-      boolean unchanged,
-      int ambiguous,
-      int overflow,
-      boolean blanked,
-      List<String> cells) {
-    Row {
-      cells = List.copyOf(cells);
-    }
-
+  record Row(boolean unchanged, int ambiguous, int overflow, boolean blanked, String line) {
     boolean failsFirst() {
       return ambiguous > 0 || overflow > 0;
+    }
+
+    List<String> cells() {
+      return decode(line);
     }
   }
 
@@ -168,9 +162,19 @@ public final class CsvImportPlan {
 
   /** The rows that change something, that the catalog matches at most once, and that fit. */
   public String csvToImport() throws IOException {
-    return isPlanned()
-        ? writeCsv(rowsToImport().stream().map(Row::cells).toList(), headers, headers.size())
-        : passThroughCsv;
+    String csv = passThroughCsv;
+    if (isPlanned()) {
+      List<Row> toImport = rowsToImport();
+      String header = encode(headers);
+      int length = header.length() + RECORD_SEPARATOR.length();
+      for (Row row : toImport) {
+        length += row.line().length() + RECORD_SEPARATOR.length();
+      }
+      StringBuilder lines = new StringBuilder(length).append(header).append(RECORD_SEPARATOR);
+      toImport.forEach(row -> lines.append(row.line()).append(RECORD_SEPARATOR));
+      csv = lines.toString();
+    }
+    return csv;
   }
 
   private List<Row> rowsToImport() {
@@ -272,58 +276,93 @@ public final class CsvImportPlan {
   }
 
   private String mergeResultsCsv(String pipelineCsv) throws IOException {
-    List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(pipelineCsv)).getRecords();
-    Map<String, Deque<List<String>>> resultsByRow = indexResults(records);
-    StringWriter writer = new StringWriter();
-    try (CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-      printer.printRecord(resultHeader(records));
-      for (Row row : rows) {
-        printMergedRow(printer, row, resultsByRow);
-      }
-      for (Deque<List<String>> unmatched : resultsByRow.values()) {
-        printer.printRecords(unmatched);
+    PipelineResults results = PipelineResults.read(pipelineCsv);
+    StringBuilder merged = new StringBuilder(pipelineCsv.length() + skippedLength());
+    appendLine(merged, results.header() == null ? encode(resultHeader()) : results.header());
+    for (Row row : rows) {
+      String line = mergedLine(row, results);
+      if (line != null) {
+        appendLine(merged, line);
       }
     }
-    return writer.toString();
+    results.unmatched().forEach(line -> appendLine(merged, line));
+    return merged.toString();
   }
 
-  private List<String> resultHeader(List<CSVRecord> records) {
+  private List<String> resultHeader() {
     List<String> header = new ArrayList<>(List.of(IMPORT_STATUS_HEADER, IMPORT_STATUS_DETAILS));
     header.addAll(headers);
-    return records.isEmpty() ? header : records.getFirst().toList();
+    return header;
   }
 
-  private static Map<String, Deque<List<String>>> indexResults(List<CSVRecord> records) {
-    Map<String, Deque<List<String>>> resultsByRow = new HashMap<>();
-    for (CSVRecord csvRecord : records.subList(Math.min(1, records.size()), records.size())) {
-      List<String> cells = csvRecord.toList();
-      resultsByRow
-          .computeIfAbsent(contentKey(cells.subList(2, cells.size())), key -> new ArrayDeque<>())
-          .add(cells);
+  // Room for the rows the pipeline did not see, so the merged CSV is built without regrowing.
+  private int skippedLength() {
+    int length = 0;
+    for (Row row : rows) {
+      if (row.failsFirst() || (settings.skipUnchanged() && row.unchanged())) {
+        length += row.line().length() + 64;
+      }
     }
-    return resultsByRow;
+    return length;
   }
 
-  private void printMergedRow(
-      CSVPrinter printer, Row row, Map<String, Deque<List<String>>> resultsByRow)
-      throws IOException {
-    List<String> cells = row.cells();
+  private static void appendLine(StringBuilder csv, String line) {
+    csv.append(line).append(RECORD_SEPARATOR);
+  }
+
+  /**
+   * The pipeline's result rows, each as its CSV line, by the values it echoes. The pipeline reports
+   * some rows when it reads them and others when their batch is written, so they are put back in
+   * file order by matching their values.
+   */
+  private record PipelineResults(String header, Map<String, Deque<String>> byContent) {
+    static PipelineResults read(String csv) throws IOException {
+      String header = null;
+      Map<String, Deque<String>> byContent = new LinkedHashMap<>();
+      try (CSVParser parser = CSVFormat.DEFAULT.parse(new StringReader(csv))) {
+        for (CSVRecord csvRecord : parser) {
+          List<String> cells = csvRecord.toList();
+          String line = encode(cells);
+          if (header == null) {
+            header = line;
+          } else {
+            byContent
+                .computeIfAbsent(
+                    contentKey(cells.subList(Math.min(2, cells.size()), cells.size())),
+                    key -> new ArrayDeque<>(1))
+                .add(line);
+          }
+        }
+      }
+      return new PipelineResults(header, byContent);
+    }
+
+    String poll(String contentKey) {
+      Deque<String> results = byContent.get(contentKey);
+      return results == null ? null : results.poll();
+    }
+
+    List<String> unmatched() {
+      return byContent.values().stream().flatMap(Deque::stream).toList();
+    }
+  }
+
+  private String mergedLine(Row row, PipelineResults results) throws IOException {
     int matches = row.ambiguous();
     int values = row.overflow();
+    String line;
     if (values > 0) {
-      printer.printRecord(withStatus(IMPORT_FAILED, overflowDetails(values), cells));
+      line = encode(withStatus(IMPORT_FAILED, overflowDetails(values), row.cells()));
     } else if (settings.skipUnchanged() && row.unchanged()) {
       // Equal to the catalog and kept out of the pipeline. Without skipping, the row went
       // through the pipeline like any other, and its own result follows below.
-      printer.printRecord(withStatus(IMPORT_SUCCESS, ENTITY_UNCHANGED, cells));
+      line = encode(withStatus(IMPORT_SUCCESS, ENTITY_UNCHANGED, row.cells()));
     } else if (matches > 0) {
-      printer.printRecord(withStatus(IMPORT_FAILED, settings.ambiguity().details(matches), cells));
+      line = encode(withStatus(IMPORT_FAILED, settings.ambiguity().details(matches), row.cells()));
     } else {
-      Deque<List<String>> results = resultsByRow.get(contentKey(cells));
-      if (results != null && !results.isEmpty()) {
-        printer.printRecord(results.poll());
-      }
+      line = results.poll(contentKey(row.cells()));
     }
+    return line;
   }
 
   private String overflowDetails(int values) {
@@ -338,27 +377,65 @@ public final class CsvImportPlan {
   }
 
   // Pipeline results echo the parsed record, whose formula escapes are already restored.
-  private static String contentKey(List<String> cells) {
-    return String.join(CONTENT_SEPARATOR, cells.stream().map(CsvUtil::restoreFormula).toList());
+  private static String contentKey(List<String> cells) throws IOException {
+    return encode(cells.stream().map(CsvUtil::restoreFormula).toList());
   }
 
-  static String writeCsv(List<List<String>> rows, List<String> header, int width)
-      throws IOException {
-    StringWriter writer = new StringWriter();
-    try (CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-      if (header != null) {
-        printer.printRecord(header);
+  /** {@code cells} as one CSV record, without its line break, as Commons CSV writes it. */
+  static String encode(List<String> cells) throws IOException {
+    StringBuilder line = new StringBuilder();
+    CSVFormat.DEFAULT.printRecord(line, cells.toArray());
+    line.setLength(line.length() - RECORD_SEPARATOR.length());
+    return line.toString();
+  }
+
+  /**
+   * The cells of a line {@link #encode} wrote: comma-separated, a quoted value with its quotes
+   * doubled. Only lines this class wrote are decoded, so the format is the one it writes.
+   */
+  static List<String> decode(String line) {
+    List<String> cells = new ArrayList<>();
+    StringBuilder value = new StringBuilder();
+    int at = 0;
+    boolean more = true;
+    while (more) {
+      value.setLength(0);
+      if (at < line.length() && line.charAt(at) == '"') {
+        at = quotedValue(line, at + 1, value);
+      } else {
+        while (at < line.length() && line.charAt(at) != ',') {
+          value.append(line.charAt(at++));
+        }
       }
-      for (List<String> row : rows) {
-        printer.printRecord(fitToWidth(row, width));
+      cells.add(value.toString());
+      more = at < line.length();
+      at++;
+    }
+    return cells;
+  }
+
+  // Reads a quoted value from just past its opening quote; returns the position after its closing
+  // quote.
+  private static int quotedValue(String line, int start, StringBuilder value) {
+    int at = start;
+    boolean closed = false;
+    while (at < line.length() && !closed) {
+      char character = line.charAt(at++);
+      if (character != '"') {
+        value.append(character);
+      } else if (at < line.length() && line.charAt(at) == '"') {
+        value.append('"');
+        at++;
+      } else {
+        closed = true;
       }
     }
-    return writer.toString();
+    return at;
   }
 
   // Cells past the width go only when empty: a value there stays, so a pass-through row the
   // pipeline cannot place fails there instead of losing it.
-  private static List<String> fitToWidth(List<String> row, int width) {
+  static List<String> fitToWidth(List<String> row, int width) {
     int end = row.size();
     while (end > width && row.get(end - 1).isEmpty()) {
       end--;

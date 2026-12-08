@@ -14,11 +14,11 @@
 package org.openmetadata.csv;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +26,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
 
 /**
  * Turns an uploaded CSV into the canonical CSV the {@link EntityCsv} pipeline expects, and decides
@@ -104,24 +106,27 @@ public final class CsvImportPlanner {
     }
   }
 
+  /** The target's current state; the planner reads it once. */
   @FunctionalInterface
   public interface CurrentState {
     String export() throws IOException;
   }
 
-  /** How many columns the file's header names, and how many its widest row has. */
-  record FileShape(int headerColumns, int columns) {}
-
+  /**
+   * Plans the import. The upload is read from its file as a stream, once for its header and once
+   * for its rows, and the export once into an index of its rows: an import holds its rows as the
+   * CSV lines the pipeline is given, never the whole file as separate strings
+   * (ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows).
+   */
   public static CsvImportPlan plan(Request request) throws IOException {
     CsvImportPlan plan;
     try {
-      CsvRows upload = CsvRows.read(request.upload());
-      List<List<String>> head = upload.head(CsvHeaderMatcher.HEADER_SEARCH_ROWS);
+      List<List<String>> head = CsvRows.head(request.upload(), CsvHeaderMatcher.HEADER_SEARCH_ROWS);
       CsvHeaderMatcher.Match match = CsvHeaderMatcher.match(head, request.expectedHeaders());
       plan =
           match.isFound()
-              ? planMatched(upload, request, match, head.get(match.headerRowIndex()))
-              : CsvImportPlan.passThrough(rawRowsAsCsv(upload));
+              ? planMatched(request, match, head.get(match.headerRowIndex()))
+              : CsvImportPlan.passThrough(rawRowsAsCsv(request.upload(), head));
     } catch (CsvRows.TooWideException | CsvRows.UnclosedQuoteException e) {
       plan = CsvImportPlan.refused(e.getMessage());
     }
@@ -209,63 +214,38 @@ public final class CsvImportPlanner {
   }
 
   private static CsvImportPlan planMatched(
-      CsvRows upload, Request request, CsvHeaderMatcher.Match match, List<String> headerRow) {
+      Request request, CsvHeaderMatcher.Match match, List<String> headerRow) throws IOException {
     List<Integer> allKeys = keyColumns(request.expectedHeaders(), request.importer().keyHeaders());
     String refusal = refusal(request, match, headerRow, allKeys);
     return refusal == null
-        ? planHeader(upload, request, match, headerRow, allKeys)
+        ? planHeader(request, match, headerRow, allKeys)
         : CsvImportPlan.refused(refusal);
   }
 
   private static CsvImportPlan planHeader(
-      CsvRows upload,
-      Request request,
-      CsvHeaderMatcher.Match match,
-      List<String> headerRow,
-      List<Integer> allKeys) {
+      Request request, CsvHeaderMatcher.Match match, List<String> headerRow, List<Integer> allKeys)
+      throws IOException {
     List<String> headers = request.expectedHeaders();
-    FileShape shape = new FileShape(lastNonEmpty(headerRow) + 1, upload.width());
-    List<String> unclaimed = new ArrayList<>(match.unclaimedHeaders(headerRow));
-    unclaimed.addAll(unnamedColumnsWithValues(upload, match, headerRow, shape));
-    List<UploadRow> uploadRows = uploadRows(upload, match, headers, shape);
     List<Integer> keys = uploadedKeys(allKeys, headers, match);
     CurrentRows current =
         needsCurrentState(request, match) && keysPresent(match, keys)
             ? loadCurrentState(request, keys)
             : null;
-    List<CsvImportPlan.Row> rows = planRows(request, match, keys, uploadRows, current);
-    List<String> outputHeaders = outputHeaders(headers, match, current != null);
+    UploadPass pass = new UploadPass(request, match, headerRow, keys, current);
+    CsvRows.forEach(request.upload(), pass::accept);
+    List<String> unclaimed = new ArrayList<>(match.unclaimedHeaders(headerRow));
+    unclaimed.addAll(pass.unnamedColumnsWithValues());
     boolean hasCurrent = current != null;
     return CsvImportPlan.planned(
-        rows,
-        outputHeaders,
+        pass.rows,
+        outputHeaders(headers, match, hasCurrent),
         new CsvImportPlan.Settings(
             request.skipUnchanged() && hasCurrent,
             hasCurrent,
             ambiguity(headers, allKeys, keys),
-            shape.headerColumns()),
+            pass.headerColumns),
         new CsvImportPlan.Columns(
             hasCurrent ? absentHeaders(headers, match) : List.of(), unclaimed));
-  }
-
-  /**
-   * The columns, within the header's width, whose header cell is blank but which hold a value: a
-   * spreadsheet that lost a header still carries its edits, which the import cannot place.
-   */
-  private static List<String> unnamedColumnsWithValues(
-      CsvRows upload, CsvHeaderMatcher.Match match, List<String> headerRow, FileShape shape) {
-    List<String> withValues = new ArrayList<>();
-    IntStream.range(0, shape.headerColumns())
-        .filter(i -> i >= headerRow.size() || headerRow.get(i).isBlank())
-        .filter(i -> !match.sourceColumns().contains(i))
-        .filter(i -> anyValueBelowHeader(upload, match.headerRowIndex(), i))
-        .forEach(i -> withValues.add(String.format("column %d (no header)", i + 1)));
-    return withValues;
-  }
-
-  private static boolean anyValueBelowHeader(CsvRows upload, int headerRowIndex, int column) {
-    return IntStream.range(headerRowIndex + 1, upload.size())
-        .anyMatch(row -> !upload.value(row, column).isEmpty());
   }
 
   private static List<String> absentHeaders(List<String> headers, CsvHeaderMatcher.Match match) {
@@ -320,34 +300,110 @@ public final class CsvImportPlanner {
     return identified ? keys.stream().filter(match::hasColumn).toList() : List.of();
   }
 
-  /** An upload row below the header, its values in the layout's order (null where absent). */
-  record UploadRow(int row, int overflow, String[] cells) {}
-
   /**
-   * The rows below the header that hold a value in a matched column, mapped to the layout. A row
-   * that holds values only in unmatched columns (a ";;;;" line, a spreadsheet's trailing blanks)
-   * carries nothing the import could use.
+   * One pass over the upload's records: maps each row below the header to the layout, joins it to
+   * the current state, and keeps it as a plan row. A row that holds values only in unmatched
+   * columns (a ";;;;" line, a spreadsheet's trailing blanks) carries nothing the import could use.
    */
-  private static List<UploadRow> uploadRows(
-      CsvRows upload, CsvHeaderMatcher.Match match, List<String> headers, FileShape shape) {
-    int entityType = entityTypeColumn(headers);
-    List<UploadRow> rows = new ArrayList<>();
-    for (int r = match.headerRowIndex() + 1; r < upload.size(); r++) {
-      List<String> raw = upload.row(r);
-      String[] cells = new String[headers.size()];
-      boolean empty = true;
-      for (int i = 0; i < cells.length; i++) {
-        if (match.hasColumn(i)) {
-          String value = CsvRows.valueOf(raw, match.sourceColumn(i));
-          empty &= value.isEmpty();
-          cells[i] = i == entityType ? rowType(value) : value;
-        }
-      }
-      if (!empty) {
-        rows.add(new UploadRow(r, overflow(raw, shape), cells));
+  private static final class UploadPass {
+    private final CsvHeaderMatcher.Match match;
+    private final List<String> headers;
+    private final List<Integer> keys;
+    private final CurrentRows current;
+    private final int entityType;
+    private final List<Set<String>> ignoringRowTypes;
+    private final boolean anyAbsent;
+    private final int headerColumns;
+    // The columns, within the header's width, whose header cell is blank and which no expected
+    // header claims; and those of them that hold a value below the header.
+    private final boolean[] unnamed;
+    private final boolean[] unnamedWithValue;
+    private final List<CsvImportPlan.Row> rows = new ArrayList<>();
+    private int record = -1;
+
+    UploadPass(
+        Request request,
+        CsvHeaderMatcher.Match match,
+        List<String> headerRow,
+        List<Integer> keys,
+        CurrentRows current) {
+      this.match = match;
+      this.headers = request.expectedHeaders();
+      this.keys = keys;
+      this.current = current;
+      this.entityType = entityTypeColumn(headers);
+      this.ignoringRowTypes =
+          IntStream.range(0, headers.size()).mapToObj(i -> ignoringRowTypes(request, i)).toList();
+      this.anyAbsent = match.sourceColumns().contains(CsvHeaderMatcher.ABSENT);
+      this.headerColumns = lastNonEmpty(headerRow) + 1;
+      this.unnamed = new boolean[headerColumns];
+      this.unnamedWithValue = new boolean[headerColumns];
+      for (int i = 0; i < headerColumns; i++) {
+        unnamed[i] =
+            (i >= headerRow.size() || headerRow.get(i).isBlank())
+                && !match.sourceColumns().contains(i);
       }
     }
-    return rows;
+
+    boolean accept(List<String> raw) throws IOException {
+      record++;
+      if (record > match.headerRowIndex()) {
+        noteUnnamedValues(raw);
+        String[] cells = new String[headers.size()];
+        boolean empty = true;
+        for (int i = 0; i < cells.length; i++) {
+          if (match.hasColumn(i)) {
+            String value = CsvRows.valueOf(raw, match.sourceColumn(i));
+            empty &= value.isEmpty();
+            cells[i] = i == entityType ? rowType(value) : value;
+          }
+        }
+        if (!empty) {
+          rows.add(planRow(overflow(raw, headerColumns), cells));
+        }
+      }
+      return true;
+    }
+
+    // A spreadsheet that lost a header still carries its edits, which the import cannot place.
+    private void noteUnnamedValues(List<String> raw) {
+      for (int i = 0; i < headerColumns; i++) {
+        unnamedWithValue[i] |= unnamed[i] && !CsvRows.valueOf(raw, i).isEmpty();
+      }
+    }
+
+    List<String> unnamedColumnsWithValues() {
+      return IntStream.range(0, headerColumns)
+          .filter(i -> unnamedWithValue[i])
+          .mapToObj(i -> String.format("column %d (no header)", i + 1))
+          .toList();
+    }
+
+    /**
+     * Joins the row to the current state on its key, and decides what becomes of it: skipped as
+     * unchanged, failed as ambiguous or too long, or imported with the absent columns filled from
+     * the export (blanks for a row the export does not hold).
+     */
+    private CsvImportPlan.Row planRow(int overflow, String[] cells) throws IOException {
+      String key = current == null ? null : keyOf(cells, keys);
+      List<String> stored = current == null ? null : current.stored(key);
+      int ambiguous = current == null ? 0 : current.ambiguous(key);
+      boolean unchanged =
+          stored != null
+              && overflow == 0
+              && unchanged(cells, stored, match, entityType, ignoringRowTypes);
+      List<String> output = new ArrayList<>(headers.size());
+      for (int i = 0; i < headers.size(); i++) {
+        if (match.hasColumn(i)) {
+          output.add(cells[i]);
+        } else if (current != null) {
+          output.add(stored == null ? "" : stored.get(i));
+        }
+      }
+      boolean blanked = current != null && anyAbsent && stored == null;
+      return new CsvImportPlan.Row(
+          unchanged, ambiguous, overflow, blanked, CsvImportPlan.encode(output));
+    }
   }
 
   /**
@@ -355,9 +411,9 @@ public final class CsvImportPlanner {
    * usually come from a separator inside an unquoted value; cut off, they would import as a
    * shortened value.
    */
-  private static int overflow(List<String> raw, FileShape shape) {
+  private static int overflow(List<String> raw, int headerColumns) {
     int overflow = 0;
-    for (int i = raw.size() - 1; i >= shape.headerColumns() && overflow == 0; i--) {
+    for (int i = raw.size() - 1; i >= headerColumns && overflow == 0; i--) {
       overflow = raw.get(i).isEmpty() ? 0 : i + 1;
     }
     return overflow;
@@ -375,13 +431,37 @@ public final class CsvImportPlanner {
   }
 
   /**
-   * The target's export, as the current state: its rows by key, for keys it holds once, and how
-   * many entries each key it holds more than once matches. Identical rows are one entry: an export
-   * lists a user once for each of its teams. A key the catalog holds twice is ambiguous: such rows
-   * match nothing, and the plan fails them rather than guessing which entry, or clearing the absent
-   * columns.
+   * The target's export, as the current state: each of its rows as a CSV line, by key, for keys it
+   * holds once, and how many entries each key it holds more than once matches. Identical rows are
+   * one entry: an export lists a user once for each of its teams. A key the catalog holds twice is
+   * ambiguous: such rows match nothing, and the plan fails them rather than guessing which entry,
+   * or clearing the absent columns.
    */
-  record CurrentRows(Map<List<String>, List<String>> byKey, Map<List<String>, Integer> ambiguous) {}
+  private static final class CurrentRows {
+    private final Map<String, String> byKey = new HashMap<>();
+    private final Map<String, Set<String>> ambiguous = new HashMap<>();
+
+    void add(String key, String line) {
+      Set<String> entries = ambiguous.get(key);
+      String previous = entries == null ? byKey.putIfAbsent(key, line) : null;
+      if (entries != null) {
+        entries.add(line);
+      } else if (previous != null && !previous.equals(line)) {
+        byKey.remove(key);
+        ambiguous.put(key, new HashSet<>(List.of(previous, line)));
+      }
+    }
+
+    List<String> stored(String key) {
+      String line = byKey.get(key);
+      return line == null ? null : CsvImportPlan.decode(line);
+    }
+
+    int ambiguous(String key) {
+      Set<String> entries = ambiguous.get(key);
+      return entries == null ? 0 : entries.size();
+    }
+  }
 
   /**
    * Loads the target's export as the current state, when it has exactly the expected headers.
@@ -389,46 +469,35 @@ public final class CsvImportPlanner {
    * which only costs the optimisation.
    */
   private static CurrentRows loadCurrentState(Request request, List<Integer> keys) {
-    CurrentRows current = null;
+    CurrentRows current = new CurrentRows();
+    List<String> headers = request.expectedHeaders();
+    // Whether every record so far fits the layout: the header first, no row wider than it.
+    boolean[] sameLayout = {true};
+    boolean[] headerRead = {false};
     try {
-      CsvRows export = CsvRows.read(request.currentState().export());
-      boolean sameLayout =
-          export.width() == request.expectedHeaders().size()
-              && export.size() > 0
-              && export.row(0).equals(request.expectedHeaders());
-      if (sameLayout) {
-        current = currentRows(export, keys);
-      } else {
-        LOG.info("CSV export layout differs from the import headers; not diffing this import");
-      }
+      CsvRows.forEach(
+          request.currentState().export(),
+          record -> {
+            if (!headerRead[0]) {
+              headerRead[0] = true;
+              sameLayout[0] = record.equals(headers);
+            } else if (record.size() > headers.size()) {
+              sameLayout[0] = false;
+            } else {
+              // Padded so that "a,b" and "a,b," are one entry; the export is as wide as the layout.
+              List<String> entry = padded(record, headers.size());
+              current.add(keyOf(entry, keys), CsvImportPlan.encode(entry));
+            }
+            return sameLayout[0];
+          });
     } catch (IOException | RuntimeException e) {
       LOG.warn("Could not load the current state for a CSV import; importing every row", e);
+      sameLayout[0] = false;
     }
-    return current;
-  }
-
-  private static CurrentRows currentRows(CsvRows export, List<Integer> keys) {
-    // Padded so that "a,b" and "a,b," are one entry; the export is as wide as the layout.
-    Set<List<String>> entries = new LinkedHashSet<>();
-    for (int r = 1; r < export.size(); r++) {
-      entries.add(padded(export.row(r), export.width()));
+    if (headerRead[0] && !sameLayout[0]) {
+      LOG.info("CSV export layout differs from the import headers; not diffing this import");
     }
-    Map<List<String>, List<String>> byKey = new HashMap<>();
-    Map<List<String>, Integer> counts = new HashMap<>();
-    for (List<String> entry : entries) {
-      List<String> key = keyOf(entry, keys);
-      counts.merge(key, 1, Integer::sum);
-      byKey.put(key, entry);
-    }
-    Map<List<String>, Integer> ambiguous = new HashMap<>();
-    counts.forEach(
-        (key, count) -> {
-          if (count > 1) {
-            ambiguous.put(key, count);
-            byKey.remove(key);
-          }
-        });
-    return new CurrentRows(byKey, ambiguous);
+    return headerRead[0] && sameLayout[0] ? current : null;
   }
 
   private static List<String> padded(List<String> row, int width) {
@@ -439,53 +508,12 @@ public final class CsvImportPlanner {
     return padded;
   }
 
-  private static List<String> keyOf(List<String> row, List<Integer> keys) {
-    return keys.stream().map(row::get).toList();
+  private static String keyOf(List<String> row, List<Integer> keys) throws IOException {
+    return CsvImportPlan.encode(keys.stream().map(row::get).toList());
   }
 
-  private static List<String> keyOf(String[] cells, List<Integer> keys) {
-    return keys.stream().map(i -> cells[i]).toList();
-  }
-
-  /**
-   * Joins each upload row to the current state on its key, and decides what becomes of it: skipped
-   * as unchanged, failed as ambiguous or too long, or imported with the absent columns filled from
-   * the export (blanks for a row the export does not hold).
-   */
-  private static List<CsvImportPlan.Row> planRows(
-      Request request,
-      CsvHeaderMatcher.Match match,
-      List<Integer> keys,
-      List<UploadRow> uploadRows,
-      CurrentRows current) {
-    List<String> headers = request.expectedHeaders();
-    int entityType = entityTypeColumn(headers);
-    List<Set<String>> ignoringRowTypes =
-        IntStream.range(0, headers.size()).mapToObj(i -> ignoringRowTypes(request, i)).toList();
-    boolean anyAbsent = match.sourceColumns().contains(CsvHeaderMatcher.ABSENT);
-    List<CsvImportPlan.Row> rows = new ArrayList<>(uploadRows.size());
-    for (UploadRow upload : uploadRows) {
-      List<String> key = current == null ? null : keyOf(upload.cells(), keys);
-      List<String> stored = current == null ? null : current.byKey().get(key);
-      int ambiguous = current == null ? 0 : current.ambiguous().getOrDefault(key, 0);
-      boolean unchanged =
-          stored != null
-              && upload.overflow() == 0
-              && unchanged(upload.cells(), stored, match, entityType, ignoringRowTypes);
-      List<String> cells = new ArrayList<>();
-      for (int i = 0; i < headers.size(); i++) {
-        if (match.hasColumn(i)) {
-          cells.add(upload.cells()[i]);
-        } else if (current != null) {
-          cells.add(stored == null ? "" : stored.get(i));
-        }
-      }
-      boolean blanked = current != null && anyAbsent && stored == null;
-      rows.add(
-          new CsvImportPlan.Row(
-              upload.row(), unchanged, ambiguous, upload.overflow(), blanked, cells));
-    }
-    return rows;
+  private static String keyOf(String[] cells, List<Integer> keys) throws IOException {
+    return CsvImportPlan.encode(keys.stream().map(i -> cells[i]).toList());
   }
 
   /**
@@ -536,10 +564,18 @@ public final class CsvImportPlanner {
    * An upload whose header matched nothing is re-emitted as comma-separated CSV, unmapped, so the
    * pipeline's header check reports the columns it actually found rather than one long field.
    */
-  private static String rawRowsAsCsv(CsvRows upload) throws IOException {
-    int width = upload.size() == 0 ? 0 : lastNonEmpty(upload.row(0)) + 1;
-    List<List<String>> rows = IntStream.range(0, upload.size()).mapToObj(upload::row).toList();
-    return CsvImportPlan.writeCsv(rows, null, width);
+  private static String rawRowsAsCsv(Path upload, List<List<String>> head) throws IOException {
+    int width = head.isEmpty() ? 0 : lastNonEmpty(head.getFirst()) + 1;
+    StringWriter writer = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+      CsvRows.forEach(
+          upload,
+          record -> {
+            printer.printRecord(CsvImportPlan.fitToWidth(record, width));
+            return true;
+          });
+    }
+    return writer.toString();
   }
 
   private static int lastNonEmpty(List<String> row) {

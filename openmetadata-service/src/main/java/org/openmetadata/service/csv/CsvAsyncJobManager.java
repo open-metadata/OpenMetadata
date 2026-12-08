@@ -274,12 +274,6 @@ public final class CsvAsyncJobManager {
     }
   }
 
-  public String readImportCsv(CsvAsyncJobArgs args) throws IOException {
-    return args.getCsvPayloadId() == null
-        ? args.getCsv()
-        : payloadStore.readString(args.getCsvPayloadId());
-  }
-
   public void deleteImportPayload(CsvAsyncJobArgs args) {
     if (args.getCsvPayloadId() != null) {
       payloadStore.delete(args.getCsvPayloadId());
