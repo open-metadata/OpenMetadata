@@ -192,9 +192,10 @@ Step names must exactly match keys in the `test_fn` dict returned by `connection
 
 Location: `openmetadata-spec/.../entity/services/{serviceType}Service.json`
 
-Add two things:
+Add three things:
 1. The connector name to the `serviceType` enum array
-2. A `$ref` entry to the connection `oneOf` array:
+2. `{"name": "<ConnectorName>"}` to the `javaEnums` array, at the same index as in `enum` (jsonschema2pojo pairs them by position; `JavaEnumsAlignmentTest` fails CI on a mismatch)
+3. A `$ref` entry to the connection `oneOf` array:
 
 ```json
 {

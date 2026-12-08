@@ -36,7 +36,7 @@ This review focused on **{{FOCUS_AREA}}** only. Other aspects of the connector w
 - [ ] All $ref paths resolve
 - [ ] Capability flags match implementation
 - [ ] Test connection JSON steps match test_fn keys
-- [ ] Registered in service schema enum and oneOf
+- [ ] Registered in service schema enum, javaEnums (same index) and oneOf
 - [ ] UI utils updated with schema import and switch case
 - [ ] i18n keys added
 {{/IF}}
