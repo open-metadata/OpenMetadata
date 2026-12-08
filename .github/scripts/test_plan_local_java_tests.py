@@ -5,6 +5,7 @@ import fnmatch
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -272,27 +273,32 @@ def test_lane_membership_is_read_from_the_it_pom() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
     by_name = {name: relative for relative, name in REPO.it_classes.items()}
 
-    assert planner.lane_for(by_name["SystemResourceIT"]) == "isolated"
-    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "isolated"
-    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "isolated"
+    assert planner.lane_for(by_name["SystemResourceIT"]) == "global-state"
+    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "global-state"
+    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "global-state"
+    assert planner.lane_for(by_name["TestCaseBulkAddAllIT"]) == "global-state"
     assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf"
     assert planner.lane_for(by_name["ReindexStatsIT"]) == "search-it"
     assert planner.lane_for(by_name["TableResourceIT"]) == "parallel"
 
 
-def test_global_state_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
+def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
+    # Lanes select classes by tag: every isolated fork runs only `serial` classes (the
+    # multi-node and retry-queue lanes clear that filter and name their classes), and every
+    # concurrent fork leaves them out.
     root = ET.fromstring(REPO.pom)
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
-    patterns = root.findtext(
-        "m:properties/m:integrationTests.globalStateTests", namespaces=ns
-    )
-    assert patterns
-    paths = [
-        path
-        for path, name in REPO.it_classes.items()
-        if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns.split(","))
-    ]
-    assert paths
+    properties = root.find("m:properties", ns)
+
+    def resolved(text: str) -> set[str]:
+        name = re.fullmatch(r"\$\{(.+)\}", text.strip())
+        value = properties.findtext(f"m:{name.group(1)}", namespaces=ns) if name else text
+        return {tag.strip() for tag in re.split(r"[,|]", value or "") if tag.strip()}
+
+    assert REPO.lanes["global-state"]
+    assert "TestCaseBulkAddAllIT" in REPO.lanes["global-state"]
+    assert "WorkflowDefinitionResourceIT" in REPO.lanes["global-state"]  # fully qualified @Tag
+    assert "KpiResourceIT" not in REPO.lanes["global-state"]
     checked = []
     for profile in root.findall("m:profiles/m:profile", ns):
         executions = {
@@ -302,18 +308,12 @@ def test_global_state_tests_run_only_in_the_isolated_fork_of_every_engine() -> N
         if not {"isolated-tests", "parallel-tests"} <= executions.keys():
             continue
         checked.append(profile.findtext("m:id", namespaces=ns))
-        for execution, selector in (
-            ("isolated-tests", "include"),
-            ("parallel-tests", "exclude"),
-        ):
-            selected = [
-                PLANNER.ant_to_fnmatch(element.text)
-                for element in executions[execution].findall(f".//m:{selector}", ns)
-                if element.text
-            ]
-            missing = [path for path in paths if not PLANNER.matches(path, selected)]
-            assert not missing, (checked[-1], execution, selector, missing)
-    assert checked
+        isolated = executions["isolated-tests"].find("m:configuration", ns)
+        parallel = executions["parallel-tests"].find("m:configuration", ns)
+        assert isolated.find("m:includes", ns) is None, checked[-1]
+        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial"}, checked[-1]
+        assert "serial" in resolved(parallel.findtext("m:excludedGroups", namespaces=ns))
+    assert len(checked) == 8
 
 
 def test_classes_no_lane_runs_are_read_from_the_code_and_the_pom() -> None:
@@ -541,13 +541,18 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
         assert any(arg.startswith("-P") for arg in argv)
         assert "-am" in argv and "-Dfailsafe.failIfNoSpecifiedTests=false" in argv
         assert all(arg in argv for arg in PLANNER.SKIP_UNIT_TESTS)
-    lanes = {
-        next(arg for arg in argv if arg.startswith("-Dit.test=")): argv
-        for argv in commands
-    }
-    assert "-DintegrationTests.lane=global-state" in lanes["-Dit.test=SystemResourceIT"]
-    assert "-DintegrationTests.lane=rdf" in lanes["-Dit.test=RdfResourceIT"]
-    assert "-Psearch-it" in lanes["-Dit.test=ReindexStatsIT"]
+    def command_running(name: str) -> list[str]:
+        return next(
+            argv
+            for argv in commands
+            for arg in argv
+            if arg.startswith("-Dit.test=") and name in arg.removeprefix("-Dit.test=").split(",")
+        )
+
+    assert "-DintegrationTests.lane=global-state" in command_running("SystemResourceIT")
+    assert "-DintegrationTests.lane=rdf" in command_running("RdfResourceIT")
+    assert "-DintegrationTests.lane=parallel" in command_running("TableResourceIT")
+    assert "-Psearch-it" in command_running("ReindexStatsIT")
 
 
 def test_engine_specific_search_change_runs_its_tests_on_that_engine() -> None:
@@ -732,14 +737,14 @@ def test_ci_run_stands_in_only_for_a_passed_it_workflow_run_on_head(
     assert PLANNER.ci_evidence(REPO_ROOT, ["1"], "abc", workflows) == {
         "mysql-elasticsearch": {
             "url": "https://ci/1",
-            "lanes": {"parallel", "isolated", "rdf"},
+            "lanes": {"parallel", "global-state", "rdf"},
         }
     }
     # The Redis workflow runs no rdf lane, so its runs never cover an rdf step.
     assert PLANNER.ci_evidence(REPO_ROOT, ["6"], "abc", workflows)["cache-tests"][
         "lanes"
-    ] == {"parallel", "isolated"}
-    # The isolated lane is three CI jobs; one missing leaves it to the local run.
+    ] == {"parallel", "global-state"}
+    # The global-state lane key is three CI jobs; one missing leaves it to the local run.
     assert PLANNER.ci_evidence(REPO_ROOT, ["7"], "abc", workflows)[
         "mysql-elasticsearch"
     ]["lanes"] == {"parallel", "rdf"}
@@ -764,7 +769,7 @@ def test_steps_a_ci_run_covers_are_not_run_locally(
     ci = {
         "mysql-elasticsearch": {
             "url": "https://ci/6",
-            "lanes": {"parallel", "isolated"},
+            "lanes": {"parallel", "global-state"},
         }
     }
     results = PLANNER.run_commands(tmp_path, plan, True, ci)
