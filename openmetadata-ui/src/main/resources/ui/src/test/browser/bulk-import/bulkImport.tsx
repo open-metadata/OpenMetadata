@@ -509,8 +509,9 @@ const button = (name: string) =>
   page.getByRole('button', { name, exact: true });
 
 /**
- * Next: the page sends the grid as a dry run and, once the job is done, shows
- * the result with the Update button. Returns the request it sent.
+ * Next on an edited grid: the page sends the grid as a dry run and, once the
+ * job is done, shows the result with the Update button. Returns the request it
+ * sent. An unedited grid reuses the upload's dry run: see continueWithPreview.
  */
 export const previewChanges = async (
   csv: CsvImportServer

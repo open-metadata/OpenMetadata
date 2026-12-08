@@ -143,16 +143,12 @@ test.describe(
               .filter({ visible: true })
           ).not.toHaveCount(0);
 
-          const validationResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/glossaries/name/') &&
-              response.url().includes('/importAsync') &&
-              response.url().includes('dryRun=true') &&
-              response.request().method() === 'PUT'
-          );
-
+          // Unedited, the grid moves on with the upload's dry run rather than validating the
+          // same rows again: wait for the result, not for another request.
           await page.getByRole('button', { name: 'Next' }).click();
-          await validationResponse;
+          await expect(
+            page.getByRole('button', { name: 'Update' })
+          ).toBeVisible();
           await page.getByText('Import is in progress.').waitFor({
             state: 'detached',
           });
@@ -245,16 +241,12 @@ test.describe(
               .filter({ visible: true })
           ).not.toHaveCount(0);
 
-          const validationResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/glossaries/name/') &&
-              response.url().includes('/importAsync') &&
-              response.url().includes('dryRun=true') &&
-              response.request().method() === 'PUT'
-          );
-
+          // Unedited, the grid moves on with the upload's dry run rather than validating the
+          // same rows again: wait for the result, not for another request.
           await page.getByRole('button', { name: 'Next' }).click();
-          await validationResponse;
+          await expect(
+            page.getByRole('button', { name: 'Update' })
+          ).toBeVisible();
           await page.getByText('Import is in progress.').waitFor({
             state: 'detached',
           });
