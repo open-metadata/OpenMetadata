@@ -26,9 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.awaitility.Awaitility;
@@ -41,6 +39,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -93,31 +92,32 @@ public class TestCaseExportFilterIT {
 
   @Test
   void test_exportAllowedForNonAdminViewers(TestNamespace ns) throws Exception {
-    OpenMetadataClient admin = SdkClients.adminClient();
     Table table = createTable(ns);
     TestCase testCase =
         createTestCase(
-            admin, "exp_viewer_" + ns.uniqueShortId(), table, null, TestCaseStatus.Success);
+            SdkClients.adminClient(),
+            "exp_viewer_" + ns.uniqueShortId(),
+            table,
+            null,
+            TestCaseStatus.Success);
     Set<String> names = Set.of(testCase.getName());
     String tableFqn = table.getFullyQualifiedName();
     awaitIndexed(tableFqn, 1, 0);
-    UUID dataSteward = admin.roles().getByName("DataSteward").getId();
-    Map<String, OpenMetadataClient> viewers =
-        Map.of(
-            "Data Consumer by the Organization default role",
-            createCaller(ns, new CreateUser()),
-            "Data Steward",
-            createCaller(ns, new CreateUser().withRoles(List.of(dataSteward))),
-            "ViewAll on testCase",
-            TestCaseResourceIT.clientGrantedOnTestCase(
-                ns.shortPrefix("expview"), MetadataOperation.VIEW_ALL));
+    // Every user inherits DataConsumer's ViewAll on all resources, so a Data Steward role or a
+    // ViewAll grant on testCase cannot change the outcome; the deny test pins the operation.
+    exportClient = createCaller(ns, new CreateUser());
 
-    for (Map.Entry<String, OpenMetadataClient> viewer : viewers.entrySet()) {
-      exportClient = viewer.getValue();
-      assertEquals(
-          names,
-          exportedNames(tableFqn, "", names),
-          viewer.getKey() + " must export the table's test case from both endpoints");
+    assertEquals(names, exportedNames(tableFqn, "", names));
+  }
+
+  @Test
+  void test_exportForbiddenWhenViewAllDeniedOnTestCase(TestNamespace ns) {
+    String tableFqn = createTable(ns).getFullyQualifiedName();
+    exportClient =
+        DenyPolicyPrincipals.clientDenied(ns, Entity.TEST_CASE, MetadataOperation.VIEW_ALL);
+
+    for (String endpoint : List.of("export", "exportAsync")) {
+      assertRejected(exportPath(tableFqn, endpoint, ""), 403);
     }
   }
 
@@ -428,9 +428,13 @@ public class TestCaseExportFilterIT {
   }
 
   private void assertBadRequest(String path) {
+    assertRejected(path, 400);
+  }
+
+  private void assertRejected(String path, int status) {
     OpenMetadataException exception =
         assertThrows(OpenMetadataException.class, () -> exportBody(path));
-    assertEquals(400, exception.getStatusCode(), exception.getMessage());
+    assertEquals(status, exception.getStatusCode(), exception.getMessage());
   }
 
   private String exportBody(String path) {

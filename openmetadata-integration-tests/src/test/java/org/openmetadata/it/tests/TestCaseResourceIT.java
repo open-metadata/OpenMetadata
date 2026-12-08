@@ -50,6 +50,7 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -1327,23 +1328,35 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
-  void csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate(TestNamespace ns) {
+  void csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate(TestNamespace ns) throws Exception {
     Table table = createTable(ns);
     String name = ns.prefix("csv_editor_import");
     String fqn = table.getFullyQualifiedName() + "." + name;
     OpenMetadataClient editor =
         clientGrantedOnTestCase(
             ns.shortPrefix("csvedit"), MetadataOperation.CREATE, MetadataOperation.EDIT_ALL);
+    String missingTestDefinition =
+        String.join(",", ns.prefix("csv_editor_missing"), "", "", "", table.getFullyQualifiedName())
+            + ",".repeat(7)
+            + "\n";
 
-    CsvImportResult created = importForTable(editor, table, displayNameCsv(table, name, "Created"));
+    CsvImportResult created =
+        importAsyncForTable(
+            editor, table, displayNameCsv(table, name, "Created") + missingTestDefinition);
 
-    assertAllRowsPassed(created);
+    List<String> createdRows = importRows(created);
     assertTrue(
-        importRows(created).getFirst().contains(EntityCsv.ENTITY_CREATED),
+        createdRows.getFirst().startsWith(EntityCsv.IMPORT_SUCCESS + ",")
+            && createdRows.getFirst().contains(EntityCsv.ENTITY_CREATED),
+        created.getImportResultsCsv());
+    assertTrue(
+        createdRows.get(1).startsWith(EntityCsv.IMPORT_FAILED + ",")
+            && createdRows.get(1).contains(EntityCsv.fieldRequired(3)),
         created.getImportResultsCsv());
     assertEquals("Created", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
 
-    CsvImportResult updated = importForTable(editor, table, displayNameCsv(table, name, "Updated"));
+    CsvImportResult updated =
+        importAsyncForTable(editor, table, displayNameCsv(table, name, "Updated"));
 
     assertAllRowsPassed(updated);
     assertTrue(
@@ -1505,11 +1518,16 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         + "\n";
   }
 
-  private static CsvImportResult importForTable(
-      OpenMetadataClient client, Table table, String csv) {
-    return JsonUtils.readValue(
-        client.testCases().importCsv(table.getFullyQualifiedName(), csv, false, "table"),
-        CsvImportResult.class);
+  private static CsvImportResult importAsyncForTable(
+      OpenMetadataClient client, Table table, String csv) throws Exception {
+    String submitted =
+        client.testCases().importCsvAsync(table.getFullyQualifiedName(), csv, false, "table");
+    String jobId = JsonUtils.readTree(submitted).path("jobId").asText();
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    String result =
+        jobs.request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null).body();
+    return JsonUtils.readValue(result, CsvImportResult.class);
   }
 
   private static final String CSV_HEADER =
@@ -5109,7 +5127,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return testCase;
   }
 
-  static OpenMetadataClient clientGrantedOnTestCase(
+  private static OpenMetadataClient clientGrantedOnTestCase(
       String uniquePrefix, MetadataOperation... operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Rule allow =
