@@ -73,6 +73,7 @@ public final class IngestionPipelineBuilder {
    */
   public static void addDefinedConfigForRewrite(
       IngestionPipeline stored, IngestionPipeline updated) {
+    if (hasStoredSourceConfig(stored, updated)) {
       addDefinedConfigForRead(updated);
     }
   }
