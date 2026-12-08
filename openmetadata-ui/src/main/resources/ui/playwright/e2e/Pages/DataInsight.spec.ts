@@ -13,11 +13,11 @@
 import { Page } from '@playwright/test';
 import { Kpi } from '../../../src/generated/dataInsight/kpi/kpi';
 import { KPI_DATA } from '../../constant/dataInsight';
+import { migratedTo } from '../../constant/migration';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 import { okJson } from '../../utils/apiResponse';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
-import { waitForLandingPageWidget } from '../../utils/customizeLandingPage';
 import {
   addKpi,
   deleteKpiRequest,
@@ -45,6 +45,10 @@ const getCreatedKpi = (displayName: string) => {
 
   return kpi;
 };
+
+const BROWSER_TEST =
+  'src/test/browser/data-insight/DataInsightPage.browser.test.tsx';
+const MIGRATED = migratedTo.browser(BROWSER_TEST);
 
 const navigateToDataInsightPage = async (page: Page) => {
   const descriptionChartPromise = page.waitForResponse(
@@ -96,19 +100,26 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     await redirectToHomePage(page);
   });
 
-  test('Create description and owner KPI', async ({ page }) => {
-    await navigateToDataInsightPage(page);
+  test(
+    'Create description and owner KPI',
+    migratedTo.split(
+      BROWSER_TEST,
+      'KpiResourceIT#post_kpiWithAllFields_200_OK'
+    ),
+    async ({ page }) => {
+      await navigateToDataInsightPage(page);
 
-    await openDataInsightTab(page, 'kpi');
+      await openDataInsightTab(page, 'kpi');
 
-    for (const data of kpiData) {
-      await page.getByTestId('add-kpi-btn').click();
+      for (const data of kpiData) {
+        await page.getByTestId('add-kpi-btn').click();
 
-      createdKpis.push(await addKpi(page, data));
+        createdKpis.push(await addKpi(page, data));
+      }
     }
-  });
+  );
 
-  test('Verifying Data assets tab', async ({ page }) => {
+  test('Verifying Data assets tab', MIGRATED, async ({ page }) => {
     await navigateToDataInsightPage(page);
     await page.getByTestId('date-picker-menu').click();
     await page.getByRole('menuitem', { name: 'Last 60 days' }).click();
@@ -192,38 +203,40 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     });
   });
 
-  test('Verify No owner and description redirection to explore page', async ({
-    page,
-  }) => {
-    await navigateToDataInsightPage(page);
+  test(
+    'Verify No owner and description redirection to explore page',
+    MIGRATED,
+    async ({ page }) => {
+      await navigateToDataInsightPage(page);
 
-    await page.getByTestId('explore-asset-with-no-description').click();
+      await page.getByTestId('explore-asset-with-no-description').click();
 
-    await page.waitForURL('/explore/tables?*', {
-      waitUntil: 'domcontentloaded',
-    });
+      await page.waitForURL('/explore/tables?*', {
+        waitUntil: 'domcontentloaded',
+      });
 
-    await expect(page.getByTestId('advance-search-filter-text')).toContainText(
-      "descriptionStatus = 'INCOMPLETE'"
-    );
+      await expect(
+        page.getByTestId('advance-search-filter-text')
+      ).toContainText("descriptionStatus = 'INCOMPLETE'");
 
-    const descriptionChartResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    await navigateToDataInsightPage(page);
-    await descriptionChartResponse;
+      const descriptionChartResponse = page.waitForResponse(
+        '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
+      );
+      await navigateToDataInsightPage(page);
+      await descriptionChartResponse;
 
-    await page.getByTestId('explore-asset-with-no-owner').click();
-    await page.waitForURL('/explore/tables?*', {
-      waitUntil: 'domcontentloaded',
-    });
+      await page.getByTestId('explore-asset-with-no-owner').click();
+      await page.waitForURL('/explore/tables?*', {
+        waitUntil: 'domcontentloaded',
+      });
 
-    await expect(page.getByTestId('advance-search-filter-text')).toContainText(
-      'ownerDisplayName IS NULL'
-    );
-  });
+      await expect(
+        page.getByTestId('advance-search-filter-text')
+      ).toContainText('ownerDisplayName IS NULL');
+    }
+  );
 
-  test('Verifying App analytics tab', async ({ page }) => {
+  test('Verifying App analytics tab', MIGRATED, async ({ page }) => {
     await navigateToDataInsightPage(page);
     await page.getByTestId('date-picker-menu').click();
     await page.getByRole('menuitem', { name: 'Last 60 days' }).click();
@@ -245,7 +258,7 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     ).toBeVisible();
   });
 
-  test('Verifying KPI tab', async ({ page }) => {
+  test('Verifying KPI tab', MIGRATED, async ({ page }) => {
     const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
       '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
     );
@@ -278,103 +291,81 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     ).toBeVisible();
   });
 
-  test('Update KPI', async ({ page }) => {
-    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    const latestKPIResponse = page.waitForResponse(
-      `/api/v1/kpi/${
-        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-      }/latestKpiResult`
-    );
-    await navigateToDataInsightPage(page);
-    await latestKPIResponse;
-    await percentageOfDataAssetWithDescriptionResponse;
-
-    await openDataInsightTab(page, 'kpi');
-
-    for (const data of kpiData) {
-      await page.getByTestId(`edit-action-${data.displayName}`).click();
-
-      await page.getByRole('spinbutton').fill('50');
-      const kpi = getCreatedKpi(data.displayName);
-      const updatedResponse = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'PATCH' &&
-          new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+  test(
+    'Update KPI',
+    migratedTo.split(BROWSER_TEST, 'KpiResourceIT#test_kpiTargetValueUpdate'),
+    async ({ page }) => {
+      const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
+        '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
       );
-      await page.getByTestId('submit-btn').click();
-      const updated = await okJson<Kpi>(
-        await updatedResponse,
-        'Update KPI target'
+      const latestKPIResponse = page.waitForResponse(
+        `/api/v1/kpi/${
+          getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
+        }/latestKpiResult`
       );
-      expect(updated.targetValue).toBe(50);
-      await expect(
-        page.getByTestId(`edit-action-${data.displayName}`)
-      ).toBeVisible();
+      await navigateToDataInsightPage(page);
+      await latestKPIResponse;
+      await percentageOfDataAssetWithDescriptionResponse;
+
+      await openDataInsightTab(page, 'kpi');
+
+      for (const data of kpiData) {
+        await page.getByTestId(`edit-action-${data.displayName}`).click();
+
+        await page.getByRole('spinbutton').fill('50');
+        const kpi = getCreatedKpi(data.displayName);
+        const updatedResponse = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'PATCH' &&
+            new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+        );
+        await page.getByTestId('submit-btn').click();
+        const updated = await okJson<Kpi>(
+          await updatedResponse,
+          'Update KPI target'
+        );
+        expect(updated.targetValue).toBe(50);
+        await expect(
+          page.getByTestId(`edit-action-${data.displayName}`)
+        ).toBeVisible();
+      }
     }
-  });
+  );
 
-  test('Verify KPI widget in Landing page', async ({ freshUserPage }) => {
-    const { page } = freshUserPage;
-    // A fresh account avoids the shared admin's saved AI-home preference.
-    await expect(page.getByTestId('left-sidebar')).toBeVisible();
-
-    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    const latestKPIResponse = page.waitForResponse(
-      `/api/v1/kpi/${
-        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-      }/latestKpiResult`
-    );
-    await navigateToDataInsightPage(page);
-    await latestKPIResponse;
-    await percentageOfDataAssetWithDescriptionResponse;
-
-    await redirectToHomePage(page);
-
-    // `kpi-rows` is a child of the KPI widget, not its layout key. The landing-page helper
-    // keys off the layout key — the testid the grid cell carries and the one its
-    // DeferredWidget slot is named after — so an inner testid reveals nothing.
-    const kpiWidget = await waitForLandingPageWidget(
-      page,
-      'KnowledgePanel.KPI'
-    );
-
-    await expect(kpiWidget.getByTestId('kpi-rows')).toBeVisible();
-  });
-
-  test('Delete Kpi', async ({ page }) => {
-    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    const latestKPIResponse = page.waitForResponse(
-      `/api/v1/kpi/${
-        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-      }/latestKpiResult`
-    );
-    await navigateToDataInsightPage(page);
-    await latestKPIResponse;
-    await percentageOfDataAssetWithDescriptionResponse;
-
-    await openDataInsightTab(page, 'kpi');
-
-    for (const data of kpiData) {
-      const kpi = getCreatedKpi(data.displayName);
-      await page.getByTestId(`delete-action-${data.displayName}`).click();
-      const deleteResponse = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'DELETE' &&
-          new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+  test(
+    'Delete Kpi',
+    migratedTo.split(BROWSER_TEST, 'KpiResourceIT#delete_entityAsAdmin_200'),
+    async ({ page }) => {
+      const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
+        '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
       );
-      await page.getByTestId('confirm-button').click();
+      const latestKPIResponse = page.waitForResponse(
+        `/api/v1/kpi/${
+          getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
+        }/latestKpiResult`
+      );
+      await navigateToDataInsightPage(page);
+      await latestKPIResponse;
+      await percentageOfDataAssetWithDescriptionResponse;
 
-      const deleted = await okJson<Kpi>(await deleteResponse, 'Delete KPI');
-      expect(deleted.id).toBe(kpi.id);
-      await expect(
-        page.getByTestId(`delete-action-${data.displayName}`)
-      ).toBeHidden();
+      await openDataInsightTab(page, 'kpi');
+
+      for (const data of kpiData) {
+        const kpi = getCreatedKpi(data.displayName);
+        await page.getByTestId(`delete-action-${data.displayName}`).click();
+        const deleteResponse = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'DELETE' &&
+            new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+        );
+        await page.getByTestId('confirm-button').click();
+
+        const deleted = await okJson<Kpi>(await deleteResponse, 'Delete KPI');
+        expect(deleted.id).toBe(kpi.id);
+        await expect(
+          page.getByTestId(`delete-action-${data.displayName}`)
+        ).toBeHidden();
+      }
     }
-  });
+  );
 });

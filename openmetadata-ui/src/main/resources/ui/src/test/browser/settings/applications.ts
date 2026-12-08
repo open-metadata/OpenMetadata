@@ -12,7 +12,10 @@
  */
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
-import { App } from '../../../generated/entity/applications/app';
+import {
+  App,
+  ScheduleTimeline,
+} from '../../../generated/entity/applications/app';
 import { worker } from '../msw';
 
 export const APP_NAME = 'DataRetentionApplication';
@@ -42,6 +45,42 @@ export const DATA_RETENTION_DEFINITION = {
   appConfiguration: {},
 };
 
+/** The marketplace definition the server seeds for Data Insights Report. */
+export const DATA_INSIGHTS_REPORT_DEFINITION = {
+  ...DATA_RETENTION_DEFINITION,
+  id: 'definition-data-insights-report',
+  name: 'DataInsightsReportApplication',
+  fullyQualifiedName: 'DataInsightsReportApplication',
+  displayName: 'Data Insights Report',
+  description: 'Weekly email reports on the KPIs.',
+  appScreenshots: ['DataInsightsReportPic1'],
+  className:
+    'org.openmetadata.service.apps.bundles.insights.DataInsightsReportApp',
+  appConfiguration: { sendToAdmins: true, sendToTeams: true },
+};
+
+/** The marketplace definition the server seeds for Data Insights. */
+export const DATA_INSIGHTS_DEFINITION = {
+  ...DATA_RETENTION_DEFINITION,
+  id: 'definition-data-insights',
+  name: 'DataInsightsApplication',
+  fullyQualifiedName: 'DataInsightsApplication',
+  displayName: 'Data Insights',
+  description: 'Runs the Data Insight module.',
+  appScreenshots: ['DataInsightsPic1'],
+  className: 'org.openmetadata.service.apps.bundles.insights.DataInsightsApp',
+  appConfiguration: {
+    batchSize: 100,
+    recreateDataAssetsIndex: false,
+    backfillConfiguration: { enabled: false },
+    moduleConfiguration: {
+      dataAssets: { enabled: true, entities: ['all'], retention: 90 },
+      appAnalytics: { enabled: true },
+      costAnalysis: { enabled: true },
+    },
+  },
+};
+
 /** The installed app as `GET /apps/name/DataRetentionApplication` returns it. */
 export const dataRetentionApp = (): App =>
   ({
@@ -65,6 +104,28 @@ export const dataRetentionApp = (): App =>
     deleted: false,
   } as unknown as App);
 
+/** The server's seeded Data Insights app, installed and run daily at 03:00. */
+export const dataInsightsApp = (): App => ({
+  ...dataRetentionApp(),
+  ...(DATA_INSIGHTS_DEFINITION as unknown as App),
+  id: 'app-data-insights',
+  appSchedule: {
+    scheduleTimeline: ScheduleTimeline.Custom,
+    cronExpression: '0 3 * * *',
+  },
+});
+
+/** Data Insights Report installed with its weekly default (Sunday 00:00). */
+export const dataInsightsReportApp = (): App => ({
+  ...dataRetentionApp(),
+  ...(DATA_INSIGHTS_REPORT_DEFINITION as unknown as App),
+  id: 'app-data-insights-report',
+  appSchedule: {
+    scheduleTimeline: ScheduleTimeline.Custom,
+    cronExpression: '0 0 * * 0',
+  },
+});
+
 export interface AppsServer {
   apps: App[];
   patches: Operation[][];
@@ -77,9 +138,13 @@ export interface AppsServer {
 /**
  * Installed apps as the server keeps them: the list honours `include`
  * (`non-deleted` by default), PATCH applies the JSON patch, a soft DELETE
- * disables, a hard one uninstalls, restore re-enables and POST installs.
+ * disables, a hard one uninstalls, restore re-enables and POST installs the
+ * posted app. The marketplace offers `definitions`.
  */
-export const serveApps = (initial: App[] = [dataRetentionApp()]) => {
+export const serveApps = (
+  initial: App[] = [dataRetentionApp()],
+  definitions = [DATA_RETENTION_DEFINITION]
+) => {
   const server: AppsServer = {
     apps: [...initial],
     patches: [],
@@ -169,20 +234,28 @@ export const serveApps = (initial: App[] = [dataRetentionApp()]) => {
     http.post('/api/v1/apps', async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       server.installs.push(body);
-      const installed = { ...dataRetentionApp(), ...body } as App;
+      const definition = definitions.find(({ name }) => name === body.name);
+      const installed = {
+        ...definition,
+        ...body,
+        id: `app-${body.name}`,
+        deleted: false,
+      } as App;
       server.apps.push(installed);
 
       return HttpResponse.json(installed, { status: 201 });
     }),
     http.get('/api/v1/apps/marketplace', () =>
       HttpResponse.json({
-        data: [DATA_RETENTION_DEFINITION],
-        paging: { total: 1 },
+        data: definitions,
+        paging: { total: definitions.length },
       })
     ),
-    http.get('/api/v1/apps/marketplace/name/:name', () =>
-      HttpResponse.json(DATA_RETENTION_DEFINITION)
-    )
+    http.get('/api/v1/apps/marketplace/name/:name', ({ params }) => {
+      const definition = definitions.find(({ name }) => name === params.name);
+
+      return definition ? HttpResponse.json(definition) : notFound(params.name);
+    })
   );
 
   return server;

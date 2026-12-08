@@ -89,6 +89,8 @@ setup(
     // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for pipeline run to start before polling status
     await page.waitForTimeout(2000);
 
+    let runStatus: string | undefined;
+
     await expect
       .poll(
         async () => {
@@ -98,11 +100,13 @@ setup(
             )
             .then((res) => res.json());
 
-          return response.data?.[0]?.status;
+          runStatus = response.data?.[0]?.status;
+
+          return runStatus;
         },
         {
           // Custom expect message for reporting, optional.
-          message: 'Wait for the Data Insight Application run to be successful',
+          message: 'Wait for the Data Insight Application run to finish',
           ...(process.env.PLAYWRIGHT_IS_OSS
             ? {
                 timeout: 120_000,
@@ -115,6 +119,9 @@ setup(
         }
       )
       .toEqual(expect.stringMatching(/(success|failed|partialSuccess)/));
+
+    // DataInsight.spec.ts reads metrics that only a successful run writes.
+    expect(runStatus).toBe('success');
 
     await table.delete(apiContext);
 

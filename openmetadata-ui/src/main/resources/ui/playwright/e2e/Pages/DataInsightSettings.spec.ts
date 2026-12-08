@@ -12,6 +12,7 @@
  */
 
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import {
   getApiContext,
@@ -112,59 +113,65 @@ test.describe.serial(
       ).toBeHidden();
     });
 
-    test('Install application', async ({ page }) => {
-      // Click on the add application button
-      await page.click('[data-testid="add-application"]');
+    test(
+      'Install application',
+      migratedTo.browser(
+        'src/test/browser/settings/ApplicationsSettingsModal.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // Click on the add application button
+        await page.click('[data-testid="add-application"]');
 
-      // Click on the config button
-      await page.click(
-        '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
-      );
+        // Click on the config button
+        await page.click(
+          '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
+        );
 
-      // Click on the install application button
-      await page.click('[data-testid="install-application"]');
+        // Click on the install application button
+        await page.click('[data-testid="install-application"]');
 
-      // Click on the save button
-      await page.click('[data-testid="save-button"]');
+        // Click on the save button
+        await page.click('[data-testid="save-button"]');
 
-      // Enable backfill configuration
-      // The switch input carries the field id but is visually hidden; click its label.
-      await page
-        .locator('label', {
-          has: page.locator('#root\\/backfillConfiguration\\/enabled'),
-        })
-        .click();
+        // Enable backfill configuration
+        // The switch input carries the field id but is visually hidden; click its label.
+        await page
+          .locator('label', {
+            has: page.locator('#root\\/backfillConfiguration\\/enabled'),
+          })
+          .click();
 
-      // Set start and end dates in the design-system date pickers; the field id sits on the
-      // picker group, whose calendar button is the trigger.
-      const datePickerTrigger = (fieldId: string) =>
-        page.locator(`[id="${fieldId}"]`).getByRole('button');
-      await pickDateInCorePicker(
-        page,
-        datePickerTrigger('root/backfillConfiguration/startDate'),
-        customFormatDateTime(getCurrentMillis(), 'yyyy-MM-dd')
-      );
-      await pickDateInCorePicker(
-        page,
-        datePickerTrigger('root/backfillConfiguration/endDate'),
-        customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
-      );
+        // Set start and end dates in the design-system date pickers; the field id sits on the
+        // picker group, whose calendar button is the trigger.
+        const datePickerTrigger = (fieldId: string) =>
+          page.locator(`[id="${fieldId}"]`).getByRole('button');
+        await pickDateInCorePicker(
+          page,
+          datePickerTrigger('root/backfillConfiguration/startDate'),
+          customFormatDateTime(getCurrentMillis(), 'yyyy-MM-dd')
+        );
+        await pickDateInCorePicker(
+          page,
+          datePickerTrigger('root/backfillConfiguration/endDate'),
+          customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
+        );
 
-      // Submit the form
-      await page.click('[data-testid="submit-btn"]');
+        // Submit the form
+        await page.click('[data-testid="submit-btn"]');
 
-      await selectScheduleFrequency(page, 'day');
-      await expectScheduleFrequencySelected(page, 'day');
+        await selectScheduleFrequency(page, 'day');
+        await expectScheduleFrequencySelected(page, 'day');
 
-      // Click on the deploy button
-      await page.click('[data-testid="deploy-button"]');
+        // Click on the deploy button
+        await page.click('[data-testid="deploy-button"]');
 
-      // Verify the application card is visible
+        // Verify the application card is visible
 
-      await expect(
-        page.locator('[data-testid="data-insights-application-card"]')
-      ).toBeVisible();
-    });
+        await expect(
+          page.locator('[data-testid="data-insights-application-card"]')
+        ).toBeVisible();
+      }
+    );
 
     if (process.env.PLAYWRIGHT_IS_OSS) {
       // add this test once we have https://github.com/open-metadata/OpenMetadata/issues/19387
