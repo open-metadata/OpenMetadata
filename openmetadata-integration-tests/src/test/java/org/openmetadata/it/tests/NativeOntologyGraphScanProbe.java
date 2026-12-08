@@ -15,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -23,6 +24,7 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.StatementScopes;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -35,7 +37,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Seeds binding and axiom rows straight into the embedded database and counts the rows each scan
- * statement maps while a request is served. Only for tests that run against the embedded server.
+ * statement maps while the test's own request is served: a request whose URI path holds the id of
+ * the ontology or concept under test. Only for tests that run against the embedded server.
  */
 @Slf4j
 final class NativeOntologyGraphScanProbe {
@@ -203,7 +206,7 @@ final class NativeOntologyGraphScanProbe {
   }
 
   static void assertInvisibleBindingRows(final Ontology ontology, final List<Long> expectedRows) {
-    final var observed = new ScanObservation();
+    final var observed = new ScanObservation(ontology.getId());
     final var graph = observed.watch(() -> graph(admin(), ontology, ""));
     assertEquals(1, graph.getPaging().getTotal());
     assertEquals(List.of(), graph.getClusters());
@@ -224,13 +227,15 @@ final class NativeOntologyGraphScanProbe {
   /** The SQL statements one first-page graph read runs, each logged with its request. */
   static int reads(final OpenMetadataClient client, final Ontology ontology) {
     final var sequence = new AtomicInteger();
+    final var ownRequests = StatementScopes.requestPathContains(ontology.getId().toString());
     try (var queries =
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "select",
             statement -> {
               final var sql = statement.getRenderedSql();
-              if (sql.toLowerCase(Locale.ROOT).contains("select")) {
+              final boolean own = ownRequests.test(statement);
+              if (own && sql.toLowerCase(Locale.ROOT).contains("select")) {
                 final var request = RequestLatencyContext.getContext();
                 log.info(
                     "Graph budget SQL ontology={} sequence={} request={} method={} path={} thread={} sql={}",
@@ -242,7 +247,7 @@ final class NativeOntologyGraphScanProbe {
                     Thread.currentThread().getName(),
                     sql);
               }
-              return true;
+              return own;
             })) {
       final var graph = graph(client, ontology, "");
       assertEquals(Math.min(12, graph.getPaging().getTotal()), graph.getClusters().size());
@@ -250,7 +255,7 @@ final class NativeOntologyGraphScanProbe {
     }
   }
 
-  /** The rows each binding and axiom scan statement mapped while a request was served. */
+  /** The rows each binding and axiom scan statement mapped while the test's request was served. */
   static final class ScanObservation {
     private static final Pattern IN_LIST = Pattern.compile("\\bin\\s*\\(([^)]*)\\)");
     private static final int PAGE = 500;
@@ -260,9 +265,19 @@ final class NativeOntologyGraphScanProbe {
     private final AtomicInteger selects = new AtomicInteger();
     private final AtomicInteger largestInList = new AtomicInteger();
     private final AtomicBoolean boundedRows = new AtomicBoolean(true);
+    private final Predicate<StatementContext> ownRequests;
+
+    /** Observes only requests whose URI path holds {@code scope}, an ontology or concept id. */
+    ScanObservation(final UUID scope) {
+      this.ownRequests = StatementScopes.requestPathContains(scope.toString());
+    }
 
     <T> T watch(final Supplier<T> request) {
-      try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "select", this::record)) {
+      try (var queries =
+          SqlQueryCounter.forRequests(
+              Entity.getJdbi(),
+              "select",
+              statement -> ownRequests.test(statement) && record(statement))) {
         return request.get();
       }
     }

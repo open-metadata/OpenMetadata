@@ -27,12 +27,12 @@ import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
-import org.openmetadata.it.tests.EntityTransactionBoundaryIT.TransactionCounter;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -49,8 +49,16 @@ import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.util.AsyncService;
 
+/**
+ * Hard deletion inside an enclosing transaction: commits, rollbacks, workflow cancellation and the
+ * deferred test-case cleanup.
+ *
+ * <p>Serial because {@code incidentAndResultCleanupFollowsSuccessfulDeletion} waits for the
+ * server-wide {@code TEST_CASE_CLEANUP} queue of {@link AsyncService} to drain. The queue has no
+ * per-test view, and for a rolled-back or failed delete that drain is the only sign that a cleanup
+ * scheduled by mistake has had its chance to remove the rows the test then finds intact.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-// Counts hard-delete commits and checks publication around an enclosing transaction
 @Tag(TestTags.SERIAL)
 class EntityHardDeletionAtomicityIT {
   private static final String EXTENSION = "delete.atomicity.probe";
