@@ -93,3 +93,23 @@ them:
   **A team's** users and sub-teams are `userCount` and `childrenCount` (direct children).
 - **A bot's roles** belong to its bot user, so the card reads that user with `fields=roles` as a
   live fact: a skeleton while it loads, `--` if it fails, no pill without a bot user.
+
+## Amendment (v5, 2026-12-08): quality cards
+
+The quality and observability cards (open-metadata/openmetadata-collate#9187) read what their pages
+read, plus one live fact:
+
+- **A test case** asks for `testCaseResult,incidentStatus` in `fields`, so its last run and its open
+  incident come with the entity; no second request.
+- **An incident** has no entity of its own: it is the records of one `stateId`. The card reads
+  `testCaseIncidentStatus/stateId/{stateId}` (the incident page's request) and shows the newest
+  record's status, severity and assignee, timed from the oldest record (when it opened).
+- **A test suite's schedule** is a live fact: its first pipeline, read by FQN, and that pipeline's
+  `scheduleInterval` described in words. A suite with no pipeline sends no request and shows no
+  Schedule pill. Its pass rate comes from `summary` in `fields`.
+- **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
+- **A Data Insight chart** has no card yet: its API has no GET by name (only `/name/{fqn}/data`),
+  and these cards use existing endpoints only.
+
+A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
+enabled green. Other families keep their colour whatever their status.
