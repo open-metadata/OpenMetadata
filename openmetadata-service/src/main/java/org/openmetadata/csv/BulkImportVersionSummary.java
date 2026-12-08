@@ -39,6 +39,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
  * of each child that inherits from it, parses it. Listing every row made a 78,000-row import's
  * service 2.7 MB, which the next import of that service then parsed once per table. The import's
  * own results still list every row.
+ * ADR:2026-12-08-a-csv-job-starts-when-queued-and-waits-only-on-its-own-work
  */
 @Slf4j
 public final class BulkImportVersionSummary {

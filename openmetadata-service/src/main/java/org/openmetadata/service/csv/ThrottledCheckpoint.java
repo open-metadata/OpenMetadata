@@ -21,6 +21,7 @@ import java.util.function.LongSupplier;
  * checkpoint once per row, and each check reads the job's row, so a 77,000-row import paid a
  * database round trip per row; checked once a second, a cancel still stops the job within a
  * second. The first call always checks. Not thread-safe: one job's rows run on one thread.
+ * ADR:2026-12-08-a-csv-job-starts-when-queued-and-waits-only-on-its-own-work
  */
 final class ThrottledCheckpoint {
   static final Duration INTERVAL = Duration.ofSeconds(1);

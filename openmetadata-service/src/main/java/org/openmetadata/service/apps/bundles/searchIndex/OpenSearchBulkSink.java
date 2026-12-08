@@ -1209,6 +1209,7 @@ public class OpenSearchBulkSink implements BulkSink {
     private final AtomicInteger activeBulkRequests = new AtomicInteger(0);
     // Notified when the last in-flight bulk finishes, so a flush waits as long as its bulks take
     // rather than until the next polling tick (a CSV import flushes once per batch).
+    // ADR:2026-12-08-a-csv-job-starts-when-queued-and-waits-only-on-its-own-work
     private final Object bulksDrained = new Object();
     // The longest a waiter sleeps without a notification; only a missed one would need it.
     private static final long MAX_DRAIN_WAIT_MILLIS = 1000;

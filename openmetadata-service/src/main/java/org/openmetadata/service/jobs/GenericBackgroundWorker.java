@@ -30,6 +30,7 @@ public class GenericBackgroundWorker implements Managed {
   // A job queued on this server wakes an idle poller at once rather than after
   // NO_JOB_SLEEP_SECONDS; a job queued on another server is still found by polling. A permit
   // released between a poll and the wait is kept, so that job is not missed.
+  // ADR:2026-12-08-a-csv-job-starts-when-queued-and-waits-only-on-its-own-work
   private static final Semaphore JOB_QUEUED = new Semaphore(0);
   // A single long-running job (e.g. a recursive CSV export of a large service)
   // must not head-of-line-block every other queued job, so jobs execute on a
