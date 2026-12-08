@@ -1,9 +1,9 @@
 # Ontology library packs are verbatim pinned upstream releases
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses)
+- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-08 (planned operations pinned; the every-pack IT checks storage only)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, NativeOntologyEveryPackInstallIT
+- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, BundledPacksRoundTripIT
 - **Related:** ADR:2026-10-19-native-ontology-imports-use-working-drafts
 
 ## Context
@@ -61,3 +61,12 @@ An installation made before this amendment keeps its names. Reconcile matches a 
 **Access.** `OntologyResourceAccess.requireLibraryInstall`, the rule that authorizes a library install (edit on the ontology and create on each kind of definition), is public, so a caller outside the resource applies the same rule.
 
 `NativeOntologyPackSubclassIT` installs `gs1` and checks that a class of the same ontology can be put under `gs1-Product` with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
+
+## Amendment v7: planned operations are pinned; the every-pack IT checks storage only
+
+`BundledOntologyPackImportTest` pins the number of operations each bundled pack plans against an
+empty ontology, as a literal per pack. `BundledPacksRoundTripIT` replaces
+`NativeOntologyEveryPackInstallIT`. It drives only the public API: it installs each pack through
+the library install job on a real database, checks that every applied member is stored and that
+installing again applies nothing. The repeated review, sample and catalogue checks are gone; other
+tests already prove them once.
