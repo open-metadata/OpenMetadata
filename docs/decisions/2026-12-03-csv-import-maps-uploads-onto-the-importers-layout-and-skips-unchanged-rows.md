@@ -118,10 +118,14 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    of the rows the plan builds: a file that leaves columns out is filled from the catalog to the
    export's width (a three-column file of a database service needs about 24 per uploaded byte), so
    the planned rows may come to the limit and an eighth (re-encoding a full file changes its size
-   by a few percent), and a file filled past that is refused. Unless set the limit is 1/48 of the
-   heap, at most 1 GB: about 21 MB at the default 1 GB heap, where main capped an upload at 20 MB,
-   so one import that changes every row needs at most about two fifths of that heap. An operator who
-   runs several large imports at once, or raises the limit, sizes the heap to match.
+   by a few percent), and a file filled past that is refused. Up to three import jobs run at once
+   (and the synchronous import endpoints are not gated), so unless set the limit is 1/96 of the
+   heap, at most 1 GB: about 10.7 MB at the default 1 GB heap, where three imports that change every
+   row need a little over half of it. That is above main's effective cap for a database service
+   file (100,000 rows, about 9 MB), but below its 20 MB for files of wider rows: such a file needs
+   the limit raised with the heap. The target's export is held besides, in full, as text and then
+   as an index of its rows; it grows with the catalog, and the limit does not bound it. An operator
+   who raises the limit sizes the heap to match.
 6. **The browser does the same reading first** (papaparse, with the server's delimiter choice and
    column cap): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
    and blank rows, renames recognisable headers, and lists per-row problems before upload. It never

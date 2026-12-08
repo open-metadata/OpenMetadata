@@ -25,9 +25,10 @@ import lombok.Setter;
  * bytes of heap per byte of the rows it plans (measured: the planner's index of the export, its
  * rows, then the pipeline's parsed rows and results; about 5 when no row changes). A file that
  * leaves columns out is filled from the catalog to the export's width, so the planned rows are
- * bounded too, at the limit and an eighth. Unless set, the limit is 1/48 of the heap, at most 1 GB:
- * about 21 MB at the default 1 GB heap, where main capped an upload at 20 MB, so one import that
- * changes every row needs at most about two fifths of that heap.
+ * bounded too, at the limit and an eighth. Up to three import jobs run at once, so unless set the
+ * limit is 1/96 of the heap, at most 1 GB: about 10.7 MB at the default 1 GB heap, where three such
+ * imports need a little over half of it. The target's export is held besides, in full: the limit
+ * does not bound it.
  */
 @Getter
 @Setter
@@ -36,7 +37,7 @@ public class CsvImportExportConfiguration {
   public static final long HEAP_DERIVED_MAX_IMPORT_BYTES = 0;
 
   public static final long MAX_IMPORT_BYTES_CEILING = 1024L * 1024 * 1024;
-  static final int HEAP_PER_IMPORT_BYTE = 48;
+  static final int HEAP_PER_IMPORT_BYTE = 96;
 
   /** The largest upload accepted, in bytes; 0 derives it from the heap. */
   @JsonProperty("maxImportBytes")

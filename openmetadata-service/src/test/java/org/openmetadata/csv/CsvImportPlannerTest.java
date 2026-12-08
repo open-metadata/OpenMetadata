@@ -315,20 +315,26 @@ class CsvImportPlannerTest {
   }
 
   @Test
-  void aFullFileAtTheLimitIsPlannedThoughItsRowsAreReEncoded() throws Exception {
-    // Line feeds become CRLF and quoting is rewritten; the eighth's allowance covers that.
-    String upload =
-        CURRENT_EXPORT.replace("\r\n", "\n").replace("A_BEZ,,,,column", "A_BEZ,,changed,,column");
+  void planningMayReEncodeAFileToAnEighthPastTheLimitButNoFurther() throws Exception {
+    // Each row's empty first value is quoted and its line feed becomes CRLF: three characters more
+    // per row than the upload, so the planned rows land between the limit and an eighth past it.
+    List<String> rows =
+        java.util.stream.IntStream.range(0, 1_000)
+            .mapToObj(i -> ",,,,column,svc.db.sch.t.C" + i + ",INT")
+            .toList();
+    String upload = String.join(",", HEADERS) + "\n" + String.join("\n", rows) + "\n";
+    long planned = 0;
+    for (String row : rows) {
+      planned += CsvImportPlan.encode(List.of(row.split(",", -1))).length() + 2;
+    }
+    long limit = upload.length();
+    assertTrue(planned > limit && planned <= limit + limit / 8, planned + " against " + limit);
 
-    CsvImportPlan plan =
-        plan(
-            upload,
-            () -> CURRENT_EXPORT,
-            true,
-            upload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+    assertTrue(plan(upload, null, false, limit).isPlanned(), "within the eighth");
 
-    assertTrue(plan.isPlanned(), plan.refusal());
-    assertEquals(1, parse(plan.csvToImport()).size() - 1, "only the changed row imports");
+    long tooTight = planned * 8 / 9 - 8;
+    CsvImportPlan refused = plan(upload, null, false, tooTight);
+    assertTrue(refused.refusal().contains("more than the import limit"), refused.refusal());
   }
 
   // Past the rows read for the header, a malformed record is found by the pass over the rows.

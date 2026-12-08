@@ -22,14 +22,14 @@ class CsvImportExportConfigurationTest {
   private static final long GB = 1024 * MB;
 
   @Test
-  void anUnsetLimitIsAFortyEighthOfTheHeap() {
-    assertEquals(GB / 48, CsvImportExportConfiguration.effectiveMaxImportBytes(0, GB));
-    assertEquals(4 * GB / 48, CsvImportExportConfiguration.effectiveMaxImportBytes(0, 4 * GB));
+  void anUnsetLimitIsANinetySixthOfTheHeap() {
+    assertEquals(GB / 96, CsvImportExportConfiguration.effectiveMaxImportBytes(0, GB));
+    assertEquals(4 * GB / 96, CsvImportExportConfiguration.effectiveMaxImportBytes(0, 4 * GB));
   }
 
   @Test
   void anUnsetLimitNeverExceedsAGigabyte() {
-    assertEquals(GB, CsvImportExportConfiguration.effectiveMaxImportBytes(0, 64 * GB));
+    assertEquals(GB, CsvImportExportConfiguration.effectiveMaxImportBytes(0, 128 * GB));
   }
 
   @Test
