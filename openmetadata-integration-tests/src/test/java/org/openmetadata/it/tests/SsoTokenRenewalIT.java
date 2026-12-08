@@ -23,11 +23,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -45,6 +45,7 @@ import org.openmetadata.it.sso.state.StoredSessions;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.session.SessionStatus;
 
@@ -58,7 +59,7 @@ import org.openmetadata.service.security.session.SessionStatus;
  * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). RN-04 waits a held refresh out;
  * RN-08 must answer its second refresh before the held first one times out.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class SsoTokenRenewalIT {

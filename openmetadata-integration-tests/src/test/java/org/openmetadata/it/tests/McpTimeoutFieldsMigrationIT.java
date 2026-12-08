@@ -13,11 +13,12 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -33,10 +34,11 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * copies too: {@code values}, and {@code meta.previousStored}, which is written back when the
  * setting leaves ENV mode.
  *
- * <p>Isolated: the test parks the stored setting in its pre-upgrade shape. The running server may notice the change and reload its MCP settings in between; each case
- * restores the original row, which it then reloads.
+ * <p>Serial: the test parks the server's stored MCP setting in its pre-upgrade shape. The running
+ * server may notice the change and reload its MCP settings in between; each case restores the
+ * original row, which it then reloads.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 public class McpTimeoutFieldsMigrationIT {
 
   private static final String CONFIG_TYPE = "mcpConfiguration";

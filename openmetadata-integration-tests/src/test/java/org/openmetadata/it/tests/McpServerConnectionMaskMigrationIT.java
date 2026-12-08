@@ -16,6 +16,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.openmetadata.it.tests.MetricMigrationSqlFixture.currentConnectionType;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -23,10 +24,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.services.CreateMcpService;
 import org.openmetadata.schema.entity.ai.Env;
@@ -45,8 +48,11 @@ import org.openmetadata.service.util.EntityUtil;
 /**
  * Runs the 2.2.0 step on the shared database: a server saved before it, and its version, end up
  * holding only the mask. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+ *
+ * <p>Serial: the step rewrites every row of the server's MCP server and version tables, including
+ * the rows other classes are writing, and cannot be pointed at this class's rows only.
  */
-@Isolated("runs the 2.2.0 MCP server masking step over every row of the shared tables")
+@Tag(TestTags.SERIAL)
 class McpServerConnectionMaskMigrationIT {
   private static final String SERVICE = "mcp-it-mask-migration-svc";
   private static final List<String> SECRETS =
@@ -56,6 +62,7 @@ class McpServerConnectionMaskMigrationIT {
 
   @Test
   void theStepMasksAServerSavedBeforeItAndItsVersionOnce() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Runs the step on the embedded server's database");
     final McpServer server = createServer("mcp-mask-migration-" + UUID.randomUUID());
     seedPlaintext(server);
     assertTrue(storedRows(server).contains("migration-env-secret"), "the seeded row is plaintext");

@@ -13,9 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -35,7 +36,7 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  *
  * <p>Isolated rather than concurrent: it rewrites seeded definitions every other test can read.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 public class CustomSqlDefinitionMigrationIT {
 
   private static final String DEFINITION_NAME = "tableCustomSQLQuery";

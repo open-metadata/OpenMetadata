@@ -39,9 +39,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.search.SearchClient;
@@ -50,6 +50,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.context.ExtractionAvailability;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.CreatePage;
@@ -103,7 +104,8 @@ import org.openmetadata.service.search.SearchRepository;
  * at a time, and anyone signed in reads whether extraction is available. Jobs run by hand: the
  * background worker is paused so each request's state can be read before its run.
  */
-@Isolated("Replaces the embedded server's AI provider and pauses its background worker")
+// Replaces the embedded server's AI provider and pauses its background worker
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryExtractionRequestIT {
   private static final String FILES = "v1/contextCenter/drive/files";

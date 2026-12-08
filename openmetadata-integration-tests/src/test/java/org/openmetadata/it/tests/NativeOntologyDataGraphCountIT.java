@@ -43,13 +43,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
 import org.openmetadata.schema.api.data.NativeOntologyAssetCluster;
@@ -85,7 +86,8 @@ import org.slf4j.LoggerFactory;
  * POST /dataGraph/pages}, read from the stored profiles of identity tables. Every case compares
  * the whole graph, with each entity reference cut down to the id, type and name that identify it.
  */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
+// Counts SQL statements while serving the native data graph over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   private static final Logger LOG = LoggerFactory.getLogger(NativeOntologyDataGraphCountIT.class);

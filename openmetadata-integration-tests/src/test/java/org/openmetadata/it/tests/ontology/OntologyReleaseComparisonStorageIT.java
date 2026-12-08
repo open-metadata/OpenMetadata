@@ -9,9 +9,10 @@ import jakarta.ws.rs.ForbiddenException;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.EntityStatus;
@@ -24,7 +25,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 import org.openmetadata.service.ontology.OntologyReleaseComparison;
 
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+// swaps the static Entity collection DAO and repository registry to a scratch database
+@Tag(TestTags.SERIAL)
 class OntologyReleaseComparisonStorageIT {
   @Test
   void groupedWorkingPagesKeepTheirRevisionAndCursorKind() {

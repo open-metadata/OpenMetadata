@@ -22,10 +22,11 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -41,7 +42,7 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.Search
  * on MySQL and Postgres. Isolated because it holds the cluster-wide reindex lock that every search
  * reindex needs.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 public class SearchReindexOrphanSweepIT {
   private static final String REINDEX_LOCK_KEY = "SEARCH_REINDEX_LOCK";

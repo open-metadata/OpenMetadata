@@ -41,6 +41,7 @@ import org.openmetadata.it.tests.CredentialFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.auth.PersonalAccessToken;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.Entity;
@@ -64,7 +65,7 @@ import org.slf4j.LoggerFactory;
  * not the server. A cell with any non-200 voids the run. Properties {@code credential.bench.*}
  * shorten the run for a smoke test; the defaults are the measured configuration.
  */
-@Tag("scale")
+@Tag(TestTags.SCALE)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialAuthBenchIT {

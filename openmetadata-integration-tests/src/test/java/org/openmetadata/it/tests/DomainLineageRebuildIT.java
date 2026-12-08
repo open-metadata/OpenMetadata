@@ -20,17 +20,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.jdbi.v3.core.Jdbi;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.ForkedOperations;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -53,9 +54,9 @@ import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild.Change
  * server with the fix keeps the count, so these tests delete the domain edge a container's domain
  * change wrote, which leaves the store as an older server did.
  */
-@Isolated(
-    "invokes the v212 repair, which recounts and rewrites domain edges across the whole"
-        + " entity_relationship table, not just this class's own domains")
+// invokes the v212 repair, which recounts and rewrites domain edges across the whole
+// entity_relationship table, not just this class's own domains
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
 public class DomainLineageRebuildIT {

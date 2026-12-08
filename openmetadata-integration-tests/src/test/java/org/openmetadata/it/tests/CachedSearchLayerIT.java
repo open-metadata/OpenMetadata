@@ -17,11 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -52,7 +53,8 @@ import org.openmetadata.sdk.network.RequestOptions;
 // positives, the deltas come from someone else's hits). @Isolated + SAME_THREAD makes the
 // whole class run alone so the only writers to those counters during the test window are
 // the test methods themselves.
-@Isolated("relies on global /system/cache/stats counter deltas")
+// relies on global /system/cache/stats counter deltas
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class CachedSearchLayerIT {
 

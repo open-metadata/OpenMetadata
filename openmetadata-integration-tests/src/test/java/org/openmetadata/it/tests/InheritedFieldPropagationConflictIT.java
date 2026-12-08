@@ -44,11 +44,12 @@ import java.util.stream.StreamSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -57,6 +58,7 @@ import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -87,12 +89,13 @@ import org.openmetadata.service.search.SearchIndexRetryQueue;
  * least one of them; every child must still end up with the schema's value, through the replay of
  * the incomplete propagation.
  *
- * <p>Isolated: the propagation tasks are found among the engine's finished update-by-query tasks,
- * and the continuous child writes would slow down any other test's search writes.
+ * <p>Serial: the propagation tasks are found among the engine's finished update-by-query tasks of
+ * every writer, the domain test turns on the server-wide search RBAC preference, and the
+ * continuous child writes would slow down any other test's search writes.
  */
 @Slf4j
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class InheritedFieldPropagationConflictIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -108,6 +111,13 @@ public class InheritedFieldPropagationConflictIT {
 
   /** A parent change tried under concurrent child writes, and what its propagation skipped. */
   private record Trial(long skipped, long finishedAt) {}
+
+  @BeforeAll
+  static void requireEmbeddedServer() {
+    Assumptions.assumeTrue(
+        !OssTestServer.isExternalMode(),
+        "Reads and writes the embedded server's search documents through its search repository");
+  }
 
   @Test
   void aPropagationThatSkippedChildrenOnVersionConflictsIsReplayed(TestNamespace ns)

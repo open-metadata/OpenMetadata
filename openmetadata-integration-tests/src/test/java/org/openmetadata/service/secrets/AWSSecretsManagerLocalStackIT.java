@@ -32,12 +32,13 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.security.secrets.Parameters;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
@@ -63,7 +64,8 @@ import software.amazon.awssdk.services.secretsmanager.model.Tag;
  * connection-encrypt flow through the real AWS SDK and the rate limiter, rather than Mockito stand-
  * ins.
  */
-@Isolated("resets the static secrets-manager singleton")
+// resets the static secrets-manager singleton
+@Tag(TestTags.SERIAL)
 class AWSSecretsManagerLocalStackIT {
 
   private static final String FERNET_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";

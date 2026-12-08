@@ -209,3 +209,10 @@ PRs. Each setup is a job that runs its lanes. In the merge queue the required
 - `it-mysql-elasticsearch` - MySQL + Elasticsearch
 - `it-postgres-opensearch` - PostgreSQL + OpenSearch
 - `it-postgres-elasticsearch-redis` - PostgreSQL + Elasticsearch + Redis cache
+
+The merge queue runs every integration test, and the nightly runs the same tests plus the kinds
+that never gate a merge (scale, benchmark, load). Lanes select classes by the class-level tags in
+`org.openmetadata.it.util.TestTags`. A class that needs the server to itself is tagged
+`@Tag(TestTags.SERIAL)` and runs in the `global-state` lane, one class at a time; its Javadoc says
+which shared state it touches and why it cannot be scoped. Most tests need no tag: they create
+their own data under their `TestNamespace` and filter every check to it.
