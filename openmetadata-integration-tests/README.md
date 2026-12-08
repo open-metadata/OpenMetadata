@@ -160,7 +160,7 @@ public class MyEntityIT extends BaseEntityIT<MyEntity, CreateMyEntity> {
 1. **Use `TestNamespace.prefix()`** for all entity names to ensure uniqueness
 2. **Don't clean up entities** - TestNamespace isolation handles this
 3. **Use specific imports** - No wildcard imports (`import static ....*`)
-4. **Keep tests independent** - Don't rely on order of execution
+4. **Keep tests independent** - Don't rely on order of execution. Every class runs at the same time as every other on one server: change only what you created, filter every assertion to your own data, and never add `@Isolated` (see `.claude/rules/java-it.md`)
 5. **Use Awaitility for async operations** - Not `Thread.sleep()`
 
 ```java
@@ -210,9 +210,12 @@ PRs. Each setup is a job that runs its lanes. In the merge queue the required
 - `it-postgres-opensearch` - PostgreSQL + OpenSearch
 - `it-postgres-elasticsearch-redis` - PostgreSQL + Elasticsearch + Redis cache
 
-The merge queue runs every integration test, and the nightly runs the same tests plus the kinds
-that never gate a merge (scale, benchmark, load). Lanes select classes by the class-level tags in
-`org.openmetadata.it.util.TestTags`. A class that needs the server to itself is tagged
+The merge queue runs every integration test. One temporary exception: the `search-it` suite
+(`tests/search/*IT`) runs in its nightly workflow until those tests can share a server. Benchmark,
+scale and load tests are measurements, not integration tests: they run on demand and never gate a
+merge. They move to their own module; until then they carry `TestTags.BENCHMARK`, `SCALE` or
+`LOAD`, and no merge-queue lane runs them. Lanes select classes by the class-level tags in
+`org.openmetadata.it.util.TestTags`, never by a method tag. A class that needs the server to itself is tagged
 `@Tag(TestTags.SERIAL)` and runs in the `global-state` lane, one class at a time; its Javadoc says
 which shared state it touches and why it cannot be scoped. Most tests need no tag: they create
 their own data under their `TestNamespace` and filter every check to it.

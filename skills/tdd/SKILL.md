@@ -101,14 +101,14 @@ Go back to RED with the next behavior. Each cycle should take minutes, not hours
 ## Anti-Patterns to Avoid
 
 - **Writing code before the test.** If you catch yourself doing this, stop. Write the test first.
-- **Mocking everything.** Mock external boundaries (HTTP clients, third-party APIs), not your own classes. If you need 3+ mocks, write an integration test instead.
+- **Mocking everything.** Mock external boundaries (HTTP clients, third-party APIs), not your own classes. Use a fake instead of mocks of our own classes (U1, E4), and choose the kind with E2 (`.claude/rules/java-tests.md`).
 - **Testing implementation details.** Don't assert on internal method calls with `verify()`. Assert on outcomes.
 - **Giant test methods.** Each test should verify one behavior. Split multi-assertion tests into separate test cases.
 - **Skipping REFACTOR.** The refactor step is where code quality happens. Don't skip it.
 
 ## OpenMetadata-Specific Patterns
 
-**Java integration tests** use `BaseEntityIT` with `TestNamespace` for isolation and `OpenMetadataClient` for API calls. Prefer this over heavily mocked unit tests for API testing.
+**Java ITs** follow `.claude/rules/java-it.md`; choose the kind with `.claude/rules/java-tests.md` (E2).
 
 **Python connector tests** should test real behavior:
 ```python

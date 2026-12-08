@@ -207,6 +207,8 @@ You don't need to check out the branch — reason about whether each assertion w
 
 **Impacted Playwright specs:** the merge queue runs only the planned specs, so compare the `playwright-plan` check's job summary with the local results block in the PR body (`make playwright_affected_run ARGS="--update-pr"`). Report a missing block, a planned spec with no result (on a `full` plan the command runs only the targeted specs plus canaries, so do not ask for the rest of the suite), or a changed flow whose spec is not in the plan (a gap in `.github/playwright/impact-map.json`).
 
+A new exclusive IT class (`@Isolated`, `@Tag(TestTags.SERIAL)`, a GLOBAL `@ResourceLock`) needs a server-wide subject (`.claude/rules/java-it.md`, I5), named with its reason in the class Javadoc and the PR body. Without one it is a 🔴 finding (`REVIEW.md`, Flaky by construction). A class or method that no longer needs isolation but keeps it is a 🟡 finding. A lane or kind tag on a method, or an IT moved out of the merge queue because it is slow, is a 🔴 finding (I10).
+
 Common failing patterns seen in the wild: `unittest.TestCase` + `MagicMock` source object with the real method rebound onto it; a `test_x` that builds hand-crafted mock rows and asserts the parser's own branching rather than feeding real SQL through `LineageParser`; a connector test asserting the connector's own (wrong) return types so it stays green while the real topology path is broken; `assertEqual(null, ...)` instead of `assertNull`.
 
 Report the test explicitly per PR: **present + meaningful**, **present but mock-wiring only**, or **missing**.
