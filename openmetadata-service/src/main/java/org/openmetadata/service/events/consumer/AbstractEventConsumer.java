@@ -146,11 +146,8 @@ public abstract class AbstractEventConsumer implements Job {
 
   public ResultList<ChangeEvent> pollEvents(long offset, long batchSize) {
     var records = Entity.getCollectionDAO().changeEventDAO().listWithOffset(batchSize, offset);
-    long now = System.currentTimeMillis();
-    ChangeEventGapClock.observe(offset, records, now);
     CursorPlan cursorPlan =
-        planCursor(
-            offset, ChangeEventGapClock.waitSince(offset, ledger.gapWaitSince()), records, now);
+        planCursor(offset, ledger.gapWaitSince(), records, System.currentTimeMillis());
     ledger.readUpTo(cursorPlan.offset(), cursorPlan.pendingGapSince());
 
     if (cursorPlan.skippedGap()) {
