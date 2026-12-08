@@ -204,15 +204,14 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       )
       .toBe(true);
 
-    const summary = page.getByTestId('summary-card-content');
+    const summaryValues = page
+      .getByTestId('summary-card-content')
+      .getByTestId('app-analytics-summary')
+      .getByTestId('summary-card-description');
 
-    // Page views add up; daily active users average.
-    await expect
-      .element(summary.getByTestId('app-analytics-summary').first())
-      .toHaveTextContent(/12/);
-    await expect
-      .element(summary.getByTestId('app-analytics-summary').nth(1))
-      .toHaveTextContent(/3/);
+    // Page views add up (5 + 7); daily active users average ((2 + 4) / 2).
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*12\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*3\s*$/);
 
     const cards = page.getByTestId('entity-summary-card-percentage');
 
@@ -245,9 +244,17 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
   });
 
   test.each([
-    ['Description KPI', 'percentage_of_data_asset_with_description_kpi'],
-    ['Owner KPI', 'percentage_of_data_asset_with_owner_kpi'],
-  ])('adds a %s', async (chartLabel, chartName) => {
+    [
+      'Description KPI',
+      'percentage_of_data_asset_with_description_kpi',
+      'description-kpi-target-percentage',
+    ],
+    [
+      'Owner KPI',
+      'percentage_of_data_asset_with_owner_kpi',
+      'owner-kpi-target-percentage',
+    ],
+  ])('adds a %s', async (chartLabel, chartName, kpiName) => {
     const { kpi } = serveDataInsight([]);
     await openDataInsight('kpi');
     await userEvent.click(page.getByTestId('add-kpi-btn'));
@@ -281,7 +288,7 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect.poll(() => kpi.posts.length).toBe(1);
 
     expect(kpi.posts[0]).toEqual({
-      name: `${chartLabel.toLowerCase().replace(' ', '-')}-target-percentage`,
+      name: kpiName,
       displayName,
       dataInsightChart: chartName,
       metricType: 'PERCENTAGE',

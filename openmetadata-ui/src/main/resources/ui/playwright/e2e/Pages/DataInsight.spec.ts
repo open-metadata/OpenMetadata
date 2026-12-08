@@ -18,6 +18,7 @@ import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 import { okJson } from '../../utils/apiResponse';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
+import { waitForLandingPageWidget } from '../../utils/customizeLandingPage';
 import {
   addKpi,
   deleteKpiRequest,
@@ -329,6 +330,42 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
           page.getByTestId(`edit-action-${data.displayName}`)
         ).toBeVisible();
       }
+    }
+  );
+
+  test(
+    'Verify KPI widget in Landing page',
+    migratedTo.browser(
+      'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'
+    ),
+    async ({ freshUserPage }) => {
+      const { page } = freshUserPage;
+      // A fresh account avoids the shared admin's saved AI-home preference.
+      await expect(page.getByTestId('left-sidebar')).toBeVisible();
+
+      const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
+        '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
+      );
+      const latestKPIResponse = page.waitForResponse(
+        `/api/v1/kpi/${
+          getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
+        }/latestKpiResult`
+      );
+      await navigateToDataInsightPage(page);
+      await latestKPIResponse;
+      await percentageOfDataAssetWithDescriptionResponse;
+
+      await redirectToHomePage(page);
+
+      // `kpi-rows` is a child of the KPI widget, not its layout key. The landing-page helper
+      // keys off the layout key — the testid the grid cell carries and the one its
+      // DeferredWidget slot is named after — so an inner testid reveals nothing.
+      const kpiWidget = await waitForLandingPageWidget(
+        page,
+        'KnowledgePanel.KPI'
+      );
+
+      await expect(kpiWidget.getByTestId('kpi-rows')).toBeVisible();
     }
   );
 
