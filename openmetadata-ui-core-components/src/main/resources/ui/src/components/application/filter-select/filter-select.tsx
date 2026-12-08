@@ -441,15 +441,6 @@ const OptionRow = ({
   );
 };
 
-/**
- * A filter dropdown: trigger + optional search + checkbox/check rows with
- * counts, an optional pinned null row ("No X"), an optional tri-state
- * "Select all" over the displayed rows, and immediate or staged commits.
- *
- * Every row renders through the same components (`Dropdown.Item`,
- * `CheckboxBase` size `sm`), so checkbox size, alignment, and typography are
- * uniform by construction.
- */
 const FilterSelect = ({
   label,
   options,
@@ -1116,6 +1107,24 @@ const FilterSelect = ({
   );
 };
 
+/**
+ * A filter dropdown: trigger + optional search + checkbox/check rows with
+ * counts, an optional pinned null row ("No X"), an optional tri-state
+ * "Select all" over the displayed rows, and immediate or staged commits.
+ *
+ * Every row renders through the same components (`Dropdown.Item`,
+ * `CheckboxBase` size `sm`), so checkbox size, alignment, and typography are
+ * uniform by construction.
+ *
+ * **What it is:** a filter trigger that opens a searchable option list; selected values show as a
+ * count or chips.
+ *
+ * **Use for** the filter toolbar above a list or table. **Don't use** for a form value — that is
+ * `Select`.
+ *
+ * **In AI mode:** `bordered triggerVariant="button" selectionMode="multiple"`, next to a search
+ * `Input size="sm"`.
+ */
 const _FilterSelect = FilterSelect as typeof FilterSelect & {
   Tree: typeof TreeSelect;
 };

@@ -349,7 +349,7 @@ jobs:
         id: setup-node
         if: ${{ always() && needs.playwright.outputs.playwright_ci_result != 'skipped' }}
         continue-on-error: true
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
