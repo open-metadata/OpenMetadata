@@ -91,20 +91,29 @@ final class OntologyPropertyLinks {
       final Map<String, OntologyProperty> byIri,
       final Set<String> visited) {
     final Set<URI> own = new LinkedHashSet<>(listOrEmpty(side.own.apply(property)));
-    if (!own.isEmpty() || !visited.add(property.getIri().toString() + side)) {
-      return own;
+    if (own.isEmpty() && visited.add(property.getIri().toString() + side)) {
+      own.addAll(inherited(property, side, byIri, visited));
     }
+    return own;
+  }
+
+  private static Set<URI> inherited(
+      final OntologyProperty property,
+      final Side side,
+      final Map<String, OntologyProperty> byIri,
+      final Set<String> visited) {
+    final Set<URI> inherited = new LinkedHashSet<>();
     for (final var superIri : listOrEmpty(property.getSuperProperties())) {
       final var parent = byIri.get(superIri.toString());
       if (parent != null) {
-        own.addAll(effective(parent, side, byIri, visited));
+        inherited.addAll(effective(parent, side, byIri, visited));
       }
     }
     final var inverse =
         property.getInverse() == null ? null : byIri.get(property.getInverse().toString());
-    if (own.isEmpty() && inverse != null) {
-      own.addAll(effective(inverse, side.opposite(), byIri, visited));
+    if (inherited.isEmpty() && inverse != null) {
+      inherited.addAll(effective(inverse, side.opposite(), byIri, visited));
     }
-    return own;
+    return inherited;
   }
 }

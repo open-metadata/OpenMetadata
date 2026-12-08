@@ -35,7 +35,8 @@ class NativeOntologyTopologyCursorCodecTest {
             new LineagePosition(
                 UUID.randomUUID().toString(), UUID.randomUUID().toString(), "typed"),
             false,
-            true);
+            true,
+            5);
     assertEquals(cursor, CODEC.decode(CODEC.encode(cursor), "context"));
     assertThrows(BadRequestException.class, () -> CODEC.decode(CODEC.encode(cursor), "changed"));
     assertThrows(BadRequestException.class, () -> CODEC.decode("not base64", "context"));
@@ -124,7 +125,8 @@ class NativeOntologyTopologyCursorCodecTest {
             cursor.lineageAfter().toId(),
             cursor.lineageAfter().relationType(),
             cursor.semanticDone(),
-            cursor.lineageDone());
+            cursor.lineageDone(),
+            cursor.propertyOffset());
   }
 
   private static void assertRefused(
@@ -145,6 +147,7 @@ class NativeOntologyTopologyCursorCodecTest {
             "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
             "typed"),
         false,
-        false);
+        false,
+        0);
   }
 }

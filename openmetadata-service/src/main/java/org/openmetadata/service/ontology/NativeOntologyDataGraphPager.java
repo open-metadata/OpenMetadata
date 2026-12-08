@@ -2,6 +2,7 @@ package org.openmetadata.service.ontology;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -220,7 +221,8 @@ public final class NativeOntologyDataGraphPager {
     final var byIri = conceptsByIri(concepts);
     final var semantic = semantic(scope, byIri, cursor);
     final var lineage = lineage(scope, cursor);
-    final var links = pageLinks(scope, byIri, cursor, semantic);
+    final var declared = propertyPage(scope, byIri, cursor);
+    final var links = pageLinks(declared, semantic);
     final var properties = graph.viewableProperties(scope.access(), scope.ontologyId(), links);
     return new NativeOntologyTopologyPage()
         .withContextDigest(cursor.contextDigest())
@@ -230,30 +232,30 @@ public final class NativeOntologyDataGraphPager {
                 .toList())
         .withLineageEdges(lineage.edges())
         .withAfter(
-            semantic.done() && lineage.done()
+            semantic.done() && lineage.done() && declared.done()
                 ? null
-                : codec.encode(cursor.next(semantic, lineage)));
+                : codec.encode(cursor.next(semantic, lineage, declared.next())));
   }
 
   /**
-   * The links the properties' domains and ranges give lead the first page, at most one page of
-   * them. Every page leaves out an axiom's link that those links already state, so a relation is
-   * returned once however many pages the axioms take.
+   * The links the properties' domains and ranges give, at most one page of them from the cursor's
+   * offset, with every link they give kept to leave out of the axiom links.
    */
-  private Set<Link> pageLinks(
-      final Scope scope,
-      final Map<String, UUID> byIri,
-      final Cursor cursor,
-      final SemanticPage semantic) {
-    final Set<Link> declared =
-        graph.propertyLinks(scope.access(), scope.ontologyId(), byIri).stream()
-            .limit(CANDIDATE_LIMIT)
-            .collect(Collectors.toCollection(LinkedHashSet::new));
-    final Set<Link> links = new LinkedHashSet<>();
-    if (!cursor.semanticAfter().hasAfter() && cursor.targetOffset() == 0) {
-      links.addAll(declared);
-    }
-    semantic.links().stream().filter(link -> !declared.contains(link)).forEach(links::add);
+  private PropertyPage propertyPage(
+      final Scope scope, final Map<String, UUID> byIri, final Cursor cursor) {
+    final var all = List.copyOf(graph.propertyLinks(scope.access(), scope.ontologyId(), byIri));
+    final int from = Math.min(cursor.propertyOffset(), all.size());
+    final int next = Math.min(from + CANDIDATE_LIMIT, all.size());
+    return new PropertyPage(new LinkedHashSet<>(all.subList(from, next)), new HashSet<>(all), next);
+  }
+
+  /**
+   * A page's property links lead its axiom links. Every page leaves out an axiom's link that the
+   * property links state, on whichever page they come, so a relation is returned once.
+   */
+  private static Set<Link> pageLinks(final PropertyPage declared, final SemanticPage semantic) {
+    final Set<Link> links = new LinkedHashSet<>(declared.page());
+    semantic.links().stream().filter(link -> !declared.all().contains(link)).forEach(links::add);
     return links;
   }
 
@@ -500,6 +502,12 @@ public final class NativeOntologyDataGraphPager {
 
   private record Scope(Access access, UUID ontologyId, List<NativeOntologyLoadedPrefix> loaded) {}
 
+  record PropertyPage(Set<Link> page, Set<Link> all, int next) {
+    boolean done() {
+      return next >= all.size();
+    }
+  }
+
   record SemanticPage(Set<Link> links, AxiomPosition after, int targetOffset, boolean done) {}
 
   record Cursor(
@@ -509,12 +517,13 @@ public final class NativeOntologyDataGraphPager {
       int targetOffset,
       LineagePosition lineageAfter,
       boolean semanticDone,
-      boolean lineageDone) {
+      boolean lineageDone,
+      int propertyOffset) {
     static Cursor first(final String digest) {
-      return new Cursor(1, digest, AxiomPosition.FIRST, 0, LineagePosition.FIRST, false, false);
+      return new Cursor(1, digest, AxiomPosition.FIRST, 0, LineagePosition.FIRST, false, false, 0);
     }
 
-    Cursor next(final SemanticPage semantic, final LineagePage lineage) {
+    Cursor next(final SemanticPage semantic, final LineagePage lineage, final int propertyNext) {
       return new Cursor(
           1,
           contextDigest,
@@ -522,7 +531,8 @@ public final class NativeOntologyDataGraphPager {
           semantic.targetOffset(),
           lineage.after(),
           semantic.done(),
-          lineage.done());
+          lineage.done(),
+          propertyNext);
     }
   }
 }
