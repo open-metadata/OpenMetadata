@@ -520,8 +520,15 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
     setExcludeSearchFields(searchListFilter);
     if (limit > 0) {
       SearchResultListMapper results =
-          searchPage(
-              searchListFilter, limit, offset, searchSortFilter, q, queryString, subjectContext);
+          searchRepository.listWithOffset(
+              searchListFilter,
+              limit,
+              offset,
+              entityType,
+              searchSortFilter,
+              q,
+              queryString,
+              subjectContext);
       total = results.getTotal();
       for (Map<String, Object> json : results.getResults()) {
         T entity = setFieldsInternal(readTimeSeriesSource(json), fields);
@@ -544,40 +551,18 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
       return new ResultList<>(entityList, offset, limit, (int) total);
     } else {
       SearchResultListMapper results =
-          searchPage(
-              searchListFilter, limit, offset, searchSortFilter, q, queryString, subjectContext);
+          searchRepository.listWithOffset(
+              searchListFilter,
+              limit,
+              offset,
+              entityType,
+              searchSortFilter,
+              q,
+              queryString,
+              subjectContext);
       total = results.getTotal();
       return new ResultList<>(entityList, null, limit, (int) total);
     }
-  }
-
-  /**
-   * A {@code null} subject is the unfiltered listing documented on {@link
-   * #listFromSearchWithOffset(EntityUtil.Fields, SearchListFilter, int, int, SearchSortFilter,
-   * String, String, SubjectContext)}. It takes the system-scoped search, since a user scope
-   * refuses a missing subject.
-   */
-  private SearchResultListMapper searchPage(
-      SearchListFilter searchListFilter,
-      int limit,
-      int offset,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString,
-      SubjectContext subjectContext)
-      throws IOException {
-    return subjectContext == null
-        ? searchRepository.listWithOffset(
-            searchListFilter, limit, offset, entityType, searchSortFilter, q, queryString)
-        : searchRepository.listWithOffset(
-            searchListFilter,
-            limit,
-            offset,
-            entityType,
-            searchSortFilter,
-            q,
-            queryString,
-            subjectContext);
   }
 
   @SuppressWarnings("unchecked")
@@ -646,10 +631,8 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
     SearchAggregation searchAggregation =
         buildComplexAggregation(groupBy, contentFilter, limit, offset, sortField, sortType);
     JsonObject jsonObjResults =
-        subjectContext == null
-            ? searchRepository.aggregate(q, entityType, searchAggregation, searchListFilter)
-            : searchRepository.aggregate(
-                q, entityType, searchAggregation, searchListFilter, subjectContext);
+        searchRepository.aggregate(
+            q, entityType, searchAggregation, searchListFilter, subjectContext);
 
     Optional<List> jsonObjects =
         JsonUtils.readJsonAtPath(jsonObjResults.toString(), aggregationPath, List.class);
