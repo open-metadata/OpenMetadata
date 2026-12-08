@@ -67,6 +67,10 @@ def _resolve_secret_value(value: str) -> str:
     from metadata.utils.secrets.db_secrets_manager import (  # pylint: disable=import-outside-toplevel
         DBSecretsManager,
     )
+    from metadata.utils.secrets.secrets_manager import (  # pylint: disable=import-outside-toplevel
+        describe_error,
+        loggable_reference,
+    )
     from metadata.utils.secrets.secrets_manager_factory import (  # pylint: disable=import-outside-toplevel,cyclic-import
         SecretsManagerFactory,
     )
@@ -82,8 +86,8 @@ def _resolve_secret_value(value: str) -> str:
     except Exception as exc:  # pylint: disable=broad-except
         logger.error(
             "Secret value [%s] not present in the configured secrets manager: %s",
-            secret_id,
-            exc,
+            loggable_reference(secret_id),
+            describe_error(exc, secret_id),
         )
         return value
     return resolved if resolved is not None else value
