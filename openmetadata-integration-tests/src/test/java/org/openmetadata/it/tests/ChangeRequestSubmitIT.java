@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,11 +30,16 @@ import java.util.concurrent.CountDownLatch;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
@@ -41,13 +47,17 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRevisionStatus;
 import org.openmetadata.schema.governance.changeRequest.DeliveryStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.MutationPlanner;
 import org.openmetadata.service.governance.approval.StagedChange;
 
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
-class ChangeRequestSubmitIT {
+class ChangeRequestSubmitIT extends BaseWorkflowDefinitionIT {
   private Glossary glossary(TestNamespace ns) {
     CreateGlossary create =
         new CreateGlossary().withName(ns.shortPrefix("crg")).withDescription("published");
@@ -212,5 +222,49 @@ class ChangeRequestSubmitIT {
       Thread.currentThread().interrupt();
     }
     return committed;
+  }
+
+  @Test
+  void test_secondEditRevisesTheSameChangeRequest(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "revision");
+    String requestId = submitDescription(glossary, "first draft");
+    Task firstTask = awaitRequestTask(requestId, glossary);
+
+    assertEquals(requestId, submitDescription(glossary, "second draft"));
+    await("revision 2 of " + requestId)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> assertEquals(2, changeRequest(requestId).get("activeRevisionNumber").asInt()));
+    Task secondTask = awaitRequestTask(requestId, glossary);
+    assertNotEquals(firstTask.getId(), secondTask.getId());
+    assertThrows(OpenMetadataException.class, () -> approve(firstTask));
+
+    approve(secondTask);
+    awaitRequestStatus(requestId, "Applied");
+    assertEquals("second draft", currentDescriptionOf(glossary));
+  }
+
+  @Test
+  void test_twoRequestersGetIndependentChangeRequests(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "twoRequesters");
+    String first = submitDescription(glossary, "from user2");
+    String second =
+        pendingRequestId(
+            patchEntityAs(SdkClients.user3Client(), glossary, descriptionPatch("from user3")),
+            SharedEntities.get().USER3.getName());
+    assertNotEquals(first, second);
+
+    Task secondTask = awaitRequestTask(second, glossary);
+    approve(awaitRequestTask(first, glossary));
+    awaitRequestStatus(first, "Applied");
+
+    // The first publication moved the description the second request was based on, so the second
+    // request's only change is superseded and its review task closes.
+    awaitRequestStatus(second, "Superseded");
+    assertEquals("Superseded", outcomeOf(second, "description"));
+    awaitTaskClosed(glossary, secondTask);
+    assertEquals("from user2", currentDescriptionOf(glossary));
   }
 }

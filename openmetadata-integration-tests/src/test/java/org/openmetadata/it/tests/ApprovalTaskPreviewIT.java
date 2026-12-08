@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.generateBotToken;
 
@@ -32,6 +33,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -52,6 +54,7 @@ import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -65,7 +68,10 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
@@ -1009,5 +1015,204 @@ public class ApprovalTaskPreviewIT {
       statuses.add(instance.path("status").asText());
     }
     return statuses;
+  }
+
+  // The workflow sets the status to In Review before the approval task exists. The task still shows
+  // the edit that started it, and each later edit joins the same preview.
+  @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
+  void test_approvalPreviewShowsTheChainOfEditsNotTheWorkflowsStatusWrite(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = untouchedTable(ns, "chain");
+    WorkflowDefinition workflow = deployInReviewThenApproveWorkflow(ns, table);
+    try {
+      admin.tables().patch(table.getId(), MAPPER.readTree(tagAddPatch("PersonalData.Personal")));
+      awaitTablePreview(workflow, table, Set.of("tags"));
+
+      admin
+          .tables()
+          .patch(
+              table.getId(),
+              MAPPER.readTree(
+                  "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited description\"}]"));
+      awaitTablePreview(workflow, table, Set.of("tags", "description"));
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
+  // Edits taken back within the cycle cancel out of the preview: an added tag removed again leaves
+  // no chip, and only the net change from the start of the cycle remains.
+  @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
+  void test_approvalPreviewShowsTheNetOfEditsTakenBackWithinTheCycle(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = untouchedTable(ns, "net");
+    WorkflowDefinition workflow = deployInReviewThenApproveWorkflow(ns, table);
+    try {
+      admin.tables().patch(table.getId(), MAPPER.readTree(tagAddPatch("PersonalData.Personal")));
+      awaitTagsPreview(workflow, table, List.of("PersonalData.Personal"), List.of());
+      removeTag(admin, table, "PII.Sensitive");
+      awaitTagsPreview(workflow, table, List.of("PersonalData.Personal"), List.of("PII.Sensitive"));
+      removeTag(admin, table, "PersonalData.Personal");
+      awaitTagsPreview(workflow, table, List.of(), List.of("PII.Sensitive"));
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
+  // A table created with one tag and never edited since, so it carries no change description.
+  private static Table untouchedTable(TestNamespace ns, String name) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    var service = DatabaseServiceTestFactory.createPostgres(ns);
+    var schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    return admin
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(name + "_table")
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withOwners(List.of(SharedEntities.get().USER2_REF))
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN("PII.Sensitive")
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL)
+                            .withState(TagLabel.State.CONFIRMED)))
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  // Updated tables whose tags or description change go to their reviewers and owners for
+  // approval, after the workflow sets their status to In Review; the filter leaves every other
+  // table out.
+  private static WorkflowDefinition deployInReviewThenApproveWorkflow(
+      TestNamespace ns, Table table) {
+    String definition =
+        """
+        {
+          "name": "inReviewChain%s",
+          "displayName": "In Review Then Approve",
+          "description": "Sets In Review, then asks for approval of tag and description edits",
+          "config": {"storeStageStatus": true},
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["table"],
+              "events": ["Updated"],
+              "include": ["tags", "description"],
+              "exclude": [],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+            {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+             "config": {"assignees": {"addReviewers": true, "addOwners": true, "candidates": []},
+                        "approvalThreshold": 1, "rejectionThreshold": 1},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"},
+            {"type": "automatedTask", "subType": "setEntityAttributeTask", "name": "SetInReview",
+             "config": {"fieldName": "entityStatus", "fieldValue": "In Review"},
+             "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}}
+          ],
+          "edges": [
+            {"from": "Start", "to": "SetInReview"},
+            {"from": "SetInReview", "to": "Approve"},
+            {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+            {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                ns.shortPrefix(),
+                JsonUtils.pojoToJson(
+                    Map.of(
+                        Entity.TABLE,
+                        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+                            .formatted(table.getFullyQualifiedName()))));
+    WorkflowDefinition workflow =
+        SdkClients.adminClient()
+            .workflowDefinitions()
+            .create(JsonUtils.readValue(definition, CreateWorkflowDefinition.class));
+    awaitWorkflowDeployment(workflow);
+    return workflow;
+  }
+
+  private static String tagAddPatch(String tagFqn) {
+    return """
+        [{"op":"add","path":"/tags/0","value":{"tagFQN":"%s","source":"Classification",
+          "labelType":"Manual","state":"Confirmed"}}]
+        """
+        .formatted(tagFqn);
+  }
+
+  // Only this test's workflow: another workflow may open approvals on the same table.
+  private static List<Task> workflowTasks(WorkflowDefinition workflow, Table table) {
+    return openApprovals(table.getFullyQualifiedName()).stream()
+        .filter(task -> workflow.getId().equals(task.getWorkflowDefinitionId()))
+        .toList();
+  }
+
+  private static void awaitTablePreview(
+      WorkflowDefinition workflow, Table table, Set<String> fields) {
+    await("approval preview of " + table.getName() + " to list " + fields)
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .untilAsserted(
+            () -> {
+              List<Task> open = workflowTasks(workflow, table);
+              assertEquals(1, open.size());
+              assertEquals(fields, previewedFields(open.getFirst()));
+            });
+  }
+
+  // Each edit is awaited before the next, as a user editing in the UI waits for the page.
+  private static void awaitTagsPreview(
+      WorkflowDefinition workflow, Table table, List<String> added, List<String> removed) {
+    await("tags preview of " + table.getName() + " to add " + added + " and remove " + removed)
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .untilAsserted(
+            () -> {
+              List<Task> open = workflowTasks(workflow, table);
+              assertEquals(1, open.size());
+              Map<String, Object> tags = previewOf(open.getFirst(), "tags");
+              assertEquals(added, tags.get("added"));
+              assertEquals(removed, tags.get("removed"));
+            });
+  }
+
+  private static void removeTag(OpenMetadataClient admin, Table table, String tagFqn)
+      throws Exception {
+    List<String> tags =
+        listOrEmpty(admin.tables().get(table.getId().toString(), "tags").getTags()).stream()
+            .map(TagLabel::getTagFQN)
+            .toList();
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"remove\",\"path\":\"/tags/%d\"}]".formatted(tags.indexOf(tagFqn))));
+  }
+
+  private static Map<String, Object> previewOf(Task task, String field) {
+    Object preview =
+        JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.PROPOSED_CHANGES_KEY);
+    return JsonUtils.getMap(JsonUtils.getMap(preview).get(field));
+  }
+
+  private static Set<String> previewedFields(Task task) {
+    Object preview =
+        task.getPayload() == null
+            ? null
+            : JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.PROPOSED_CHANGES_KEY);
+    return preview == null ? Set.of() : JsonUtils.getMap(preview).keySet();
   }
 }
