@@ -76,6 +76,21 @@ describe('OMFieldSelect', () => {
 
     expect(screen.getByRole('combobox')).toBeInTheDocument();
   });
+
+  it('names the combobox, as a field by default and by ariaLabel otherwise', () => {
+    const { unmount } = render(<OMFieldSelect {...fieldProps} />);
+
+    expect(
+      screen.getByRole('combobox', { name: 'label.field' })
+    ).toBeInTheDocument();
+
+    unmount();
+    render(<OMFieldSelect {...fieldProps} ariaLabel="label.operator" />);
+
+    expect(
+      screen.getByRole('combobox', { name: 'label.operator' })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('OMConjs', () => {

@@ -18,6 +18,7 @@ import { useMemo } from 'react';
 import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
 import { ActivityEvent } from '../../../../../generated/entity/activity/activityEvent';
 import { TagLabel } from '../../../../../generated/type/tagLabel';
+import { parseActivityValues } from '../../../../discovery/personal-space/InboxPage/inbox.utils';
 import TagsViewer from '../../../../Tag/TagsViewer/TagsViewer';
 
 interface ActivityTagsFeedProps {
@@ -26,26 +27,8 @@ interface ActivityTagsFeedProps {
 
 function ActivityTagsFeed({ activity }: Readonly<ActivityTagsFeedProps>) {
   const { previousTags, updatedTags } = useMemo(() => {
-    let oldTags: TagLabel[] = [];
-    let newTags: TagLabel[] = [];
-
-    try {
-      if (activity.oldValue) {
-        const parsed = JSON.parse(activity.oldValue);
-        oldTags = Array.isArray(parsed) ? parsed : [];
-      }
-    } catch {
-      oldTags = [];
-    }
-
-    try {
-      if (activity.newValue) {
-        const parsed = JSON.parse(activity.newValue);
-        newTags = Array.isArray(parsed) ? parsed : [];
-      }
-    } catch {
-      newTags = [];
-    }
+    const oldTags = parseActivityValues<TagLabel>(activity.oldValue) ?? [];
+    const newTags = parseActivityValues<TagLabel>(activity.newValue) ?? [];
 
     const oldTagFQNs = new Set(oldTags.map((t) => t.tagFQN));
     const newTagFQNs = new Set(newTags.map((t) => t.tagFQN));

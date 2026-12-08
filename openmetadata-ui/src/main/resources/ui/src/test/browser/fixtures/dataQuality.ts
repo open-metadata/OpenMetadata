@@ -10,15 +10,33 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  applyPatch,
+  deepClone,
+  Operation as PatchOperation,
+} from 'fast-json-patch';
+import { isUndefined } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
+import {
+  IngestionPipeline,
+  PipelineType,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
+  Task,
+  TaskCategory,
+  TaskStatus,
+  TaskType,
+} from '../../../generated/entity/tasks/task';
 import { DataQualityReport } from '../../../generated/tests/dataQualityReport';
 import {
   DataQualityReportBatchRequest,
   DataQualityReportRequest,
 } from '../../../generated/tests/dataQualityReportBatchRequest';
 import {
+  ChangeDescription,
   TestCase,
   TestCaseResult,
   TestCaseStatus,
@@ -28,12 +46,19 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../generated/tests/testCaseResolutionStatus';
+import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { TestSuite } from '../../../generated/tests/testSuite';
+import { EntityHistory } from '../../../generated/type/entityHistory';
 import { EntityReference } from '../../../generated/type/entityReference';
-import { worker } from '../msw';
+import {
+  INCIDENT_TRANSITION_ID,
+  ResolveTask,
+} from '../../../rest/incidentManagerAPI';
+import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
+import { serveEntity } from './entityPage';
 import { isListPage, offsetPage } from './paging';
-import { Persona } from './personas';
+import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
 /**
@@ -43,6 +68,12 @@ import { makeTable, TABLE_FQN } from './table';
  */
 
 const RESULT_TIMESTAMP = 1_700_000_000_000;
+
+const TRANSITION_STATUS: Record<string, TestCaseResolutionStatusTypes> = {
+  [INCIDENT_TRANSITION_ID.New]: TestCaseResolutionStatusTypes.New,
+  [INCIDENT_TRANSITION_ID.Ack]: TestCaseResolutionStatusTypes.ACK,
+  [INCIDENT_TRANSITION_ID.Resolve]: TestCaseResolutionStatusTypes.Resolved,
+};
 
 const reference = (
   entity: { id?: string; name: string; fullyQualifiedName?: string },
@@ -54,7 +85,8 @@ const reference = (
   fullyQualifiedName: entity.fullyQualifiedName,
 });
 
-const makeTestCaseResult = (
+/** One run of a test case, as the results list and `fields=testCaseResult` return it. */
+export const makeTestCaseResult = (
   timestamp: number,
   testCaseStatus: TestCaseStatus,
   overrides: Partial<TestCaseResult> = {}
@@ -105,6 +137,7 @@ export const makeTestCase = (
       fullyQualifiedName: 'tableRowCountToBeBetween',
     },
     testSuite: reference(makeBasicTestSuite(), 'testSuite'),
+    testSuites: [makeBasicTestSuite()],
     testCaseStatus: status,
     testCaseResult: makeTestCaseResult(RESULT_TIMESTAMP - i, status),
     deleted: false,
@@ -160,11 +193,15 @@ const nameMatches = (
  * which rows are visible (`q`, `testCaseStatus`, `entityLink`, `testSuiteId`,
  * `include`); other parameters are only recorded. As in SearchListFilter,
  * `entityLink` also matches the entity's columns only with
- * `includeAllTests=true`. The server ignores `includePermissions` on this
- * list, so no `entityPermissions` come back.
+ * `includeAllTests=true`. With `includePermissions=true` each row's test case
+ * permissions for `persona` come back in `entityPermissions`, keyed by id, as
+ * EntityResource.addPermissions answers.
  * Records page requests only (`limit=0` count requests are skipped).
  */
-export const serveTestCases = (testCases: TestCase[]) => {
+export const serveTestCases = (
+  testCases: TestCase[],
+  persona: Persona = ADMIN
+) => {
   const calls: URL[] = [];
   worker.use(
     http.get('/api/v1/dataQuality/testCases/search/list', ({ request }) => {
@@ -187,7 +224,9 @@ export const serveTestCases = (testCases: TestCase[]) => {
           testCase.entityLink === `${entityLink}>` ||
           (includeAllTests &&
             testCase.entityLink.startsWith(`${entityLink}::`)),
-        (testCase) => !testSuiteId || testCase.testSuite.id === testSuiteId,
+        (testCase) =>
+          !testSuiteId ||
+          Boolean(testCase.testSuites?.some(({ id }) => id === testSuiteId)),
         (testCase) =>
           include === 'all' ||
           Boolean(testCase.deleted) === (include === 'deleted'),
@@ -196,7 +235,21 @@ export const serveTestCases = (testCases: TestCase[]) => {
         keep.every((test) => test(testCase))
       );
 
-      return HttpResponse.json(offsetPage(rows, url));
+      const page = offsetPage(rows, url);
+
+      return HttpResponse.json(
+        url.searchParams.get('includePermissions') === 'true'
+          ? {
+              ...page,
+              entityPermissions: Object.fromEntries(
+                page.data.map((testCase) => [
+                  testCase.id,
+                  permissionsFor(persona, ResourceEntity.TEST_CASE, testCase),
+                ])
+              ),
+            }
+          : page
+      );
     })
   );
 
@@ -206,6 +259,7 @@ export const serveTestCases = (testCases: TestCase[]) => {
 /**
  * GET /dataQuality/testSuites/search/list. `testSuiteType=basic|logical`
  * filters on `basic`; `includeEmptyTestSuites=false` drops suites with no tests.
+ * Also answers GET /dataQuality/testSuites/name/:fqn from the same suites.
  */
 export const serveTestSuites = (testSuites: TestSuite[]) => {
   const calls: URL[] = [];
@@ -228,6 +282,15 @@ export const serveTestSuites = (testSuites: TestSuite[]) => {
       );
 
       return HttpResponse.json(offsetPage(rows, url));
+    }),
+    http.get('/api/v1/dataQuality/testSuites/name/:fqn', ({ params }) => {
+      const suite = testSuites.find(
+        (testSuite) => testSuite.fullyQualifiedName === params.fqn
+      );
+
+      return suite
+        ? HttpResponse.json(suite)
+        : HttpResponse.json({ message: 'not found' }, { status: 404 });
     })
   );
 
@@ -324,6 +387,16 @@ export const serveDataQualityReport = (
   return requests;
 };
 
+/** What the table's profiler tabs load on mount, for a table with no profile yet. */
+export const serveTableProfile = (table = makeTable()) => {
+  const base = `/api/v1/tables/${table.fullyQualifiedName}`;
+  worker.use(
+    http.get(`${base}/tableProfile`, () => HttpResponse.json(EMPTY_LIST)),
+    http.get(`${base}/systemProfile`, () => HttpResponse.json(EMPTY_LIST)),
+    http.get(`${base}/tableProfile/latest`, () => HttpResponse.json(table))
+  );
+};
+
 /**
  * Personas with exact grants, served with `servePersona`. Unlike the
  * Playwright policies, none inherits DataConsumer's ViewAll on every resource,
@@ -332,7 +405,7 @@ export const serveDataQualityReport = (
  * (`AuthenticatedAppRouter.tsx`), so a test that opens them with a test case
  * persona adds `testSuite: [ViewBasic]`.
  */
-const persona = (
+export const persona = (
   name: string,
   i: number,
   allowedOn: Persona['allowedOn']
@@ -361,3 +434,346 @@ export const TEST_CASE_VIEWER = persona('test_case_viewer', 6, {
   [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
   [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
 });
+
+export const TEST_CASE_CREATOR = persona('test_case_creator', 7, {
+  [ResourceEntity.TEST_CASE]: [Operation.Create, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_DELETER = persona('test_case_deleter', 8, {
+  [ResourceEntity.TEST_CASE]: [Operation.Delete, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_EDITOR = persona('test_case_editor', 9, {
+  [ResourceEntity.TEST_CASE]: [Operation.EditAll, Operation.ViewAll],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TABLE_TESTS_CREATOR = persona('table_tests_creator', 10, {
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+  [ResourceEntity.TABLE]: [Operation.CreateTests, ...TABLE_TESTS_VIEW],
+});
+
+export const TABLE_TESTS_EDITOR = persona('table_tests_editor', 11, {
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+  [ResourceEntity.TABLE]: [Operation.EditTests, ...TABLE_TESTS_VIEW],
+});
+
+export const TABLE_TESTS_VIEWER = persona('table_tests_viewer', 12, {
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+  [ResourceEntity.TEST_SUITE]: [Operation.ViewBasic],
+});
+
+/** Manages test suites, and views test cases so the server lists a suite's rows. */
+export const TEST_SUITE_MANAGER = persona('test_suite_manager', 13, {
+  [ResourceEntity.TEST_SUITE]: [
+    Operation.Create,
+    Operation.EditAll,
+    Operation.ViewAll,
+  ],
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+});
+
+/** Edits test suites but cannot delete them. */
+export const TEST_SUITE_EDITOR = persona('test_suite_editor', 14, {
+  [ResourceEntity.TEST_SUITE]: [Operation.EditAll, Operation.ViewAll],
+});
+
+/** A failed-rows sample as GET …/testCases/:id/failedRowsSample returns it. */
+export const makeFailedRowsSample = (): TableData => ({
+  columns: ['id', 'amount'],
+  rows: [
+    ['1', '-10'],
+    ['2', '-20'],
+  ],
+});
+
+/**
+ * A suite pipeline of `testCase`'s table suite, as GET
+ * /services/ingestionPipelines lists it: enabled, deployed and unscheduled.
+ */
+export const makeSuitePipeline = (
+  testCase: TestCase,
+  overrides: Partial<IngestionPipeline> = {}
+): IngestionPipeline => ({
+  id: uid('91be0000', 1),
+  name: 'suite_pipeline',
+  fullyQualifiedName: `${testCase.testSuite?.fullyQualifiedName}.suite_pipeline`,
+  pipelineType: PipelineType.TestSuite,
+  enabled: true,
+  deployed: true,
+  airflowConfig: {},
+  sourceConfig: { config: {} },
+  service: testCase.testSuite,
+  pipelineStatuses: [],
+  ...overrides,
+});
+
+/**
+ * The ChangeDescription EntityRepository records for a PATCH: each changed
+ * top-level field with its values as they are (`recordChange` without
+ * `jsonValue`).
+ */
+const changeOf = (before: TestCase, after: TestCase): ChangeDescription => {
+  const change: ChangeDescription = {
+    fieldsAdded: [],
+    fieldsUpdated: [],
+    fieldsDeleted: [],
+    previousVersion: before.version,
+  };
+  const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const name of fields) {
+    const oldValue = before[name as keyof TestCase];
+    const newValue = after[name as keyof TestCase];
+    if (
+      name !== 'version' &&
+      JSON.stringify(oldValue) !== JSON.stringify(newValue)
+    ) {
+      if (isUndefined(oldValue)) {
+        change.fieldsAdded?.push({ name, newValue });
+      } else if (isUndefined(newValue)) {
+        change.fieldsDeleted?.push({ name, oldValue });
+      } else {
+        change.fieldsUpdated?.push({ name, oldValue, newValue });
+      }
+    }
+  }
+
+  return change;
+};
+
+export interface TestCasePageOptions {
+  /** The open incident; its task can be read and transitioned. */
+  incident?: TestCaseResolutionStatus;
+  /** The stored failed-rows sample; 404 without one, as TestCaseResource answers. */
+  failedRows?: TableData;
+  /**
+   * The runs the results list holds; by default the test case's latest result.
+   * The list answers only the runs inside the request's `startTs`..`endTs`, so
+   * a run the page should show is dated inside its range (by default the last
+   * 30 days; `makeTestCase`'s own result is dated 2023 and falls outside it).
+   */
+  results?: TestCaseResult[];
+  /** Merged into the definition GET /testDefinitions/:id returns. */
+  testDefinition?: Partial<TestDefinition>;
+  /** The suite pipelines GET /services/ingestionPipelines lists, or `error` for a 500. */
+  pipelines?: IngestionPipeline[] | 'error';
+}
+
+const serverError = () =>
+  HttpResponse.json(
+    { code: 500, message: 'Internal Server Error' },
+    { status: 500 }
+  );
+
+/**
+ * Serves what the test case details page (`/test-case/:fqn`, and in AI mode
+ * `/observability/test-case/:fqn`) reads: the test case, its definition and
+ * results, its suite pipelines, the incident (with its task) when one is
+ * given, the failed-rows sample when one is given, and what the parameter
+ * edit form lists.
+ *
+ * Writes behave like the server's: a test case PATCH bumps the version by 0.1
+ * and records the change, which the version history then lists; an incident
+ * task transition moves the incident to the transition's status; a sample
+ * DELETE removes the sample. Each request is recorded on the returned server.
+ * The results list keeps only runs inside `startTs`..`endTs` and answers 500
+ * while `failResults` is set.
+ */
+export const serveTestCasePage = (
+  testCase: TestCase,
+  {
+    incident,
+    failedRows,
+    results = testCase.testCaseResult ? [testCase.testCaseResult] : [],
+    testDefinition: definitionOverrides,
+    pipelines = [],
+  }: TestCasePageOptions = {}
+) => {
+  let storedIncident = incident;
+  let storedSample = failedRows;
+  const server = {
+    incidentPatches: [] as PatchOperation[][],
+    transitions: [] as ResolveTask[],
+    sampleRequests: 0,
+    deletedSamples: [] as string[],
+    patches: [] as PatchOperation[][],
+    resultRequests: [] as URL[],
+    failResults: false,
+  };
+  const testDefinition: TestDefinition = {
+    ...testCase.testDefinition,
+    name: testCase.testDefinition.name ?? '',
+    testPlatforms: [],
+    parameterDefinition: [],
+    ...definitionOverrides,
+  };
+  const incidentTask: Task | undefined = incident && {
+    id: incident.stateId ?? '',
+    taskId: 'TASK-00001',
+    name: 'TASK-00001',
+    category: TaskCategory.Incident,
+    type: TaskType.IncidentResolution,
+    status: TaskStatus.Open,
+    createdBy: { id: ADMIN.user.id, type: 'user' },
+  };
+  const versions: TestCase[] = [
+    {
+      ...testCase,
+      version: testCase.version ?? 0.1,
+      incidentId: incident?.stateId,
+    },
+  ];
+  const latest = () => versions[versions.length - 1];
+
+  const entity = serveEntity('dataQuality/testCases', {
+    ...latest(),
+    id: testCase.id ?? '',
+  });
+  // The results tab's run details card reads the test case's table.
+  serveEntity('tables', makeTable());
+  worker.use(
+    http.patch('/api/v1/dataQuality/testCases/:id', async ({ request }) => {
+      const ops = (await request.json()) as PatchOperation[];
+      server.patches.push(ops);
+      const before = latest();
+      const patched = applyPatch(deepClone(before), ops)
+        .newDocument as TestCase;
+      const version = Math.round(((before.version ?? 0.1) + 0.1) * 10) / 10;
+      const next = {
+        ...patched,
+        version,
+        changeDescription: changeOf(before, patched),
+      };
+      versions.push(next);
+      entity.replace({ ...next, id: testCase.id ?? '' });
+
+      return HttpResponse.json(next);
+    }),
+    http.get('/api/v1/dataQuality/testCases/:id/versions', () => {
+      const history: EntityHistory = {
+        entityType: 'testCase',
+        versions: [...versions].reverse().map((entry) => JSON.stringify(entry)),
+      };
+
+      return HttpResponse.json(history);
+    }),
+    http.get(
+      '/api/v1/dataQuality/testCases/:id/versions/:version',
+      ({ params }) => {
+        const entry = versions.find(
+          ({ version }) => String(version) === params.version
+        );
+
+        return entry
+          ? HttpResponse.json(entry)
+          : HttpResponse.json({ code: 404 }, { status: 404 });
+      }
+    ),
+    http.get('/api/v1/dataQuality/testDefinitions/:id', () =>
+      HttpResponse.json(testDefinition)
+    ),
+    // What the parameter edit form lists: this definition, and no dimensions.
+    http.get('/api/v1/dataQuality/testDefinitions', () =>
+      HttpResponse.json({ data: [testDefinition], paging: { total: 1 } })
+    ),
+    http.get('/api/v1/dataQuality/dimensions', () =>
+      HttpResponse.json(EMPTY_LIST)
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseResults/:fqn',
+      ({ request }) => {
+        const url = new URL(request.url);
+        server.resultRequests.push(url);
+        const startTs = Number(url.searchParams.get('startTs') ?? -Infinity);
+        const endTs = Number(url.searchParams.get('endTs') ?? Infinity);
+        const inRange = results.filter(
+          ({ timestamp }) => timestamp >= startTs && timestamp <= endTs
+        );
+
+        return server.failResults
+          ? serverError()
+          : HttpResponse.json({
+              data: inRange,
+              paging: { total: inRange.length },
+            });
+      }
+    ),
+    http.get('/api/v1/services/ingestionPipelines', () =>
+      pipelines === 'error'
+        ? serverError()
+        : HttpResponse.json({
+            data: pipelines,
+            paging: { total: pipelines.length },
+          })
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+      () =>
+        HttpResponse.json({
+          data: storedIncident ? [storedIncident] : [],
+          paging: { total: storedIncident ? 1 : 0 },
+        })
+    ),
+    http.patch(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/:id',
+      async ({ request }) => {
+        const ops = (await request.json()) as PatchOperation[];
+        server.incidentPatches.push(ops);
+        const severity = ops.find((op) => op.path === '/severity');
+        if (storedIncident && severity && 'value' in severity) {
+          storedIncident = {
+            ...storedIncident,
+            severity: severity.value as Severities,
+          };
+        }
+
+        return HttpResponse.json(storedIncident);
+      }
+    ),
+    // `/tasks/count` (the tab's task count) falls through to its own handler.
+    http.get('/api/v1/tasks/:id', ({ params }) => {
+      if (params.id === 'count') {
+        return undefined;
+      }
+
+      return incidentTask
+        ? HttpResponse.json(incidentTask)
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
+    // The task transition is mirrored into the incident's status
+    // (IncidentTcrsSyncHandler).
+    http.post('/api/v1/tasks/:id/resolve', async ({ request }) => {
+      const transition = (await request.json()) as ResolveTask;
+      server.transitions.push(transition);
+      const status = TRANSITION_STATUS[transition.transitionId ?? ''];
+      if (storedIncident && status) {
+        storedIncident = {
+          ...storedIncident,
+          testCaseResolutionStatusType: status,
+        };
+      }
+
+      return HttpResponse.json(incidentTask);
+    }),
+    http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () => {
+      server.sampleRequests++;
+
+      return storedSample
+        ? HttpResponse.json(storedSample)
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
+    http.delete(
+      '/api/v1/dataQuality/testCases/:id/failedRowsSample',
+      ({ params }) => {
+        server.deletedSamples.push(String(params.id));
+        storedSample = undefined;
+
+        return HttpResponse.json(testCase);
+      }
+    )
+  );
+
+  return server;
+};

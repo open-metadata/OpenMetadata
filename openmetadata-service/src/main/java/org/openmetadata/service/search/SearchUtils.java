@@ -39,16 +39,14 @@ import org.openmetadata.schema.api.entityRelationship.EntityRelationshipDirectio
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
-import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.SSLUtil;
@@ -493,12 +491,9 @@ public final class SearchUtils {
         && rbacConditionEvaluator != null;
   }
 
-  /** Whether "Enable Roles & Policies in Search" is on. */
+  /** Whether roles and policies are enforced on search ({@code rbacPreferences}). */
   public static boolean isAccessControlEnabled() {
-    return Boolean.TRUE.equals(
-        SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class)
-            .getGlobalSettings()
-            .getEnableAccessControl());
+    return PolicyEnforcement.isEnforced(PolicyEnforcement.Surface.SEARCH);
   }
 
   public static SSLContext createElasticSearchSSLContext(

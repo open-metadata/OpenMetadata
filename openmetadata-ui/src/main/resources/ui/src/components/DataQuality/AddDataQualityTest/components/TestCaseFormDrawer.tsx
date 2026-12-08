@@ -65,7 +65,6 @@ import {
   TestCaseFormDrawerProps,
   TestLevel,
 } from './TestCaseFormV1.interface';
-import './TestCaseFormV1.less';
 import {
   buildEditDefaults,
   buildTestSuitePipelinePayload,
@@ -435,7 +434,11 @@ const TestCaseFormDrawer: FC<TestCaseFormDrawerProps> = ({
   const resolvedTitle = title ?? defaultTitle;
 
   const { formDrawer, closeDrawer } = useFormDrawerWithHook<FormValues>({
-    className: 'test-case-form-drawer',
+    // The core SlideoutMenu overlay has no z-index, so sticky page columns paint
+    // through it; 40 sits above page chrome and below select popovers (z-50).
+    // max-width narrows in step with the hint column's 240ms collapse.
+    className:
+      'test-case-form-drawer tw:z-40 tw:transition-[max-width] tw:duration-240 tw:ease-in-out',
     title: resolvedTitle,
     hookForm: form,
     form: gatedFormBody,

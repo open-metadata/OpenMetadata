@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { EntityClass } from '../../../support/entity/EntityClass';
@@ -98,6 +99,16 @@ const SPECIFIC_ALLOW_EDIT_ALL_DENY_RULES = [
     effect: 'allow',
   },
 ];
+
+const ENTITY_MATRIX = 'src/test/browser/entity-matrix';
+const VIEW_PERMISSIONS = `${ENTITY_MATRIX}/EntityViewPermissions.browser.test.tsx`;
+const HEADER_PROPERTIES = `${ENTITY_MATRIX}/EntityHeaderProperties.browser.test.tsx`;
+
+// Database is not in the entity matrix; its page is covered by the service contract.
+const everyOperationTest = (entityType: string) =>
+  entityType === 'Database'
+    ? `${ENTITY_MATRIX}/ServiceEntity.Database.browser.test.tsx`
+    : `${ENTITY_MATRIX}/EntityDataConsumer.${entityType}.browser.test.tsx`;
 
 const adminUser = new UserClass();
 const testUser = new UserClass();
@@ -216,6 +227,10 @@ headerPermTest.describe(
 
     headerPermTest(
       'EditAll allowed but EditTier, EditOwners, EditCertification denied – edit buttons not visible',
+      migratedTo.split(
+        HEADER_PROPERTIES,
+        'PermissionsResourceIT#anExplicitFieldEditDenyBeatsAnEditAllAllow'
+      ),
       async ({ editAllPage }) => {
         await headerPermTable.visitEntityPage(editAllPage);
 
@@ -229,6 +244,10 @@ headerPermTest.describe(
 
     headerPermTest(
       'EditTier, EditOwners, EditCertification allowed but EditAll denied – edit buttons not visible',
+      migratedTo.split(
+        HEADER_PROPERTIES,
+        'PermissionsResourceIT#anEditAllDenyRefusesFieldEditsAllowedByName'
+      ),
       async ({ specificEditsPage }) => {
         await headerPermTable.visitEntityPage(specificEditsPage);
 
@@ -275,32 +294,36 @@ Object.entries(entityConfig).forEach(([, config]) => {
         await page.close();
       });
 
-      test(`${entityType} allow common operations permissions`, async ({
-        testUserPage,
-      }) => {
-        test.slow(true);
+      test(
+        `${entityType} allow common operations permissions`,
+        migratedTo.browser(everyOperationTest(entityType)),
+        async ({ testUserPage }) => {
+          test.slow(true);
 
-        await runCommonPermissionTests(testUserPage, entity, 'allow');
-      });
+          await runCommonPermissionTests(testUserPage, entity, 'allow');
+        }
+      );
 
       // Entity-specific tests
       if ('specificTest' in config && config.specificTest) {
-        test(`${entityType} allow entity-specific permission operations`, async ({
-          testUserPage,
-        }) => {
-          test.slow(true);
+        test(
+          `${entityType} allow entity-specific permission operations`,
+          migratedTo.browser(VIEW_PERMISSIONS),
+          async ({ testUserPage }) => {
+            test.slow(true);
 
-          await runEntitySpecificPermissionTests(
-            testUserPage,
-            entity,
-            'allow',
-            config.specificTest as (
-              page: Page,
-              entity: EntityClass,
-              effect: 'allow' | 'deny'
-            ) => Promise<void>
-          );
-        });
+            await runEntitySpecificPermissionTests(
+              testUserPage,
+              entity,
+              'allow',
+              config.specificTest as (
+                page: Page,
+                entity: EntityClass,
+                effect: 'allow' | 'deny'
+              ) => Promise<void>
+            );
+          }
+        );
       }
 
       test.afterAll('Cleanup allow permissions', async ({ browser }) => {
@@ -322,32 +345,36 @@ Object.entries(entityConfig).forEach(([, config]) => {
         await page.close();
       });
 
-      test(`${entityType} deny common operations permissions`, async ({
-        testUserPage,
-      }) => {
-        test.slow(true);
+      test(
+        `${entityType} deny common operations permissions`,
+        migratedTo.browser(everyOperationTest(entityType)),
+        async ({ testUserPage }) => {
+          test.slow(true);
 
-        await runCommonPermissionTests(testUserPage, entity, 'deny');
-      });
+          await runCommonPermissionTests(testUserPage, entity, 'deny');
+        }
+      );
 
       // Entity-specific tests
       if ('specificTest' in config && config.specificTest) {
-        test(`${entityType} deny entity-specific permission operations`, async ({
-          testUserPage,
-        }) => {
-          test.slow(true);
+        test(
+          `${entityType} deny entity-specific permission operations`,
+          migratedTo.browser(VIEW_PERMISSIONS),
+          async ({ testUserPage }) => {
+            test.slow(true);
 
-          await runEntitySpecificPermissionTests(
-            testUserPage,
-            entity,
-            'deny',
-            config.specificTest as (
-              page: Page,
-              entity: EntityClass,
-              effect: 'allow' | 'deny'
-            ) => Promise<void>
-          );
-        });
+            await runEntitySpecificPermissionTests(
+              testUserPage,
+              entity,
+              'deny',
+              config.specificTest as (
+                page: Page,
+                entity: EntityClass,
+                effect: 'allow' | 'deny'
+              ) => Promise<void>
+            );
+          }
+        );
       }
 
       test.afterAll('Cleanup deny permissions', async ({ browser }) => {

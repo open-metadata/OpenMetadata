@@ -127,6 +127,10 @@
       "type": "boolean",
       "default": false
     },
+    "isDisplayName": {
+      "description": "Marks a DATA property as the one whose value names its class's instances. This annotation does not assert functionality or uniqueness. A class has at most one such property, and the field is absent when unset.",
+      "type": "boolean"
+    },
     "inverse": {
       "description": "Semantic IRI of the inverse object property.",
       "$ref": "../../type/ontologyIri.json"

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Conversation } from '../../../generated/entity/feed/conversation';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { canManageConversation } from './ActivityFeedcardNew.utils';
 
 const conversation = {
@@ -23,26 +24,48 @@ const other = { id: 'other-id', name: 'bob' };
 
 describe('canManageConversation', () => {
   it('lets the author manage their root conversation', () => {
-    expect(canManageConversation(author, conversation, true)).toBe(true);
+    expect(
+      canManageConversation(author, conversation, true, Access.NotAllow)
+    ).toBe(true);
   });
 
   it('lets an admin manage another users conversation', () => {
     expect(
-      canManageConversation({ ...other, isAdmin: true }, conversation, true)
+      canManageConversation(
+        { ...other, isAdmin: true },
+        conversation,
+        true,
+        undefined
+      )
     ).toBe(true);
   });
 
-  it('denies another non-admin user', () => {
-    expect(canManageConversation(other, conversation, true)).toBe(false);
+  it('denies another non-admin user without Delete permission', () => {
+    expect(
+      canManageConversation(other, conversation, true, Access.ConditionalAllow)
+    ).toBe(false);
+  });
+
+  it('lets another user whose policy allows Delete manage it', () => {
+    expect(canManageConversation(other, conversation, true, Access.Allow)).toBe(
+      true
+    );
   });
 
   it('denies a post that is not the root conversation', () => {
-    expect(canManageConversation(author, conversation, false)).toBe(false);
+    expect(
+      canManageConversation(author, conversation, false, Access.Allow)
+    ).toBe(false);
   });
 
   it('denies when there is no conversation', () => {
     expect(
-      canManageConversation({ ...author, isAdmin: true }, undefined, true)
+      canManageConversation(
+        { ...author, isAdmin: true },
+        undefined,
+        true,
+        Access.Allow
+      )
     ).toBe(false);
   });
 });

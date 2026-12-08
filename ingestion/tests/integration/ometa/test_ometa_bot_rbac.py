@@ -12,14 +12,11 @@
 OMeta Bot RBAC tests
 """
 
+import json
+
 from _openmetadata_testutils.ometa import int_admin_ometa
-from metadata.generated.schema.configuration.searchSettings import (
-    GlobalSettings,
-    SearchSettings,
-)
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.teams.user import AuthenticationMechanism, User
-from metadata.generated.schema.settings.settings import Settings, SettingType
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
 BOTS = ["ingestion-bot", "profiler-bot"]
@@ -53,12 +50,11 @@ class TestOMetaBotRbac:
             f'{{"service.displayName.keyword":"{database_service.name.root}"}}}}]}}}}]}}}}}}'
         )
 
-        settings = Settings(
-            config_type=SettingType.searchSettings,
-            config_value=SearchSettings(globalSettings=GlobalSettings(enableAccessControl=True)),
+        # Ensure roles and policies are enforced on search
+        metadata.client.patch(
+            "/rbac/preferences",
+            data=json.dumps([{"op": "replace", "path": "/policyEnforcement/search/enabled", "value": True}]),
         )
-        # Ensure search is enabled
-        metadata.client.put("/system/settings", data=settings.model_dump_json())
 
         for bot in BOTS:
             bot_ometa = get_bot_ometa(metadata, bot)

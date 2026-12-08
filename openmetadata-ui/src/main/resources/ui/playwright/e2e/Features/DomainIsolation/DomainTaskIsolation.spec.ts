@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
@@ -25,7 +26,7 @@ import {
 
 // Issue #24180 — a user holding the seeded DomainOnlyAccessRole must only see tasks about entities
 // in their accessible domains. Task isolation is role-based (EntityUtil.addDomainQueryParam +
-// TaskRepository.applyTaskDomainFilter on /v1/tasks), so it does not depend on enableAccessControl.
+// TaskRepository.applyTaskDomainFilter on /v1/tasks), so it does not depend on search enforcement.
 const adminUser = new UserClass();
 const userA = new UserClass();
 const userB = new UserClass();
@@ -166,8 +167,14 @@ test.describe('Domain isolation - tasks @domain-isolation', () => {
     }
   });
 
-  test('admin sees tasks from both domains', async ({ adminPage }) => {
-    expect(await tasksAboutTable(adminPage, tableA)).toContain(fqnOf(tableA));
-    expect(await tasksAboutTable(adminPage, tableB)).toContain(fqnOf(tableB));
-  });
+  test(
+    'admin sees tasks from both domains',
+    migratedTo.javaIT(
+      'TaskResourceIT#testAdminListsTasksAboutAssetsOfEveryDomain'
+    ),
+    async ({ adminPage }) => {
+      expect(await tasksAboutTable(adminPage, tableA)).toContain(fqnOf(tableA));
+      expect(await tasksAboutTable(adminPage, tableB)).toContain(fqnOf(tableB));
+    }
+  );
 });

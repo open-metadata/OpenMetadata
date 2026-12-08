@@ -16,8 +16,6 @@
   display: flex;
   width: 100%;
   overflow-x: hidden;
-  border: 1px solid @grey-15;
-  border-radius: @border-rad-sm;
   &.two-panel-layout-container {
     gap: @size-md;
   }
@@ -187,54 +185,6 @@
   background-color: @grey-1;
 }
 
-.activity-feed-editor-container-new {
-  background-color: var(--tw-color-bg-surface);
-  border: 1px solid var(--tw-color-border-subtle);
-  border-radius: var(--om-radius-10);
-  width: 100%;
-
-  .ql-container {
-    background-color: var(--tw-color-bg-surface);
-    border: none;
-    width: 100%;
-
-    &:focus-within {
-      outline: 1px solid var(--tw-color-border-brand);
-      outline-offset: -1px;
-    }
-  }
-
-  .ql-toolbar {
-    background-color: var(--tw-color-bg-surface);
-    border: none;
-    border-bottom: 1px solid var(--tw-color-border-subtle);
-    flex-wrap: wrap;
-
-    &:focus-within {
-      outline: 1px solid var(--tw-color-border-brand);
-      outline-offset: -1px;
-    }
-  }
-
-  .ql-toolbar button {
-    color: var(--tw-color-text-secondary);
-  }
-}
-
-.activity-feed-editor-send-btn {
-  color: var(--tw-color-text-white);
-
-  .send-button {
-    position: absolute;
-    bottom: 8px;
-    right: 8px;
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border-radius: 50%;
-  }
-}
-
 .activity-feed-user-name {
   font-size: var(--om-font-size-sm);
   font-weight: var(--om-font-weight-semibold);
@@ -345,12 +295,6 @@
   font-style: normal;
   font-weight: var(--om-font-weight-regular);
   line-height: 20px;
-}
-
-.reply-feed-editor {
-  .editor-container {
-    margin: 0;
-  }
 }
 
 .profile-picture {

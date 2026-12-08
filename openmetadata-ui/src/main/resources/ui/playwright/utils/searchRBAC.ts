@@ -13,40 +13,38 @@
 import { APIRequestContext, expect } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 
+const RBAC_PREFERENCES = '/api/v1/rbac/preferences';
+
+const readSearchEnforcement = async (apiContext: APIRequestContext) => {
+  const response = await apiContext.get(RBAC_PREFERENCES);
+  if (!response.ok()) {
+    throw new Error(
+      `Unable to read RBAC preferences: ${response.status()} ${await response.text()}`
+    );
+  }
+  const preferences = await response.json();
+
+  return Boolean(preferences.policyEnforcement?.search?.enabled);
+};
+
 export const enableDisableSearchRBAC = async (
   apiContext: APIRequestContext,
   enable: boolean
 ) => {
-  const settingResponse = await apiContext.get(
-    '/api/v1/system/settings/searchSettings'
-  );
-  if (!settingResponse.ok()) {
-    throw new Error(
-      `Unable to read search settings: ${settingResponse.status()} ${await settingResponse.text()}`
-    );
-  }
-  const initialSetting = await settingResponse.json();
-
   // Callers re-assert this per test, so skip the write and the poll on a no-op.
-  if (
-    initialSetting.config_value?.globalSettings?.enableAccessControl === enable
-  ) {
+  if ((await readSearchEnforcement(apiContext)) === enable) {
     return;
   }
 
-  const updatedSetting = {
-    ...initialSetting,
-    config_value: {
-      ...initialSetting.config_value,
-      globalSettings: {
-        ...initialSetting.config_value.globalSettings,
-        enableAccessControl: enable,
+  const updateResponse = await apiContext.patch(RBAC_PREFERENCES, {
+    data: [
+      {
+        op: 'replace',
+        path: '/policyEnforcement/search/enabled',
+        value: enable,
       },
-    },
-  };
-
-  const updateResponse = await apiContext.put('/api/v1/system/settings', {
-    data: updatedSetting,
+    ],
+    headers: { 'Content-Type': 'application/json-patch+json' },
   });
   if (!updateResponse.ok()) {
     throw new Error(
@@ -55,24 +53,9 @@ export const enableDisableSearchRBAC = async (
   }
 
   await expect
-    .poll(
-      async () => {
-        const response = await apiContext.get(
-          '/api/v1/system/settings/searchSettings'
-        );
-        if (!response.ok()) {
-          throw new Error(
-            `HTTP ${response.status()} querying ${response.url()}`
-          );
-        }
-        const settings = await response.json();
-
-        return settings.config_value?.globalSettings?.enableAccessControl;
-      },
-      {
-        message: `Search RBAC setting did not become ${String(enable)}`,
-        timeout: ACTION_TIMEOUT,
-      }
-    )
+    .poll(() => readSearchEnforcement(apiContext), {
+      message: `Search RBAC setting did not become ${String(enable)}`,
+      timeout: ACTION_TIMEOUT,
+    })
     .toBe(enable);
 };

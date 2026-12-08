@@ -51,7 +51,6 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -138,6 +137,7 @@ import {
   getResolvedTaskFormSchema,
   getTaskFormHandlerConfig,
   getTaskResolutionNewValue,
+  getTaskResolvePayload,
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
   hasTaskFormFields,
@@ -161,14 +161,13 @@ import {
 } from '../../../../utils/TaskUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.component';
-import ActivityFeedEditorNew from '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import CommentComposer from '../../../common/CommentComposer/CommentComposer';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
 import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
-import { EditorContentRef } from '../../../common/RichTextEditor/RichTextEditor.interface';
 import {
   isApproveTransition,
   isRejectTransition,
@@ -347,7 +346,6 @@ export const TaskTabNew = ({
   hasGlossaryReviewer,
   ...rest
 }: TaskTabProps) => {
-  const editorRef = useRef<EditorContentRef>();
   const navigate = useNavigate();
   const { currentUser } = useApplicationStore();
   const [updatedAssignees, setUpdatedAssignees] = useState<Option[]>();
@@ -600,7 +598,6 @@ export const TaskTabNew = ({
     task.status
   );
   const [showEditTaskModel, setShowEditTaskModel] = useState(false);
-  const [comment, setComment] = useState('');
   const [isEditAssignee, setIsEditAssignee] = useState<boolean>(false);
   const [options, setOptions] = useState<Option[]>([]);
   const [showFeedEditor, setShowFeedEditor] = useState<boolean>(false);
@@ -776,7 +773,7 @@ export const TaskTabNew = ({
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
       showSuccessToast(
         taskRemainsOpen
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
 
@@ -855,7 +852,12 @@ export const TaskTabNew = ({
             payload,
             transitionUiSchema
           ),
-          payload,
+          payload: getTaskResolvePayload(
+            task,
+            payload,
+            taskFormSchema,
+            transition
+          ),
           comment: commentText,
         },
         getTransitionResolutionType(transition),
@@ -927,7 +929,11 @@ export const TaskTabNew = ({
     updateTaskData(
       {
         newValue: isApprovalWorkflowTask ? taskHandler.approvedValue : newValue,
-        payload: initialTaskPayload,
+        payload: getTaskResolvePayload(
+          task,
+          initialTaskPayload,
+          taskFormSchema
+        ),
       },
       TaskResolutionType.Approved
     );
@@ -973,7 +979,7 @@ export const TaskTabNew = ({
           payload,
           taskFormSchema?.uiSchema
         ),
-        payload,
+        payload: getTaskResolvePayload(task, payload, taskFormSchema),
       },
       TaskResolutionType.Approved
     );
@@ -992,16 +998,15 @@ export const TaskTabNew = ({
 
   const [hasAddedComment, setHasAddedComment] = useState<boolean>(false);
   const [recentComment, setRecentComment] = useState<string>('');
-  const onSave = () => {
-    postFeed(comment, task?.id ?? '', true)
+  const onSave = (message: string) => {
+    postFeed(message, task?.id ?? '', true)
       .catch(() => {
         // ignore since error is displayed in toast in the parent promise.
       })
       .finally(() => {
         setHasAddedComment(true);
-        editorRef.current?.clearEditorContent();
         setShowFeedEditor(false);
-        setRecentComment(comment);
+        setRecentComment(message);
       });
   };
 
@@ -2022,12 +2027,9 @@ export const TaskTabNew = ({
       'm-b-md': isTaskActionable && !showFeedEditor,
     });
     const hasNoComments = (task?.comments?.length ?? 0) === 0;
-    const feedEditorClassName = classNames(
-      'm-t-md feed-editor activity-feed-editor-container-new',
-      {
-        'm-b-md': (showFeedEditor && hasNoComments) || rest.isOpenInDrawer,
-      }
-    );
+    const feedEditorClassName = classNames('m-t-md', {
+      'm-b-md': (showFeedEditor && hasNoComments) || rest.isOpenInDrawer,
+    });
 
     return (
       <div>
@@ -2037,13 +2039,13 @@ export const TaskTabNew = ({
           </Typography>
 
           {showFeedEditor ? (
-            <ActivityFeedEditorNew
-              // Revealed by a click on its placeholder, so it takes focus.
-              focused
-              className={feedEditorClassName}
-              onSave={onSave}
-              onTextChange={setComment}
-            />
+            <div className={feedEditorClassName}>
+              <CommentComposer
+                // Revealed by a click on its placeholder, so it takes focus.
+                focused
+                onSave={onSave}
+              />
+            </div>
           ) : (
             isTaskActionable && (
               <div className="d-flex gap-2">

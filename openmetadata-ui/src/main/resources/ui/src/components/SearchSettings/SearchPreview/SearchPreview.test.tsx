@@ -29,7 +29,6 @@ jest.mock('lodash', () => ({
 
 const mockSearchConfig: SearchSettings = {
   globalSettings: {
-    enableAccessControl: true,
     highlightFields: ['description'],
     fieldValueBoosts: [],
   },

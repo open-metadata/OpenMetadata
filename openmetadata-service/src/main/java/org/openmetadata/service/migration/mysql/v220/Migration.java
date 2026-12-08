@@ -19,7 +19,9 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
+import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -39,5 +41,17 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         FileColumnSearchSettingsMigration.STEP_NAME,
         () -> FileColumnSearchSettingsMigration.migrate(handle, MYSQL));
+    // Seeded policies are created only when missing, so the ontology author and reviewer policies
+    // of an installed catalog gain the shape resource here. Idempotent.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        OntologyShapePolicyRules.STEP_NAME,
+        () -> OntologyShapePolicyRules.addShapeResource(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        RbacPreferencesMigration.STEP_NAME,
+        () -> RbacPreferencesMigration.migrate(handle, MYSQL));
   }
 }

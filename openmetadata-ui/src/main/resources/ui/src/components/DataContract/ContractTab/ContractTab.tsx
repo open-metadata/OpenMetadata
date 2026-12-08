@@ -34,7 +34,6 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-tab.less';
 
 const AddDataContract = withSuspenseFallback(
   lazy(() => import('../AddDataContract/AddDataContract'))
