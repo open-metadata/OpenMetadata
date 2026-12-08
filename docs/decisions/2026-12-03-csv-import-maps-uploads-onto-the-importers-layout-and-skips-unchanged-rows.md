@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial, through an embedded DuckDB) · v2 2026-12-04 (the import page's job poll) · v3 2026-12-07 (plain Java on the server and papaparse in the browser replace DuckDB)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `CsvImportPlannerTest`, `CsvRowsTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll)
+- **Guard:** `CsvImportPlannerTest`, `CsvRowsTest`, `CsvImportExportConfigurationTest#theDefaultLimitLeavesHeapForEveryImportTheWorkerPoolRunsAtOnce`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll)
 - **Related:** ADR:2026-11-20-a-method-returns-once
 
 ## Context

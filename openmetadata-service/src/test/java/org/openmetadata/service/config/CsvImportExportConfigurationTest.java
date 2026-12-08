@@ -14,8 +14,10 @@
 package org.openmetadata.service.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 
 class CsvImportExportConfigurationTest {
   private static final long MB = 1024L * 1024;
@@ -25,6 +27,16 @@ class CsvImportExportConfigurationTest {
   void anUnsetLimitIsANinetySixthOfTheHeap() {
     assertEquals(GB / 96, CsvImportExportConfiguration.effectiveMaxImportBytes(0, GB));
     assertEquals(4 * GB / 96, CsvImportExportConfiguration.effectiveMaxImportBytes(0, 4 * GB));
+  }
+
+  @Test
+  void theDefaultLimitLeavesHeapForEveryImportTheWorkerPoolRunsAtOnce() {
+    // An import needs about 16 bytes of heap per planned byte, and its planned rows may come to
+    // 9/8 of the limit: at 32 heap bytes per upload byte for each worker, the pool's imports at the
+    // limit need a little over half the heap. A larger pool needs a smaller default limit.
+    assertTrue(
+        CsvImportExportConfiguration.HEAP_PER_IMPORT_BYTE
+            >= 32 * GenericBackgroundWorker.WORKER_POOL_SIZE);
   }
 
   @Test

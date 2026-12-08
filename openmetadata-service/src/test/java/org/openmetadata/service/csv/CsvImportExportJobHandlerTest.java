@@ -160,12 +160,13 @@ class CsvImportExportJobHandlerTest {
 
   @Test
   void anImportJobRefusesAFileTheCatalogFillsPastTheUploadLimit() throws IOException {
-    // One column uploaded, 86 bytes; the export fills each row with a long description.
+    // One column uploaded, 97 bytes with CRLF line ends, so re-encoding alone keeps its rows
+    // under the limit; the export fills each row with a long description, which takes it past.
     StringBuilder export = new StringBuilder("name*,description\r\n");
-    StringBuilder upload = new StringBuilder("name*\n");
+    StringBuilder upload = new StringBuilder("name*\r\n");
     for (int i = 0; i < 20; i++) {
-      export.append("m").append(i).append(",A metric's description, long enough to fill\r\n");
-      upload.append("m").append(i).append("\n");
+      export.append("m").append(i).append(",\"A metric's description, long enough to fill\"\r\n");
+      upload.append("m").append(i).append("\r\n");
     }
     CsvAsyncJobManager jobs = mock(CsvAsyncJobManager.class);
     doAnswer(
