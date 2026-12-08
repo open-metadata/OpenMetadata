@@ -1,6 +1,9 @@
 package org.openmetadata.it.tests.alerts;
 
+import java.time.Duration;
 import java.util.Date;
+import java.util.concurrent.Callable;
+import org.awaitility.Awaitility;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.service.events.consumer.ConsumerJob;
 import org.openmetadata.service.events.consumer.schedule.AlertJobs;
@@ -27,6 +30,36 @@ final class DirectTick {
   static void run(EventSubscription alert) {
     Scheduler scheduler = AlertFixtures.scheduler();
     run(alert, jobOf(scheduler, alert));
+  }
+
+  /**
+   * Ticks until the alert has read past {@code offset}. Other tests write change events all the
+   * time, so the events a test wrote can be several batches, or an unfilled gap, away.
+   */
+  static void runUntilPast(EventSubscription alert, long offset) {
+    runUntil(
+        alert,
+        "to read past offset " + offset,
+        () -> AlertFixtures.offsetOf(alert.getId()) >= offset);
+  }
+
+  /** Ticks until the alert has read every change event stored so far. */
+  static void catchUp(EventSubscription alert) {
+    runUntilPast(alert, AlertFixtures.latestOffset());
+  }
+
+  /** Ticks, one batch at a time, until {@code done} holds. */
+  static void runUntil(EventSubscription alert, String what, Callable<Boolean> done) {
+    Awaitility.await(alert.getName() + " " + what)
+        .pollInSameThread()
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
+        .atMost(Duration.ofSeconds(90))
+        .until(
+            () -> {
+              run(alert);
+              return done.call();
+            });
   }
 
   /** With a job read earlier, for a tick that fires after its alert was disabled or deleted. */
