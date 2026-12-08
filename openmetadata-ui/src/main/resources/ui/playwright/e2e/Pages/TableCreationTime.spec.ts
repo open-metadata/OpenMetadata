@@ -110,6 +110,8 @@ test.describe(
           'Jan 02, 2021, 05:15 AM'
         );
 
+        // React Aria determines pointer modality on movement before entering a tooltip trigger.
+        await page.mouse.move(1, 1);
         await page.getByTestId('table-created-time').hover();
         await expect(page.getByRole('tooltip')).toContainText(
           'Jan 02, 2021, 05:15 AM (UTC+05:30)'
@@ -183,16 +185,22 @@ test.describe(
         );
 
         const stored = await okJson<Table>(
-          await apiContext.get(
-            `/api/v1/tables/${tableId}?fields=lifeCycle,tableProfile`
-          ),
+          await apiContext.get(`/api/v1/tables/${tableId}?fields=lifeCycle`),
           'Read table after catalog and profiler writes'
         );
         expect(stored.lifeCycle).toEqual(lifeCycle);
         expect(stored.createdAt).not.toBe(CREATED_TIMESTAMP);
         expect(stored.updatedAt).toBeGreaterThan(UPDATED_TIMESTAMP);
-        expect(stored.profile?.timestamp).toBe(profileTimestamp);
-        expect(stored.profile?.rowCount).toBe(7);
+        const profiled = await okJson<Table>(
+          await apiContext.get(
+            `/api/v1/tables/${encodeURIComponent(
+              sourceTable.entityResponseData.fullyQualifiedName
+            )}/tableProfile/latest`
+          ),
+          'Read persisted profile'
+        );
+        expect(profiled.profile?.timestamp).toBe(profileTimestamp);
+        expect(profiled.profile?.rowCount).toBe(7);
 
         await page.reload();
         await expect(page.getByTestId('table-created-time')).toHaveText(
@@ -201,6 +209,7 @@ test.describe(
         await expect(page.getByTestId('source-updated-at')).toHaveText(
           updatedText
         );
+        await page.mouse.move(1, 1);
         await page.getByTestId('source-updated-at').hover();
         await expect(page.getByRole('tooltip')).toContainText(
           'Feb 02, 2021, 05:40 AM (UTC+05:30)'
@@ -234,6 +243,7 @@ test.describe(
       await expect(page.getByTestId('source-updated-at')).toHaveText(
         'Unavailable'
       );
+      await page.mouse.move(1, 1);
       await page.getByTestId('source-updated-at-help').hover();
       await expect(page.getByRole('tooltip')).toContainText(/history/i);
       await expect(page.getByRole('tooltip')).toContainText(/unavailable/i);

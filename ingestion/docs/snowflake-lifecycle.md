@@ -165,6 +165,15 @@ times can differ from the transaction completion time used by lifecycle. Metadat
 ingestion populated lifecycle before any profiler ran, and a table-metrics
 profiler repeat preserved the recorded lifecycle values.
 
+The final current-source Docker backend also passed two full Snowflake profiler
+CLI runs, including system metrics. Both runs had zero source/sink errors or
+warnings; stored INSERT/UPDATE times and affected-row counts matched native Query
+History exactly, with no duplicated system events. Before Account Usage creation
+became visible, lifecycle remained absent through those runs instead of adopting
+profile execution time. Replaying the earlier native history against already
+populated lifecycle records also preserved all values. A BigQuery metadata repeat
+against that backend still matched the native Table API exactly.
+
 A separate existing server date-format defect affects
 `TableProfile.createDateTime`: Python's `.012000Z` was parsed as 12,000
 milliseconds rather than 12 milliseconds. The source/Python value was correct;
@@ -185,6 +194,17 @@ while unverified mutation inference is suppressed with a warning.
 The existing server merge preserves previously stored later updates even if an
 older usage run inferred them incorrectly. This change prevents new unverified
 writes; it does not silently reset existing values.
+
+### Table details
+
+The existing header shows `lifeCycle.created` as **Created at source** and
+`lifeCycle.updated` as **Updated at source**. Missing or invalid table timestamps
+show **Unavailable**; catalog creation/edit time and profile execution time are
+never substituted. Exact-date tooltips use the browser timezone consistently.
+Accessible help explains the source meaning, including Snowflake's same-value
+writes and delayed/incomplete history. The real-server UI regression checks
+values across midnight in Asia/Kolkata, catalog description edits, independent
+profile writes, missing observations and legacy invalid placeholders.
 
 ### Reproducing the supported checks
 
