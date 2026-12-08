@@ -742,6 +742,7 @@ const ExploreSearchCard: React.FC<ExploreSearchCardProps> = forwardRef<
                 icon={source.tier.style?.iconURL}
                 label={getTagName(source.tier)}
                 size="sm"
+                tooltip={getTagName(source.tier)}
               />
             );
 

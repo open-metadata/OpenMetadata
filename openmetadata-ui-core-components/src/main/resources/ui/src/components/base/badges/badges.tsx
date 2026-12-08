@@ -280,12 +280,13 @@ export const Badge = <T extends BadgeTypes>(props: BadgeProps<T>) => {
     return (
       // A badge is decorative: a span trigger keeps it out of the tab order and
       // never nests a button inside a clickable parent. min-w-0/max-w-full let
-      // the trigger shrink with the row so a long label still truncates.
+      // the trigger shrink with the row so a long label still truncates; w-fit stops a
+      // flex-column parent stretching it, which centred the tooltip on the row.
       <Tooltip
         excludeTriggerFromTabOrder
         placement={tooltipPlacement}
         title={tooltip}
-        triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
+        triggerClassName="tw:inline-flex tw:w-fit tw:min-w-0 tw:max-w-full">
         {badge}
       </Tooltip>
     );
