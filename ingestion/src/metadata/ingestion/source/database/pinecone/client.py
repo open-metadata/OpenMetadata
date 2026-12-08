@@ -29,6 +29,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from metadata.ingestion.source.database.pinecone.models import (
+    DEFAULT_NAMESPACE,
     IndexDescription,
     NamespaceStats,
     PineconeRecord,
@@ -145,8 +146,9 @@ class PineconeClient:
 
     def _namespaces_from_stats(self, index: IndexDescription) -> list[NamespaceStats]:
         body = self._request("POST", f"{self._data_url(index)}/describe_index_stats", json={})
+        # Older API versions named the default namespace "", which is no table name; 2025-10 calls it __default__.
         return [
-            NamespaceStats(name=name, record_count=stats.get("vectorCount", 0))
+            NamespaceStats(name=name or DEFAULT_NAMESPACE, record_count=stats.get("vectorCount", 0))
             for name, stats in (body.get("namespaces") or {}).items()
         ]
 

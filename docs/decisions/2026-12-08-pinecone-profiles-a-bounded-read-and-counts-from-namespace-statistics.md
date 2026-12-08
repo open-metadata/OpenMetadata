@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-08 (initial)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `ingestion/tests/unit/topology/database/test_pinecone.py` (`TestSampler`, `TestProfiler`)
+- **Guard:** `ingestion/tests/unit/topology/database/test_pinecone.py` (`TestSampler`, `TestProfiler`,
+  `TestDataQuality`)
 - **Related:** #40072
 
 ## Context
@@ -24,6 +25,8 @@ what was read.
   whatever the settings ask for.
 - Sample data and auto-classification read `sampleDataCount` records (default 50).
 - Row count, column count and size come from Pinecone's namespace statistics, not from the read.
+  So do the `tableRowCountToBeBetween` and `tableRowCountToEqual` data quality tests, which report
+  the full table whatever was read.
   A size of 0 for a namespace holding records is left blank: Pinecone has been seen reporting it.
 - The read actually made is reported as the sample, in rows, whenever it is smaller than the
   namespace (`_resolve_sample_config`, `applies_sampling`), so table profiles and data quality
@@ -35,6 +38,6 @@ what was read.
 ## Consequences
 
 Read-unit spend follows the configuration, not the namespace's size. Column metrics and data
-quality verdicts on a larger namespace describe the records read, and say so; a row-count test on
-such a namespace counts the read. Raise the defaults only after measuring the read units a larger
-read costs.
+quality verdicts on a larger namespace describe the records read, and say so; row-count tests are
+exact, since the count costs no read. Raise the defaults only after measuring the read units a
+larger read costs.

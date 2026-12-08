@@ -18,7 +18,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
 
@@ -29,6 +29,8 @@ from requests.adapters import BaseAdapter
 from metadata.core.connections.lifetime import Borrowed
 from metadata.core.connections.test_connection import Evidence
 from metadata.core.connections.test_connection.check import collect_checks
+from metadata.data_quality.builders.validator_builder import ValidatorBuilder
+from metadata.data_quality.interface.pandas.pinecone.test_suite_interface import PineconeTestSuiteInterface
 from metadata.data_quality.validations.runtime_param_setter.evaluation_scope_params_setter import (
     EvaluationScopeParamsSetter,
 )
@@ -42,7 +44,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.generated.schema.tests.basic import TestCaseResult, TestCaseStatus
 from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue
-from metadata.generated.schema.type.basic import ProfileSampleType, Timestamp, Uuid
+from metadata.generated.schema.type.basic import ProfileSampleType, Uuid
 from metadata.generated.schema.type.dynamicSamplingConfig import DynamicSamplingConfig, Threshold
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
@@ -88,7 +90,6 @@ from metadata.profiler.interface.pandas.pinecone.profiler_interface import (
 from metadata.profiler.metrics.core import MetricTypes, StaticMetric
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.processor.default import get_default_metrics
-from metadata.profiler.processor.runner import PandasRunner
 from metadata.sampler.models import SampleConfig
 from metadata.sampler.pandas.pinecone.sampler import (
     DEFAULT_PROFILE_RECORDS,
@@ -96,7 +97,6 @@ from metadata.sampler.pandas.pinecone.sampler import (
     PineconeSampler,
 )
 from metadata.utils import fqn
-from metadata.utils.importer import import_test_case_class
 
 API_HOST = "api.pinecone.io"
 DENSE_HOST = "om-test-dense-abc123.svc.aped-4627-b74a.pinecone.io"
@@ -299,6 +299,13 @@ class FakePinecone(BaseAdapter):
         pass
 
 
+@pytest.fixture(autouse=True)
+def no_search_server(monkeypatch):
+    """The base source looks each table up in the search index while listing them; answer that it is
+    not there, so no test waits on a server."""
+    monkeypatch.setattr(OpenMetadata, "es_search_from_fqn", lambda *_, **__: None)
+
+
 @pytest.fixture
 def pinecone() -> FakePinecone:
     return FakePinecone()
@@ -401,6 +408,12 @@ class TestClient:
             [str(NAMESPACE_PAGE_LIMIT)]
         ] * 2
         assert pinecone.calls_to("POST", "/describe_index_stats") == []
+
+    def test_a_pod_index_default_namespace_listed_unnamed_is_named_default(self, client, pinecone):
+        pinecone.records[POD_HOST][""] = {"p#0": {}, "p#1": {}}
+        pods = client.describe_index("legacy-pods")
+        assert {namespace.name for namespace in client.list_namespaces(pods)} == {"__default__", "legacy"}
+        assert client.describe_namespace(pods, "__default__").record_count == 2
 
     def test_pod_namespaces_come_from_the_index_statistics(self, client, pinecone):
         pods = client.describe_index("legacy-pods")
@@ -568,6 +581,7 @@ class TestRegistration:
         assert ServiceSpec.profiler_class == class_path(PineconeProfilerInterface)
         assert ServiceSpec.sampler_class == class_path(PineconeSampler)
         assert ServiceSpec.connection_class == class_path(PineconeServiceConnection)
+        assert ServiceSpec.test_suite_class == class_path(PineconeTestSuiteInterface)
 
     @pytest.mark.skipif(not TEST_CONNECTION_JSON.exists(), reason="service resources not on disk")
     def test_every_declared_test_connection_step_has_a_check(self, client):
@@ -651,20 +665,22 @@ class TestSource:
     def test_namespaces_become_tables(self, client):
         assert set(tables_in(build_source(client), "om-test-dense")) == {"__default__", "clinical-sops", "hr-policies"}
 
-    def test_an_index_whose_namespaces_cannot_be_listed_keeps_its_tables(self, client, pinecone, monkeypatch):
+    def test_an_index_whose_namespaces_cannot_be_listed_is_left_out_of_table_deletion(
+        self, client, pinecone, monkeypatch
+    ):
         source = build_source(client)
-        earlier = [namespace_table("hr-policies"), namespace_table("clinical-sops")]
-        asked = []
-
-        def list_all_entities(entity, params=None, **_):
-            asked.append((entity, params))
-            return iter(earlier)
-
-        monkeypatch.setattr(source.metadata, "list_all_entities", list_all_entities)
         pinecone.failures[("GET", "/namespaces")] = 401
         assert tables_in(source, "om-test-dense") == {}
-        assert asked == [(Table, {"databaseSchema": "local_pinecone.default.om-test-dense"})]
-        assert {model_str(table.fullyQualifiedName) for table in earlier} <= set(source.database_source_state)
+        assert set(tables_in(source, "legacy-pods")) == {"legacy"}
+        swept = []
+
+        def sweep(**kwargs):
+            swept.append(kwargs["params"]["databaseSchema"])
+            return iter(())
+
+        monkeypatch.setattr("metadata.ingestion.source.database.pinecone.metadata.delete_entity_from_source", sweep)
+        list(source.mark_tables_as_deleted())
+        assert swept == ["local_pinecone.default.legacy-pods"]
         (failure,) = source.status.failures
         assert failure.name == "local_pinecone.default.om-test-dense"
         assert "kept" in failure.error
@@ -943,34 +959,61 @@ def profile(
     return interface.get_all_metrics(funcs)
 
 
-def table_test(sampler: PineconeSampler, definition: str, parameters: dict[str, str]) -> TestCaseResult:
-    """Run a table-level data quality test over the sampler's read, as the test runner does."""
+def suite_test(sampler: PineconeSampler, definition: str, parameters: dict[str, str]) -> TestCaseResult:
+    """Run a table-level data quality test through the Pinecone test suite interface, as the runner does."""
     test_case = TestCase(
         name=definition,
         entityLink=f"<#E::table::{model_str(sampler.entity.fullyQualifiedName)}>",
         testSuite=EntityReference(id=uuid4(), type="testSuite"),
-        testDefinition=EntityReference(id=uuid4(), type="testDefinition"),
+        testDefinition=EntityReference(id=uuid4(), type="testDefinition", fullyQualifiedName=definition),
         parameterValues=[TestCaseParameterValue(name=name, value=value) for name, value in parameters.items()],
     )
-    validator = import_test_case_class(
-        "TABLE", "pandas", definition, f"{definition[0].upper()}{definition[1:]}Validator"
+    test_definition = SimpleNamespace(
+        entityType=SimpleNamespace(value="TABLE"),
+        fullyQualifiedName=SimpleNamespace(root=definition),
+        validatorClass=f"{definition[0].upper()}{definition[1:]}Validator",
     )
-    return validator(
-        PandasRunner(dataset=sampler.get_dataset(), raw_dataset=sampler.raw_dataset),
-        test_case=test_case,
-        execution_date=Timestamp(1765180800000),
-    ).run_validation()
+    server = MagicMock()
+    server.get_by_id.return_value = test_definition
+    server.get_by_name.return_value = test_definition
+    interface = PineconeTestSuiteInterface.create(
+        service_connection_config=PineconeConnection(apiKey="pcsk_test"),
+        ometa_client=server,
+        sampler=sampler,
+        table_entity=sampler.entity,
+        validator_builder=ValidatorBuilder,
+    )
+    response = interface.run_test_case(test_case)
+    assert response is not None
+    return response.testCaseResult
 
 
 class TestDataQuality:
     def test_table_shape_tests_see_the_columns_the_catalog_shows(self, client):
         sampler = make_sampler(client)
-        column_count = table_test(sampler, "tableColumnCountToEqual", {"columnCount": str(len(NAMESPACE_COLUMNS))})
-        vector_exists = table_test(sampler, "tableColumnNameToExist", {"columnName": "values"})
+        column_count = suite_test(sampler, "tableColumnCountToEqual", {"columnCount": str(len(NAMESPACE_COLUMNS))})
+        vector_exists = suite_test(sampler, "tableColumnNameToExist", {"columnName": "values"})
         assert (column_count.testCaseStatus, vector_exists.testCaseStatus) == (
             TestCaseStatus.Success,
             TestCaseStatus.Success,
         )
+
+    @pytest.mark.parametrize(
+        ("definition", "parameters"),
+        [("tableRowCountToEqual", {"value": "5"}), ("tableRowCountToBeBetween", {"minValue": "5", "maxValue": "5"})],
+    )
+    def test_row_count_tests_count_the_namespace_not_the_read(self, client, monkeypatch, definition, parameters):
+        monkeypatch.setattr("metadata.sampler.pandas.pinecone.sampler.DEFAULT_PROFILE_RECORDS", 2)
+        sampler = make_sampler(client)
+        result = suite_test(sampler, definition, parameters)
+        assert result.testCaseStatus == TestCaseStatus.Success, result.result
+        assert "Evaluated on the full table" in result.result
+
+    def test_other_tests_still_say_they_were_measured_on_a_sample(self, client, monkeypatch):
+        monkeypatch.setattr("metadata.sampler.pandas.pinecone.sampler.DEFAULT_PROFILE_RECORDS", 2)
+        sampler = make_sampler(client)
+        result = suite_test(sampler, "tableColumnCountToEqual", {"columnCount": str(len(NAMESPACE_COLUMNS))})
+        assert "Evaluated on the full table" not in result.result
 
 
 class TestProfiler:
@@ -1367,6 +1410,25 @@ class TestLineageFailures:
 
 
 class TestStaleLineage:
+    def test_a_failed_delete_is_reported_and_every_namespace_still_gets_its_lineage(
+        self, client, stale_catalog, monkeypatch
+    ):
+        stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/retired.pdf")
+
+        def connection_reset(edge):
+            raise ConnectionError("connection reset by peer")
+
+        monkeypatch.setattr(stale_catalog, "delete_lineage_edge", connection_reset)
+        source = build_source(client, sourceUriField="source_uri")
+        tables_in(source, "om-test-dense")
+        results = list(source.yield_external_table_lineage())
+        (failure,) = [either.left for either in results if either.left]
+        assert "connection reset by peer" in failure.error
+        drawn_into = {str(either.right.edge.toEntity.id.root) for either in results if either.right}
+        assert drawn_into == {
+            stale_catalog.table_id(namespace) for namespace in ("__default__", "clinical-sops", "hr-policies")
+        }
+
     def test_an_edge_from_a_file_no_record_cites_is_removed(self, client, stale_catalog):
         retired = stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/retired.pdf")
         edges = run_lineage(client, stale_catalog)

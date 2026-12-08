@@ -8,9 +8,7 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-from metadata.data_quality.interface.pandas.pandas_test_suite_interface import (
-    PandasTestSuiteInterface,
-)
+from metadata.data_quality.interface.pandas.pinecone.test_suite_interface import PineconeTestSuiteInterface
 from metadata.ingestion.source.database.pinecone.connection import PineconeConnection
 from metadata.ingestion.source.database.pinecone.metadata import PineconeSource
 from metadata.profiler.interface.pandas.pinecone.profiler_interface import (
@@ -22,7 +20,7 @@ from metadata.utils.service_spec.default import DefaultDatabaseSpec
 ServiceSpec = DefaultDatabaseSpec(
     metadata_source_class=PineconeSource,  # pyright: ignore[reportArgumentType]
     profiler_class=PineconeProfilerInterface,  # pyright: ignore[reportArgumentType]
-    test_suite_class=PandasTestSuiteInterface,  # pyright: ignore[reportArgumentType]
+    test_suite_class=PineconeTestSuiteInterface,  # pyright: ignore[reportArgumentType]
     sampler_class=PineconeSampler,  # pyright: ignore[reportArgumentType]
     connection_class=PineconeConnection,  # pyright: ignore[reportArgumentType]
 )

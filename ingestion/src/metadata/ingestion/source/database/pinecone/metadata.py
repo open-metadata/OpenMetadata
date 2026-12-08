@@ -52,6 +52,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.basic import Markdown, Uuid
 from metadata.generated.schema.type.entityLineage import EntitiesEdge
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.api.delete import delete_entity_from_source
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.step import WorkflowFatalError
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -186,13 +187,13 @@ class PineconeSource(CommonNoSQLSource):
         try:
             namespaces = self.client.list_namespaces(index)
         except Exception as exc:
-            self._keep_tables_of(schema_name, exc)
+            self._report_unlisted_index(schema_name, exc)
             return []
         self._record_counts = {namespace.name: namespace.record_count for namespace in namespaces}
         return [TableNameAndType(name=namespace.name) for namespace in namespaces]
 
-    def _keep_tables_of(self, schema_name: str, error: Exception) -> None:
-        """Without its namespaces, the end-of-run cleanup would mark every table of the index deleted.
+    def _report_unlisted_index(self, schema_name: str, error: Exception) -> None:
+        """Record an index whose namespaces could not be listed, so its tables are left as they are.
 
         See ADR:2026-12-08-a-pinecone-namespace-that-cannot-be-read-keeps-its-table.
         """
@@ -206,8 +207,28 @@ class PineconeSource(CommonNoSQLSource):
             )
         )
         self._unlisted_indexes.append(schema_name)
-        for table in self.metadata.list_all_entities(entity=Table, params={"databaseSchema": schema_fqn}):
-            self.database_source_state.add(model_str(table.fullyQualifiedName))
+
+    def mark_tables_as_deleted(self):
+        """Mark deleted the tables of every index whose namespaces were listed, and of no other.
+
+        A failed listing proves nothing about which namespaces still exist, so the index is left out of
+        the sweep rather than vouched for table by table.
+        """
+        if not self.source_config.markDeletedTables:
+            return
+        unlisted = set(self._unlisted_indexes)
+        database_name = self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
+        for schema_name in self._get_filtered_schema_names(add_to_status=False):
+            if schema_name in unlisted:
+                logger.info("Not marking the tables of index [%s] deleted: its namespaces were not listed", schema_name)
+                continue
+            yield from delete_entity_from_source(
+                metadata=self.metadata,
+                entity_type=Table,
+                entity_source_state=self.database_source_state,
+                recursive=self.source_config.markDeletedTables,
+                params={"databaseSchema": self._fqn(DatabaseSchema, database_name, schema_name)},
+            )
 
     def _iter(self) -> Iterable[Either]:
         """Fail a run that could not list every index's namespaces, whatever the success threshold.
@@ -347,12 +368,19 @@ class PineconeSource(CommonNoSQLSource):
 
     def yield_external_table_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         for edge in self._stale_edges:
-            logger.info(
-                "Removing stale lineage from container [%s] to table [%s]",
-                edge.fromEntity.id.root,
-                edge.toEntity.id.root,
-            )
-            self.metadata.delete_lineage_edge(edge)
+            source_id, table_id = edge.fromEntity.id.root, edge.toEntity.id.root
+            logger.info("Removing stale lineage from container [%s] to table [%s]", source_id, table_id)
+            try:
+                self.metadata.delete_lineage_edge(edge)
+            except Exception as exc:
+                # One failed delete must not cost every namespace its lineage; the next run retries it.
+                yield Either(  # pyright: ignore[reportCallIssue]
+                    left=StackTraceError(
+                        name=f"{source_id} -> {table_id}",
+                        error=f"Failed to remove stale lineage from container [{source_id}] to table [{table_id}]: {exc}",
+                        stackTrace=traceback.format_exc(),
+                    )
+                )
         self._stale_edges.clear()
         uri_field = self.service_connection.sourceUriField
         for (database_name, schema_name, table_name), sources in self._namespace_sources.items():

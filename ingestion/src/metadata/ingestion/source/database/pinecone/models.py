@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 ID_COLUMN = "id"
+DEFAULT_NAMESPACE = "__default__"
 VECTOR_COLUMN = "values"
 DENSE_VECTOR_DISPLAY = "vector<float>"
 SPARSE_VECTOR_DISPLAY = "sparse_vector<float>"
