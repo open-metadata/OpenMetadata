@@ -30,6 +30,7 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../../generated/system/ui/page';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
@@ -83,6 +84,7 @@ const GlossaryTermsV1 = ({
   }>();
   const { fqn: glossaryFqn } = useFqn();
   const navigate = useNavigate();
+  const isAiMode = useIsAiMode();
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [assetModalVisible, setAssetModalVisible] = useState(false);
   const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
@@ -321,11 +323,15 @@ const GlossaryTermsV1 = ({
             </Tabs.List>
             {tabItems.map(({ key, children }) => (
               <Tabs.Panel
-                className={
-                  key === EntityTabs.RELATIONS_GRAPH
-                    ? 'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden'
-                    : 'tw:h-[calc(100vh-176px-var(--navbar-height))] tw:overflow-y-auto tw:has-[.glossary-terms-empty-container]:flex tw:has-[.glossary-terms-empty-container]:flex-col'
-                }
+                className={classNames({
+                  'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden':
+                    key === EntityTabs.RELATIONS_GRAPH,
+                  // In AI mode the feed fits itself to the page's scroll, which
+                  // a fixed-height panel would cut short by the header's height.
+                  'tw:h-[calc(100vh-176px-var(--navbar-height))] tw:overflow-y-auto tw:has-[.glossary-terms-empty-container]:flex tw:has-[.glossary-terms-empty-container]:flex-col':
+                    key !== EntityTabs.RELATIONS_GRAPH &&
+                    !(isAiMode && key === EntityTabs.ACTIVITY_FEED),
+                })}
                 id={key}
                 key={key}>
                 {children}
