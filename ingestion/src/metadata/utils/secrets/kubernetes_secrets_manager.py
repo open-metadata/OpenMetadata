@@ -148,13 +148,17 @@ class KubernetesSecretsManager(ExternalSecretsManager, ABC):
                 ) from (None if is_reference_hidden(secret_id) else exc)
             logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
             logger.error(
-                f"Could not get the secret value of {loggable_reference(secret_id)} due to [{describe_error(exc, secret_id)}]"
+                "Could not get the secret value of %s due to [%s]",
+                loggable_reference(secret_id),
+                describe_error(exc, secret_id),
             )
             raise exc  # noqa: TRY201
         except Exception as exc:
             logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
             logger.error(
-                f"Could not get the secret value of {loggable_reference(secret_id)} due to [{describe_error(exc, secret_id)}]"
+                "Could not get the secret value of %s due to [%s]",
+                loggable_reference(secret_id),
+                describe_error(exc, secret_id),
             )
             raise exc  # noqa: TRY201
 
