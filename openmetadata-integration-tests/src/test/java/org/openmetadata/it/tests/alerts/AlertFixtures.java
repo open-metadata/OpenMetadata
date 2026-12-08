@@ -3,6 +3,7 @@ package org.openmetadata.it.tests.alerts;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.openmetadata.it.util.SdkClients;
@@ -108,12 +109,17 @@ final class AlertFixtures {
 
   /** Lets through only the events of these tables, so an alert reads no other test's events. */
   static AlertFilteringInput onlyTables(List<String> tableFqns) {
-    ArgumentsInput byFqn =
-        new ArgumentsInput()
-            .withName("filterByFqn")
-            .withEffect(Effect.INCLUDE)
-            .withArguments(List.of(new Argument().withName("fqnList").withInput(tableFqns)));
-    return new AlertFilteringInput().withFilters(List.of(byFqn));
+    // Mutable: the repository sorts filters in place when a test creates the alert in process.
+    return new AlertFilteringInput().withFilters(new ArrayList<>(List.of(onlyEntities(tableFqns))));
+  }
+
+  /** Lets through only the events of these entities, of whatever type. */
+  static ArgumentsInput onlyEntities(List<String> fqns) {
+    return new ArgumentsInput()
+        .withName("filterByFqn")
+        .withEffect(Effect.INCLUDE)
+        .withArguments(
+            new ArrayList<>(List.of(new Argument().withName("fqnList").withInput(fqns))));
   }
 
   private static CreateEventSubscription tableAlertRequest(

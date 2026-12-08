@@ -20,7 +20,12 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
-/** One tick reads change events up to a byte budget, so large events cannot fill the heap. */
+/**
+ * One tick reads change events up to a byte budget, so large events cannot fill the heap. The
+ * budget counts every change event a tick reads, whoever wrote it, and the diagnostics count every
+ * unread event on the server, so how many of the test's events one tick or one page holds is exact
+ * only while nothing else writes to the stream.
+ */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeEventReadBudgetIT {
