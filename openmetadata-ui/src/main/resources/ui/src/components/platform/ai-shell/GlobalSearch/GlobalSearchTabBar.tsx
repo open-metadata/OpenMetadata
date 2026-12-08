@@ -11,11 +11,11 @@
  *  limitations under the License.
  */
 import {
-    Box,
-    Button,
-    Skeleton,
-    Tabs,
-    Typography
+  Box,
+  Button,
+  Skeleton,
+  Tabs,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { useState } from 'react';
@@ -23,9 +23,9 @@ import { useTranslation } from 'react-i18next';
 import { DomainFilterChip } from '../../../common/DomainFilterChip/DomainFilterChip.component';
 import { KEY_HINT } from './GlobalSearch.constants';
 import {
-    GlobalSearchCategory,
-    GlobalSearchFilter,
-    GlobalSearchResults
+  GlobalSearchCategory,
+  GlobalSearchFilter,
+  GlobalSearchResults,
 } from './GlobalSearch.types';
 import GlobalSearchKeyHint from './GlobalSearchKeyHint';
 import GlobalSearchMoreTabs from './GlobalSearchMoreTabs';

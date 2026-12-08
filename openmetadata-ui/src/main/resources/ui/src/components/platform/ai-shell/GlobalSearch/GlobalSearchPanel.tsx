@@ -12,12 +12,12 @@
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
 import {
-    KeyboardEvent as ReactKeyboardEvent,
-    useCallback,
-    useEffect,
-    useMemo,
-    useRef,
-    useState
+  KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -32,43 +32,43 @@ import { getExplorePath } from '../../../../utils/RouterUtils';
 import { PERSONAL_SPACE_ROUTES } from '../../../discovery/personal-space/personalSpace.constants';
 import ExploreSortDropdown from '../../../Explore/ExploreSortDropdown/ExploreSortDropdown';
 import {
-    useGlobalSearchQueryAction,
-    useGlobalSearchSources
+  useGlobalSearchQueryAction,
+  useGlobalSearchSources,
 } from '../appModeExtensions';
 import AssetSummaryPanel from './AssetSummaryPanel';
 import {
-    ASSETS_CATEGORY,
-    DEFAULT_ASSET_SORT,
-    QUERY_ACTION_LIST_ID,
-    QUERY_ACTION_OPTION_ID,
-    TASKS_CATEGORY
+  ASSETS_CATEGORY,
+  DEFAULT_ASSET_SORT,
+  QUERY_ACTION_LIST_ID,
+  QUERY_ACTION_OPTION_ID,
+  TASKS_CATEGORY,
 } from './GlobalSearch.constants';
 import {
-    GlobalSearchCategory,
-    GlobalSearchFacetSelection,
-    GlobalSearchFilter,
-    GlobalSearchFooterAction,
-    GlobalSearchResults,
-    GlobalSearchRow,
-    GlobalSearchRowItem,
-    GlobalSearchSourceContribution
+  GlobalSearchCategory,
+  GlobalSearchFacetSelection,
+  GlobalSearchFilter,
+  GlobalSearchFooterAction,
+  GlobalSearchResults,
+  GlobalSearchRow,
+  GlobalSearchRowItem,
+  GlobalSearchSourceContribution,
 } from './GlobalSearch.types';
 import {
-    clampIndex,
-    getActiveOption,
-    getAdjacentFilter,
-    getContributedLabelKeys,
-    getExploreParams,
-    getKeyAction,
-    getListboxIds,
-    getNavigableRows,
-    getPanelView,
-    getSearchScope,
-    getTabCounts,
-    getTotalCount,
-    getVisibleTabs,
-    GlobalSearchKeyAction,
-    hasFacetSelection
+  clampIndex,
+  getActiveOption,
+  getAdjacentFilter,
+  getContributedLabelKeys,
+  getExploreParams,
+  getKeyAction,
+  getListboxIds,
+  getNavigableRows,
+  getPanelView,
+  getSearchScope,
+  getTabCounts,
+  getTotalCount,
+  getVisibleTabs,
+  GlobalSearchKeyAction,
+  hasFacetSelection,
 } from './GlobalSearch.utils';
 import GlobalSearchFilterBar from './GlobalSearchFilterBar';
 import GlobalSearchFooter from './GlobalSearchFooter';

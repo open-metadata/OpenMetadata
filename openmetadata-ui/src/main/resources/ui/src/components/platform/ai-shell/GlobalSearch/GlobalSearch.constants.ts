@@ -11,14 +11,14 @@
  *  limitations under the License.
  */
 import {
-    KeyboardArrowDown,
-    KeyboardArrowUp,
-    KeyboardCommand,
-    KeyboardControl,
-    KeyboardEnter,
-    KeyboardEsc,
-    KeyboardK,
-    KeyboardTab
+  KeyboardArrowDown,
+  KeyboardArrowUp,
+  KeyboardCommand,
+  KeyboardControl,
+  KeyboardEnter,
+  KeyboardEsc,
+  KeyboardK,
+  KeyboardTab,
 } from '@openmetadata/ui-core-components/icons';
 import { isAppleDevice } from '@react-aria/utils';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';

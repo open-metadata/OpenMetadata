@@ -11,10 +11,10 @@
  *  limitations under the License.
  */
 import {
-    Badge,
-    Box,
-    ButtonUtility,
-    Typography
+  Badge,
+  Box,
+  ButtonUtility,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import { XClose } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';

@@ -12,7 +12,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import GlobalSearchTabBar, {
-    GlobalSearchTabBarProps
+  GlobalSearchTabBarProps,
 } from './GlobalSearchTabBar';
 
 jest.mock(
