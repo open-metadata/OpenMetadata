@@ -1,3 +1,5 @@
+import base64
+import json
 import uuid
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
@@ -21,6 +23,8 @@ from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
+from metadata.ingestion.source.dashboard.powerbi.client import dataflow_definition_to_export
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.models import (
     Dataflow,
@@ -32,6 +36,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     Dataset,
     Datasource,
     DatasourceConnectionDetails,
+    FabricDataflow,
     Group,
     PowerBiColumns,
     PowerBIDashboard,
@@ -46,6 +51,88 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
 )
 from metadata.ingestion.source.dashboard.powerbi.workspace_state import WorkspaceState
 from metadata.utils import fqn
+
+# A Dataflow Gen2 with CI/CD as the Fabric getDefinition API returns it (captured from a test tenant)
+FABRIC_DATAFLOW_MASHUP = (
+    '[StagingDefinition = [Kind = "FastCopy"]]\r\n'
+    "section Section1;\r\n"
+    "shared T_ORDERS = let\r\n"
+    '    Source = Value.NativeQuery(Snowflake.Databases("acme"&Snowflake_Connections&".snowflakecomputing.com",'
+    'Snowflake_Warehouse,[Implementation="2.0"]){[Name= Snowflake_DB ]}[Data], "SELECT distinct * FROM " '
+    "& Snowflake_DB_Schema & \".ORDERS WHERE STATUS = 'OPEN'\", null, [EnableFolding=true])\r\n"
+    "in\r\n"
+    "    Source;\r\n"
+    'shared Snowflake_Connections = "-prd" meta [IsParameterQuery = true, Type = type text];\r\n'
+    'shared Snowflake_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
+    'shared Snowflake_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
+    'shared Snowflake_Warehouse = "COMPUTE_WH" meta [IsParameterQuery = true, Type = type text];\r\n'
+)
+FABRIC_DATAFLOW_QUERY_METADATA = {
+    "formatVersion": "202502",
+    "name": "orders_gen2",
+    "queriesMetadata": {
+        "Snowflake_Connections": {"queryId": "q1", "queryName": "Snowflake_Connections", "loadEnabled": False},
+        "Snowflake_DB": {"queryId": "q2", "queryName": "Snowflake_DB", "loadEnabled": False},
+        "Snowflake_DB_Schema": {"queryId": "q3", "queryName": "Snowflake_DB_Schema", "loadEnabled": False},
+        "Snowflake_Warehouse": {"queryId": "q4", "queryName": "Snowflake_Warehouse", "loadEnabled": False},
+        "T_ORDERS": {"queryId": "q5", "queryName": "T_ORDERS"},
+    },
+}
+
+
+def _inline_part(path: str, content: str) -> dict:
+    return {"path": path, "payload": base64.b64encode(content.encode()).decode(), "payloadType": "InlineBase64"}
+
+
+FABRIC_DATAFLOW_DEFINITION = {
+    "definition": {
+        "parts": [
+            _inline_part("queryMetadata.json", json.dumps(FABRIC_DATAFLOW_QUERY_METADATA)),
+            _inline_part("mashup.pq", FABRIC_DATAFLOW_MASHUP),
+            _inline_part(".platform", json.dumps({"metadata": {"type": "Dataflow"}})),
+        ]
+    }
+}
+
+# Scan result workspace with a Dataflow Gen2 with CI/CD, trimmed from a test tenant's admin scan
+SCAN_WORKSPACE_WITH_FABRIC_DATAFLOW = {
+    "id": "ws-1",
+    "name": "Test Workspace",
+    "dataflows": [],
+    "Dataflow": [
+        {
+            "id": "gen2-df-1",
+            "name": "orders_gen2",
+            "description": "Orders from Snowflake",
+            "state": "Active",
+            "modifiedBy": "owner@example.com",
+            "users": [
+                {
+                    "artifactUserAccessRight": "ReadWriteReshareExecute",
+                    "emailAddress": "owner@example.com",
+                    "displayName": "Owner",
+                    "principalType": "User",
+                    "userType": "Member",
+                }
+            ],
+        }
+    ],
+    "datasets": [
+        {
+            "id": "ds-1",
+            "name": "Sales Model",
+            # The scan links a model to a Dataflow Gen2 with CI/CD only through relations
+            "relations": [
+                {"dependentOnArtifactId": "gen2-df-1", "workspaceId": "ws-1", "relationType": "Association"},
+                {
+                    "dependentOnArtifactId": "staging-lakehouse",
+                    "workspaceId": "ws-1",
+                    "relationType": "HiddenInWorkspace",
+                },
+            ],
+        }
+    ],
+}
 
 MOCK_REDSHIFT_EXP = """
 let
@@ -2686,3 +2773,80 @@ class PowerBIUnitTest(TestCase):
         assert request.dataModelType == DataModelType.PowerBIDatamart
         assert request.columns == []
         assert request.sourceUrl.root.endswith("/groups/ws-1/datamarts/datamart_b?experience=power-bi")
+
+    def _yield_fabric_dataflow_datamodels(self, definition):
+        workspace = Group(**SCAN_WORKSPACE_WITH_FABRIC_DATAFLOW)
+        mock_context = MagicMock()
+        mock_context.workspace = workspace
+        mock_context.dashboard_service = "test_powerbi_service"
+        self.powerbi.context.get = MagicMock(return_value=mock_context)
+        self.powerbi.source_config.includeDataModels = True
+        self.powerbi.source_config.includeOwners = False
+        self.powerbi.state.set_filtered_datamodels(None)
+        self.powerbi.client = MagicMock()
+        self.powerbi.client.api_client.fetch_dataflow_definition.return_value = definition
+        self.powerbi.client.api_client.fetch_dataflow_export.side_effect = AssertionError("admin export rejects Gen2")
+        return [r.right for r in self.powerbi.yield_datamodel(workspace) if r.right is not None]
+
+    def test_scan_lists_fabric_dataflow_as_dataflow(self):
+        """A Dataflow Gen2 with CI/CD comes under the scan's `Dataflow` key, keyed by `id`"""
+        workspace = Group(**SCAN_WORKSPACE_WITH_FABRIC_DATAFLOW)
+
+        assert workspace.dataflows == []
+        assert [(df.id, df.name, type(df)) for df in workspace.fabric_dataflows] == [
+            ("gen2-df-1", "orders_gen2", FabricDataflow)
+        ]
+        assert workspace.fabric_dataflows[0].users[0].artifactUserAccessRight == "ReadWriteReshareExecute"
+
+    def test_fabric_dataflow_definition_resolves_table_lineage(self):
+        """The Fabric definition feeds the dataflow M parser; a query without loadEnabled is a loaded one"""
+        export = dataflow_definition_to_export(FABRIC_DATAFLOW_DEFINITION)
+
+        parsed = self.powerbi._parse_dataflow_m_document(export)
+
+        assert export.name == "orders_gen2"
+        assert [(entry["entity_name"], entry["tables"]) for entry in parsed] == [
+            ("T_ORDERS", [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}])
+        ]
+
+    def test_yield_datamodel_for_fabric_dataflow(self):
+        """A Gen2 CI/CD dataflow becomes a dataflow data model, its definition read through the Fabric API"""
+        definition = dataflow_definition_to_export(FABRIC_DATAFLOW_DEFINITION)
+
+        requests = self._yield_fabric_dataflow_datamodels(definition)
+
+        dataflow_requests = [r for r in requests if r.dataModelType == DataModelType.PowerBIDataFlow]
+        assert [(model_str(r.name), r.displayName) for r in dataflow_requests] == [("gen2-df-1", "orders_gen2")]
+        assert self.powerbi.state.get_dataflow_export("gen2-df-1") is definition
+
+    def test_yield_datamodel_for_fabric_dataflow_without_fabric_access(self):
+        """Without Fabric API access the dataflow is still created, so the dataset -> dataflow edge resolves"""
+        requests = self._yield_fabric_dataflow_datamodels(None)
+
+        assert [model_str(r.name) for r in requests if r.dataModelType == DataModelType.PowerBIDataFlow] == [
+            "gen2-df-1"
+        ]
+        assert self.powerbi.state.get_dataflow_export("gen2-df-1") is None
+
+    def test_dataset_lineage_from_fabric_dataflow_relation(self):
+        """A model loading from a Dataflow Gen2 with CI/CD gets lineage from it through its Association relation"""
+        model = Group(**SCAN_WORKSPACE_WITH_FABRIC_DATAFLOW).datasets[0]
+        model_entity = DashboardDataModel(
+            name="ds-1", id=uuid.uuid4(), dataModelType=DataModelType.PowerBIDataModel.value, columns=[]
+        )
+        dataflow_entity = DashboardDataModel(
+            name="gen2-df-1", id=uuid.uuid4(), dataModelType=DataModelType.PowerBIDataFlow.value, columns=[]
+        )
+        mock_context = MagicMock()
+        mock_context.dashboard_service = "test_powerbi_service"
+        self.powerbi.context.get = MagicMock(return_value=mock_context)
+
+        with patch.object(
+            OpenMetadata,
+            "get_by_name",
+            side_effect=lambda entity, fqn: dataflow_entity if fqn.endswith(".gen2-df-1") else None,
+        ):
+            results = list(self.powerbi.create_dataset_upstream_dataflow_lineage(model, model_entity))
+
+        edges = [(r.right.edge.fromEntity.id, r.right.edge.toEntity.id) for r in results]
+        assert edges == [(dataflow_entity.id, model_entity.id)]

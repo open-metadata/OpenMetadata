@@ -12,15 +12,17 @@
 REST Auth & Client for PowerBi
 """
 
+import base64
 import json
 import math
 import traceback
 from collections.abc import Callable
 from copy import deepcopy
 from time import sleep
-from typing import Any
+from typing import Any, cast
 
 import msal
+import requests
 from pydantic import BaseModel, ConfigDict
 
 from metadata.generated.schema.entity.services.connections.dashboard.powerBIConnection import (
@@ -82,6 +84,14 @@ TEST_RETRY_WAIT_SECONDS = 2
 
 HTTP_TOO_MANY_REQUESTS = 429
 
+# Dataflow Gen2 with CI/CD is a Fabric item: its definition is only readable through the
+# Fabric REST API, which accepts the Power BI token (both are the same Entra resource).
+# ponytail: public cloud only; derive it from apiURL once a sovereign-cloud tenant needs it.
+FABRIC_API_URL = "https://api.fabric.microsoft.com"
+HTTP_ACCEPTED = 202
+FABRIC_OPERATION_MAX_POLLS = 30
+FABRIC_OPERATION_DEFAULT_WAIT_SECONDS = 2
+
 
 class PowerBiApiError(Exception):
     """A Power BI REST API call answered with a non-success HTTP status."""
@@ -123,6 +133,18 @@ class PowerBiApiClient:
             retry_wait=30,
         )
         self.client = TrackedREST(client_config, source_name="powerbi")
+        self.fabric_client = TrackedREST(
+            ClientConfig(
+                base_url=FABRIC_API_URL,
+                api_version="v1",
+                auth_token=self.get_auth_token,
+                auth_header="Authorization",
+                retry_codes=[429],
+                retry=5,
+                retry_wait=30,
+            ),
+            source_name="powerbi",
+        )
 
     def get_auth_token(self) -> tuple[str, str]:
         """
@@ -741,6 +763,68 @@ class PowerBiApiClient:
             logger.warning(f"Error exporting dataflow {dataflow_id}: {exc}")
 
         return None
+
+    def fetch_dataflow_definition(self, workspace_id: str, dataflow_id: str) -> DataflowExportResponse | None:
+        """Read the M document of a Dataflow Gen2 with CI/CD, which the admin export API rejects
+        API doc: https://learn.microsoft.com/en-us/rest/api/fabric/dataflow/items/get-dataflow-definition
+        """
+        path = f"/workspaces/{workspace_id}/dataflows/{dataflow_id}/getDefinition"
+        try:
+            logger.debug(f"Calling the Fabric API({FABRIC_API_URL}/v1{path}) to get the dataflow definition")
+            # raw: a 202 hands out the operation to poll in its headers, which the decoded body drops
+            response = cast(
+                "requests.Response",
+                self.fabric_client._request("POST", path, raw=True),  # pylint: disable=protected-access
+            )
+            response.raise_for_status()
+            payload = (
+                self._wait_for_fabric_operation(response) if response.status_code == HTTP_ACCEPTED else response.json()
+            )
+            return dataflow_definition_to_export(payload)
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                f"Could not read the definition of Dataflow Gen2 {dataflow_id} from the Fabric API: {exc}."
+                " Its table lineage needs the service principal to be allowed to call Fabric public APIs"
+                " and to have the Contributor role on the workspace."
+            )
+        return None
+
+    def _wait_for_fabric_operation(self, response: requests.Response) -> dict:
+        """Poll a Fabric long running operation and return its result
+        API doc: https://learn.microsoft.com/en-us/rest/api/fabric/articles/long-running-operation
+        """
+        operation_id = response.headers["x-ms-operation-id"]
+        wait = int(response.headers.get("Retry-After") or FABRIC_OPERATION_DEFAULT_WAIT_SECONDS)
+        for _ in range(FABRIC_OPERATION_MAX_POLLS):
+            sleep(wait)
+            operation = self.fabric_client.get(f"/operations/{operation_id}")
+            status = operation.get("status") if isinstance(operation, dict) else None
+            if status == "Succeeded":
+                return cast("dict", self.fabric_client.get(f"/operations/{operation_id}/result"))
+            if status not in ("NotStarted", "Running"):
+                raise RuntimeError(f"Fabric operation {operation_id} ended with status {status}")
+        raise TimeoutError(f"Fabric operation {operation_id} did not finish in time")
+
+
+def dataflow_definition_to_export(payload: dict) -> DataflowExportResponse:
+    """Map a Fabric dataflow definition (mashup.pq + queryMetadata.json) to the admin export shape"""
+    parts = {
+        part["path"]: base64.b64decode(part["payload"]).decode("utf-8")
+        for part in payload["definition"]["parts"]
+        if part.get("payloadType") == "InlineBase64"
+    }
+    query_metadata = json.loads(parts.get("queryMetadata.json") or "{}")
+    # The definition writes loadEnabled only for queries that do not load, e.g. parameters
+    queries_metadata = {
+        name: {"loadEnabled": True, **meta} for name, meta in (query_metadata.get("queriesMetadata") or {}).items()
+    }
+    return DataflowExportResponse.model_validate(
+        {
+            "name": query_metadata.get("name"),
+            "pbi:mashup": {"document": parts.get("mashup.pq"), "queriesMetadata": queries_metadata},
+        }
+    )
 
 
 class PowerBiClient(BaseModel):
