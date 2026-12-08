@@ -9,17 +9,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
 
@@ -34,31 +28,59 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * by. Each statement is guarded on the parameter being absent, so re-runs — and deployments that
  * already have the parameter — must be no-ops.
  *
- * <p>Isolated rather than concurrent: it rewrites seeded definitions every other test can read.
+ * <p>The statements run against a copy of the two definition rows, never against the seeded
+ * definitions every other test reads.
  */
-@Tag(TestTags.SERIAL)
 public class CustomSqlDefinitionMigrationIT {
 
+  private static final String DEFINITION_TABLE = "test_definition";
   private static final String DEFINITION_NAME = "tableCustomSQLQuery";
   private static final String UNRELATED_DEFINITION_NAME = "columnValuesToBeNotNull";
   private static final List<String> BACKFILLED_PARAMETERS =
       List.of("operator", "partitionExpression");
 
+  private final String copyTable =
+      "it_custom_sql_definition_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+
   @Test
   void upgradeAppendsOperatorAndPartitionExpressionToOldDefinitionRecords() {
-    Map<String, String> original = new LinkedHashMap<>();
-    List.of(DEFINITION_NAME, UNRELATED_DEFINITION_NAME)
-        .forEach(name -> original.put(name, readJson(name)));
-
     try {
-      upgradeOldRecord(original.get(DEFINITION_NAME));
+      copyDefinitions();
+      String seededJson = readJson(DEFINITION_NAME);
+      upgradeOldRecord(seededJson);
       upgradePartiallyRepairedRecord();
       assertTrue(
-          upgradeIsNoOpForModernRecord(original.get(DEFINITION_NAME)),
+          upgradeIsNoOpForModernRecord(seededJson),
           "a record that already has both parameters must be untouched");
     } finally {
-      original.forEach(this::writeJson);
+      TestSuiteBootstrap.getJdbi()
+          .useHandle(handle -> handle.execute("DROP TABLE IF EXISTS " + copyTable));
     }
+  }
+
+  /** Copies the two definition rows the test rewrites, with the columns the statements match on. */
+  private void copyDefinitions() {
+    String jsonType =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES ? "JSONB" : "JSON";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              handle.execute(
+                  "CREATE TABLE "
+                      + copyTable
+                      + " (id VARCHAR(36) PRIMARY KEY, name VARCHAR(512) NOT NULL, json "
+                      + jsonType
+                      + " NOT NULL)");
+              handle
+                  .createUpdate(
+                      "INSERT INTO "
+                          + copyTable
+                          + " (id, name, json) SELECT id, name, json FROM "
+                          + DEFINITION_TABLE
+                          + " WHERE name IN (<names>)")
+                  .bindList("names", List.of(DEFINITION_NAME, UNRELATED_DEFINITION_NAME))
+                  .execute();
+            });
   }
 
   /**
@@ -135,9 +157,10 @@ public class CustomSqlDefinitionMigrationIT {
         MigrationFile.parseSQLFile(migrationFile(connectionType).toFile(), connectionType).stream()
             .filter(
                 sql ->
-                    sql.contains("UPDATE test_definition")
+                    sql.contains("UPDATE " + DEFINITION_TABLE)
                         && sql.contains("tableCustomSQLQuery")
                         && (sql.contains("'operator'") || sql.contains("'partitionExpression'")))
+            .map(sql -> sql.replace("UPDATE " + DEFINITION_TABLE, "UPDATE " + copyTable))
             .toList();
     assertEquals(
         BACKFILLED_PARAMETERS.size(),
@@ -255,16 +278,12 @@ public class CustomSqlDefinitionMigrationIT {
         .withHandle(
             handle ->
                 handle
-                    .createQuery("SELECT json FROM test_definition WHERE name = :name")
+                    .createQuery("SELECT json FROM " + copyTable + " WHERE name = :name")
                     .bind("name", name)
                     .mapTo(String.class)
                     .one());
   }
 
-  /**
-   * The cache invalidation is an artefact of the harness: the rows change behind the repository's
-   * back inside the application's JVM, and a stale cached definition would leak into other tests.
-   */
   private void writeJson(String name, String json) {
     String jsonBind =
         TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
@@ -275,12 +294,10 @@ public class CustomSqlDefinitionMigrationIT {
             handle ->
                 handle
                     .createUpdate(
-                        "UPDATE test_definition SET json = " + jsonBind + " WHERE name = :name")
+                        "UPDATE " + copyTable + " SET json = " + jsonBind + " WHERE name = :name")
                     .bind("json", json)
                     .bind("name", name)
                     .execute());
-    String id = JsonUtils.readTree(json).path("id").asText();
-    EntityRepository.invalidateCacheForEntity(Entity.TEST_DEFINITION, UUID.fromString(id), name);
   }
 
   private static Path migrationFile(ConnectionType connectionType) {

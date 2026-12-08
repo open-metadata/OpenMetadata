@@ -21,18 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -53,9 +50,6 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
-import org.openmetadata.service.Entity;
-import org.openmetadata.service.search.SearchClient;
-import org.openmetadata.service.search.SearchRepository;
 
 /**
  * Regression for the live-indexing soft-delete propagation bug. {@code SOFT_DELETE_RESTORE_SCRIPT}
@@ -68,9 +62,12 @@ import org.openmetadata.service.search.SearchRepository;
  * <p>This test exercises the end-to-end path: create a TC + result + incident, soft-delete the
  * TC, and confirm that (a) the resolution-status listing API still parses cleanly and (b) the
  * underlying ES doc carries no top-level {@code deleted} field.
+ *
+ * <p>Every test owns its database, table, test case and incident and filters by its own test case.
+ * The staged-index case routes every live test case write to its staged indices, so it lives in
+ * {@link TestCaseSoftDeleteSearchSerialIT}.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Tag(TestTags.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class TestCaseSoftDeleteSearchIT {
 
@@ -149,81 +146,9 @@ public class TestCaseSoftDeleteSearchIT {
     }
   }
 
-  private record IncidentFixture(Database database, Table table, TestCase testCase) {}
+  record IncidentFixture(Database database, Table table, TestCase testCase) {}
 
-  @Test
-  void tableDeleteAndRestoreReachOnlyCompatibleStagedIndices() throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    IncidentFixture fixture = createTestCaseWithIncident(client, "staged_soft_delete");
-    SearchRepository repository = Entity.getSearchRepository();
-    SearchClient search = repository.getSearchClient();
-    Map<String, String> stagedIndices = new LinkedHashMap<>();
-    String docId = UUID.randomUUID().toString();
-    try {
-      for (String entityType :
-          List.of(Entity.TEST_CASE, Entity.TEST_CASE_RESOLUTION_STATUS, Entity.TEST_CASE_RESULT)) {
-        var mapping = repository.getIndexMapping(entityType);
-        String staged = mapping.getIndexName(repository.getClusterAlias()) + "_rebuild_" + docId;
-        stagedIndices.put(entityType, staged);
-        search.createIndex(staged, repository.readIndexMapping(mapping));
-        Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("id", docId);
-        doc.put("table", Map.of("id", fixture.table().getId().toString()));
-        // Seed this sentinel on every type so a misrouted incident script cannot silently no-op.
-        doc.put("testCase", Map.of("deleted", false));
-        if (Entity.TEST_CASE.equals(entityType)) {
-          doc.put("deleted", false);
-        }
-        search.createEntity(staged, docId, MAPPER.writeValueAsString(doc));
-        repository.registerStagedIndex(entityType, staged);
-      }
-
-      client
-          .tables()
-          .delete(
-              fixture.table().getId().toString(),
-              Map.of("hardDelete", "false", "recursive", "true"));
-      assertIncidentListedOnlyWithDeleted(client, fixture.testCase().getFullyQualifiedName());
-      assertStagedDeletionFlags(search, stagedIndices, docId, true);
-
-      client.tables().restore(fixture.table().getId());
-      assertIncidentListedOnlyWithoutDeleted(client, fixture.testCase().getFullyQualifiedName());
-      assertStagedDeletionFlags(search, stagedIndices, docId, false);
-    } finally {
-      stagedIndices.forEach(repository::unregisterStagedIndex);
-      try {
-        stagedIndices.values().forEach(search::deleteIndex);
-      } finally {
-        hardDeleteQuietly(client, fixture.database());
-      }
-    }
-  }
-
-  private void assertStagedDeletionFlags(
-      SearchClient search, Map<String, String> stagedIndices, String docId, boolean deleted) {
-    await("Staged documents preserve their entity-specific deletion fields")
-        .atMost(Duration.ofSeconds(30))
-        .untilAsserted(
-            () -> {
-              for (Map.Entry<String, String> staged : stagedIndices.entrySet()) {
-                try (var response = search.getDocByID(staged.getValue(), docId)) {
-                  assertEquals(200, response.getStatus());
-                  JsonNode doc = MAPPER.valueToTree(response.getEntity());
-                  if (Entity.TEST_CASE.equals(staged.getKey())) {
-                    assertEquals(deleted, doc.path("deleted").asBoolean());
-                  } else {
-                    assertFalse(doc.has("deleted"), staged.getKey());
-                  }
-                  assertEquals(
-                      Entity.TEST_CASE_RESOLUTION_STATUS.equals(staged.getKey()) && deleted,
-                      doc.path("testCase").path("deleted").asBoolean(),
-                      staged.getKey());
-                }
-              }
-            });
-  }
-
-  private IncidentFixture createTestCaseWithIncident(OpenMetadataClient client, String prefix)
+  static IncidentFixture createTestCaseWithIncident(OpenMetadataClient client, String prefix)
       throws Exception {
     long ts = System.currentTimeMillis();
     Database database =
@@ -276,7 +201,7 @@ public class TestCaseSoftDeleteSearchIT {
 
   // Hard-delete the entire database tree so the test leaves no artefacts behind. Best-effort
   // cleanup — assertion failures take precedence over cleanup exceptions.
-  private void hardDeleteQuietly(OpenMetadataClient client, Database database) {
+  static void hardDeleteQuietly(OpenMetadataClient client, Database database) {
     try {
       client
           .databases()
@@ -286,7 +211,7 @@ public class TestCaseSoftDeleteSearchIT {
     }
   }
 
-  private void awaitIncidentIndexed(OpenMetadataClient client, String testCaseFqn) {
+  private static void awaitIncidentIndexed(OpenMetadataClient client, String testCaseFqn) {
     await("Wait for resolution status to be searchable")
         .atMost(Duration.ofMinutes(2))
         .pollInterval(Duration.ofSeconds(2))
@@ -333,7 +258,7 @@ public class TestCaseSoftDeleteSearchIT {
   // The classic Incident Manager lists from search with the default include=non-deleted, so an
   // incident of a soft-deleted test case must drop out of it and stay reachable with
   // include=deleted.
-  private void assertIncidentListedOnlyWithDeleted(OpenMetadataClient client, String testCaseFqn) {
+  static void assertIncidentListedOnlyWithDeleted(OpenMetadataClient client, String testCaseFqn) {
     await("Incident of a soft-deleted test case leaves the default listing")
         .atMost(Duration.ofMinutes(1))
         .pollInterval(Duration.ofSeconds(2))
@@ -344,7 +269,7 @@ public class TestCaseSoftDeleteSearchIT {
             });
   }
 
-  private void assertIncidentListedOnlyWithoutDeleted(
+  static void assertIncidentListedOnlyWithoutDeleted(
       OpenMetadataClient client, String testCaseFqn) {
     await("Incident of a restored test case returns to the default listing")
         .atMost(Duration.ofMinutes(1))
@@ -356,7 +281,7 @@ public class TestCaseSoftDeleteSearchIT {
             });
   }
 
-  private List<TestCaseResolutionStatus> searchIncidents(
+  private static List<TestCaseResolutionStatus> searchIncidents(
       OpenMetadataClient client, String testCaseFqn, String include) throws Exception {
     ListParams params =
         new ListParams().withLimit(10).withLatest(true).addFilter("testCaseFQN", testCaseFqn);

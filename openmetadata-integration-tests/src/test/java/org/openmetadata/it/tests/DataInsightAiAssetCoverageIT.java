@@ -13,15 +13,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.LLMServiceTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.ai.CreateLLMModel;
@@ -59,9 +60,15 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
+/**
+ * New AI asset snapshots join the existing Data Insights snapshots. The test recreates the shared AI
+ * snapshot streams and rewrites the day's table snapshots, so it holds {@link
+ * SharedResourceLocks#DATA_INSIGHTS_STREAMS}; its counts are filtered to its own fixtures.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-// Recreates AI asset snapshot streams and runs the Data Insights workflow
-@Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+    mode = ResourceAccessMode.READ_WRITE)
 class DataInsightAiAssetCoverageIT {
   private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);
 

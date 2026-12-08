@@ -16,7 +16,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
@@ -27,7 +26,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.Include;
@@ -43,8 +41,6 @@ import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.util.RestUtil;
 
 @Execution(ExecutionMode.CONCURRENT)
-// Metadata service listing reports a global total that concurrent fixtures can change
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class ServiceConnectionResilienceIT {
   private static final String TEST_PASSWORD = "synthetic-service-resilience-password";
@@ -308,8 +304,18 @@ public class ServiceConnectionResilienceIT {
     return request;
   }
 
+  /**
+   * The page of the fixture's three services. The metadata service listing cannot filter by domain,
+   * so its total counts every metadata service on the server and is left out; every other listing
+   * is filtered to the fixture's own domain, so its total stays in.
+   */
   private static JsonNode list(ServicePage fixture, OpenMetadataClient client) {
-    return list(fixture, client, options(fixture).queryParam("limit", "3").build());
+    final JsonNode page = list(fixture, client, options(fixture).queryParam("limit", "3").build());
+    if (Entity.METADATA_SERVICE.equals(fixture.serviceCase().entityType())
+        && page.path("paging") instanceof ObjectNode paging) {
+      paging.remove("total");
+    }
+    return page;
   }
 
   private static JsonNode list(

@@ -27,13 +27,15 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -83,9 +85,15 @@ import org.slf4j.LoggerFactory;
  * union view, matching production where entities live in named graphs: the supported Fuseki
  * image unions named graphs into the default graph for reads, so default-graph writes would be
  * unreadable.
+ *
+ * <p>Some tests remove the seeded Data Consumer SPARQL grant or record an RdfIndexApp run that
+ * closes the projection, so the class holds {@link SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS},
+ * as does every class whose callers depend on either.
  */
 @Tag(TestTags.RDF)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
+    mode = ResourceAccessMode.READ_WRITE)
 public class AgentSparqlResourceIT {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
@@ -506,8 +514,8 @@ public class AgentSparqlResourceIT {
 
   /**
    * The rule ships in the seeded Data Consumer policy, so a caller with no grant of their own only
-   * exists while an admin has removed it. The class is {@code @Isolated}, so nothing else observes
-   * the policy while it is edited, and the rule is always put back.
+   * exists while an admin has removed it. The class holds the shared SPARQL access lock, so no
+   * other caller that depends on the grant runs while it is edited, and the rule is always put back.
    */
   private static void withoutDataConsumerGrant(ThrowingRunnable body) throws Exception {
     Rule grant = removeDataConsumerGrant();

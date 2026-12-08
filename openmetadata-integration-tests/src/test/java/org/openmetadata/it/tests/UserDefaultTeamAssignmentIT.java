@@ -27,8 +27,9 @@ import org.openmetadata.sdk.network.HttpMethod;
  * closes the organization turns every first write by a new user into an administrator-only
  * operation.
  *
- * <p>Isolated and single threaded because it flips {@code isJoinable} on the shared organization,
- * which every other user-facing test depends on.
+ * <p>Serial and single threaded because it closes the seeded organization, the team every user lands
+ * in by default. Any non-admin write that adds the organization to a user's teams is refused while
+ * it is closed, and those writes cannot all be found and named with a lock.
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @Tag(TestTags.SERIAL)

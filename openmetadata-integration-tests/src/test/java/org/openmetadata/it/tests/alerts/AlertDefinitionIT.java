@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertCapabilities;
@@ -35,7 +38,11 @@ import org.openmetadata.sdk.network.HttpMethod;
 /**
  * Saving an alert validates what the save changes. What was stored long ago, under older rules or
  * by an upgrade, never stops an alert from being renamed or switched back on.
+ *
+ * <p>Some tests store alert rows behind the server, which the webhook secrets migration reads and
+ * may rewrite, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertDefinitionIT {
 

@@ -13,19 +13,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 
 /**
  * Turning MCP off, by disabling its app or by its setting, stops every MCP route without a restart
- * (ADR:2026-11-12-mcp-turns-off-at-request-time). Isolated, and its tests run one at a time,
- * because each switches MCP off for the whole server.
+ * (ADR:2026-11-12-mcp-turns-off-at-request-time). Each test switches MCP off for the whole server,
+ * so the class holds {@link SharedResourceLocks#MCP_AVAILABILITY} for writing and its tests run one
+ * at a time; every class that calls MCP holds it for reading, through {@link McpTestBase}.
  */
-@Tag(TestTags.SERIAL)
+@ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 class McpAvailabilityIT extends McpTestBase {
 

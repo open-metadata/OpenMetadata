@@ -21,6 +21,7 @@ import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 
@@ -39,7 +40,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
  * representative entity by {@link SearchRelevancyPreviewIT}.
  */
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class PerEntitySearchDefaultsIT {
 
   private static final int PER_KIND = 2;

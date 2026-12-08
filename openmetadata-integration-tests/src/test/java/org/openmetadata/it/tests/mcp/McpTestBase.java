@@ -11,8 +11,11 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -27,6 +30,12 @@ import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 
+/**
+ * Base of the classes that call MCP. {@code @ResourceLock} is inherited, so every subclass reads
+ * {@link SharedResourceLocks#MCP_AVAILABILITY} and never runs while MCP is switched off; a class
+ * that switches it off declares the lock for writing, which takes precedence.
+ */
+@ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
 public abstract class McpTestBase {
 
   protected static final HttpClient HTTP_CLIENT =

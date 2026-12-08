@@ -6,13 +6,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -25,10 +26,14 @@ import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
 
 /**
  * Exercises the 2.1.0 step that gives the DataSteward role of an installed catalog the ontology
- * policies, against the real database.
+ * policies, against the real database. The step is written for the seeded DataSteward role, so the
+ * test detaches the ontology policies from it for a moment and holds {@link
+ * SharedResourceLocks#DATA_STEWARD_ROLE_POLICIES}; the classes whose steward users need those
+ * policies hold it for reading.
  */
-// detaches policies from the shared DataSteward role
-@Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.DATA_STEWARD_ROLE_POLICIES,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyRolesMigrationIT {
   private static final List<String> ONTOLOGY_POLICIES =

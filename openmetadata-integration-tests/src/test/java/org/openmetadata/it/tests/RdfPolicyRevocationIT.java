@@ -21,11 +21,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.rdf.AgentSparqlQuery;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -55,11 +57,14 @@ import org.openmetadata.service.rdf.RdfRepository;
  *
  * <p>Each scenario uses its own user because a user's compiled policies are cached per user: a
  * permission lookup between the edit and the first request under test would reload them fresh and
- * hide the defect. The seeded policy is global server state, so the class is {@code @Isolated} and
- * the rule is put back in {@code finally}.
+ * hide the defect. The seeded policy is global server state, so the class holds {@link
+ * SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS}, as does every class whose callers depend on the
+ * grant, and the rule is put back in {@code finally}.
  */
 @Tag(TestTags.RDF)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
+    mode = ResourceAccessMode.READ_WRITE)
 public class RdfPolicyRevocationIT extends McpTestBase {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";
   private static final String DATA_CONSUMER_POLICY = "DataConsumerPolicy";

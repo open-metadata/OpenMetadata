@@ -27,6 +27,7 @@ import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
@@ -61,7 +62,7 @@ import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock("SEARCH_INDEX_APP")
+@ResourceLock(SharedResourceLocks.SEARCH_INDEX_APP)
 class OntologyTermSearchIT {
   private static final String ALIAS = "ontologyTerms";
 

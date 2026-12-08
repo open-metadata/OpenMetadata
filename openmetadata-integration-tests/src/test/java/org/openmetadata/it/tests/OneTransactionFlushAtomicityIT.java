@@ -24,9 +24,7 @@ import jakarta.json.JsonPatch;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -37,7 +35,6 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
@@ -76,17 +73,12 @@ import org.slf4j.LoggerFactory;
  * inside {@code storeEntity(Chart, true)} for update, so the rollback/replay is exercised with the
  * transaction populated.
  *
- * <p>@Isolated because the {@code Faulty*Repository} subclasses self-register into the global
- * {@code Entity.ENTITY_REPOSITORY_MAP} via the {@code EntityRepository} constructor, replacing the
- * production chart/glossaryTerm/dataProduct repositories JVM-wide with fault-injecting instances.
- * A concurrent class writing one of those entities (e.g. a dashboard restore cascading to its
- * charts) would otherwise be routed through the injected fault and fail with a spurious 500. The
- * {@code @AfterAll} restores the production repositories so a class scheduled after this one is not
- * left with a faulty registration.
+ * <p>The {@code Faulty*Repository} subclasses are built without registering themselves, and the
+ * plain chart writes go through the registered chart repository, so the repositories every other
+ * class writes through are never replaced.
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
-@Tag(TestTags.SERIAL)
 public class OneTransactionFlushAtomicityIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(OneTransactionFlushAtomicityIT.class);
@@ -97,35 +89,13 @@ public class OneTransactionFlushAtomicityIT {
   private static final String TAG_USAGE_TABLE = "tag_usage";
   private static final String PII_SENSITIVE = "PII.Sensitive";
 
-  private static ChartRepository productionChartRepository;
-  private static GlossaryTermRepository productionGlossaryTermRepository;
-  private static DataProductRepository productionDataProductRepository;
-
   @BeforeAll
   static void setup() {
     SdkClients.adminClient();
-    productionChartRepository = (ChartRepository) Entity.getEntityRepository(Entity.CHART);
-    productionGlossaryTermRepository =
-        (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM);
-    productionDataProductRepository =
-        (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
   }
 
-  @AfterAll
-  static void restoreProductionRepositories() {
-    // @AfterAll still runs if @BeforeAll threw partway through capture, so guard each field —
-    // registering a null repository into the global map would poison every subsequent test class.
-    if (productionChartRepository != null) {
-      Entity.registerEntity(Chart.class, Entity.CHART, productionChartRepository);
-    }
-    if (productionGlossaryTermRepository != null) {
-      Entity.registerEntity(
-          GlossaryTerm.class, Entity.GLOSSARY_TERM, productionGlossaryTermRepository);
-    }
-    if (productionDataProductRepository != null) {
-      Entity.registerEntity(
-          DataProduct.class, Entity.DATA_PRODUCT, productionDataProductRepository);
-    }
+  private static ChartRepository chartRepository() {
+    return (ChartRepository) Entity.getEntityRepository(Entity.CHART);
   }
 
   @Test
@@ -152,7 +122,7 @@ public class OneTransactionFlushAtomicityIT {
   @Test
   void successfulCreateIsReadYourWrite(TestNamespace ns) {
     Chart chart = buildChart(ns, "atomicOk", true);
-    ChartRepository repo = new ChartRepository();
+    ChartRepository repo = chartRepository();
 
     Chart created = repo.createInternal(chart);
     assertNotNull(created.getId());
@@ -252,7 +222,7 @@ public class OneTransactionFlushAtomicityIT {
   @Test
   void midUpdateFailureLeavesEntityUnchanged(TestNamespace ns) {
     Chart chart = buildChart(ns, "updateAtomicFail", true);
-    Chart original = new ChartRepository().createInternal(chart);
+    Chart original = chartRepository().createInternal(chart);
     Double originalVersion = original.getVersion();
 
     Chart updated = JsonUtils.deepCopy(original, Chart.class);
@@ -276,7 +246,7 @@ public class OneTransactionFlushAtomicityIT {
   @Test
   void updateDeadlockReplaysWithSingleVersionBump(TestNamespace ns) {
     Chart chart = buildChart(ns, "updateDeadlock", true);
-    Chart original = new ChartRepository().createInternal(chart);
+    Chart original = chartRepository().createInternal(chart);
 
     Chart updated = JsonUtils.deepCopy(original, Chart.class);
     updated.setDescription("deadlock-replayed-description");
@@ -304,7 +274,7 @@ public class OneTransactionFlushAtomicityIT {
   @Test
   void consolidatingPatchDeadlockReplayProducesCorrectVersion(TestNamespace ns) {
     Chart chart = buildChart(ns, "consolidatePatch", false);
-    ChartRepository setupRepo = new ChartRepository();
+    ChartRepository setupRepo = chartRepository();
     Chart v01 = setupRepo.createInternal(chart);
 
     Chart v02Source = JsonUtils.deepCopy(v01, Chart.class);
@@ -354,7 +324,7 @@ public class OneTransactionFlushAtomicityIT {
     assumeTrue(TestSuiteBootstrap.isRedisEnabled(), "requires cacheProvider=redis");
 
     Chart chart = buildChart(ns, "redisRyw", true);
-    Chart created = new ChartRepository().createInternal(chart);
+    Chart created = chartRepository().createInternal(chart);
 
     Chart afterCreate =
         SdkClients.adminClient().charts().get(created.getId().toString(), "owners,tags");
@@ -364,8 +334,7 @@ public class OneTransactionFlushAtomicityIT {
 
     Chart updated = JsonUtils.deepCopy(afterCreate, Chart.class);
     updated.setDescription("redis-l2-updated");
-    new ChartRepository()
-        .update(null, JsonUtils.deepCopy(afterCreate, Chart.class), updated, "admin");
+    chartRepository().update(null, JsonUtils.deepCopy(afterCreate, Chart.class), updated, "admin");
 
     Chart afterUpdateById =
         SdkClients.adminClient().charts().get(created.getId().toString(), "owners,tags");

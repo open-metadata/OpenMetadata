@@ -35,5 +35,20 @@ public final class SharedResourceLocks {
   /** The 2.1.0 webhook secrets data steps rewrite every alert, user and team row in legacy form. */
   public static final String WEBHOOK_SECRETS_MIGRATION = "migration:webhookSecrets";
 
+  /** The shared Data Insights snapshot streams, their aliases and the capture checkpoints. */
+  public static final String DATA_INSIGHTS_STREAMS = "dataInsightsStreams";
+
+  /** Whether MCP answers at all: the MCP app and the MCP configuration setting. */
+  public static final String MCP_AVAILABILITY = "mcpAvailability";
+
+  /** The policies attached to the seeded DataSteward role. */
+  public static final String DATA_STEWARD_ROLE_POLICIES = "role:DataSteward:policies";
+
+  /** The seeded Data Consumer SPARQL grant and the latest RdfIndexApp run that gate agent SPARQL. */
+  public static final String RDF_AGENT_SPARQL_ACCESS = "rdfAgentSparqlAccess";
+
+  /** The in-process {@code rdf.dereferenceableIris} setting the LOD endpoint reads. */
+  public static final String RDF_DEREFERENCEABLE_IRIS = "rdfConfig:dereferenceableIris";
+
   private SharedResourceLocks() {}
 }

@@ -12,16 +12,17 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.LineChart;
 import org.openmetadata.schema.dataInsight.custom.LineChartMetric;
@@ -54,9 +55,16 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
+/**
+ * Test case coverage in the Data Insights snapshots. The tests detach the live test case alias,
+ * replace the shared test case snapshot stream and close the capture checkpoints, so they hold
+ * {@link SharedResourceLocks#DATA_INSIGHTS_STREAMS}; every workflow is filtered to the test's own
+ * service.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-// Exercises the upgrade from the shared live alias to a snapshot data stream
-@Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+    mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 class DataInsightTestCaseCoverageIT {
   private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);

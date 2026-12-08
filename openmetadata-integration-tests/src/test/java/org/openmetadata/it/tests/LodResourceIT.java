@@ -17,12 +17,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
@@ -40,16 +42,19 @@ import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
  * dereferencing endpoint that redirects an OpenMetadata IRI to its RDF representation.
  *
  * <p>The endpoint reads {@code rdf.dereferenceableIris} from the running server config and content
- * negotiates the redirect target from the {@code Accept} header. These tests mutate the shared,
- * in-process server config to toggle {@code dereferenceableIris}, so the class runs {@code @Isolated}
- * (mirroring {@link RdfResourceIT}) and restores the original value in {@code @AfterAll}.
+ * negotiates the redirect target from the {@code Accept} header. These tests mutate the in-process
+ * server config to toggle {@code dereferenceableIris}, which only this endpoint reads, so the class
+ * holds {@link SharedResourceLocks#RDF_DEREFERENCEABLE_IRIS} to run its tests one at a time, and it
+ * restores the original value in {@code @AfterAll}.
  *
  * <p>Because the config is mutated in-process, the suite is skipped when the embedded server is not
  * running in this JVM (external mode), where {@link OpenMetadataApplicationConfigHolder} is not
  * initialized.
  */
 @Tag(TestTags.RDF)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.RDF_DEREFERENCEABLE_IRIS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 public class LodResourceIT {
 

@@ -24,6 +24,7 @@ import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
@@ -53,7 +54,7 @@ import org.openmetadata.service.Entity;
  * they belong in the {@code search-it} suite rather than the Playwright {@code ui-it} suite.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class ReindexDocSurvivalIT {
 
   private static final String ORIGINAL_DISPLAY_NAME = "CLV";

@@ -13,8 +13,11 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
@@ -40,6 +43,9 @@ class OntologyRolesIT extends BaseOntologyApprovalIT {
   private static final HttpClient HTTP = HttpClient.newHttpClient();
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_STEWARD_ROLE_POLICIES,
+      mode = ResourceAccessMode.READ)
   void builtInRolesAndTheirPoliciesAreSeeded() {
     assertEquals(List.of("OntologyAuthorPolicy"), policyNames("OntologyAuthor"));
     assertEquals(List.of("OntologyReviewerPolicy"), policyNames("OntologyReviewer"));
@@ -145,6 +151,9 @@ class OntologyRolesIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_STEWARD_ROLE_POLICIES,
+      mode = ResourceAccessMode.READ)
   void dataStewardCreatesAnOntology(final TestNamespace ns) {
     final User steward = createUser(ns, "steward", "DataSteward");
 

@@ -21,14 +21,11 @@ import org.apache.jena.rdf.model.Model;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -58,18 +55,12 @@ import org.openmetadata.service.rdf.OntologyReleaseProjection;
  */
 @Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfLibraryPackActivationIT extends BaseOntologyApprovalIT {
   private static final int ONTOLOGY_ROOT_MEMBERS = 1;
 
   private static final String REPORT_PATH = System.getProperty("ontology.packs.report");
   private static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(20);
-
-  @AfterEach
-  void restoreRdf() {
-    RdfTestUtils.restoreSuiteRdf();
-  }
 
   /**
    * FHIR is too large for the in-memory query worker, so the triplestore answers it from the
