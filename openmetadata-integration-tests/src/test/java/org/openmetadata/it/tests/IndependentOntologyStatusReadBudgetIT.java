@@ -35,7 +35,7 @@ import org.openmetadata.service.Entity;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class IndependentOntologyStatusSerialIT extends BaseOntologyApprovalIT {
+class IndependentOntologyStatusReadBudgetIT extends BaseOntologyApprovalIT {
   @Test
   void listingStatusesCostsTheSameNumberOfReleaseReadsForAnyPageSize(TestNamespace ns) {
     assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");

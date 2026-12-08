@@ -30,9 +30,9 @@ import org.slf4j.LoggerFactory;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class IndependentOntologyAuthorizationSerialIT extends BaseOntologyApprovalIT {
+class IndependentOntologyReleaseAuthorizationReadsIT extends BaseOntologyApprovalIT {
   private static final Logger LOG =
-      LoggerFactory.getLogger(IndependentOntologyAuthorizationSerialIT.class);
+      LoggerFactory.getLogger(IndependentOntologyReleaseAuthorizationReadsIT.class);
 
   @Test
   void captureAndReleaseReadsLoadPermissionsPerPageInsteadOfPerDefinition(TestNamespace ns) {

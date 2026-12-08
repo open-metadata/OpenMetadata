@@ -55,7 +55,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class WorkflowTriggeringBotsSerialIT {
+class WorkflowTriggeringBotsTermReviewIT {
   /**
    * The flow the feature exists for: an automation writes as a bot an admin created, listed on the
    * seeded glossary term approval workflow. Its new term goes to review instead of skipping the

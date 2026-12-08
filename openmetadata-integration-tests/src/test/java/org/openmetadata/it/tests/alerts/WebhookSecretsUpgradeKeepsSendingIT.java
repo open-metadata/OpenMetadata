@@ -39,7 +39,7 @@ import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class WebhookSecretsSerialIT {
+class WebhookSecretsUpgradeKeepsSendingIT {
   private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
   private static final int ONE_DAY_SECONDS = 86400;
   private static final String SIGNATURE = "X-OM-Signature";

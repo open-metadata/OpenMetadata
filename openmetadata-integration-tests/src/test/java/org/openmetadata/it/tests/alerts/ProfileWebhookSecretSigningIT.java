@@ -39,7 +39,7 @@ import org.openmetadata.service.Entity;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class ProfileWebhookSecretsSerialIT {
+class ProfileWebhookSecretSigningIT {
   private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
   private static final int ONE_DAY_SECONDS = 86400;
 
