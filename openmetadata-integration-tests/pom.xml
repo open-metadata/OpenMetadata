@@ -482,6 +482,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -569,6 +570,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
@@ -690,6 +692,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -777,6 +780,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -898,6 +902,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -986,6 +991,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1107,6 +1113,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1194,6 +1201,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1314,6 +1322,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1401,6 +1410,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1520,6 +1530,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1608,6 +1619,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1744,6 +1756,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1833,6 +1846,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1960,6 +1974,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -2048,6 +2063,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
