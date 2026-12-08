@@ -28,7 +28,7 @@ import org.openmetadata.service.Entity;
 /**
  * SQL read budget of the concept status and ontology publication status listings.
  *
- * <p>Runs alone: {@link SqlQueryCounter#forRequests} replaces the server's Jdbi SQL logger while it
+ * <p>Runs alone: {@link SqlQueryCounter#forRequests} joins the server's Jdbi SQL logger while it
  * is open and counts the statements of every request the server handles. The listed requests carry
  * no ontology id in their path, and the budgets include task and release event reads that must be
  * zero, so any concurrent class reading tasks or releases would break them.

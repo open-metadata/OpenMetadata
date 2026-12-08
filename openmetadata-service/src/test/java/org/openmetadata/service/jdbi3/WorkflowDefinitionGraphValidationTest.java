@@ -358,21 +358,34 @@ class WorkflowDefinitionGraphValidationTest {
   }
 
   /**
-   * The checks a workflow definition must pass before it is stored or reported valid: one row per
-   * graph shape, with the message of the rule that refuses it, or none when it is accepted.
+   * The checks a workflow definition must pass before it is stored or reported valid. {@link
+   * #graphShapes} has one row per graph shape, with the message of the rule that refuses it, or
+   * none when it is accepted.
    */
   @ParameterizedTest(name = "{0}")
-  @MethodSource("graphShapes")
-  void workflowGraphIsAcceptedOrRefusedForTheRuleItBreaks(
+  @MethodSource("acceptedGraphShapes")
+  void aValidWorkflowGraphIsAccepted(
       String shape, String workflowName, List<String> nodes, List<String> edges, String refusal) {
     WorkflowDefinition workflow = graphWorkflow(workflowName, nodes, edges);
-    if (refusal == null) {
-      assertDoesNotThrow(() -> validateWholeWorkflow(workflow));
-    } else {
-      BadRequestException error =
-          assertThrows(BadRequestException.class, () -> validateWholeWorkflow(workflow));
-      assertTrue(error.getMessage().contains(refusal), error.getMessage());
-    }
+    assertDoesNotThrow(() -> validateWholeWorkflow(workflow));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("refusedGraphShapes")
+  void aWorkflowGraphIsRefusedForTheRuleItBreaks(
+      String shape, String workflowName, List<String> nodes, List<String> edges, String refusal) {
+    WorkflowDefinition workflow = graphWorkflow(workflowName, nodes, edges);
+    BadRequestException error =
+        assertThrows(BadRequestException.class, () -> validateWholeWorkflow(workflow));
+    assertTrue(error.getMessage().contains(refusal), error.getMessage());
+  }
+
+  private static Stream<Arguments> acceptedGraphShapes() {
+    return graphShapes().filter(row -> row.get()[4] == null);
+  }
+
+  private static Stream<Arguments> refusedGraphShapes() {
+    return graphShapes().filter(row -> row.get()[4] != null);
   }
 
   private static Stream<Arguments> graphShapes() {
