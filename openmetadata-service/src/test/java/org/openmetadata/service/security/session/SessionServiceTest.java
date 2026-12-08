@@ -308,51 +308,31 @@ class SessionServiceTest {
   }
 
   @Test
-  void acquireRefreshLease_revokesASessionIssuedByAProviderNoLongerConfigured() {
+  void acquireRefreshLease_leasesASessionOfAnotherProvider() {
+    // A server that has not applied a provider switch must not end the sessions the new provider
+    // issues; 2.0 reloads the configuration only on the server that saved it.
+    SessionService staleServer =
+        new SessionService(
+            new AuthenticationConfiguration().withProvider(AuthProvider.BASIC),
+            repository,
+            Caffeine.newBuilder().build(),
+            scheduler);
     String sessionId = validSessionId('x');
     long now = System.currentTimeMillis();
-    UserSession oidcSession =
+    UserSession oktaSession =
         UserSession.builder()
             .id(sessionId)
-            .provider(AuthProvider.CUSTOM_OIDC.value())
+            .provider(AuthProvider.OKTA.value())
             .status(SessionStatus.ACTIVE)
             .version(2L)
             .expiresAt(now + 60_000)
             .idleExpiresAt(now + 60_000)
             .build();
-    when(authConfig.getProvider()).thenReturn(AuthProvider.BASIC);
     when(request.getCookies()).thenReturn(new Cookie[] {new Cookie("OM_SESSION", sessionId)});
-    when(repository.findById(sessionId)).thenReturn(Optional.of(oidcSession));
+    when(repository.findById(sessionId)).thenReturn(Optional.of(oktaSession));
     when(repository.updateIfVersion(any(UserSession.class), eq(2L))).thenReturn(true);
 
-    assertTrue(sessionService.acquireRefreshLease(request, response).isEmpty());
-
-    ArgumentCaptor<UserSession> stored = ArgumentCaptor.forClass(UserSession.class);
-    verify(repository).updateIfVersion(stored.capture(), eq(2L));
-    assertEquals(SessionStatus.REVOKED, stored.getValue().getStatus());
-    verify(response)
-        .addHeader(eq("Set-Cookie"), org.mockito.ArgumentMatchers.contains("Max-Age=0"));
-  }
-
-  @Test
-  void acquireRefreshLease_leasesANativePasswordSessionUnderEitherNativeProviderName() {
-    String sessionId = validSessionId('n');
-    long now = System.currentTimeMillis();
-    UserSession basicSession =
-        UserSession.builder()
-            .id(sessionId)
-            .provider(AuthProvider.OPENMETADATA.value())
-            .status(SessionStatus.ACTIVE)
-            .version(1L)
-            .expiresAt(now + 60_000)
-            .idleExpiresAt(now + 60_000)
-            .build();
-    when(authConfig.getProvider()).thenReturn(AuthProvider.BASIC);
-    when(request.getCookies()).thenReturn(new Cookie[] {new Cookie("OM_SESSION", sessionId)});
-    when(repository.findById(sessionId)).thenReturn(Optional.of(basicSession));
-    when(repository.updateIfVersion(any(UserSession.class), eq(1L))).thenReturn(true);
-
-    UserSession leased = sessionService.acquireRefreshLease(request, response).orElseThrow();
+    UserSession leased = staleServer.acquireRefreshLease(request, response).orElseThrow();
 
     assertEquals(SessionStatus.REFRESHING, leased.getStatus());
   }

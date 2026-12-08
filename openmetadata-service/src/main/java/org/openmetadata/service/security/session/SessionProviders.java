@@ -25,8 +25,8 @@ public final class SessionProviders {
   }
 
   /**
-   * The one provider-currency check: REST requests ({@code JwtFilter}) and the login shortcut and
-   * refresh ({@code SessionService}) all decide through it. Both values are always present in
+   * The one provider-currency check: REST requests ({@code JwtFilter}) and the login shortcut
+   * ({@code SessionService.getActiveSession}) both decide through it. Both values are always present in
    * practice (every session creator stamps the provider, and the configuration schema requires
    * one); the guards only keep {@link #isSameProvider} from throwing.
    */

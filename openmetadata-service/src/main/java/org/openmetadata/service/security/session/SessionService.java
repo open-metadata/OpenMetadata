@@ -370,7 +370,14 @@ public class SessionService implements Managed {
     if (isFromAnotherProvider(userSession)) {
       // The login shortcut would mint a token for it that every request rejects, and the browser
       // would come back to log in with the same cookie until the session expires a week later.
-      endSessionOfAnotherProvider(userSession, request, response);
+      // A login replaces the session anyway, so ending it here costs the user nothing.
+      LOG.info(
+          "Ending session {} issued by provider {}: the configured provider is now {}",
+          truncateId(userSession.getId()),
+          userSession.getProvider(),
+          authConfig.getProvider());
+      revokeSession(userSession.getId());
+      SessionCookieUtil.clearSessionCookie(request, response, authConfig);
       return Optional.empty();
     }
     return Optional.of(userSession);
@@ -385,14 +392,10 @@ public class SessionService implements Managed {
       return Optional.empty();
     }
 
+    // Unlike 2.1, a refresh does not end a session issued by another provider: 2.0 applies a
+    // provider switch only on the server that saved it, so a server still on the old provider would
+    // end the sessions the new one issues. A stale session ends at the next login instead.
     UserSession current = maybeSession.get();
-    if (isFromAnotherProvider(current)) {
-      // Renewing it would mint a token the next request rejects as issued by a provider that is
-      // no longer configured, and the browser would refresh again in a loop. Ending it sends the
-      // user to sign in with the current provider.
-      endSessionOfAnotherProvider(current, request, response);
-      return Optional.empty();
-    }
 
     int maxAttempts = 5;
     for (int attempt = 0; attempt < maxAttempts && current != null; attempt++) {
@@ -515,19 +518,6 @@ public class SessionService implements Managed {
     AuthenticationConfiguration current = authConfig;
     return current != null
         && SessionProviders.isFromAnotherProvider(session.getProvider(), current.getProvider());
-  }
-
-  private void endSessionOfAnotherProvider(
-      UserSession session,
-      jakarta.servlet.http.HttpServletRequest request,
-      jakarta.servlet.http.HttpServletResponse response) {
-    LOG.info(
-        "Ending session {} issued by provider {}: the configured provider is now {}",
-        truncateId(session.getId()),
-        session.getProvider(),
-        authConfig.getProvider());
-    revokeSession(session.getId());
-    SessionCookieUtil.clearSessionCookie(request, response, authConfig);
   }
 
   public void revokeSession(
