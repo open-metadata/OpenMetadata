@@ -110,7 +110,10 @@ test.describe('Asset source update time in the entity header', () => {
   }
 
   for (const { name, entity } of assetsWithoutSourceUpdate) {
-    test(`omits the source update time when the ${name} source reported none`, async ({
+    const expectedSourceTimes = name === 'table' ? ['Unavailable'] : [];
+    const behavior = name === 'table' ? 'shows an unavailable' : 'omits the';
+
+    test(`${behavior} source update time when the ${name} source reported none`, async ({
       page,
     }) => {
       await entity.visitEntityPage(page);
@@ -118,8 +121,12 @@ test.describe('Asset source update time in the entity header', () => {
       const header = page.getByTestId('data-assets-header');
 
       await expect(header).toBeVisible();
-      await expect(header.getByTestId('source-updated-at')).toHaveCount(0);
-      await expect(header.getByText('Updated at source')).toHaveCount(0);
+      await expect(header.getByTestId('source-updated-at')).toHaveText(
+        expectedSourceTimes
+      );
+      await expect(header.getByText('Updated at source')).toHaveCount(
+        expectedSourceTimes.length
+      );
     });
   }
 });
