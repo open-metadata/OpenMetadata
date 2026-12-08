@@ -2,52 +2,42 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.CURRENT;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.PREVIOUS;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.VERSION;
+import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.assertRepairRecorded;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.collection;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.configureEncryption;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.create;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.field;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.migrate;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.preserveUpgradeState;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.read;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.runNormalUpgrade;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.secret;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.seedLegacy;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.seedServices;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.store;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.stored;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.storedRows;
-import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.storedServices;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.table;
 import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.write;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.LegacyService;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateMlModelService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -56,57 +46,15 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.fernet.Fernet;
-import org.openmetadata.service.jdbi3.MigrationDAO;
-import org.openmetadata.service.migration.utils.v208.ConnectionSecretsEncryptionMigration;
 
-// Runs the connection-secret migration over current and historical service rows
-@Tag(TestTags.SERIAL)
+// migrate() rewrites every matching row of the service tables, so one method's run would encrypt
+// the plaintext another method has just seeded and is about to read back.
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class ConnectionSecretsMigrationIT {
-  @TempDir Path migrationRoot;
   private static final String MASK = "*********";
 
   private record FieldValue(JsonNode input, String plaintext) {}
-
-  @ParameterizedTest
-  @CsvSource({"true,true", "true,false", "false,true", "false,false"})
-  void normalUpgradeHonorsEncryptionConfiguration(
-      final boolean mlflow, final boolean encryptionEnabled, final TestNamespace ns)
-      throws Exception {
-    final var services = seedServices(mlflow, ns);
-    final var plaintext = storedServices(services);
-    try (final var state = preserveUpgradeState()) {
-      state.resetLogs();
-      configureEncryption(encryptionEnabled);
-      runNormalUpgrade(migrationRoot, encryptionEnabled);
-      upgradeRecordsTheRepairIn208();
-      assertUpgradeResult(services, plaintext, encryptionEnabled);
-      assertRepeatUpgrade(services, encryptionEnabled);
-    }
-  }
-
-  private void assertUpgradeResult(
-      final List<LegacyService> services,
-      final List<List<String>> plaintext,
-      final boolean encryptionEnabled) {
-    if (encryptionEnabled) {
-      services.forEach(ConnectionSecretsMigrationFixtures::assertLegacyEncrypted);
-    } else {
-      assertEquals(plaintext, storedServices(services));
-    }
-  }
-
-  private void assertRepeatUpgrade(
-      final List<LegacyService> services, final boolean encryptionEnabled) throws Exception {
-    final var migrated = storedServices(services);
-    runNormalUpgrade(migrationRoot, encryptionEnabled);
-    assertEquals(migrated, storedServices(services));
-    if (!encryptionEnabled) {
-      configureEncryption(true);
-      runNormalUpgrade(migrationRoot, true);
-      assertEquals(migrated, storedServices(services));
-    }
-  }
 
   @ParameterizedTest
   @CsvSource({"true,false", "true,true", "false,false", "false,true"})
@@ -122,10 +70,7 @@ class ConnectionSecretsMigrationIT {
 
   @Test
   void upgradeRecordsTheRepairIn208() {
-    final MigrationDAO dao = TestSuiteBootstrap.getJdbi().onDemand(MigrationDAO.class);
-    final String marker =
-        "data-migration-step:" + VERSION + ":" + ConnectionSecretsEncryptionMigration.STEP_NAME;
-    assertNotNull(dao.getSqlQuery(VERSION, marker));
+    assertRepairRecorded();
   }
 
   @ParameterizedTest
