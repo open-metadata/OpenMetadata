@@ -103,7 +103,9 @@ function SpreadsheetsTable({
           queryFilter: buildSchemaQueryFilter(
             'service.fullyQualifiedName.keyword',
             serviceFqn,
-            searchValue
+            searchValue,
+            // The tab lists spreadsheets outside any directory, as REST does with root=true.
+            'directory'
           ),
           searchIndex: SearchIndex.SPREADSHEET,
           includeDeleted: showDeleted,

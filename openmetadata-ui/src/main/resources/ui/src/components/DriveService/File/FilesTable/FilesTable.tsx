@@ -103,7 +103,9 @@ function FilesTable({
           queryFilter: buildSchemaQueryFilter(
             'service.fullyQualifiedName.keyword',
             serviceFqn,
-            searchValue
+            searchValue,
+            // The tab lists files outside any directory, as REST does with root=true.
+            'directory'
           ),
           searchIndex: SearchIndex.FILE,
           includeDeleted: showDeleted,

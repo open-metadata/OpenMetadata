@@ -19,6 +19,14 @@ import {
 } from '../utils/EntitySortUtils';
 import { useTableFilters } from './useTableFilters';
 
+/** The parts of the table's `onChange` sorter and extra arguments this hook reads. */
+interface TableSorter {
+  order?: 'ascend' | 'descend' | null;
+}
+interface TableChangeExtra {
+  action: 'paginate' | 'sort' | 'filter';
+}
+
 /**
  * Server-side sort of a list's Name column by the label it shows (display name, falling back to
  * name). The order lives in the URL under `urlKey`, so a reload or a shared link keeps it; lists
@@ -28,15 +36,8 @@ import { useTableFilters } from './useTableFilters';
  * A sort function would only reorder the page the table holds, so the column takes
  * `sorter: true` with `nameColumnSortOrder`, and the list fetches each page already ordered by
  * `nameSort`. `onSortChange` runs before the order changes; callers reset to the first page there.
+ * ADR:2026-12-08-name-sorted-entity-lists-read-pages-from-search
  */
-/** The parts of the table's `onChange` sorter and extra arguments this hook reads. */
-interface TableSorter {
-  order?: 'ascend' | 'descend' | null;
-}
-interface TableChangeExtra {
-  action: 'paginate' | 'sort' | 'filter';
-}
-
 export const useNameSort = (
   onSortChange: () => void,
   urlKey = NAME_SORT_URL_KEY

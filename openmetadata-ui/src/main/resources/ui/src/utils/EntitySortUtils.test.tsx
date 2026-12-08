@@ -10,6 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { EntityType } from '../enums/entity.enum';
 import {
   columnSorter,
   DISPLAY_NAME_SORT_BY,
@@ -109,4 +112,56 @@ describe('EntitySortUtils unit tests', () => {
       expect(toChildFieldSortBy('ordinalPosition')).toBe('ordinalPosition');
     });
   });
+});
+
+// ADR:2026-12-08-name-sorted-entity-lists-read-pages-from-search
+// A Name-sorted list orders its pages on displayName.keyword. Without the lowercase normalizer an
+// index would put every capitalised title ahead of every lowercase one.
+describe('indexes a Name-sorted entity list reads', () => {
+  const SPEC_RESOURCES = join(
+    __dirname,
+    '../../../../../../../openmetadata-spec/src/main/resources'
+  );
+  const readSpecJson = (path: string) =>
+    JSON.parse(readFileSync(join(SPEC_RESOURCES, path), 'utf8'));
+  const indexMapping: Record<string, { indexMappingFile: string }> =
+    readSpecJson('elasticsearch/indexMapping.json');
+
+  it.each([
+    EntityType.DATABASE,
+    EntityType.DATABASE_SCHEMA,
+    EntityType.TABLE,
+    EntityType.STORED_PROCEDURE,
+    EntityType.TOPIC,
+    EntityType.DASHBOARD,
+    EntityType.DASHBOARD_DATA_MODEL,
+    EntityType.PIPELINE,
+    EntityType.MLMODEL,
+    EntityType.CONTAINER,
+    EntityType.SEARCH_INDEX,
+    EntityType.API_COLLECTION,
+    EntityType.API_ENDPOINT,
+    EntityType.DIRECTORY,
+    EntityType.FILE,
+    EntityType.SPREADSHEET,
+  ])(
+    'map %s displayName.keyword case-insensitively in every language',
+    (type) => {
+      const mappingFile = indexMapping[type]?.indexMappingFile;
+
+      expect(mappingFile).toBeDefined();
+
+      ['en', 'jp', 'ko', 'ru', 'zh'].forEach((language) => {
+        const { mappings } = readSpecJson(
+          mappingFile.replace('%s', language).replace(/^\//, '')
+        );
+
+        expect({
+          language,
+          normalizer:
+            mappings.properties.displayName?.fields?.keyword?.normalizer,
+        }).toEqual({ language, normalizer: 'lowercase_normalizer' });
+      });
+    }
+  );
 });

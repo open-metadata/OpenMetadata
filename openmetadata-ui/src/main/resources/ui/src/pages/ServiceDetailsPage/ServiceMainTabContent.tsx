@@ -76,6 +76,7 @@ import {
 import {
   getCountLabel,
   getEntityTypeFromServiceCategory,
+  getRootOnlyParentField,
   getSearchIndexForService,
 } from '../../utils/ServicePureUtils';
 import { getTagsWithoutTier, getTierTags } from '../../utils/TablePureUtils';
@@ -315,7 +316,8 @@ function ServiceMainTabContent({
           queryFilter: buildSchemaQueryFilter(
             'service.fullyQualifiedName.keyword',
             serviceDetails.fullyQualifiedName || '',
-            searchValue
+            searchValue,
+            getRootOnlyParentField(serviceCategory)
           ),
           includeDeleted: showDeleted,
           trackTotalHits: true,
@@ -337,6 +339,7 @@ function ServiceMainTabContent({
       pagingInfo.pageSize,
       pagingInfo.handlePagingChange,
       serviceDetails.fullyQualifiedName,
+      serviceCategory,
       showDeleted,
       nameSort,
     ]

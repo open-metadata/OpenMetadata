@@ -160,6 +160,7 @@ import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
 import {
   FILE_SORT_URL_KEY,
   NAME_SORT_URL_KEY,
+  parseNameSortOrder,
   SPREADSHEET_SORT_URL_KEY,
 } from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
@@ -423,14 +424,13 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
       return {
         searchValue: searchData.schema,
-        // A Name sort reads pages from search (ServiceMainTabContent), so REST stays idle.
-        nameSort: searchData[NAME_SORT_URL_KEY],
-        // FilesTable / SpreadsheetsTable read sorted pages from search, like a search does.
+        nameSort: parseNameSortOrder(searchData[NAME_SORT_URL_KEY]),
         isFileSearchPaged: Boolean(
-          searchData.file || searchData[FILE_SORT_URL_KEY]
+          searchData.file || parseNameSortOrder(searchData[FILE_SORT_URL_KEY])
         ),
         isSpreadsheetSearchPaged: Boolean(
-          searchData.spreadsheet || searchData[SPREADSHEET_SORT_URL_KEY]
+          searchData.spreadsheet ||
+            parseNameSortOrder(searchData[SPREADSHEET_SORT_URL_KEY])
         ),
       };
     }, [location.search]);

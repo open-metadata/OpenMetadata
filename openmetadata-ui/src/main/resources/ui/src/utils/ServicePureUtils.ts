@@ -132,6 +132,16 @@ export const getSearchIndexForService = (type: ServiceTypes): SearchIndex => {
   }
 };
 
+/**
+ * Field whose absence marks a top-level asset in the service's search index, for the services
+ * whose REST listing is `root=true`: nested containers and directories carry a `parent`.
+ */
+export const getRootOnlyParentField = (type: ServiceTypes) =>
+  type === ServiceCategory.STORAGE_SERVICES ||
+  type === ServiceCategory.DRIVE_SERVICES
+    ? 'parent'
+    : undefined;
+
 const RESOURCE_ENTITY_BY_CATEGORY_MAP: Partial<Record<string, ResourceEntity>> =
   {
     dashboards: ResourceEntity.DASHBOARD_SERVICE,

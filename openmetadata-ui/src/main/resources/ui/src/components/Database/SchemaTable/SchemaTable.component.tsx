@@ -485,7 +485,7 @@ const SchemaTable = () => {
         ? getColumnPageForFqn(
             table?.columns ?? [],
             fqn,
-            sortBy,
+            toChildFieldSortBy(sortBy),
             sortOrder,
             pageSize
           )

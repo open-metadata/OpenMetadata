@@ -47,6 +47,8 @@ jest.mock('../../utils/ServicePureUtils', () => ({
   getCountLabel: jest.fn().mockReturnValue('Databases'),
   getEntityTypeFromServiceCategory: jest.fn(),
   getSearchIndexForService: jest.fn().mockReturnValue(undefined),
+  getRootOnlyParentField: jest.requireActual('../../utils/ServicePureUtils')
+    .getRootOnlyParentField,
 }));
 
 jest.mock('../../utils/ServiceMainTabContentUtils', () => {
@@ -79,10 +81,6 @@ jest.mock('../../utils/TablePureUtils', () => ({
 
 jest.mock('../../utils/TagsPureUtils', () => ({
   createTagObject: jest.fn().mockReturnValue([]),
-}));
-
-jest.mock('../../utils/DatabaseSchemaDetailsUtils', () => ({
-  buildSchemaQueryFilter: jest.fn().mockReturnValue({}),
 }));
 
 jest.mock('../../utils/ToastUtils', () => ({
@@ -481,6 +479,31 @@ describe('ServiceMainTabContent permission wiring', () => {
             searchIndex: SearchIndex.DATABASE,
             sortField: 'displayName.keyword',
             sortOrder: 'desc',
+          })
+        )
+      );
+    });
+
+    it('keeps a root-scoped list to its top level while sorted', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: 'storageServices',
+      });
+      (getSearchIndexForService as jest.Mock).mockReturnValue(
+        SearchIndex.CONTAINER
+      );
+
+      renderAt('/service?nameSort=asc');
+
+      await waitFor(() =>
+        expect(searchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({
+            queryFilter: expect.objectContaining({
+              query: {
+                bool: expect.objectContaining({
+                  must_not: [{ exists: { field: 'parent' } }],
+                }),
+              },
+            }),
           })
         )
       );
