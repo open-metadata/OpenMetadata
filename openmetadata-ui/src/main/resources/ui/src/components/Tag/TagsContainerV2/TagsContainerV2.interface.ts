@@ -17,6 +17,10 @@ import { DisplayType, LayoutType } from '../TagsViewer/TagsViewer.interface';
 
 export interface TagsContainerV2Props {
   permission: boolean;
+  /**
+   * Show the request-tags and conversation buttons. When left out, they follow
+   * `permission`; when set, they show even for users who cannot edit tags.
+   */
   showTaskHandler?: boolean;
   selectedTags: EntityTags[];
   entityType?: string;
