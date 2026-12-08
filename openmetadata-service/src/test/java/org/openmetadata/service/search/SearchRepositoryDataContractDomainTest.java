@@ -418,7 +418,7 @@ class SearchRepositoryDataContractDomainTest {
         .updateReferenceCopies(
             targetsCaptor.capture(),
             eq(List.of()),
-            eq(List.of(Entity.FIELD_DOMAINS)),
+            eq(List.of(Entity.FIELD_DOMAINS, "parent")),
             eq(SearchConstants.ID),
             eq(List.of(domainId.toString())),
             any(Pair.class));
