@@ -25,10 +25,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.security.secrets.Parameters;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
@@ -46,9 +47,12 @@ import software.amazon.awssdk.services.secretsmanager.model.SecretListEntry;
  * by the suite's LocalStack. Exercises the create/update/read/exist/delete paths and the
  * connection-encrypt flow through the real AWS SDK and the rate limiter, rather than Mockito stand-
  * ins.
+ *
+ * <p>Each method resets the static {@link AWSSecretsManager} instance. The server uses the database
+ * secrets manager, so no request reads that instance; the lock only keeps this class's methods in
+ * turn.
  */
-// resets the static secrets-manager singleton
-@Tag(TestTags.SERIAL)
+@ResourceLock(value = SharedResourceLocks.AWS_SECRETS_MANAGER, mode = ResourceAccessMode.READ_WRITE)
 class AWSSecretsManagerLocalStackIT {
 
   private static final String FERNET_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";
