@@ -52,12 +52,13 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateOntologyAxiom;
 import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyShapeCheckBinding;
@@ -90,7 +91,8 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
  * statements of a class with one, and a class of twelve tables in the statements of one of three.
  * No statement of a request locks the rows it reads.
  */
-@Isolated("Counts the SQL statements that serve one request")
+// Counts the SQL statements that serve one request
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String SELECT = "select";

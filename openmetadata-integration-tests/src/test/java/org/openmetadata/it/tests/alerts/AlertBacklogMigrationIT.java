@@ -11,13 +11,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -33,7 +34,7 @@ import org.openmetadata.service.migration.utils.v210.AlertBacklogMigration;
  * release stopped sending, because it could not build one of its destinations, sends again from
  * the upgrade on, not from the changes retained since it stopped.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertBacklogMigrationIT {
 

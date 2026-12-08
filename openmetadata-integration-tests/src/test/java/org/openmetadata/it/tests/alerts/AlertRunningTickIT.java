@@ -10,11 +10,12 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -26,7 +27,7 @@ import org.quartz.Trigger;
  * What happens to an alert while one of its ticks is running. The tick keeps no state of its own
  * in the job, so nothing it writes at the end can undo what a user did in the meantime.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertRunningTickIT {
 

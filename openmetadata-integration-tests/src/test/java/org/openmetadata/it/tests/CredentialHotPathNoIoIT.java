@@ -17,12 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.CredentialFixtures.LOGGED_IN_USER;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.auth.PersonalAccessToken;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.Entity;
@@ -38,7 +40,7 @@ import org.openmetadata.service.Entity;
  * own threads, which carry no request context, so the counter does not see those statements; the
  * class therefore also asserts that the verifier ran no read for a check during the measured loop.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialHotPathNoIoIT {
   private static final int WARM_UP_REQUESTS = 20;

@@ -11,12 +11,13 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.EventSubscriptionDiagnosticInfo;
 import org.openmetadata.schema.api.events.EventsRecord;
@@ -33,7 +34,7 @@ import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
 import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 
 /** What one tick records, for the cases today's code could not reach. */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTickOutcomesIT {
 

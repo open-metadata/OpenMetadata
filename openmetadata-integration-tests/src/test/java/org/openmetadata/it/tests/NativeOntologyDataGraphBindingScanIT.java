@@ -27,9 +27,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
@@ -37,6 +37,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyHydratedAssetBinding;
@@ -46,7 +47,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /** The binding scan behind the data graph's clusters: exact counts, cursors, page boundaries. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
+// Counts SQL statements while serving the native data graph over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
   @Test

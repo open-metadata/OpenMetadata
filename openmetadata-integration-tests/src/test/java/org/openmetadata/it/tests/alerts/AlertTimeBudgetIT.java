@@ -7,11 +7,12 @@ import java.time.Duration;
 import java.util.List;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.AlertMetrics;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -24,7 +25,7 @@ import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
  * The budget of these tests has always passed, so every tick processes exactly one event. The
  * fixture holds three events; the alert's webhook receives the two about its table.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTimeBudgetIT {
 

@@ -41,6 +41,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
 import org.openmetadata.schema.entity.teams.User;
@@ -60,7 +61,7 @@ import org.openmetadata.service.security.credentials.CredentialSourceTestSupport
  * <p>The command regenerates every bot's token, not only this test's bot, so the class runs in the
  * multi-node lane, which runs one class at a time.
  */
-@Tag("multi-node")
+@Tag(TestTags.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class OpsRegenerateBotTokensIT {
   @Test

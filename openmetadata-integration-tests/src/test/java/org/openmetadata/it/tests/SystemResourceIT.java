@@ -55,12 +55,12 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.api.configuration.LogoConfiguration;
 import org.openmetadata.api.configuration.ThemeConfiguration;
 import org.openmetadata.api.configuration.UiThemePreference;
@@ -74,6 +74,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -111,7 +112,6 @@ import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.classification.Classification;
-import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -178,7 +178,7 @@ import org.openmetadata.service.util.EntityUtil;
  * search/system settings that can interfere with concurrently executing classes.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SystemResourceIT {
 
@@ -619,7 +619,7 @@ public class SystemResourceIT {
                       new CreateClassification()
                           .withName(ns.shortPrefix("propagation"))
                           .withDescription("Propagation test")));
-      Tag propagated =
+      var propagated =
           client
               .tags()
               .create(
@@ -627,7 +627,7 @@ public class SystemResourceIT {
                       .withName("propagated")
                       .withClassification(classification.getFullyQualifiedName())
                       .withDescription("Derived tag"));
-      Tag direct =
+      var direct =
           client
               .tags()
               .create(

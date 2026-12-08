@@ -14,9 +14,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityStatus;
@@ -27,7 +28,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+// swaps the static Entity collection DAO and repository registry to a scratch database
+@Tag(TestTags.SERIAL)
 class OntologyReleaseActivationIT {
   @Test
   void immutableContentChecksDoNotHoldTheOntologyWriteLock() {

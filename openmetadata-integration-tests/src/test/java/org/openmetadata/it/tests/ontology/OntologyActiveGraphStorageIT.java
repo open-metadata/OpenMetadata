@@ -31,10 +31,11 @@ import org.apache.jena.update.UpdateAction;
 import org.apache.jena.vocabulary.OWL2;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.tests.ontology.OntologyCaptureFixture.Fixture;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityStatus;
@@ -45,7 +46,8 @@ import org.openmetadata.service.rdf.OntologyActiveGraph;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+// swaps the static Entity collection DAO and repository registry to a scratch database
+@Tag(TestTags.SERIAL)
 class OntologyActiveGraphStorageIT {
   @Test
   void rebuildCannotOverwriteAnActivationDeliveredWhileItsModelWasBeingBuilt() {

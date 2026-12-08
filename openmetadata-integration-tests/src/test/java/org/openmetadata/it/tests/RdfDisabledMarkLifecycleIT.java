@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.it.bootstrap.ForkedServerNode;
 import org.openmetadata.it.bootstrap.ForkedServerNode.Settings;
 import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 
@@ -30,7 +31,7 @@ import org.openmetadata.service.rdf.RdfLiveWriteStore;
  * begins and at the end of its stop (#36440). The server here is a second process on the suite's
  * database, so every mark comes from its real lifecycle: nothing in this class writes them.
  */
-@Tag("multi-node")
+@Tag(TestTags.MULTI_NODE)
 class RdfDisabledMarkLifecycleIT {
   private static final Duration SHUTDOWN_GRACE = Duration.ofSeconds(60);
 

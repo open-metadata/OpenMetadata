@@ -15,9 +15,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
@@ -28,6 +28,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.AcquireOntologyEditLock;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
@@ -75,7 +76,8 @@ import org.openmetadata.service.Entity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Isolated("Counts SQL statements while exercising release authorization over HTTP")
+// Counts SQL statements while exercising release authorization over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
   private static final Logger LOG =

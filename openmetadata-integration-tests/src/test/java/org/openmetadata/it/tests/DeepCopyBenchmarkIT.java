@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -16,7 +17,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Tag("benchmark")
+@Tag(TestTags.BENCHMARK)
 class DeepCopyBenchmarkIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(DeepCopyBenchmarkIT.class);

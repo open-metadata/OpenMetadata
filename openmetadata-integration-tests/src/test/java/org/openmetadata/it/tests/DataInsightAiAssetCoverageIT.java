@@ -13,14 +13,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.LLMServiceTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.ai.CreateLLMModel;
@@ -59,7 +60,8 @@ import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Recreates AI asset snapshot streams and runs the Data Insights workflow")
+// Recreates AI asset snapshot streams and runs the Data Insights workflow
+@Tag(TestTags.SERIAL)
 class DataInsightAiAssetCoverageIT {
   private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);
 

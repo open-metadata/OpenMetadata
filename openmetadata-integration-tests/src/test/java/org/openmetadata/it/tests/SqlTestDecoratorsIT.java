@@ -11,11 +11,12 @@ import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.transaction.TransactionHandler;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.service.Entity;
 
@@ -26,7 +27,8 @@ import org.openmetadata.service.Entity;
  * twice, every assertion made with them is quietly wrong. Each decorator installs itself into the
  * application's live Jdbi, so this class is {@code @Isolated} and every use is try-with-resources.
  */
-@Isolated("Temporarily decorates the application's SQL logger and transaction handler")
+// Temporarily decorates the application's SQL logger and transaction handler
+@Tag(TestTags.SERIAL)
 class SqlTestDecoratorsIT {
 
   /** Distinctive enough that no application statement matches it. */

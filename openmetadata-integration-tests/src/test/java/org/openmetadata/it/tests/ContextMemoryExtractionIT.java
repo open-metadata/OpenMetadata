@@ -36,9 +36,9 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,6 +50,7 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.context.ApproveExtractedMemories;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.context.ExtractedMemoryApproval;
@@ -127,7 +128,8 @@ import org.openmetadata.service.search.vector.client.EmbeddingUnavailableExcepti
 import org.openmetadata.service.util.RequestEntityCache;
 
 /** Persistent sources and queue rows, scripting only the document-provider boundary. */
-@Isolated("Installs the document provider and page worker for the embedded server")
+// Installs the document provider and page worker for the embedded server
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryExtractionIT {
   private static final String PAGES = "v1/contextCenter/pages";

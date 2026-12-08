@@ -8,9 +8,10 @@ import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withCapt
 
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease.VersionBump;
 import org.openmetadata.schema.entity.data.OntologyRelease;
@@ -21,7 +22,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseCapture;
 import org.openmetadata.service.ontology.OntologyReleaseHistory;
 
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+// swaps the static Entity collection DAO and repository registry to a scratch database
+@Tag(TestTags.SERIAL)
 class OntologyPublicationStorageIT {
   @Test
   void rejectedCandidatesKeepTheirVersionAcrossLegacyCaptures() {

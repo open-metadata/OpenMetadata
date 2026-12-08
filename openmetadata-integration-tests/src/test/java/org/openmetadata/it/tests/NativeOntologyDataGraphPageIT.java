@@ -40,9 +40,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
 import org.openmetadata.it.util.OssTestServer;
@@ -50,6 +50,7 @@ import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyLoadedPrefix;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -62,7 +63,8 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /** {@code POST /dataGraph/pages}: topology over the loaded concept prefixes, and its cursor. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
+// Counts SQL statements while serving the native data graph over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
   private static final URI UNBOUND = URI.create("urn:Unbound");

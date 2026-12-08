@@ -4,13 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
@@ -25,7 +26,8 @@ import org.openmetadata.service.migration.utils.v1114.MigrationUtil;
  * The step that restores a bot user's default role gives the role back to a bot user that holds
  * none, and leaves a bot user that holds another role as it is.
  */
-@Isolated("Runs the role restore step over every bot in the shared database")
+// Runs the role restore step over every bot in the shared database
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class BotUserRoleRecoveryIT {
   private static final String DEFAULT_ROLE = "ApplicationBotRole";

@@ -36,6 +36,7 @@ import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -64,7 +65,7 @@ import org.slf4j.LoggerFactory;
  * <p>It records numbers and asserts only that the graph was seeded and indexed. Behaviour is
  * judged from the report it writes to {@code target/benchmark/lineage-payload.txt}.
  */
-@Tag("scale")
+@Tag(TestTags.SCALE)
 class LineagePayloadScaleIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(LineagePayloadScaleIT.class);

@@ -34,6 +34,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.slf4j.Logger;
@@ -59,7 +60,7 @@ import org.slf4j.LoggerFactory;
  *   -Dtest=ServiceDeleteSearchCleanupScaleIT -Djpw.scale.tables=100000 -Dgroups=scale
  * }</pre>
  */
-@Tag("scale")
+@Tag(TestTags.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
 class ServiceDeleteSearchCleanupScaleIT {

@@ -33,13 +33,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.api.data.NativeOntologyCount;
 import org.openmetadata.schema.api.data.NativeOntologyCount.State;
@@ -71,7 +72,8 @@ import org.slf4j.LoggerFactory;
  * find, whatever the number of its tables, and a page of such classes runs a fixed number of
  * statements, each scan of bindings well inside one scan page.
  */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
+// Counts SQL statements while serving the native data graph over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
   private static final Logger LOG =

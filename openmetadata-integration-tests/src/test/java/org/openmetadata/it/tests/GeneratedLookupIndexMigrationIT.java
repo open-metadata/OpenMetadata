@@ -33,9 +33,10 @@ import java.util.function.Function;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.PreparedBatch;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.FeedDAOs;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs;
@@ -47,7 +48,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  * lookups and counts the rows the database reads for it. Drops the columns first, so the rows are
  * the ones a database written before the migration holds, and restores them at the end.
  */
-@Isolated("drops and adds the lookup columns of two tables that every test shares")
+// drops and adds the lookup columns of two tables that every test shares
+@Tag(TestTags.SERIAL)
 class GeneratedLookupIndexMigrationIT {
   private static final int ROWS = 20_000;
   private static final int CLASSES = 20;

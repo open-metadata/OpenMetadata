@@ -15,9 +15,10 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.jena.vocabulary.SKOS;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyLiteral;
@@ -27,7 +28,8 @@ import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** The reciprocity finalizer and the restore exception, at the repository, on both engines. */
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+// swaps the static Entity collection DAO and repository registry to a scratch database
+@Tag(TestTags.SERIAL)
 class OntologyPropertyInverseStorageIT {
   /** Every order of three properties' ids, lowest first: a write applies its changes by id. */
   private static final List<List<String>> ID_ORDERS =

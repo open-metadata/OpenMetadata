@@ -8,16 +8,17 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -49,9 +50,9 @@ import org.openmetadata.service.migration.utils.v203.ServiceLineagePipelineRouti
  * <p>This class owns its services so the plain edge does not perturb {@link
  * LineagePipelineAnnotatorIT}, which asserts the absence of exactly that direct edge.
  */
-@Isolated(
-    "invokes the v203 repair, which scans and rewrites service edges across the whole"
-        + " entity_relationship table, not just this class's own services")
+// invokes the v203 repair, which scans and rewrites service edges across the whole
+// entity_relationship table, not just this class's own services
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class ServiceLineagePipelineRoutingMigrationIT {

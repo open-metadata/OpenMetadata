@@ -27,7 +27,13 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,BundledPacksRoundTripIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <!-- Lanes select classes by their JUnit tags (org.openmetadata.it.util.TestTags). The
+         concurrent lanes leave out the classes that must run alone and the kinds that never gate
+         a merge; the isolated fork runs only the serial ones. The multi-node and retry-queue
+         lanes name their classes in it.test and clear the isolated filter
+         (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
+    <integrationTests.parallelExcludedGroups>serial,multi-node,scale,benchmark,load</integrationTests.parallelExcludedGroups>
+    <integrationTests.isolatedGroups>serial</integrationTests.isolatedGroups>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
@@ -375,8 +381,9 @@
     </plugins>
   </build>
   <profiles>
-    <!-- CI selects one lane by setting integrationTests.lane. Class membership stays here so
-         local and CI runs cannot drift onto different test sets. -->
+    <!-- CI selects one lane by setting integrationTests.lane. Lane membership is a JUnit tag on
+         the class, so local and CI runs cannot drift onto different test sets; multi-node and
+         retry-queue still list their classes here. -->
     <profile>
       <id>integration-lane-parallel</id>
       <activation>
@@ -401,7 +408,7 @@
       <properties>
         <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
         <integrationTests.skipParallel>true</integrationTests.skipParallel>
-        <it.test>${integrationTests.globalStateTests}</it.test>
+        <it.test>*IT</it.test>
       </properties>
     </profile>
     <profile>
@@ -416,6 +423,7 @@
         <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
         <integrationTests.skipParallel>true</integrationTests.skipParallel>
         <it.test>${integrationTests.multiNodeTests}</it.test>
+        <integrationTests.isolatedGroups></integrationTests.isolatedGroups>
       </properties>
     </profile>
     <profile>
@@ -430,6 +438,7 @@
         <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
         <integrationTests.skipParallel>true</integrationTests.skipParallel>
         <it.test>${integrationTests.retryQueueTests}</it.test>
+        <integrationTests.isolatedGroups></integrationTests.isolatedGroups>
       </properties>
     </profile>
     <profile>
@@ -469,69 +478,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -562,56 +513,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
-                    <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -631,7 +533,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -679,69 +581,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -772,55 +616,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -840,7 +636,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -889,69 +685,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -983,55 +721,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -1051,7 +741,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1100,69 +790,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1193,55 +825,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -1261,7 +845,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1309,69 +893,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
@@ -1402,55 +928,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -1470,7 +948,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1517,69 +995,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1611,55 +1031,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -1679,7 +1051,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1743,69 +1115,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1838,55 +1152,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -1906,7 +1172,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1961,69 +1227,11 @@
                 </goals>
                 <configuration>
                   <skipITs>${integrationTests.skipIsolated}</skipITs>
+                  <groups>${integrationTests.isolatedGroups}</groups>
                   <forkCount>1</forkCount>
                   <reuseForks>true</reuseForks>
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
-                  <includes>
-                    <include>**/TagRecognizerFeedbackIT.java</include>
-                    <include>**/UserMetricsResourceIT.java</include>
-                    <include>**/WorkflowDefinitionResourceIT.java</include>
-                    <include>**/ChangeRequestAdmissionIT.java</include>
-                    <include>**/ChangeRequestApplyIT.java</include>
-                    <include>**/ChangeRequestDecisionIT.java</include>
-                    <include>**/ChangeRequestImportAndBulkIT.java</include>
-                    <include>**/ChangeRequestLifecycleIT.java</include>
-                    <include>**/ChangeRequestResourceIT.java</include>
-                    <include>**/AppsResourceIT.java</include>
-                    <include>**/TestSuiteReindexIT.java</include>
-                    <include>**/DataContractValidationAppIT.java</include>
-                    <include>**/ActivityFeedPipelineIT.java</include>
-                    <include>**/SystemResourceIT.java</include>
-                    <include>**/Sso*IT.java</include>
-                    <include>**/VectorEmbeddingIntegrationIT.java</include>
-                    <include>**/PatchTableEmbeddingIT.java</include>
-                    <include>**/VectorChunkServerDeleteIT.java</include>
-                    <include>**/GlossaryOntologyExportIT.java</include>
-                    <include>**/ConversationSchemaMigrationIT.java</include>
-                    <include>**/MetricMigrationIT.java</include>
-                    <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
-                    <include>**/PipelineStatusPaginationSqlIT.java</include>
-                    <include>**/DataAssetChartScopeIT.java</include>
-                    <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
-                    <include>**/AWSSecretsManagerLocalStackIT.java</include>
-                    <include>**/OntologyActiveGraphStorageIT.java</include>
-                    <include>**/OntologyHierarchyStorageIT.java</include>
-                    <include>**/OntologyConceptStatusStorageIT.java</include>
-                    <include>**/OntologyDerivedStatusStorageIT.java</include>
-                    <include>**/OntologyPropertyInverseStorageIT.java</include>
-                    <include>**/OntologyPublicationStorageIT.java</include>
-                    <include>**/OntologyReleaseActivationIT.java</include>
-                    <include>**/OntologyReleaseComparisonStorageIT.java</include>
-                    <include>**/OntologyReleaseCaptureIT.java</include>
-                    <include>**/OntologyReleaseReviewListIT.java</include>
-                    <include>**/OntologyServedBindingsStorageIT.java</include>
-                    <include>**/OntologyEntityDAOIT.java</include>
-                    <include>**/EntityShapeIT.java</include>
-                    <include>**/ContextMemoryExtractionIT.java</include>
-                    <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/BundledPacksRoundTripIT.java</include>
-                    <include>**/DataProductDeleteRaceIT.java</include>
-                    <include>**/DataProductPortsAtomicityIT.java</include>
-                    <include>**/ContextMemoryDerivationIT.java</include>
-                    <include>**/CredentialDatabaseOutageIT.java</include>
-                    <include>**/CredentialRedisNoRoundTripIT.java</include>
-                    <include>**/CredentialRedisDownIT.java</include>
-                    <include>**/SessionMultiNodeIT.java</include>
-                    <include>**/SessionRedisMultiNodeIT.java</include>
-                    <include>**/CredentialRevocationTwoProcessIT.java</include>
-                    <include>**/RevokeWaitForPropagationIT.java</include>
-                    <include>**/RdfDisabledMarkLifecycleIT.java</include>
-                    <include>**/OpsRegenerateBotTokensIT.java</include>
-                    <include>**/OpsFernetKeyRotationIT.java</include>
-                    <include>**/CsvExportMultiNodeIT.java</include>
-                    <include>**/SearchIndexRetryQueueIT.java</include>
-                  </includes>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2055,55 +1263,7 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/TagRecognizerFeedbackIT.java</exclude>
-                    <exclude>**/UserMetricsResourceIT.java</exclude>
-                    <exclude>**/WorkflowDefinitionResourceIT.java</exclude>
-                    <exclude>**/ChangeRequestAdmissionIT.java</exclude>
-                    <exclude>**/ChangeRequestApplyIT.java</exclude>
-                    <exclude>**/ChangeRequestDecisionIT.java</exclude>
-                    <exclude>**/ChangeRequestImportAndBulkIT.java</exclude>
-                    <exclude>**/ChangeRequestLifecycleIT.java</exclude>
-                    <exclude>**/ChangeRequestResourceIT.java</exclude>
-                    <exclude>**/AppsResourceIT.java</exclude>
-                    <exclude>**/TestSuiteReindexIT.java</exclude>
-                    <exclude>**/DataContractValidationAppIT.java</exclude>
-                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
-                    <exclude>**/SystemResourceIT.java</exclude>
-                    <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
-                    <exclude>**/VectorEmbeddingIntegrationIT.java</exclude>
-                    <exclude>**/PatchTableEmbeddingIT.java</exclude>
-                    <exclude>**/VectorChunkServerDeleteIT.java</exclude>
-                    <exclude>**/GlossaryOntologyExportIT.java</exclude>
-                    <exclude>**/ConversationSchemaMigrationIT.java</exclude>
-                    <exclude>**/MetricMigrationIT.java</exclude>
-                    <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
-                    <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
-                    <exclude>**/DataAssetChartScopeIT.java</exclude>
-                    <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
-                    <exclude>**/OntologyActiveGraphStorageIT.java</exclude>
-                    <exclude>**/OntologyHierarchyStorageIT.java</exclude>
-                    <exclude>**/OntologyConceptStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyDerivedStatusStorageIT.java</exclude>
-                    <exclude>**/OntologyPropertyInverseStorageIT.java</exclude>
-                    <exclude>**/OntologyPublicationStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseActivationIT.java</exclude>
-                    <exclude>**/OntologyReleaseComparisonStorageIT.java</exclude>
-                    <exclude>**/OntologyReleaseCaptureIT.java</exclude>
-                    <exclude>**/OntologyReleaseReviewListIT.java</exclude>
-                    <exclude>**/OntologyServedBindingsStorageIT.java</exclude>
-                    <exclude>**/OntologyEntityDAOIT.java</exclude>
-                    <exclude>**/EntityShapeIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionIT.java</exclude>
-                    <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/BundledPacksRoundTripIT.java</exclude>
-                    <exclude>**/DataProductDeleteRaceIT.java</exclude>
-                    <exclude>**/DataProductPortsAtomicityIT.java</exclude>
-                    <exclude>**/ContextMemoryDerivationIT.java</exclude>
-                    <exclude>**/CredentialDatabaseOutageIT.java</exclude>
-                    <exclude>**/CredentialRedisNoRoundTripIT.java</exclude>
-                    <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
@@ -2123,7 +1283,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>

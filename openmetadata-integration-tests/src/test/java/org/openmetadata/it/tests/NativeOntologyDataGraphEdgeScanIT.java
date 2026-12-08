@@ -26,9 +26,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.AxiomClone;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
@@ -36,6 +36,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -44,7 +45,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** The axiom scan behind the data graph's concept edges: permission, page boundaries, keysets. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
+// Counts SQL statements while serving the native data graph over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
   @Test

@@ -1,0 +1,45 @@
+# Exclusive integration tests run in the serial lane
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-08 (initial)
+- **Deciders:** OpenMetadata maintainers
+- **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution and `integrationTests.isolatedGroups` on every `isolated-tests` execution
+- **Related:** #39679, ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once
+
+## Context
+JUnit runs every `@Isolated` or GLOBAL-locked class last and alone, and a GLOBAL lock on one
+method locks its whole class. In the concurrent `parallel` lane that serial tail reached 25 minutes
+for over a hundred classes while three workers sat idle, and the lane ran past its 65-minute
+timeout on every database profile (#39679). Lane membership was kept by hand in name lists
+repeated in 8 Maven profiles, and two classes had drifted into two lanes.
+
+## Decision
+- **The merge queue runs every integration test,** on every database profile. A test never leaves
+  the merge queue because of what it costs; why it is slow is found and fixed.
+- **One named, temporary exception:** the `search-it` suite (`tests/search/*IT`) resets or pauses
+  the shared search cluster and stays in its existing nightly workflow until those tests can share
+  a server; they then move into the merge queue class by class.
+- **Benchmarks are not integration tests.** Benchmark, scale and load tests measure; they never
+  gate a merge. They move to their own module, `openmetadata-benchmarks`, and run on demand
+  (`workflow_dispatch`). Until that module exists they carry `TestTags.BENCHMARK`, `SCALE` or
+  `LOAD` on the class, and no merge-queue lane runs them.
+- **A lane is chosen by a class-level JUnit tag** from `org.openmetadata.it.util.TestTags`, never
+  a method-level one and never a class list. A class that needs exclusive access is tagged
+  `@Tag(TestTags.SERIAL)`, and its Javadoc names the shared state it touches and why it cannot be
+  scoped to its own data. The `global-state` lane runs only the `serial` tag, one class at a time;
+  the concurrent lanes leave out `serial`, `multi-node`, `scale`, `benchmark` and `load`. The
+  multi-node and retry-queue lanes keep their class lists until their classes carry a lane tag of
+  their own.
+- **No lane growth.** No new lanes, shards or workers, and no longer timeout. A lane over its
+  budget (45 minutes in 3 of 5 consecutive runs) is a cause to find and fix: slow, duplicate or
+  oversized tests, waits, fixture cost, isolation that is not needed.
+
+## Consequences
+- No new runner: the serial tail moves to a lane that was already serial.
+- Adding an exclusive class is a visible tag with its reason, and review asks why the test cannot
+  create and filter its own data, or share a named `SharedResourceLocks` lock with the few classes
+  that touch the same resource.
+- The per-lane duration summary (wall time, exclusive minutes, slowest classes) shows a lane
+  approaching its limit before it is killed.
+- Revisit if the serial lane itself passes 45 minutes and removing isolation that is not needed
+  cannot bring it back under.

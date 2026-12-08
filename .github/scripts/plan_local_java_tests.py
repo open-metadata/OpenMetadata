@@ -655,8 +655,9 @@ class Repo:
     def _lane_membership(self) -> dict[str, list[str]]:
         """Class-name patterns per lane, read from the IT pom so they cannot drift from CI.
 
-        A lane names either comma-separated pom properties (`pomProperties`) or a failsafe
-        execution whose first `<includes>` lists its classes (`pomExecutionIncludes`).
+        A lane names comma-separated pom properties (`pomProperties`), a failsafe execution
+        whose first `<includes>` lists its classes (`pomExecutionIncludes`), or the JUnit tags
+        its execution selects (`sourceTags`), read from the class annotations.
         """
         lanes: dict[str, list[str]] = {}
         for lane, config in self.maven["lanes"].items():
@@ -690,8 +691,38 @@ class Repo:
                         r"<include>([^<]+)</include>", found.group(1)
                     )
                 ]
+            patterns += self._classes_tagged(config.get("sourceTags", []))
             lanes[lane] = patterns
         return lanes
+
+    def _classes_tagged(self, tags: list[str]) -> list[str]:
+        """IT classes tagged at class level with one of `tags`, written as a literal
+        (`@Tag("serial")`) or as a String constant declared in the IT tree
+        (`@Tag(TestTags.SERIAL)`)."""
+        if not tags:
+            return []
+        prefix = self.it_root + "/"
+        sources = self._read_all(
+            [p for p in self.files if p.startswith(prefix) and p.endswith(".java")]
+        )
+        values = "|".join(re.escape(tag) for tag in tags)
+        constants = [
+            f"{simple_name(path)}.{name}"
+            for path, text in sources.items()
+            for name in re.findall(
+                rf'static final String (\w+) = "(?:{values})";', text
+            )
+        ]
+        arguments = [rf'"(?:{values})"', *(re.escape(c) for c in constants)]
+        marker = re.compile(
+            rf"^@(?:org\.junit\.jupiter\.api\.)?Tag\((?:{'|'.join(arguments)})\)",
+            re.MULTILINE,
+        )
+        return sorted(
+            name
+            for relative, name in self.it_classes.items()
+            if marker.search(sources.get(prefix + relative, ""))
+        )
 
     def it_paths_matching(self, pattern: str) -> list[str]:
         """Path patterns contain a '/'; everything else matches the class's simple name."""

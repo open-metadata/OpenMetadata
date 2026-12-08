@@ -10,9 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -20,6 +20,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
@@ -37,7 +38,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RequestEntityCache;
 
 /** Uses real SQL execution counts because mock timings cannot detect an N+1 read. */
-@Isolated("Temporarily decorates the application's SQL logger")
+// Temporarily decorates the application's SQL logger
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class TableMetadataReadIT {
 

@@ -45,6 +45,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.CredentialFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.auth.PersonalAccessToken;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -64,7 +65,7 @@ import org.openmetadata.service.security.credentials.CredentialSourceTestSupport
  * it unless A saturates. The busiest of A with the load generator (one JVM), B, and the database
  * container is reported with its cores. Three repetitions give the spread.
  */
-@Tag("scale")
+@Tag(TestTags.SCALE)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialPatBurstIT {

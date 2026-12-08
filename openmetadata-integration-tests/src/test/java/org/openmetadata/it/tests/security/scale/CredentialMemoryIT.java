@@ -27,6 +27,7 @@ import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.tests.security.scale.CredentialPopulation.Principal;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.security.credentials.CredentialSourceTestSupport;
@@ -48,7 +49,7 @@ import org.slf4j.LoggerFactory;
  * second figure, the live heap after a full collection before and after, is reported beside it as an
  * upper bound. Proof of work: the cached-subjects gauge equals the warmed count.
  */
-@Tag("scale")
+@Tag(TestTags.SCALE)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialMemoryIT {

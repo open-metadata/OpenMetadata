@@ -26,8 +26,8 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -42,6 +42,7 @@ import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -70,8 +71,8 @@ import org.slf4j.LoggerFactory;
  * every user holds. The class is {@code @Isolated}: JUnit runs no other test class beside it, and
  * the fixture is built once for all cases.
  */
-@Isolated(
-    "Compares totals with every row of a type, and edits the seeded policies every user holds")
+// Compares totals with every row of a type, and edits the seeded policies every user holds
+@Tag(TestTags.SERIAL)
 public class RowFilterDifferentialIT {
   private static final Logger LOG = LoggerFactory.getLogger(RowFilterDifferentialIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();

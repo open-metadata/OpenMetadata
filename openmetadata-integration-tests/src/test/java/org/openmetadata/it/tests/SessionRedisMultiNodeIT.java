@@ -41,6 +41,7 @@ import org.openmetadata.it.bootstrap.SessionMultiNodeCluster;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.LoginRequest;
 import org.openmetadata.schema.entity.teams.User;
@@ -64,7 +65,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  * </ul>
  */
 @Tag("session")
-@Tag("multi-node")
+@Tag(TestTags.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIf(value = "org.openmetadata.it.bootstrap.TestSuiteBootstrap#isRedisEnabled")
 class SessionRedisMultiNodeIT {

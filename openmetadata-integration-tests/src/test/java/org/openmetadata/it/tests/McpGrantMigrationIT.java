@@ -24,10 +24,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.mcp.auth.AccessToken;
 import org.openmetadata.mcp.auth.RefreshToken;
 import org.openmetadata.mcp.server.auth.repository.OAuthAuthorizationCodeRepository;
@@ -40,7 +41,8 @@ import org.openmetadata.schema.entity.teams.User;
  * shipped statements twice to prove they touch only those grants, match a grant stored under
  * another casing of a live user's name, and change nothing the second time.
  */
-@Isolated("executes the shipped 2.1.0 migration statements against the shared database")
+// executes the shipped 2.1.0 migration statements against the shared database
+@Tag(TestTags.SERIAL)
 class McpGrantMigrationIT {
   private static final long IN_A_DAY = 86_400_000L;
 

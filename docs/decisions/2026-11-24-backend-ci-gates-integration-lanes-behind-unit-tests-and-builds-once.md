@@ -1,7 +1,7 @@
 # Backend CI gates integration-test lanes behind unit tests and builds once
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-25 (check names and stage reporting) · v3 2026-11-26 (merge-queue triggers) · v4 2026-11-26 (smoke image and dispatch) · v5 2026-11-27 (nightly runs every setup) · v6 2026-11-30 (the PR smoke test builds its own image) · v7 2026-12-02 (Java Sonar removed) · v8 2026-12-03 (lanes run offline)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-25 (check names and stage reporting) · v3 2026-11-26 (merge-queue triggers) · v4 2026-11-26 (smoke image and dispatch) · v5 2026-11-27 (nightly runs every setup) · v6 2026-11-30 (the PR smoke test builds its own image) · v7 2026-12-02 (Java Sonar removed) · v8 2026-12-03 (lanes run offline) · v9 2026-12-08 (lane membership is a tag)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests` in `.github/scripts/tests/test_ci_speed_java_and_cache.py`; `test_one_nightly_schedule_runs_java_without_waiting_for_python` in `.github/scripts/tests/test_ci_speed_workload_plan.py`
 - **Related:** PR #38624, ADR:2026-10-19-the-redis-cache-lane-gates-the-merge-queue, ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback
@@ -72,3 +72,11 @@ for every database profile before upload, and the lanes no longer restore the Ma
 run Maven `--offline` from the artifact alone
 (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle). The build job is the
 only integration-test job that reaches a Maven repository.
+
+## Amendment: lane membership is a tag (2026-12-08)
+
+Which lane an integration test runs in is read from its class-level JUnit tag, not from class lists
+in the IT pom (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). The
+`global-state` lane runs the classes tagged `serial`; the concurrent lanes exclude that tag and the
+benchmark, scale and load tags. The merge queue runs every lane; no lane runs those tags, because
+benchmarks never gate a merge and run on demand. The lane names and jobs do not change.

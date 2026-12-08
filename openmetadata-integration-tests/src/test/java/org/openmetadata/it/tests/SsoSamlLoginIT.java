@@ -42,12 +42,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.sso.MockHttp;
 import org.openmetadata.it.sso.browser.SsoBrowser;
 import org.openmetadata.it.sso.config.SecurityConfigSwap;
@@ -57,6 +57,7 @@ import org.openmetadata.it.sso.config.SsoServer;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.system.SecurityValidationResponse;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -67,7 +68,7 @@ import org.openmetadata.service.security.saml.MockSamlIdp;
  * provider's answer, and only with the answer to that login's own request
  * (ADR:2026-11-03-a-saml-login-completes-in-the-browser-that-started-it).
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class SsoSamlLoginIT {

@@ -10,15 +10,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -36,7 +37,8 @@ import org.openmetadata.sdk.network.RequestOptions;
  * search document, so these tests run alone: they cannot race another test's updates to its own
  * test cases.
  */
-@Isolated("Bulk-adds every test case in the shared database to a suite")
+// Bulk-adds every test case in the shared database to a suite
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class TestCaseBulkAddAllIT {
 

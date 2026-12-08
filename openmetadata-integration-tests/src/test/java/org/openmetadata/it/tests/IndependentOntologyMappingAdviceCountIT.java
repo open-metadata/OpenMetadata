@@ -27,12 +27,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
@@ -44,7 +45,8 @@ import org.openmetadata.service.Entity;
  * one hundred bindings, each with a sensitive key and a column type finding, runs the same
  * statements as a page of five, whether or not the identity table of the class is on the page.
  */
-@Isolated("Counts SQL statements while serving the mapping health read over HTTP")
+// Counts SQL statements while serving the mapping health read over HTTP
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
   private static final int FULL_PAGE = 100;

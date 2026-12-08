@@ -64,6 +64,7 @@ import org.openmetadata.it.tests.FernetStoreScan.Token;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.auth.LoginRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -95,7 +96,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  * <p>The class rewrites every token in the shared database, so it runs in the multi-node lane,
  * which runs one class at a time.
  */
-@Tag("multi-node")
+@Tag(TestTags.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class OpsFernetKeyRotationIT {
   private static final HttpClient HTTP = HttpClient.newHttpClient();
