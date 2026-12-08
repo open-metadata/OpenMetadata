@@ -54,8 +54,10 @@ final class ResultsContractFreshness {
         resultsContract.getLatestResult() == null
             ? null
             : resultsContract.getLatestResult().getTimestamp();
+    // Without rules the outcome cannot change unless the parent does, which the timestamps see.
     return isStale(latestResultAt, changedAt(asset, parent), parent.getSla() != null, now)
-        || rulesOutcomeChanged(resultsContract, asset, parent);
+        || (!listOrEmpty(parent.getSemantics()).isEmpty()
+            && rulesOutcomeChanged(resultsContract, asset, parent));
   }
 
   // Loads the asset with every field, as validation does, so the rules see what validation sees.
