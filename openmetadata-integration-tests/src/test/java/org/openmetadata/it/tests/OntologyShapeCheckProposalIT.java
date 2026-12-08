@@ -439,7 +439,6 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       final String testId =
           checkOf(checks(account), "age").getProposal().getTestCase().getId().toString();
       final String openTask = listed.getProposal().getTask().getId().toString();
-      final double taskVersionBeforeRelease = taskVersion(openTask);
 
       admin()
           .ontologyShapes()
@@ -465,9 +464,14 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
           test.path("parameterValues").get(0).path("value").asText());
       final OntologyShapeCheck replaced = checkOf(checks(account), "email");
       assertEquals(openTask, replaced.getProposal().getTask().getId().toString());
-      assertTrue(
-          writtenByAfter(openTask, "governance-bot", taskVersionBeforeRelease),
-          "the release rewrites the open task as governance-bot");
+      assertEquals(
+          "governance-bot",
+          JsonUtils.readTree(
+                  admin()
+                      .getHttpClient()
+                      .executeForString(HttpMethod.GET, "/v1/tasks/" + openTask, null))
+              .path("updatedBy")
+              .asText());
       final JsonNode value =
           JsonUtils.readTree(
               JsonUtils.readTree(
@@ -487,33 +491,6 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
               .asText()
               .contains("'c'"));
     }
-  }
-
-  private static double taskVersion(final String taskId) {
-    return JsonUtils.readTree(
-            admin().getHttpClient().executeForString(HttpMethod.GET, "/v1/tasks/" + taskId, null))
-        .path("version")
-        .asDouble();
-  }
-
-  // The task is assigned to every admin, so a test that deletes an admin user rewrites it as admin
-  // through the assignee cleanup; the bot's write is found among the versions after the release.
-  private static boolean writtenByAfter(
-      final String taskId, final String user, final double afterVersion) {
-    final JsonNode versions =
-        JsonUtils.readTree(
-                admin()
-                    .getHttpClient()
-                    .executeForString(HttpMethod.GET, "/v1/tasks/" + taskId + "/versions", null))
-            .path("versions");
-    boolean written = false;
-    for (final JsonNode version : versions) {
-      final JsonNode task = JsonUtils.readTree(version.asText());
-      written |=
-          user.equals(task.path("updatedBy").asText())
-              && task.path("version").asDouble() > afterVersion;
-    }
-    return written;
   }
 
   @Test
