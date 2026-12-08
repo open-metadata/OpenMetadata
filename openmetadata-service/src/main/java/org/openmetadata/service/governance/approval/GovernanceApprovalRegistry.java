@@ -35,6 +35,7 @@ import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowT
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Resolves the field-gating rules for an entity type from deployed governance workflows. A workflow
@@ -170,9 +171,11 @@ public final class GovernanceApprovalRegistry {
     return bots;
   }
 
-  // Called after a workflow change is committed, so a rebuild that starts afterwards reads it.
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits; a rebuild that starts afterwards reads it. Outside a transaction it clears
+  // at once.
   public static void invalidate() {
-    CACHE.set(new Cache(null));
+    PostCommitActionQueue.runOrDefer(() -> CACHE.set(new Cache(null)));
   }
 
   /**

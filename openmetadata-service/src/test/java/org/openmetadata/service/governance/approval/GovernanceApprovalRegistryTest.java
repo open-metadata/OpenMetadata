@@ -61,6 +61,7 @@ import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Unit tests for how {@link GovernanceApprovalRegistry} turns a workflow's trigger config into a
@@ -437,43 +438,85 @@ class GovernanceApprovalRegistryTest {
    * the rules the earlier rebuild read before it.
    */
   @Test
-  @SuppressWarnings({"rawtypes", "unchecked"})
   void aWorkflowChangeDuringARebuildIsSeenByTheNextRequest() {
-    WorkflowDefinition enforcing =
-        named(workflow(trigger("\"table\"", "\"description\"", "", "{}")));
-    WorkflowDefinition suspended =
-        named(workflow(trigger("\"table\"", "\"description\"", "", "{}"))).withSuspended(true);
+    WorkflowDefinition enforcing = enforcingTableWorkflow();
+    WorkflowDefinition suspended = enforcingTableWorkflow().withSuspended(true);
     List<WorkflowDefinition> beforeChange = List.of(enforcing);
     AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(beforeChange);
     AtomicReference<String> epoch = new AtomicReference<>("1:100");
+    Supplier<List<WorkflowDefinition>> listing =
+        () -> {
+          List<WorkflowDefinition> read = stored.get();
+          if (read == beforeChange) {
+            // The workflow is suspended and its change commits while this rebuild is running.
+            stored.set(List.of(suspended));
+            epoch.set("1:200");
+            GovernanceApprovalRegistry.invalidate();
+          }
+          return read;
+        };
+    withStoredWorkflows(
+        listing,
+        epoch,
+        () -> {
+          assertEquals(1, GovernanceApprovalRegistry.gatingRules("table").size());
+          assertTrue(
+              GovernanceApprovalRegistry.gatingRules("table").isEmpty(),
+              "A suspended workflow must stop gating once its change is committed");
+        });
+  }
+
+  /**
+   * A restore runs the workflow hooks inside its transaction. A request that rebuilds the rules
+   * before the restore commits reads the workflow as still deleted; the restored workflow must gate
+   * as soon as the restore commits.
+   */
+  @Test
+  void aWorkflowRestoredInATransactionGatesOnceItCommits() {
+    AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(List.of());
+    AtomicReference<String> epoch = new AtomicReference<>("1:100");
+    withStoredWorkflows(
+        stored::get,
+        epoch,
+        () -> {
+          PostCommitActionQueue.begin();
+          try {
+            GovernanceApprovalRegistry.invalidate();
+            assertTrue(GovernanceApprovalRegistry.gatingRules("table").isEmpty());
+            stored.set(List.of(enforcingTableWorkflow()));
+            epoch.set("1:200");
+            PostCommitActionQueue.run(PostCommitActionQueue.drain());
+          } finally {
+            PostCommitActionQueue.clear();
+          }
+          assertEquals(
+              1,
+              GovernanceApprovalRegistry.gatingRules("table").size(),
+              "A restored workflow must gate once its restore is committed");
+        });
+  }
+
+  private static WorkflowDefinition enforcingTableWorkflow() {
+    return named(workflow(trigger("\"table\"", "\"description\"", "", "{}")));
+  }
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private static void withStoredWorkflows(
+      Supplier<List<WorkflowDefinition>> listing, AtomicReference<String> epoch, Runnable check) {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
     GovernanceDAOs.ChangeRequestDAO changeRequestDAO = mock(GovernanceDAOs.ChangeRequestDAO.class);
     EntityRepository workflowRepository = mock(EntityRepository.class);
     when(collectionDAO.changeRequestDAO()).thenReturn(changeRequestDAO);
     when(changeRequestDAO.workflowDefinitionEpoch()).thenAnswer(invocation -> epoch.get());
     when(changeRequestDAO.botEpoch()).thenReturn("0:0");
-    when(workflowRepository.listAll(any(), any()))
-        .thenAnswer(
-            invocation -> {
-              List<WorkflowDefinition> read = stored.get();
-              if (read == beforeChange) {
-                // The workflow is suspended and its change commits while this rebuild is running.
-                stored.set(List.of(suspended));
-                epoch.set("1:200");
-                GovernanceApprovalRegistry.invalidate();
-              }
-              return read;
-            });
+    when(workflowRepository.listAll(any(), any())).thenAnswer(invocation -> listing.get());
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
       entity
           .when(() -> Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
           .thenReturn(workflowRepository);
       GovernanceApprovalRegistry.invalidate();
-      assertEquals(1, GovernanceApprovalRegistry.gatingRules("table").size());
-      assertTrue(
-          GovernanceApprovalRegistry.gatingRules("table").isEmpty(),
-          "A suspended workflow must stop gating once its change is committed");
+      check.run();
     } finally {
       GovernanceApprovalRegistry.invalidate();
     }
