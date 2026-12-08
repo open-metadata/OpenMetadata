@@ -43,7 +43,15 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
-// replaces the static Entity collection DAO and pipeline repository
+/**
+ * Pipeline status pages, filters, runtimes and bulk lookups, and how many stored JSON rows each one
+ * reads.
+ *
+ * <p>The JSON rows are counted through a proxy around the JDBC connection, which reaches the
+ * repository only by swapping the static entity collection DAO to the proxied database and
+ * constructing a pipeline repository, which registers itself as the server's pipeline repository.
+ * Both are process-wide, so the class runs alone.
+ */
 @Tag(TestTags.SERIAL)
 class PipelineStatusPaginationSqlIT {
   private static final String FQN = "pipeline_service.demo_pipeline";

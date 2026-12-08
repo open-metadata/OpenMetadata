@@ -9,15 +9,15 @@ import jakarta.json.Json;
 import jakarta.ws.rs.ClientErrorException;
 import java.time.Clock;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityStatus;
@@ -25,17 +25,14 @@ import org.openmetadata.schema.type.OntologyReleaseEvent;
 import org.openmetadata.schema.type.OntologyReleaseEvent.EventType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyReleaseActivationIT {
   @Test
-  void immutableContentChecksDoNotHoldTheOntologyWriteLock() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void immutableContentChecksDoNotHoldTheOntologyWriteLock(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           fixture
@@ -85,10 +82,9 @@ class OntologyReleaseActivationIT {
   }
 
   @Test
-  void projectionEnqueueFailureRollsBackThePointerAndAuditEvent() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void projectionEnqueueFailureRollsBackThePointerAndAuditEvent(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           final var dao = fixture.releases.getDaoCollection().ontologyReleaseDAO();
@@ -124,10 +120,9 @@ class OntologyReleaseActivationIT {
   }
 
   @Test
-  void aDraftWithoutReviewersPublishesDirectlyAndRecordsWhy() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aDraftWithoutReviewersPublishesDirectlyAndRecordsWhy(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           assertEquals(EntityStatus.DRAFT, release.getEntityStatus());
@@ -161,14 +156,13 @@ class OntologyReleaseActivationIT {
   }
 
   @Test
-  void aDraftIsRefusedWithoutChangeWhenReviewersAreListed() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aDraftIsRefusedWithoutChangeWhenReviewersAreListed(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           fixture.ontologies.addRelationship(
-              UUID.randomUUID(),
+              UserTestFactory.createUser(ns, "reviewer").getId(),
               fixture.ontology.getId(),
               Entity.USER,
               Entity.ONTOLOGY,
@@ -205,10 +199,9 @@ class OntologyReleaseActivationIT {
   }
 
   @Test
-  void activatingTheActiveReleaseAddsNoEvent() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void activatingTheActiveReleaseAddsNoEvent(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var release = fixture.capture(ignored -> {});
           final var activation = activation(fixture);
