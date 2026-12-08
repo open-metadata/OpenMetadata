@@ -11,104 +11,262 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { Table } from '../../../src/generated/entity/data/table';
 import { TableClass } from '../../support/entity/TableClass';
-import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, redirectToHomePage } from '../../utils/common';
-import { test } from '../fixtures/pages';
+import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
+import { okJson } from '../../utils/apiResponse';
+import {
+  getApiContext,
+  getWorkerAdminAPIContext,
+  redirectToHomePage,
+} from '../../utils/common';
+import { updateDescription } from '../../utils/entity';
+import { test as base } from '../fixtures/pages';
 
-// 2021-01-01T00:00:00Z — fixed so the rendered string is deterministic.
-const CREATED_TIMESTAMP = 1609459200000;
-// The year-0001 placeholder older ingestion clients send for a source that reported no creation
-// time (ADR:2026-10-29-lifecycle-timestamps-before-the-epoch-are-dropped-on-write).
+const CREATED_TIMESTAMP = Date.parse('2021-01-01T23:45:12.345Z');
+const UPDATED_TIMESTAMP = Date.parse('2021-02-02T00:10:34.567Z');
 const PLACEHOLDER_TIMESTAMP = -62135596800000;
-const ACCESSED_TIMESTAMP = 1695059900000;
+const ACCESSED_TIMESTAMP = Date.parse('2023-09-18T17:58:20Z');
 
-const tableWithCreationTime = new TableClass();
-const tableWithoutCreationTime = new TableClass();
-const tableWithPlaceholderCreationTime = new TableClass();
-
-test.describe('Table source creation time in the entity header', () => {
-  test.beforeAll('Create the tables under test', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    await tableWithCreationTime.create(apiContext);
-    await tableWithoutCreationTime.create(apiContext);
-    await tableWithPlaceholderCreationTime.create(apiContext);
-
-    // Connectors populate lifeCycle.created from the source system (e.g. BigQuery
-    // INFORMATION_SCHEMA.TABLES.creation_time); patch it directly here.
-    await tableWithCreationTime.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/lifeCycle',
-          value: { created: { timestamp: CREATED_TIMESTAMP } },
-        },
-      ],
-    });
-    await tableWithPlaceholderCreationTime.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/lifeCycle',
-          value: {
-            created: { timestamp: PLACEHOLDER_TIMESTAMP },
-            accessed: { timestamp: ACCESSED_TIMESTAMP },
-          },
-        },
-      ],
-    });
-    await afterAction();
-  });
-
-  test.afterAll('Remove the tables under test', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    await tableWithCreationTime.delete(apiContext);
-    await tableWithoutCreationTime.delete(apiContext);
-    await tableWithPlaceholderCreationTime.delete(apiContext);
-    await afterAction();
-  });
-
-  test.beforeEach(async ({ page }) => {
-    await redirectToHomePage(page);
-  });
-
-  test('shows the created time when the source reported one', async ({
-    page,
-  }) => {
-    await tableWithCreationTime.visitEntityPage(page);
-
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expect(page.getByTestId('table-created-time-label')).toBeVisible();
-    await expect(page.getByTestId('table-created-time')).toContainText('2021');
-  });
-
-  test('omits the created time when the source reported none', async ({
-    page,
-  }) => {
-    await tableWithoutCreationTime.visitEntityPage(page);
-
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expect(page.getByTestId('table-created-time')).toHaveCount(0);
-  });
-
-  test('drops the year-0001 placeholder and keeps the other life cycle times', async ({
-    page,
-  }) => {
+const test = base.extend<{ sourceTable: TableClass }>({
+  sourceTable: async ({ page }, use) => {
     const { apiContext, afterAction } = await getApiContext(page);
-    const response = await apiContext.get(
-      `/api/v1/tables/${tableWithPlaceholderCreationTime.entityResponseData.id}?fields=lifeCycle`
-    );
-    const { lifeCycle } = await response.json();
-    await afterAction();
+    const service = new DatabaseServiceClass(undefined, {
+      serviceType: 'Snowflake',
+      connection: {
+        config: {
+          type: 'Snowflake',
+          account: 'local-fixture',
+          username: 'fixture',
+          warehouse: 'fixture',
+          password: 'fixture',
+        },
+      },
+    });
+    const table = new TableClass({ service });
 
-    expect(lifeCycle?.created).toBeUndefined();
-    expect(lifeCycle?.accessed?.timestamp).toBe(ACCESSED_TIMESTAMP);
+    try {
+      await service.create(apiContext);
+      await table.create(apiContext);
+      await use(table);
+    } finally {
+      try {
+        if (service.isCreated()) {
+          await service.delete(apiContext);
+        }
+      } finally {
+        await afterAction();
+      }
+    }
+  },
+  page: async ({ adminPage, browser }, use) => {
+    const context = await browser.newContext({
+      storageState: await adminPage.context().storageState({ indexedDB: true }),
+      timezoneId: 'Asia/Kolkata',
+      locale: 'en-US',
+      viewport: { width: 1920, height: 1080 },
+    });
 
-    await tableWithPlaceholderCreationTime.visitEntityPage(page);
-
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expect(page.getByTestId('table-created-time')).toHaveCount(0);
-  });
+    try {
+      const page = await context.newPage();
+      await redirectToHomePage(page);
+      await use(page);
+    } finally {
+      await context.close();
+    }
+  },
 });
+
+test.describe(
+  'Table source lifecycle in the entity header',
+  { tag: ['@Pages', '@Discovery', '@Observability'] },
+  () => {
+    test('keeps source times separate from catalog edits and profiler execution', async ({
+      page,
+      sourceTable,
+    }) => {
+      test.slow();
+      const apiContext = await getWorkerAdminAPIContext();
+      const tableId = sourceTable.entityResponseData.id;
+      const lifeCycle = {
+        created: { timestamp: CREATED_TIMESTAMP },
+        updated: { timestamp: UPDATED_TIMESTAMP },
+      };
+
+      await test.step('Show persisted source times in the browser timezone', async () => {
+        await sourceTable.patch({
+          apiContext,
+          patchData: [{ op: 'add', path: '/lifeCycle', value: lifeCycle }],
+        });
+        await sourceTable.visitEntityPage(page);
+
+        await expect(page.getByTestId('table-created-time-label')).toHaveText(
+          'Created at source'
+        );
+        await expect(page.getByTestId('source-updated-at-label')).toHaveText(
+          'Updated at source'
+        );
+        await expect(page.getByTestId('table-created-time')).toHaveText(
+          'Jan 02, 2021, 05:15 AM'
+        );
+
+        await page.getByTestId('table-created-time').hover();
+        await expect(page.getByRole('tooltip')).toContainText(
+          'Jan 02, 2021, 05:15 AM (UTC+05:30)'
+        );
+        await page.getByTestId('source-updated-at').hover();
+        await expect(page.getByRole('tooltip')).toContainText(
+          'Feb 02, 2021, 05:40 AM (UTC+05:30)'
+        );
+        await page.getByTestId('source-updated-at-help').focus();
+        await expect(page.getByRole('tooltip')).toContainText(
+          /committed.*row/i
+        );
+        await expect(page.getByRole('tooltip')).toContainText(/same.*value/i);
+        await page.getByTestId('source-updated-at-help').blur();
+        await page.mouse.move(0, 0);
+      });
+
+      const createdText = await page
+        .getByTestId('table-created-time')
+        .innerText();
+      const updatedText = await page
+        .getByTestId('source-updated-at')
+        .innerText();
+
+      await test.step('Editing the catalog description preserves the source times', async () => {
+        await updateDescription(
+          page,
+          'Catalog documentation changed without writing to Snowflake.'
+        );
+        await page.reload();
+
+        await expect(page.getByTestId('table-created-time')).toHaveText(
+          createdText
+        );
+        await expect(page.getByTestId('source-updated-at')).toHaveText(
+          updatedText
+        );
+      });
+
+      await test.step('Writing a profile preserves the source times after reload', async () => {
+        const profileTimestamp = Date.now();
+        const profileResponse = await apiContext.put(
+          `/api/v1/tables/${tableId}/tableProfile`,
+          {
+            data: {
+              tableProfile: {
+                timestamp: profileTimestamp,
+                createDateTime: '2020-06-01T12:00:00.000Z',
+                columnCount: sourceTable.entity.columns.length,
+                rowCount: 7,
+              },
+              systemProfile: [
+                {
+                  timestamp: profileTimestamp - 60_000,
+                  operation: 'UPDATE',
+                  rowsAffected: 2,
+                },
+              ],
+            },
+          }
+        );
+        expect(profileResponse.status(), await profileResponse.text()).toBe(
+          200
+        );
+
+        const stored = await okJson<Table>(
+          await apiContext.get(
+            `/api/v1/tables/${tableId}?fields=lifeCycle,tableProfile`
+          ),
+          'Read table after catalog and profiler writes'
+        );
+        expect(stored.lifeCycle).toEqual(lifeCycle);
+        expect(stored.createdAt).not.toBe(CREATED_TIMESTAMP);
+        expect(stored.updatedAt).toBeGreaterThan(UPDATED_TIMESTAMP);
+        expect(stored.profile?.timestamp).toBe(profileTimestamp);
+        expect(stored.profile?.rowCount).toBe(7);
+
+        await page.reload();
+        await expect(page.getByTestId('table-created-time')).toHaveText(
+          createdText
+        );
+        await expect(page.getByTestId('source-updated-at')).toHaveText(
+          updatedText
+        );
+        await page.getByTestId('source-updated-at').hover();
+        await expect(page.getByRole('tooltip')).toContainText(
+          'Feb 02, 2021, 05:40 AM (UTC+05:30)'
+        );
+      });
+    });
+
+    test('shows unavailable source times without falling back to catalog or profile times', async ({
+      page,
+      sourceTable,
+    }) => {
+      const apiContext = await getWorkerAdminAPIContext();
+      const response = await apiContext.put(
+        `/api/v1/tables/${sourceTable.entityResponseData.id}/tableProfile`,
+        {
+          data: {
+            tableProfile: {
+              timestamp: Date.now(),
+              rowCount: 3,
+              columnCount: sourceTable.entity.columns.length,
+            },
+          },
+        }
+      );
+      expect(response.status(), await response.text()).toBe(200);
+
+      await sourceTable.visitEntityPage(page);
+      await expect(page.getByTestId('table-created-time')).toHaveText(
+        'Unavailable'
+      );
+      await expect(page.getByTestId('source-updated-at')).toHaveText(
+        'Unavailable'
+      );
+      await page.getByTestId('source-updated-at-help').focus();
+      await expect(page.getByRole('tooltip')).toContainText(/history/i);
+      await expect(page.getByRole('tooltip')).toContainText(/unavailable/i);
+    });
+
+    test('drops the year-0001 placeholder and keeps other reported lifecycle times', async ({
+      page,
+      sourceTable,
+    }) => {
+      const apiContext = await getWorkerAdminAPIContext();
+      await sourceTable.patch({
+        apiContext,
+        patchData: [
+          {
+            op: 'add',
+            path: '/lifeCycle',
+            value: {
+              created: { timestamp: PLACEHOLDER_TIMESTAMP },
+              accessed: { timestamp: ACCESSED_TIMESTAMP },
+            },
+          },
+        ],
+      });
+      const stored = await okJson<Table>(
+        await apiContext.get(
+          `/api/v1/tables/${sourceTable.entityResponseData.id}?fields=lifeCycle`
+        ),
+        'Read normalized source timestamps'
+      );
+
+      expect(stored.lifeCycle?.created).toBeUndefined();
+      expect(stored.lifeCycle?.accessed?.timestamp).toBe(ACCESSED_TIMESTAMP);
+
+      await sourceTable.visitEntityPage(page);
+      await expect(page.getByTestId('table-created-time')).toHaveText(
+        'Unavailable'
+      );
+      await expect(page.getByTestId('source-updated-at')).toHaveText(
+        'Unavailable'
+      );
+    });
+  }
+);

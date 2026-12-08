@@ -454,6 +454,114 @@ describe('DataAssetsHeader component', () => {
     );
   });
 
+  it.each([
+    undefined,
+    -62135596800000,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    8640000000000001,
+  ])(
+    'shows an unavailable source update time for a table with %s without using catalog or profiler times',
+    (timestamp) => {
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          dataAsset={{
+            id: 'table-id',
+            name: 'orders',
+            columns: [],
+            updatedAt: 1750000000000,
+            profile: { timestamp: 1760000000 },
+            lifeCycle:
+              timestamp === undefined ? undefined : { updated: { timestamp } },
+          }}
+          entityType={EntityType.TABLE}
+        />
+      );
+
+      expect(screen.getByTestId('source-updated-at-label')).toHaveTextContent(
+        'label.updated-at-source'
+      );
+      expect(screen.getByTestId('source-updated-at')).toHaveTextContent(
+        'label.unavailable'
+      );
+    }
+  );
+
+  it.each([
+    [
+      DatabaseServiceType.Snowflake,
+      'message.snowflake-source-updated-time-help',
+    ],
+    [DatabaseServiceType.BigQuery, 'message.source-updated-time-help'],
+  ])(
+    'explains the source update meaning for %s on keyboard focus',
+    async (serviceType, helpText) => {
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          dataAsset={{
+            id: 'table-id',
+            name: 'orders',
+            columns: [],
+            serviceType,
+          }}
+          entityType={EntityType.TABLE}
+        />
+      );
+
+      const helpButton = screen.getByRole('button', {
+        name: 'label.updated-at-source',
+      });
+      fireEvent.keyDown(document, { key: 'Tab' });
+      act(() => helpButton.focus());
+
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(helpText);
+      expect(screen.getByTestId('source-updated-at')).toHaveTextContent(
+        'label.unavailable'
+      );
+    }
+  );
+
+  it('keeps the source update value when catalog or profile times change', () => {
+    const sourceUpdatedAt = Date.now() - 2 * 60 * 60 * 1000;
+    const table = {
+      id: 'table-id',
+      name: 'orders',
+      columns: [],
+      updatedAt: Date.now(),
+      profile: { timestamp: Date.now() / 1000 },
+      lifeCycle: { updated: { timestamp: sourceUpdatedAt } },
+    };
+    const { rerender } = render(
+      <DataAssetsHeader
+        {...mockProps}
+        dataAsset={table}
+        entityType={EntityType.TABLE}
+      />
+    );
+
+    expect(screen.getByTestId('source-updated-at')).toHaveTextContent(
+      '2 hours ago'
+    );
+
+    rerender(
+      <DataAssetsHeader
+        {...mockProps}
+        dataAsset={{
+          ...table,
+          updatedAt: Date.now() + 60000,
+          profile: { timestamp: Date.now() / 1000 + 60 },
+        }}
+        entityType={EntityType.TABLE}
+      />
+    );
+
+    expect(screen.getByTestId('source-updated-at')).toHaveTextContent(
+      '2 hours ago'
+    );
+  });
+
   it('hides the source update time when the source never reported one', () => {
     render(
       <DataAssetsHeader

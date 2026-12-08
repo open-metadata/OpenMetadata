@@ -63,7 +63,10 @@ import { ServiceCategory } from '../../../enums/service.enum';
 import { LineageLayer } from '../../../generated/configuration/lineageSettings';
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
-import { Table } from '../../../generated/entity/data/table';
+import {
+  DatabaseServiceType,
+  Table,
+} from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
@@ -791,14 +794,15 @@ export const DataAssetsHeader = ({
     );
   };
 
-  // lifeCycle.updated is when the asset last changed at its source, set by
-  // ingestion from the source's metadata or the usage workflow's query log; it
-  // is not when the entity was edited in OpenMetadata.
   const renderSourceUpdatedAt = () => {
     const sourceUpdatedAt = (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle
       ?.updated?.timestamp;
+    const hasSourceUpdatedAt = isRecordedLifeCycleTimestamp(sourceUpdatedAt);
+    const isTable = entityType === EntityType.TABLE;
+    const isSnowflakeTable =
+      isTable && dataAsset.serviceType === DatabaseServiceType.Snowflake;
 
-    if (!isRecordedLifeCycleTimestamp(sourceUpdatedAt)) {
+    if (!hasSourceUpdatedAt && !isTable) {
       return null;
     }
 
@@ -807,9 +811,20 @@ export const DataAssetsHeader = ({
         <HeaderDotSeparator />
         <ExtraInfoLabel
           dataTestId="source-updated-at"
+          helpText={t(
+            isSnowflakeTable
+              ? 'message.snowflake-source-updated-time-help'
+              : 'message.source-updated-time-help'
+          )}
           label={t('label.updated-at-source')}
-          tooltip={formatDateTime(sourceUpdatedAt)}
-          value={getRelativeTime(sourceUpdatedAt)}
+          tooltip={
+            hasSourceUpdatedAt ? formatDateTime(sourceUpdatedAt) : undefined
+          }
+          value={
+            hasSourceUpdatedAt
+              ? getRelativeTime(sourceUpdatedAt)
+              : t('label.unavailable')
+          }
         />
       </>
     );

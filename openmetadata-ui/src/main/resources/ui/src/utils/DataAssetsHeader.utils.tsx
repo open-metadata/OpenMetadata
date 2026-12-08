@@ -12,11 +12,15 @@
  */
 
 import {
+  ButtonUtility,
   Tooltip,
   TooltipTrigger,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
+import {
+  HelpCircle,
+  LinkExternal01,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isArray, isEmpty, isObject, isUndefined } from 'lodash';
 import React, { ReactNode } from 'react';
@@ -67,7 +71,10 @@ import { getUsagePercentile } from './TablePureUtils';
 // source that reported none (ADR:2026-10-29-lifecycle-timestamps-before-the-epoch-are-dropped-on-write).
 export const isRecordedLifeCycleTimestamp = (
   timestamp?: number
-): timestamp is number => timestamp !== undefined && timestamp >= 0;
+): timestamp is number =>
+  typeof timestamp === 'number' &&
+  timestamp >= 0 &&
+  !Number.isNaN(new Date(timestamp).getTime());
 
 const { t } = i18n;
 
@@ -83,12 +90,14 @@ export const ExtraInfoLabel = ({
   value,
   dataTestId,
   tooltip,
+  helpText,
   inlineLayout = false,
 }: {
   label: string;
   value: string | number | React.ReactNode;
   dataTestId?: string;
   tooltip?: React.ReactNode;
+  helpText?: string;
   inlineLayout?: boolean;
 }) => {
   if (inlineLayout) {
@@ -114,11 +123,20 @@ export const ExtraInfoLabel = ({
       {!isEmpty(label) && (
         <Typography
           as="span"
-          className="tw:whitespace-nowrap tw:text-secondary"
+          className="tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap tw:text-secondary"
           data-testid={dataTestId ? `${dataTestId}-label` : undefined}
           size="text-sm"
           weight="medium">
           {label}
+          {helpText && (
+            <ButtonUtility
+              aria-label={label}
+              data-testid={dataTestId ? `${dataTestId}-help` : undefined}
+              icon={HelpCircle}
+              size="sm"
+              tooltip={helpText}
+            />
+          )}
         </Typography>
       )}
       <Typography
@@ -655,6 +673,8 @@ const getSearchIndexHeaderInfo: HeaderInfoBuilder = (dataAsset) => ({
 
 const getTableHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
   const tableDetails = dataAsset as Table;
+  const sourceCreatedAt = tableDetails.lifeCycle?.created?.timestamp;
+  const hasSourceCreatedAt = isRecordedLifeCycleTimestamp(sourceCreatedAt);
 
   return {
     breadcrumbs: getBreadcrumbForTable(tableDetails),
@@ -699,22 +719,20 @@ const getTableHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
             />
           </>
         )}
-        {isRecordedLifeCycleTimestamp(
-          tableDetails?.lifeCycle?.created?.timestamp
-        ) && (
-          <>
-            <HeaderDotSeparator />
-            <ExtraInfoLabel
-              dataTestId="table-created-time"
-              label={t('label.created-time')}
-              tooltip={formatDateTime(tableDetails.lifeCycle.created.timestamp)}
-              value={formatDateTimeLong(
-                tableDetails.lifeCycle.created.timestamp,
-                DATE_TIME_12_HOUR_FORMAT
-              )}
-            />
-          </>
-        )}
+        <HeaderDotSeparator />
+        <ExtraInfoLabel
+          dataTestId="table-created-time"
+          helpText={t('message.source-created-time-help')}
+          label={t('label.created-at-source')}
+          tooltip={
+            hasSourceCreatedAt ? formatDateTime(sourceCreatedAt) : undefined
+          }
+          value={
+            hasSourceCreatedAt
+              ? formatDateTimeLong(sourceCreatedAt, DATE_TIME_12_HOUR_FORMAT)
+              : t('label.unavailable')
+          }
+        />
       </>
     ),
   };

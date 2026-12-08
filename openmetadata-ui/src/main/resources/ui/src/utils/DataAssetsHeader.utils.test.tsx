@@ -12,7 +12,7 @@
  */
 
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { EntityType } from '../enums/entity.enum';
@@ -122,6 +122,42 @@ jest.mock('../constants/constants', () => ({
 }));
 
 describe('Tests for DataAssetsHeaderUtils', () => {
+  it.each([
+    undefined,
+    -62135596800000,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    8640000000000001,
+  ])(
+    'shows an unavailable source creation time instead of catalog or profile times for %s',
+    (timestamp) => {
+      const { extraInfo } = getDataAssetsHeaderInfo(
+        EntityType.TABLE,
+        {
+          ...MOCK_TABLE,
+          updatedAt: 1750000000000,
+          profile: { timestamp: 1760000000 },
+          lifeCycle:
+            timestamp === undefined ? undefined : { created: { timestamp } },
+        },
+        'table',
+        []
+      );
+
+      render(<>{extraInfo}</>);
+
+      expect(screen.getByTestId('table-created-time-label')).toHaveTextContent(
+        'label.created-at-source'
+      );
+      expect(screen.getByTestId('table-created-time')).toHaveTextContent(
+        'label.unavailable'
+      );
+      expect(screen.getByTestId('table-created-time')).not.toHaveTextContent(
+        '1750000000000'
+      );
+    }
+  );
+
   // Test for Table entity
   it('Function getDataAssetsHeaderInfo should return data for tables entity', () => {
     const assetData = getDataAssetsHeaderInfo(
@@ -151,7 +187,9 @@ describe('Tests for DataAssetsHeaderUtils', () => {
     expect(JSON.stringify(assetData.extraInfo)).toContain('14567');
 
     // source-system creation time, read from lifeCycle.created
-    expect(JSON.stringify(assetData.extraInfo)).toContain('label.created-time');
+    expect(JSON.stringify(assetData.extraInfo)).toContain(
+      'label.created-at-source'
+    );
     expect(JSON.stringify(assetData.extraInfo)).toContain(
       'formatted-1609459200000'
     );
@@ -199,8 +237,11 @@ describe('Tests for DataAssetsHeaderUtils', () => {
       '14567'
     );
 
-    expect(JSON.stringify(assetWithNoExtraData.extraInfo)).not.toContain(
-      'label.created-time'
+    expect(JSON.stringify(assetWithNoExtraData.extraInfo)).toContain(
+      'label.created-at-source'
+    );
+    expect(JSON.stringify(assetWithNoExtraData.extraInfo)).toContain(
+      'label.unavailable'
     );
   });
 
@@ -212,7 +253,9 @@ describe('Tests for DataAssetsHeaderUtils', () => {
       []
     );
 
-    expect(JSON.stringify(assetData.extraInfo)).toContain('label.created-time');
+    expect(JSON.stringify(assetData.extraInfo)).toContain(
+      'label.created-at-source'
+    );
     expect(JSON.stringify(assetData.extraInfo)).toContain('formatted-0');
   });
 
@@ -265,7 +308,7 @@ describe('Tests for DataAssetsHeaderUtils', () => {
     }
   );
 
-  it('Function getDataAssetsHeaderInfo should hide a year-0001 placeholder table creation time', () => {
+  it('replaces the year-0001 placeholder table creation time with unavailable', () => {
     const assetData = getDataAssetsHeaderInfo(
       EntityType.TABLE,
       {
@@ -276,12 +319,60 @@ describe('Tests for DataAssetsHeaderUtils', () => {
       []
     );
 
-    expect(JSON.stringify(assetData.extraInfo)).not.toContain(
-      'label.created-time'
-    );
+    expect(JSON.stringify(assetData.extraInfo)).toContain('label.unavailable');
     expect(JSON.stringify(assetData.extraInfo)).not.toContain(
       'formatted--62135596800000'
     );
+  });
+
+  it('explains the source creation time on keyboard focus while retaining its exact-date tooltip', async () => {
+    const sourceCreatedAt = 1609459200123;
+    const { extraInfo } = getDataAssetsHeaderInfo(
+      EntityType.TABLE,
+      {
+        ...MOCK_TABLE,
+        updatedAt: 1750000000000,
+        profile: { timestamp: 1760000000 },
+        lifeCycle: { created: { timestamp: sourceCreatedAt } },
+      },
+      'table',
+      []
+    );
+
+    render(<>{extraInfo}</>);
+
+    const helpButton = screen.getByRole('button', {
+      name: 'label.created-at-source',
+    });
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => helpButton.focus());
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'message.source-created-time-help'
+    );
+
+    act(() => helpButton.blur());
+
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    fireEvent.mouseMove(document);
+    await user.hover(screen.getByTestId('table-created-time'));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      `formatted-${sourceCreatedAt}`
+    );
+  });
+
+  it('does not add table source creation placeholders to other asset types', () => {
+    const { extraInfo } = getDataAssetsHeaderInfo(
+      EntityType.TOPIC,
+      mockTopicData,
+      'topic',
+      []
+    );
+
+    render(<>{extraInfo}</>);
+
+    expect(screen.queryByTestId('table-created-time')).not.toBeInTheDocument();
   });
 
   // Test for Topic entity
