@@ -57,7 +57,6 @@ import {
 import { getEmptyTextFromUserProfileItem } from '../../../../utils/UsersPureUtils';
 import { useAuthProvider } from '../../../Auth/AuthProviders/AuthProvider';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
-import './user-profile-icon.less';
 
 const LIST_ITEM_CLASS = 'tw:pl-6';
 
@@ -274,7 +273,7 @@ export const UserProfileIcon = () => {
           // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onError load fallback
           <img
             alt={getEntityName(currentUser)}
-            className="app-bar-user-profile-pic"
+            className="app-bar-user-profile-pic tw:inline-block tw:size-10 tw:rounded-full"
             data-testid="app-bar-user-profile-pic"
             referrerPolicy="no-referrer"
             src={profilePicture ?? ''}
@@ -287,21 +286,21 @@ export const UserProfileIcon = () => {
             width="40"
           />
         )}
-        <div className="name-persona-container">
+        <div className="name-persona-container tw:flex tw:max-w-30 tw:flex-col tw:text-left tw:text-(length:--tw-text-sm) tw:leading-5">
           <Tooltip
             arrow
             excludeTriggerFromTabOrder
             title={getEntityName(currentUser)}
             triggerClassName="tw:inline-flex">
             <Typography
-              className="name-persona-text font-semibold"
+              className="name-persona-text font-semibold tw:w-full tw:truncate"
               data-testid="nav-user-name">
               {getEntityName(currentUser)}
             </Typography>
           </Tooltip>
 
           <Typography
-            className="name-persona-text"
+            className="name-persona-text tw:w-full tw:truncate"
             data-testid="default-persona">
             {isEmpty(selectedPersona)
               ? t('label.default')
