@@ -23,17 +23,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.Jdbi;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -57,65 +55,49 @@ import org.openmetadata.service.migration.utils.v210.ConversationMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
- * Exercises the shipped 2.1.0 conversation DDL against the live database, so it adds and then drops
- * a generated column on the shared {@code conversation_entity} table. MySQL can only do that by
- * rebuilding the table, and a transaction another test already had open on it then fails with
- * {@code "Table definition has changed, please retry transaction"} — which is how {@code
- * ChartResourceIT} died in CI, on the {@code ConversationDAO.deleteByEntity} delete that cascades
- * when a test tears its tags down. {@code DbTuneIT} sidesteps the same shared-table hazard by only
- * ever tuning a throwaway table; this suite cannot, because the point is to run the real migration
- * against the real table. So it takes the global lock instead: nothing else may be mid-transaction
- * while the definition moves.
+ * The 2.1.0 conversation migration. The DDL runs in a scratch database: the script creates all four
+ * conversation tables itself, and adding and dropping a generated column on the live {@code
+ * conversation_entity} would make MySQL rebuild the table under transactions other tests hold open
+ * on it. The data migration runs on the live database, reading a session-temporary legacy thread
+ * table and writing only its own conversation ids.
  */
-// rebuilds the shared conversation_entity table
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ConversationSchemaMigrationIT {
   @Test
   void conversationV2DdlIsIdempotentAndIndexedChildrenCascade() throws Exception {
-    ConnectionType connectionType = currentConnectionType();
-    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    ConnectionType connectionType = ScratchDatabase.dialect();
     String schemaSql = conversationSchemaSql(connectionType);
     UUID conversationId = UUID.randomUUID();
 
-    try {
-      jdbi.useHandle(
-          handle -> {
-            handle.createScript(schemaSql).execute();
-            assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
-            addLegacyActivityTimestampColumn(handle, connectionType);
-            assertTrue(columnExists(handle, connectionType, "activityTimestamp"));
-            handle.createScript(schemaSql).execute();
-            assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
-            handle.createScript(schemaSql).execute();
-            insertConversationGraph(handle, connectionType, conversationId);
+    ScratchDatabase.withDatabase(
+        handle -> {
+          handle.createScript(schemaSql).execute();
+          assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
+          addLegacyActivityTimestampColumn(handle, connectionType);
+          assertTrue(columnExists(handle, connectionType, "activityTimestamp"));
+          handle.createScript(schemaSql).execute();
+          assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
+          handle.createScript(schemaSql).execute();
+          insertConversationGraph(handle, connectionType, conversationId);
 
-            assertEquals(
-                ConversationSource.User.value(),
-                scalar(handle, "source", "conversation_entity", conversationId));
-            assertEquals(
-                Entity.TABLE, scalar(handle, "entityType", "conversation_entity", conversationId));
-            assertEquals(1, count(handle, "conversation_reply", conversationId));
-            assertEquals(1, storedReply(handle, conversationId).getReactions().size());
-            assertEquals(1, count(handle, "conversation_mention", conversationId));
-            assertEquals(1, count(handle, "conversation_domain", conversationId));
+          assertEquals(
+              ConversationSource.User.value(),
+              scalar(handle, "source", "conversation_entity", conversationId));
+          assertEquals(
+              Entity.TABLE, scalar(handle, "entityType", "conversation_entity", conversationId));
+          assertEquals(1, count(handle, "conversation_reply", conversationId));
+          assertEquals(1, storedReply(handle, conversationId).getReactions().size());
+          assertEquals(1, count(handle, "conversation_mention", conversationId));
+          assertEquals(1, count(handle, "conversation_domain", conversationId));
 
-            handle
-                .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
-                .bind("id", conversationId.toString())
-                .execute();
-            assertEquals(0, count(handle, "conversation_reply", conversationId));
-            assertEquals(0, count(handle, "conversation_mention", conversationId));
-            assertEquals(0, count(handle, "conversation_domain", conversationId));
-          });
-    } finally {
-      jdbi.useHandle(
-          handle ->
-              handle
-                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
-                  .bind("id", conversationId.toString())
-                  .execute());
-    }
+          handle
+              .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+              .bind("id", conversationId.toString())
+              .execute();
+          assertEquals(0, count(handle, "conversation_reply", conversationId));
+          assertEquals(0, count(handle, "conversation_mention", conversationId));
+          assertEquals(0, count(handle, "conversation_domain", conversationId));
+        });
   }
 
   @Test
