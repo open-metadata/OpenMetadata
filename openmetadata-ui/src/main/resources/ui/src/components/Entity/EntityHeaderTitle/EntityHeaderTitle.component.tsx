@@ -33,7 +33,6 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { renderHighlightedText } from '../../../utils/EntitySearchUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import CopyButton from '../../common/CopyButton/CopyButton';
-import './entity-header-title.less';
 import { EntityHeaderTitleProps } from './EntityHeaderTitle.interface';
 
 // Extracted so this ternary doesn't add to the cyclomatic complexity of the
@@ -201,7 +200,7 @@ const EntityHeaderTitle = ({
     <div
       className={classNames(
         // min-w-0 lets a long name shrink so its ellipsis applies instead of overlapping the header actions.
-        'entity-header-title tw:flex tw:min-w-0 tw:flex-nowrap tw:items-center tw:gap-3',
+        'entity-header-title tw:flex tw:min-w-0 tw:flex-1 tw:flex-nowrap tw:items-center tw:gap-3',
         className
       )}
       data-testid={`${serviceName}-${name}`}>

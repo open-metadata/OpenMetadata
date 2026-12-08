@@ -33,7 +33,6 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import Severity from '../../../DataQuality/IncidentManager/Severity/Severity.component';
-import './task-tab-incident-manager-header.style.less';
 
 const STEP_STATUS_CLASS: Record<TestCaseResolutionStatusTypes, string> = {
   [TestCaseResolutionStatusTypes.New]:
@@ -176,7 +175,7 @@ const TaskTabIncidentManagerHeaderNewFromTask = ({ task }: { task: Task }) => {
           {t('label.load-more')}
         </Button>
       )}
-      <div className="task-resolution-steps-container">
+      <div className="task-resolution-steps-container tw:overflow-x-auto tw:rounded-xl tw:bg-secondary tw:p-6">
         <ProgressSteps
           // Fixed-width steps scroll inside the container, as the antd Steps did,
           // instead of squeezing their labels together.

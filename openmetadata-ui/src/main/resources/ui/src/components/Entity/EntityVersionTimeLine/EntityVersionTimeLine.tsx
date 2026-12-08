@@ -24,7 +24,6 @@ import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { renderVersionButton } from '../../../utils/EntityVersionUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
-import './entity-version-timeline.less';
 import { EntityVersionTimelineProps } from './EntityVersionTimeline.interface';
 
 const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
@@ -75,13 +74,13 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
               excludeTriggerFromTabOrder
               title={`+${hiddenVersions.length} more versions`}
               triggerClassName="tw:block">
-              <div className="version-hidden">
+              <div className="version-hidden tw:pointer-events-none tw:blur-[2px] tw:select-none tw:[mask-image:linear-gradient(to_bottom,rgb(0_0_0/0.9),rgb(0_0_0/0))]">
                 {hiddenVersions.map((v) =>
                   renderVersionButton(v, currentVersion, versionHandler)
                 )}
               </div>
             </Tooltip>
-            <div className="version-pricing-reached">
+            <div className="version-pricing-reached tw:absolute tw:bottom-0 tw:box-border tw:rounded-xl tw:border tw:border-utility-blue-500 tw:bg-utility-blue-dark-50 tw:p-4 tw:text-center">
               <Typography as="h4" className="font-medium">
                 {t('message.unlock-all-version-history')}
               </Typography>
