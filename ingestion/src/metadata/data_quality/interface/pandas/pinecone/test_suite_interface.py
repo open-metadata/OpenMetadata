@@ -46,11 +46,18 @@ class NamespaceRunner(PandasRunner):
         self.record_count = record_count
 
 
+NAMESPACE_COUNT_SCOPE = "Evaluated on the whole namespace, whose record count comes from Pinecone's statistics."
+
+
 class NamespaceRowCount:
     """Answers the row count from the namespace's statistics rather than from the records read."""
 
-    # The count is the namespace's, not the read's, whatever sample the table is configured with.
+    # The count is the namespace's, not the read's, so the result records no sample.
     BYPASSES_SAMPLER = True
+
+    def evaluation_scope_sentence(self) -> str:
+        """Say where the count comes from; the base wording for a bypassed sampler is about SQL."""
+        return NAMESPACE_COUNT_SCOPE
 
     def _run_results(self, metric: Metrics) -> int | None:
         record_count = getattr(self.runner, "record_count", None)  # pyright: ignore[reportAttributeAccessIssue]

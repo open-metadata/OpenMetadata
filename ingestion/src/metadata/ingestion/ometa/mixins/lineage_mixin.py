@@ -19,6 +19,7 @@ import json
 import traceback
 from collections.abc import Sequence
 from copy import deepcopy
+from http import HTTPStatus
 from typing import Any, Generic, TypeVar, cast
 
 from pydantic import BaseModel
@@ -595,15 +596,20 @@ class OMetaLineageMixin(Generic[T]):
             logger.warning(f"Error {err.status_code} trying to GET linage for " + f"{entity_name} and {path}: {err}")
             return None
 
-    def delete_lineage_edge(self, edge: EntitiesEdge) -> None:
+    def delete_lineage_edge(self, edge: EntitiesEdge, *, raise_on_error: bool = False) -> None:
         """
         Remove the given Edge
+
+        With ``raise_on_error``, a server error propagates so the caller can report it; an edge
+        that is already gone (404) is not an error.
         """
         try:
             self.client.delete(
                 f"{self.get_suffix(AddLineageRequest)}/{self._lineage_edge_path(edge.fromEntity, edge.toEntity)}"
             )
         except APIError as err:
+            if raise_on_error and err.status_code != HTTPStatus.NOT_FOUND:
+                raise
             logger.debug(traceback.format_exc())
             logger.error(f"Error {err.status_code} trying to DELETE linage for {edge}")
 

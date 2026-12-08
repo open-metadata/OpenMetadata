@@ -30,7 +30,10 @@ from metadata.core.connections.lifetime import Borrowed
 from metadata.core.connections.test_connection import Evidence
 from metadata.core.connections.test_connection.check import collect_checks
 from metadata.data_quality.builders.validator_builder import ValidatorBuilder
-from metadata.data_quality.interface.pandas.pinecone.test_suite_interface import PineconeTestSuiteInterface
+from metadata.data_quality.interface.pandas.pinecone.test_suite_interface import (
+    NAMESPACE_COUNT_SCOPE,
+    PineconeTestSuiteInterface,
+)
 from metadata.data_quality.validations.runtime_param_setter.evaluation_scope_params_setter import (
     EvaluationScopeParamsSetter,
 )
@@ -51,6 +54,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig, SampleConfigType
 from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.ingestion.api.step import WorkflowFatalError
+from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.common_nosql_source import CommonNoSQLSource
@@ -414,6 +418,9 @@ class TestClient:
         pods = client.describe_index("legacy-pods")
         assert {namespace.name for namespace in client.list_namespaces(pods)} == {"__default__", "legacy"}
         assert client.describe_namespace(pods, "__default__").record_count == 2
+        assert {record.id for record in client.sample_records(pods, "__default__", 10)} == {"p#0", "p#1"}
+        (query,) = [call for call in pinecone.calls_to("POST", "/query") if call[3]["namespace"] == ""]
+        assert query[3]["topK"] == 10
 
     def test_pod_namespaces_come_from_the_index_statistics(self, client, pinecone):
         pods = client.describe_index("legacy-pods")
@@ -562,6 +569,17 @@ class TestPrivateEndpoints:
             client = PineconeServiceConnection(config).client
         dense = client.describe_index("om-test-dense")
         assert [namespace.name for namespace in client.list_namespaces(dense)] == ["private-only"]
+
+
+# The real delete, kept before any test answers it from the fake catalog.
+REAL_DELETE_LINEAGE_EDGE = OpenMetadata.delete_lineage_edge
+
+
+def api_error(status: int) -> APIError:
+    """An error the OpenMetadata server answers with, as its client raises it."""
+    response = requests.Response()
+    response.status_code = status
+    return APIError({"code": status, "message": f"HTTP {status}"}, http_error=requests.HTTPError(response=response))
 
 
 CA_PEM = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ\n-----END CERTIFICATE-----\n"
@@ -1007,13 +1025,19 @@ class TestDataQuality:
         sampler = make_sampler(client)
         result = suite_test(sampler, definition, parameters)
         assert result.testCaseStatus == TestCaseStatus.Success, result.result
-        assert "Evaluated on the full table" in result.result
+        assert result.result.endswith(NAMESPACE_COUNT_SCOPE), result.result
+        assert "SQL" not in result.result
+        assert result.evaluationScope is not None
+        assert result.evaluationScope.sampled is False
 
     def test_other_tests_still_say_they_were_measured_on_a_sample(self, client, monkeypatch):
         monkeypatch.setattr("metadata.sampler.pandas.pinecone.sampler.DEFAULT_PROFILE_RECORDS", 2)
         sampler = make_sampler(client)
         result = suite_test(sampler, "tableColumnCountToEqual", {"columnCount": str(len(NAMESPACE_COLUMNS))})
-        assert "Evaluated on the full table" not in result.result
+        assert result.testCaseStatus == TestCaseStatus.Success, result.result
+        assert "Evaluated on a sample of 2 rows" in result.result
+        assert result.evaluationScope is not None
+        assert result.evaluationScope.sampled is True
 
 
 class TestProfiler:
@@ -1225,7 +1249,7 @@ def answer_from(monkeypatch, catalog: FakeCatalog) -> FakeCatalog:
         "get_lineage_by_id",
         lambda _self, entity, entity_id, up_depth=1, down_depth=1: catalog.get_lineage_by_id(entity, entity_id),
     )
-    monkeypatch.setattr(OpenMetadata, "delete_lineage_edge", lambda _self, edge: catalog.delete_lineage_edge(edge))
+    monkeypatch.setattr(OpenMetadata, "delete_lineage_edge", lambda _self, edge, **_: catalog.delete_lineage_edge(edge))
     return catalog
 
 
@@ -1428,6 +1452,23 @@ class TestStaleLineage:
         assert drawn_into == {
             stale_catalog.table_id(namespace) for namespace in ("__default__", "clinical-sops", "hr-policies")
         }
+
+    @pytest.mark.parametrize(("status", "reported"), [(403, True), (500, True), (404, False)])
+    def test_a_delete_the_server_rejects_is_reported_and_a_missing_edge_is_not(
+        self, client, stale_catalog, monkeypatch, status, reported
+    ):
+        stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/retired.pdf")
+        monkeypatch.setattr(OpenMetadata, "delete_lineage_edge", REAL_DELETE_LINEAGE_EDGE)
+        source = build_source(client, sourceUriField="source_uri")
+
+        def answer(path):
+            raise api_error(status)
+
+        monkeypatch.setattr(source.metadata.client, "delete", answer)
+        tables_in(source, "om-test-dense")
+        results = list(source.yield_external_table_lineage())
+        assert len([either for either in results if either.left]) == (1 if reported else 0)
+        assert any(either.right for either in results)
 
     def test_an_edge_from_a_file_no_record_cites_is_removed(self, client, stale_catalog):
         retired = stale_catalog.earlier_edge("hr-policies", f"{BUCKET}/hr/retired.pdf")

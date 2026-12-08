@@ -371,7 +371,7 @@ class PineconeSource(CommonNoSQLSource):
             source_id, table_id = edge.fromEntity.id.root, edge.toEntity.id.root
             logger.info("Removing stale lineage from container [%s] to table [%s]", source_id, table_id)
             try:
-                self.metadata.delete_lineage_edge(edge)
+                self.metadata.delete_lineage_edge(edge, raise_on_error=True)
             except Exception as exc:
                 # One failed delete must not cost every namespace its lineage; the next run retries it.
                 yield Either(  # pyright: ignore[reportCallIssue]

@@ -146,7 +146,7 @@ class PineconeClient:
 
     def _namespaces_from_stats(self, index: IndexDescription) -> list[NamespaceStats]:
         body = self._request("POST", f"{self._data_url(index)}/describe_index_stats", json={})
-        # Older API versions named the default namespace "", which is no table name; 2025-10 calls it __default__.
+        # A pod index may list its default namespace as "", which is no table name; see _wire_namespace.
         return [
             NamespaceStats(name=name or DEFAULT_NAMESPACE, record_count=stats.get("vectorCount", 0))
             for name, stats in (body.get("namespaces") or {}).items()
@@ -195,6 +195,17 @@ class PineconeClient:
                 fetched[record_id] = PineconeRecord(id=record_id, metadata=vector.get("metadata") or {})
         return [fetched[record_id] for record_id in ids if record_id in fetched]
 
+    def _wire_namespace(self, index: IndexDescription, namespace: str) -> str:
+        """The name a pod index's data plane knows a namespace by.
+
+        A default namespace listed as "" is ingested as __default__, so it is read back under the name
+        the index itself listed rather than one it may not resolve.
+        """
+        if index.is_serverless or namespace != DEFAULT_NAMESPACE:
+            return namespace
+        listed = self._request("POST", f"{self._data_url(index)}/describe_index_stats", json={}).get("namespaces") or {}
+        return "" if DEFAULT_NAMESPACE not in listed and "" in listed else namespace
+
     def _query_sample(self, index: IndexDescription, namespace: str, limit: int) -> list[PineconeRecord]:
         if not (index.is_dense and index.dimension):
             return []
@@ -204,7 +215,7 @@ class PineconeClient:
             "POST",
             f"{self._data_url(index)}/query",
             json={
-                "namespace": namespace,
+                "namespace": self._wire_namespace(index, namespace),
                 "vector": [component] * index.dimension,
                 "topK": min(limit, QUERY_TOP_K_LIMIT),
                 "includeMetadata": True,
