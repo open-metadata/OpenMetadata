@@ -8,19 +8,19 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.FailedEventResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
-/** A chat notification that would render past its budget fails alone; the next one is sent. */
-@Tag(TestTags.SERIAL)
+/**
+ * A chat notification that would render past its budget fails alone; the next one is sent. The
+ * alert matches only the table of the test's own events.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class ChatRenderBudgetIT {
 
@@ -32,17 +32,20 @@ class ChatRenderBudgetIT {
   void aDescriptionThatWouldRenderPastTheBudgetFailsAndTheNextEventIsSent(TestNamespace ns)
       throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
+      String table = ns.prefix("orders");
       EventSubscription alert =
           AlertFixtures.tableAlert(
               ns,
               "render_budget",
               null,
-              List.of(AlertFixtures.external(SLACK, receiver.url("/slack"))));
-      QuietAlert.settle(alert);
-      String described = FixtureEvents.tableEvents().get(1);
+              List.of(AlertFixtures.external(SLACK, receiver.url("/slack"))),
+              table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
+      String described = FixtureEvents.ownEvent(FixtureEvents.tableEvents().get(1), table);
 
-      FixtureEvents.insert(List.of(describedWith(described, lopsidedTable()), described));
-      DirectTick.run(alert);
+      long inserted =
+          FixtureEvents.insert(List.of(describedWith(described, lopsidedTable()), described));
+      DirectTick.runUntilPast(alert, inserted);
 
       List<FailedEventResponse> failures = failuresOf(alert);
       assertEquals(1, failures.size(), "only the oversized notification fails");

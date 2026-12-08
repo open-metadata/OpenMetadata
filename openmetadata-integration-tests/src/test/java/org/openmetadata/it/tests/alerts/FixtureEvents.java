@@ -1,12 +1,14 @@
 package org.openmetadata.it.tests.alerts;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
@@ -31,7 +33,28 @@ final class FixtureEvents {
     return events;
   }
 
-  static void insert(List<String> events) {
+  /** Stores the events, and returns an offset at or past the last of them. */
+  static long insert(List<String> events) {
     events.forEach(event -> Entity.getCollectionDAO().changeEventDAO().insert(event));
+    return AlertFixtures.latestOffset();
+  }
+
+  /**
+   * The event with an id of its own, dated now, about the table {@code tableFqn}. Other tests store
+   * the same fixtures, so a test that counts what its alert sent, or filters by table, uses its own.
+   */
+  static String ownEvent(String event, String tableFqn) {
+    ObjectNode node = (ObjectNode) JsonUtils.readTree(event);
+    ObjectNode entity = (ObjectNode) JsonUtils.readTree(node.get("entity").asText());
+    entity.put("fullyQualifiedName", tableFqn);
+    node.put("id", UUID.randomUUID().toString());
+    node.put("timestamp", System.currentTimeMillis());
+    node.put("entityFullyQualifiedName", tableFqn);
+    node.put("entity", entity.toString());
+    return node.toString();
+  }
+
+  static String idOf(String event) {
+    return JsonUtils.readTree(event).get("id").asText();
   }
 }
