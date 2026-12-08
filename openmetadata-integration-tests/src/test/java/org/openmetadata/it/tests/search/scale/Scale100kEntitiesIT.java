@@ -24,6 +24,7 @@ import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
@@ -41,7 +42,7 @@ import org.openmetadata.service.Entity;
 @Tag(TestTags.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class Scale100kEntitiesIT {
 
   // Cohort size and reindex timeout are tunable so a CI matrix can sweep sizes (e.g. 100k, 500k)

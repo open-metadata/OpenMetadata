@@ -40,8 +40,11 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.tests.BaseEntityIT;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -83,8 +86,12 @@ import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
  * for webhook destinations and filtering rules.
  *
  * <p>Migrated from: org.openmetadata.service.resources.events.EventSubscriptionResourceTest
+ *
+ * <p>Some tests store alert rows behind the server, which the webhook secrets migration reads and
+ * may rewrite, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
 @Execution(ExecutionMode.CONCURRENT)
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 public class EventSubscriptionResourceIT
     extends BaseEntityIT<EventSubscription, CreateEventSubscription> {
 
