@@ -89,7 +89,7 @@ import org.openmetadata.service.search.SearchRepository;
 @Execution(ExecutionMode.SAME_THREAD)
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-public class AppsResourceSerialIT {
+public class AppsTriggerAndFailedUninstallIT {
 
   @BeforeAll
   static void setup() {
