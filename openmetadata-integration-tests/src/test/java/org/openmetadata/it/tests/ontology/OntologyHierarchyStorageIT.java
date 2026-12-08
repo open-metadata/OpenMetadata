@@ -18,11 +18,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.tests.ontology.OntologyCaptureFixture.Fixture;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
@@ -39,30 +39,25 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.OntologyValidationException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ListFilter;
-import org.openmetadata.service.jdbi3.OntologyAxiomRepository;
-import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyHierarchyStorageIT {
   @Test
-  void incomingInverseDeclarationsHaveTheSameRulesForPreviewSaveAndCapture() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void incomingInverseDeclarationsHaveTheSameRulesForPreviewSaveAndCapture(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var customer = concept(fixture, "Customer");
           final var party = concept(fixture, "Party");
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var property = properties.create(null, property(fixture, "p"));
           properties.create(
               null,
               property(fixture, "q")
                   .withInverse(property.getIri())
                   .withCharacteristics(Set.of(RelationshipCharacteristic.TRANSITIVE)));
-          final var axioms = new OntologyAxiomRepository();
+          final var axioms = fixture.axioms;
           final var restriction =
               subclass(customer)
                   .withExpressions(
@@ -88,10 +83,9 @@ class OntologyHierarchyStorageIT {
   }
 
   @Test
-  void previewsDoNotWaitForWriters() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void previewsDoNotWaitForWriters(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var customer = concept(fixture, "Customer");
           final var party = concept(fixture, "Party");
@@ -104,8 +98,7 @@ class OntologyHierarchyStorageIT {
                   .ontologyStateDAO()
                   .lock(fixture.ontology.getId());
               final var preview =
-                  readers.submit(
-                      () -> new OntologyAxiomRepository().validate(subclass(customer, party)));
+                  readers.submit(() -> fixture.axioms.validate(subclass(customer, party)));
               assertTrue(preview.get(3, TimeUnit.SECONDS).getValid());
             } finally {
               fixture.handle.rollback();
@@ -117,14 +110,13 @@ class OntologyHierarchyStorageIT {
   }
 
   @Test
-  void unrelatedInvalidDefinitionsDoNotBlockEditingOrRepair() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void unrelatedInvalidDefinitionsDoNotBlockEditingOrRepair(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final var customer = concept(fixture, "Customer");
           final var party = concept(fixture, "Party");
-          final var axioms = new OntologyAxiomRepository();
+          final var axioms = fixture.axioms;
           final var invalid = subclass(customer, party).withSubjectIri(URI.create("urn:missing"));
           axioms.setFullyQualifiedName(invalid);
           axioms.getDao().insert(invalid, invalid.getFullyQualifiedName());
@@ -149,14 +141,13 @@ class OntologyHierarchyStorageIT {
   }
 
   @Test
-  void previewsUseTheWholeWorkingHierarchyWithoutChangingRowsOrRevisions() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void previewsUseTheWholeWorkingHierarchyWithoutChangingRowsOrRevisions(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           var customer = concept(fixture, "Customer");
           var party = concept(fixture, "Party");
-          var axioms = new OntologyAxiomRepository();
+          var axioms = fixture.axioms;
           var parents = axioms.create(null, subclass(customer, party));
           var states = fixture.handle.attach(CollectionDAO.class).ontologyStateDAO();
           var revision = states.get(fixture.ontology.getId()).getWorkingRevision();
@@ -173,15 +164,14 @@ class OntologyHierarchyStorageIT {
   }
 
   @Test
-  void hierarchyReadsAreDerivedAndReferencesProtectDeclarations() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void hierarchyReadsAreDerivedAndReferencesProtectDeclarations(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           var customer = concept(fixture, "Customer");
           var party = concept(fixture, "Party");
           var legal = concept(fixture, "LegalEntity");
-          var axioms = new OntologyAxiomRepository();
+          var axioms = fixture.axioms;
           var parents = axioms.create(null, subclass(customer, party, legal));
           var fields = fixture.concepts.getFields("superClasses,subClasses");
           var current = fixture.concepts.get(null, customer.getId(), fields);
@@ -251,10 +241,9 @@ class OntologyHierarchyStorageIT {
   }
 
   @Test
-  void concurrentOppositeEdgesCannotCommitACycleEvenWithAnOlderReadSnapshot() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void concurrentOppositeEdgesCannotCommitACycleEvenWithAnOlderReadSnapshot(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           var first = concept(fixture, "First");
           var second = concept(fixture, "Second");
@@ -273,7 +262,7 @@ class OntologyHierarchyStorageIT {
   }
 
   private static int insertAfterRead(Fixture fixture, OntologyAxiom axiom, CountDownLatch ready) {
-    var axioms = new OntologyAxiomRepository();
+    var axioms = fixture.axioms;
     try {
       return fixture.ontologies.executeInTransaction(
           () -> {

@@ -15,30 +15,28 @@ package org.openmetadata.it.tests.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.when;
-import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.migrate;
-import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.withDatabase;
 
 import java.net.URI;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.MockedStatic;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.factories.GlossaryTermTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.JdbiDecoratorStack;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyRelease;
@@ -54,16 +52,10 @@ import org.openmetadata.schema.type.TaskReviewVote;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
-import org.openmetadata.service.jdbi3.OntologyRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.jdbi3.UserRepository;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReleaseReviewReader.View;
 import org.openmetadata.service.ontology.OntologyReview;
-import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -71,16 +63,14 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * the way {@link TaskRepository#storeEntity} stores them: {@code about} and the people on the task
  * live in relationship rows, not in the task JSON.
  */
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyReleaseReviewListIT {
   private static final int DEFAULT_PAGE_SIZE = 25;
 
   @Test
-  void eachViewListsTheCallersOpenReviewsNewestFirst() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void eachViewListsTheCallersOpenReviewsNewestFirst(TestNamespace ns) {
     withReviews(
-        dialect,
+        ns,
         reviews -> {
           User requester = reviews.user("requester");
           User alice = reviews.user("alice");
@@ -102,10 +92,9 @@ class OntologyReleaseReviewListIT {
   }
 
   @Test
-  void theCallersGlossaryApprovalsAreNeverReadToListTheirReleaseReview() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void theCallersGlossaryApprovalsAreNeverReadToListTheirReleaseReview(TestNamespace ns) {
     withReviews(
-        dialect,
+        ns,
         reviews -> {
           User requester = reviews.user("requester");
           User steward = reviews.user("steward");
@@ -127,10 +116,9 @@ class OntologyReleaseReviewListIT {
   }
 
   @Test
-  void aSupersededReviewTaskIsNotListed() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aSupersededReviewTaskIsNotListed(TestNamespace ns) {
     withReviews(
-        dialect,
+        ns,
         reviews -> {
           User requester = reviews.user("requester");
           User steward = reviews.user("steward");
@@ -149,10 +137,9 @@ class OntologyReleaseReviewListIT {
   }
 
   @Test
-  void anOntologyFilterListsOnlyThatOntologysReviewsInEachView() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void anOntologyFilterListsOnlyThatOntologysReviewsInEachView(TestNamespace ns) {
     withReviews(
-        dialect,
+        ns,
         reviews -> {
           User requester = reviews.user("requester");
           User alice = reviews.user("alice");
@@ -170,10 +157,9 @@ class OntologyReleaseReviewListIT {
   }
 
   @Test
-  void anArchivedOntologysOpenReviewIsNotListed() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void anArchivedOntologysOpenReviewIsNotListed(TestNamespace ns) {
     withReviews(
-        dialect,
+        ns,
         reviews -> {
           User requester = reviews.user("requester");
           User alice = reviews.user("alice");
@@ -198,31 +184,20 @@ class OntologyReleaseReviewListIT {
         .withTimestamp(1L);
   }
 
-  private static void withReviews(ConnectionType dialect, Consumer<Reviews> test) {
-    withDatabase(
-        handle -> {
-          migrate(handle, dialect);
-          final var registry = EntityRegistrySnapshot.capture();
-          Entity.setCollectionDAO(handle.getJdbi().onDemand(CollectionDAO.class));
-          Entity.setEntityRelationshipRepository(
-              new EntityRelationshipRepository(Entity.getCollectionDAO()));
-          DatasourceConfig datasource = mock(DatasourceConfig.class);
-          when(datasource.isMySQL()).thenReturn(dialect == ConnectionType.MYSQL);
-          try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class);
-              MockedStatic<DatasourceConfig> config = mockStatic(DatasourceConfig.class)) {
-            config.when(DatasourceConfig::getInstance).thenReturn(datasource);
-            new UserRepository();
-            new OntologyRepository();
-            test.accept(
-                new Reviews(
-                    handle.getJdbi(),
-                    subjects,
-                    new OntologyReleaseRepository(),
-                    new TaskRepository()));
-          } finally {
-            registry.restore();
-          }
-        });
+  /**
+   * Users, ontologies, releases and tasks of the test's own on the server's database. The caller of
+   * each listing is one of those users, so only the test's own reviews can match. The mocked subject
+   * lookup is bound to the test thread only.
+   */
+  private static void withReviews(TestNamespace ns, Consumer<Reviews> test) {
+    try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class)) {
+      test.accept(
+          new Reviews(
+              ns,
+              subjects,
+              (OntologyReleaseRepository) Entity.getEntityRepository(Entity.ONTOLOGY_RELEASE),
+              (TaskRepository) Entity.getEntityRepository(Entity.TASK)));
+    }
   }
 
   private record Row(String release, UUID task) {}
@@ -255,22 +230,24 @@ class OntologyReleaseReviewListIT {
   }
 
   private static final class Reviews {
-    private final String run = UUID.randomUUID().toString().substring(0, 8);
+    private final TestNamespace ns;
+    private final String run;
     private final Map<UUID, String> labels = new HashMap<>();
     private final Map<UUID, OntologyRelease> releasesByTask = new HashMap<>();
-    private final Jdbi jdbi;
     private final MockedStatic<SubjectContext> subjects;
     private final OntologyReleaseRepository releases;
     private final TaskRepository tasks;
     private final Ontology ontology;
+    private Glossary glossary;
     private long revision;
 
     private Reviews(
-        Jdbi jdbi,
+        TestNamespace ns,
         MockedStatic<SubjectContext> subjects,
         OntologyReleaseRepository releases,
         TaskRepository tasks) {
-      this.jdbi = jdbi;
+      this.ns = ns;
+      this.run = ns.shortPrefix(ns.uniqueShortId());
       this.subjects = subjects;
       this.releases = releases;
       this.tasks = tasks;
@@ -388,18 +365,15 @@ class OntologyReleaseReviewListIT {
           reviewers);
     }
 
+    /**
+     * The glossary and its term go through the API: a term row stored without its glossary would
+     * break every listing of glossary terms on the shared server.
+     */
     UUID glossaryApproval(String label, User requester, User steward) {
-      String name = label + run;
-      GlossaryTerm term =
-          new GlossaryTerm()
-              .withId(UUID.randomUUID())
-              .withName(name)
-              .withFullyQualifiedName("Business" + run + "." + name)
-              .withDescription(name)
-              .withVersion(0.1)
-              .withUpdatedAt(1L)
-              .withUpdatedBy("admin");
-      Entity.getCollectionDAO().glossaryTermDAO().insert(term, term.getFullyQualifiedName());
+      if (glossary == null) {
+        glossary = GlossaryTestFactory.createSimple(ns);
+      }
+      GlossaryTerm term = GlossaryTermTestFactory.createWithName(ns, glossary, label);
       UUID taskId = UUID.randomUUID();
       store(
           openApproval(taskId, requester),
@@ -433,21 +407,21 @@ class OntologyReleaseReviewListIT {
           .toList();
     }
 
+    /** The statements of this thread only: a listing runs on its caller's thread. */
     Listing listing(View view, User caller) {
-      SqlStatements statements = jdbi.getConfig(SqlStatements.class);
-      SqlLogger previous = statements.getSqlLogger();
-      List<String> executed = new ArrayList<>();
-      statements.setSqlLogger(
+      Thread owner = Thread.currentThread();
+      List<String> executed = new CopyOnWriteArrayList<>();
+      SqlLogger recorder =
           new SqlLogger() {
             @Override
             public void logBeforeExecution(StatementContext context) {
-              executed.add(context.getRenderedSql() + " " + context.getBinding());
+              if (Thread.currentThread() == owner) {
+                executed.add(context.getRenderedSql() + " " + context.getBinding());
+              }
             }
-          });
-      try {
+          };
+      try (var ignored = JdbiDecoratorStack.addSqlLogger(Entity.getJdbi(), recorder)) {
         return new Listing(list(view, caller), executed, Map.copyOf(labels));
-      } finally {
-        statements.setSqlLogger(previous);
       }
     }
 
