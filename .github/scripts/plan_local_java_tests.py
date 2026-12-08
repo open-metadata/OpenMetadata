@@ -245,6 +245,29 @@ def is_pattern(test: str) -> bool:
     return any(char in test for char in "*?[/")
 
 
+JAVA_PACKAGE = re.compile(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*")
+
+
+def it_package_problems(area: dict[str, Any]) -> list[str]:
+    """An area's `itPackage` (one package or a list) must be a Java package name equal to its
+    `context` or below it; an area with no `context` has no `itPackage`."""
+    context = area.get("context")
+    packages = area.get("itPackage", [])
+    packages = [packages] if isinstance(packages, str) else packages
+    problem = (
+        f"is not a Java package inside its context '{context}'"
+        if context
+        else "needs a context"
+    )
+    return [
+        f"area '{area['name']}': itPackage '{package}' {problem}"
+        for package in packages
+        if context is None
+        or not JAVA_PACKAGE.fullmatch(package)
+        or not (package == context or package.startswith(f"{context}."))
+    ]
+
+
 def ant_to_fnmatch(pattern: str) -> str:
     """A failsafe <exclude> as an fnmatch pattern over paths under the IT source root."""
     return pattern.replace("**/", "*")
@@ -1498,7 +1521,8 @@ class Planner:
 
 def map_rule_problems(repo: Repo, impact_map: dict[str, Any]) -> list[str]:
     """Rules the map breaks by itself: engines and profiles the IT pom lacks, missing
-    generated-source paths, single test names, and rule patterns that match nothing."""
+    generated-source paths, single test names, IT packages outside their context, and rule
+    patterns that match nothing."""
     maven = impact_map["maven"]
     module = maven["integrationTestModule"]
     areas = impact_map["areas"]
@@ -1548,6 +1572,7 @@ def map_rule_problems(repo: Repo, impact_map: dict[str, Any]) -> list[str]:
             for pattern in area["tests"]
             if not is_pattern(pattern)
         ]
+        problems += it_package_problems(area)
     for rule in impact_map.get("testEngines", []):
         check_tests("testEngines", rule.get("tests", []))
         problems += [
