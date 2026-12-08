@@ -15,13 +15,12 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
-import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
 import { many, uid } from '../fixtures/entities';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
-import { mountApp, serveShellChrome } from './appMode';
+import { mountApp, serveObservability, serveShellChrome } from './appMode';
 
 const mountInAiMode = (url: string) => mountApp(url, DefaultAppMode.AI);
 
@@ -113,46 +112,6 @@ describe('AI app mode › URL handling', suiteTimeout(120_000), () => {
     expect(currentUrl()).toBe('/');
   });
 });
-
-/**
- * What the observability pages load: no reports, no incident groups, no
- * glossaries.
- */
-const serveObservability = () => {
-  // Every dataQualityReport request, GET or the POST batch.
-  const reportRequests: string[] = [];
-  worker.use(
-    http.all(
-      '/api/v1/dataQuality/testSuites/dataQualityReport*',
-      ({ request }) => {
-        reportRequests.push(`${request.method} ${request.url}`);
-      }
-    ),
-    http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
-      HttpResponse.json({ data: [], metadata: {} })
-    ),
-    http.post(
-      '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
-      async ({ request }) => {
-        const batch = (await request.json()) as DataQualityReportBatchRequest;
-
-        return HttpResponse.json({
-          results: batch.requests.map(({ key }) => ({
-            key,
-            report: { data: [], metadata: {} },
-          })),
-        });
-      }
-    ),
-    http.get(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
-      () => HttpResponse.json(EMPTY_LIST)
-    ),
-    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
-  );
-
-  return reportRequests;
-};
 
 describe(
   'AI app mode › cold boot with the installed-apps fetch in flight',

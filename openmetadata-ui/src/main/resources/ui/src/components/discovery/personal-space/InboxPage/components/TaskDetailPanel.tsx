@@ -108,6 +108,7 @@ import {
 } from '../useTaskAboutEntity';
 import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
+import TaskAgentEvidence from './TaskAgentEvidence';
 import TaskAssetCard from './TaskAssetCard';
 import TaskDetailHeader from './TaskDetailHeader';
 import TaskDetailMembership, {
@@ -1021,6 +1022,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         ) : (
           getDetailSummary()
         )}
+        <TaskAgentEvidence task={task} />
         <TaskReviewVotes currentUserId={currentUserId} task={task} />
       </>
     );

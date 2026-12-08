@@ -1,9 +1,22 @@
+import { ButtonUtility } from '@/components/base/buttons/button-utility';
 import { CloseButton } from '@/components/base/buttons/close-button';
+import { useOverflowEdges } from '@/hooks/use-overflow-edges';
+import { useCoreTranslation } from '@/i18n/useCoreTranslation';
+import { XClose } from '@/icons';
 import { cx } from '@/utils/cx';
 import {
   type ComponentPropsWithRef,
+  type ComponentPropsWithoutRef,
+  type CSSProperties,
+  createContext,
+  forwardRef,
+  type MutableRefObject,
   type ReactNode,
   type RefAttributes,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
 } from 'react';
 import type {
   DialogProps as AriaDialogProps,
@@ -16,6 +29,49 @@ import {
   Modal as AriaModal,
   ModalOverlay as AriaModalOverlay,
 } from 'react-aria-components';
+
+/**
+ * - `default`: the bare panel used by previews, feeds and filters.
+ * - `floating`: the creation drawer from the side drawer guide — inset 12px,
+ *   radius 16, light scrim; fixed 72px header and footer around a 24px-padded
+ *   body, with edge shadows while the body hides content. Edge to edge below
+ *   768px.
+ */
+export type SlideoutMenuVariant = 'default' | 'floating';
+
+interface SlideoutLayout {
+  isFloating: boolean;
+  edges: { start: boolean; end: boolean };
+  setEdges: (edges: { start: boolean; end: boolean }) => void;
+}
+
+const SlideoutLayoutContext = createContext<SlideoutLayout>({
+  isFloating: false,
+  edges: { start: false, end: false },
+  setEdges: () => undefined,
+});
+
+// Mounted inside the Dialog so Header and Footer can shadow the edges that
+// Content reports as scrolled.
+const SlideoutLayoutProvider = ({
+  isFloating,
+  children,
+}: {
+  isFloating: boolean;
+  children: ReactNode;
+}) => {
+  const [edges, setEdges] = useState({ start: false, end: false });
+  const value = useMemo(
+    () => ({ isFloating, edges, setEdges }),
+    [isFloating, edges]
+  );
+
+  return (
+    <SlideoutLayoutContext.Provider value={value}>
+      {children}
+    </SlideoutLayoutContext.Provider>
+  );
+};
 
 interface ModalOverlayProps
   extends AriaModalOverlayProps,
@@ -79,6 +135,23 @@ export const Dialog = (props: DialogProps) => (
 );
 Dialog.displayName = 'Dialog';
 
+const variantStyles: Record<
+  SlideoutMenuVariant,
+  { overlay?: string; modal?: string; dialog?: string }
+> = {
+  default: {},
+  // Header, Content and Footer carry their own rules, so the dialog stops
+  // spacing and scrolling them; only Content scrolls.
+  floating: {
+    overlay: 'tw:pl-0 tw:md:p-3 tw:bg-overlay/30',
+    modal: 'tw:max-w-full tw:shadow-2xl tw:md:rounded-2xl',
+    dialog:
+      'tw:items-stretch tw:gap-0 tw:overflow-hidden tw:outline-0 tw:border-l tw:border-secondary tw:md:rounded-2xl tw:md:border',
+  },
+};
+
+const FLOATING_DEFAULT_WIDTH = 560;
+
 interface SlideoutMenuProps
   extends Omit<AriaModalOverlayProps, 'children'>,
     RefAttributes<HTMLDivElement> {
@@ -88,7 +161,10 @@ interface SlideoutMenuProps
     | ReactNode
     | ((children: AriaModalRenderProps & { close: () => void }) => ReactNode);
   dialogClassName?: string;
+  /** Max width. `floating` defaults to 560 and applies it from 768px up. */
   width?: number | string;
+  /** @default 'default' */
+  variant?: SlideoutMenuVariant;
 }
 
 const Menu = ({
@@ -97,29 +173,52 @@ const Menu = ({
   children,
   dialogClassName,
   width,
+  variant = 'default',
   ...props
 }: SlideoutMenuProps) => {
+  const styles = variantStyles[variant];
+  const isFloating = variant === 'floating';
+  const floatingWidth = width ?? FLOATING_DEFAULT_WIDTH;
+  const callerClassName = (
+    state: AriaModalRenderProps & { defaultClassName: string | undefined }
+  ) =>
+    typeof props.className === 'function'
+      ? props.className(state)
+      : props.className;
+  // `floating` caps the width only from 768px, so below it the drawer goes edge to edge.
+  const floatingStyle = {
+    '--slideout-width':
+      typeof floatingWidth === 'number' ? `${floatingWidth}px` : floatingWidth,
+  } as CSSProperties;
+  const defaultStyle = width === undefined ? undefined : { maxWidth: width };
+
   return (
-    <ModalOverlay aria-label={ariaLabel} {...props}>
+    <ModalOverlay
+      aria-label={ariaLabel}
+      {...props}
+      className={(state) => cx(styles.overlay, callerClassName(state))}>
       <Modal
         className={(state) =>
           cx(
-            typeof props.className === 'function'
-              ? props.className(state)
-              : props.className
+            styles.modal,
+            isFloating && 'tw:md:max-w-(--slideout-width)',
+            callerClassName(state)
           )
         }
-        style={width !== undefined ? { maxWidth: width } : undefined}>
+        style={isFloating ? floatingStyle : defaultStyle}>
         {(state) => (
           <Dialog
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
-            className={dialogClassName}>
-            {({ close }) => {
-              return typeof children === 'function'
-                ? children({ ...state, close })
-                : children;
-            }}
+            className={cx(styles.dialog, dialogClassName)}
+            data-variant={variant}>
+            {({ close }) => (
+              <SlideoutLayoutProvider isFloating={isFloating}>
+                {typeof children === 'function'
+                  ? children({ ...state, close })
+                  : children}
+              </SlideoutLayoutProvider>
+            )}
           </Dialog>
         )}
       </Modal>
@@ -128,19 +227,44 @@ const Menu = ({
 };
 Menu.displayName = 'SlideoutMenu';
 
-const Content = ({ role = 'main', ...props }: ComponentPropsWithRef<'div'>) => {
-  return (
-    <div
-      role={role}
-      {...props}
-      className={cx(
-        // `relative` clips absolute descendants (hidden inputs) here, not in the scrolling dialog.
-        'tw:relative tw:flex tw:size-full tw:flex-col tw:gap-6 tw:overflow-y-auto tw:overscroll-auto tw:px-4 tw:md:px-6',
-        props.className
-      )}
-    />
-  );
-};
+const Content = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(
+  function SlideoutContent({ role = 'main', ...props }, forwardedRef) {
+    const { isFloating, setEdges } = useContext(SlideoutLayoutContext);
+    const { ref: edgesRef, edges } = useOverflowEdges(isFloating, 'y');
+
+    useEffect(() => {
+      if (isFloating) {
+        setEdges(edges);
+      }
+    }, [isFloating, edges, setEdges]);
+
+    // Assigned by hand rather than with `mergeRefs`: app tests mock
+    // `@react-aria/utils` down to the one export they need.
+    const attachRef = (element: HTMLDivElement | null) => {
+      (edgesRef as MutableRefObject<HTMLDivElement | null>).current = element;
+      if (typeof forwardedRef === 'function') {
+        forwardedRef(element);
+      } else if (forwardedRef) {
+        forwardedRef.current = element;
+      }
+    };
+
+    return (
+      <div
+        role={role}
+        {...props}
+        className={cx(
+          // `relative` clips absolute descendants (hidden inputs) here, not in the scrolling dialog.
+          'tw:relative tw:flex tw:size-full tw:flex-col tw:gap-6 tw:overflow-y-auto tw:overscroll-auto tw:px-4 tw:md:px-6',
+          isFloating &&
+            'tw:min-h-0 tw:flex-1 tw:overscroll-contain tw:p-6 tw:md:px-6',
+          props.className
+        )}
+        ref={attachRef}
+      />
+    );
+  }
+);
 Content.displayName = 'SlideoutContent';
 
 interface SlideoutHeaderProps extends ComponentPropsWithRef<'header'> {
@@ -159,40 +283,76 @@ const Header = ({
   closeButtonTestId,
   ...props
 }: SlideoutHeaderProps) => {
+  const { t } = useCoreTranslation();
+  const { isFloating, edges } = useContext(SlideoutLayoutContext);
+
   return (
     <header
       {...props}
       className={cx(
-        'tw:relative tw:z-1 tw:w-full tw:px-4 tw:pt-6 tw:md:px-6 tw:pr-8',
+        isFloating
+          ? 'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:w-full tw:shrink-0 tw:items-center tw:gap-3 tw:border-b tw:border-secondary tw:py-4 tw:pr-5 tw:pl-6 tw:text-primary tw:transition-shadow'
+          : 'tw:relative tw:z-1 tw:w-full tw:px-4 tw:pt-6 tw:md:px-6 tw:pr-8',
+        isFloating && edges.start && 'tw:shadow-edge-top',
         className
-      )}>
-      {children}
-      {showCloseButton && (
-        <CloseButton
-          className="tw:absolute tw:top-1/2 tw:right-3 tw:shrink-0 tw:-translate-y-1/2"
-          data-testid={closeButtonTestId}
-          size="md"
-          onClick={onClose}
-        />
       )}
+      data-scrolled={isFloating ? edges.start : undefined}>
+      {children}
+      {showCloseButton &&
+        (isFloating ? (
+          // Inline after the caller's actions (hint toggle, ⋯ menu), the guide's order.
+          <ButtonUtility
+            className="tw:shrink-0"
+            color="tertiary"
+            data-testid={closeButtonTestId}
+            icon={XClose}
+            size="lg"
+            tooltip={t('label.close')}
+            onPress={onClose}
+          />
+        ) : (
+          <CloseButton
+            className="tw:absolute tw:top-1/2 tw:right-3 tw:shrink-0 tw:-translate-y-1/2"
+            data-testid={closeButtonTestId}
+            size="md"
+            onClick={onClose}
+          />
+        ))}
     </header>
   );
 };
 Header.displayName = 'SlideoutHeader';
 
 const Footer = (props: ComponentPropsWithRef<'footer'>) => {
+  const { isFloating, edges } = useContext(SlideoutLayoutContext);
+
   return (
     <footer
       {...props}
       className={cx(
         'tw:w-full tw:border-t tw:border-subtle tw:p-4 tw:md:px-6',
+        isFloating &&
+          'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:shrink-0 tw:items-center tw:gap-3 tw:border-secondary tw:px-6 tw:py-4 tw:transition-shadow',
+        isFloating && edges.end && 'tw:shadow-edge-bottom',
         props.className
       )}
+      data-scrolled={isFloating ? edges.end : undefined}
     />
   );
 };
 Footer.displayName = 'SlideoutFooter';
 
+/**
+ * **What it is:** a side drawer with `SlideoutMenu.Header`, `.Content` and `.Footer`.
+ *
+ * **Use for** detail, history or a secondary form while the page stays visible. **Don't** hand-roll a
+ * fixed `div` with a backdrop.
+ *
+ * **Variant:** `variant="floating"` is the side drawer guide's creation drawer (app forms get it
+ * through `useFormDrawer`); `default` for detail and history.
+ *
+ * **In AI mode:** `width` 520–640; header with a 16/600 title and a 14/400 secondary subtitle.
+ */
 const SlideoutMenu = Menu as typeof Menu & {
   Trigger: typeof AriaDialogTrigger;
   Content: typeof Content;

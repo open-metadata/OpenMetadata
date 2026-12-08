@@ -44,7 +44,6 @@ import { ProfileExecutionSource } from '../../../../observability/profiler/Execu
 import { MetricChartType } from '../../ProfilerDashboard/profilerDashboard.interface';
 import ProfilerStateWrapper from '../../ProfilerStateWrapper/ProfilerStateWrapper.component';
 import { useTableProfiler } from '../TableProfilerProvider';
-import './custom-metric-graphs.style.less';
 import {
   CustomMetricGraphsProps,
   MenuOptions,

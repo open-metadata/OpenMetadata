@@ -48,7 +48,6 @@ import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import CopyButton from '../../common/CopyButton/CopyButton';
 import QueryCardExtraOption from './QueryCardExtraOption/QueryCardExtraOption.component';
 import QueryUsedByOtherTable from './QueryUsedByOtherTable/QueryUsedByOtherTable.component';
-import './table-queries.style.less';
 import { QueryCardProp } from './TableQueries.interface';
 
 const SchemaEditor = withSuspenseFallback(
@@ -223,10 +222,10 @@ const QueryCard: FC<QueryCardProp> = ({
         {/* Light values reproduce the antd Card head this replaced. */}
         <Card
           className={classNames(
-            'query-card-container tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums',
-            { selected: selectedId === query?.id },
+            'tw:cursor-pointer tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums',
             className
           )}
+          isSelected={selectedId === query?.id}
           onClick={handleCardClick}>
           <div
             className={classNames(
@@ -252,7 +251,7 @@ const QueryCard: FC<QueryCardProp> = ({
             <Box
               inline
               align="center"
-              className="layout-space layout-space-horizontal query-entity-button"
+              className="layout-space layout-space-horizontal tw:absolute tw:top-20 tw:right-4 tw:z-10"
               gap={2}
               itemClassName="layout-space-item">
               <ButtonUtility
@@ -270,7 +269,7 @@ const QueryCard: FC<QueryCardProp> = ({
 
             <div
               className={classNames(
-                'sql-editor-container',
+                'tw:overflow-hidden tw:rounded-br-sm',
                 !isExpanded && {
                   'h-max-24': !isAllowExpand,
                   'h-24': !isEditMode,

@@ -10,11 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { Role } from '../../../generated/entity/teams/role';
+import {
+  AUTHORIZER_CONFIG,
+  SecurityConfig,
+  SecurityWrites,
+  serveSecurityConfig,
+} from '../fixtures/securityConfig';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource } from './platformSettings';
@@ -34,14 +38,7 @@ const EXISTING_OKTA_CONFIG = {
     jwtPrincipalClaims: ['email'],
     enableSelfSignup: true,
   },
-  authorizerConfiguration: {
-    className: 'org.openmetadata.service.security.DefaultAuthorizer',
-    containerRequestFilter: 'org.openmetadata.service.security.JwtFilter',
-    adminPrincipals: ['admin'],
-    principalDomain: 'open-metadata.org',
-    enforcePrincipalDomain: false,
-    enableSecureSocketConnection: false,
-  },
+  authorizerConfiguration: AUTHORIZER_CONFIG,
 };
 
 const BASIC_CONFIG = {
@@ -82,91 +79,9 @@ const EXISTING_LDAP_CONFIG = {
   },
 };
 
-interface SecurityConfig {
-  authenticationConfiguration: Record<string, unknown>;
-  authorizerConfiguration: typeof EXISTING_OKTA_CONFIG.authorizerConfiguration;
-}
-
 const SAML_ENTITY_ID =
   'https://sts.example.com/00000000-0000-0000-0000-000000000000/';
 const SAML_METADATA = `<?xml version="1.0" encoding="utf-8"?><EntityDescriptor entityID="${SAML_ENTITY_ID}" xmlns="urn:oasis:names:tc:SAML:2.0:metadata"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>MIICsDCCAhmgAwIBAgIJAKqMqMqMqMqMMA0GCSqGSIb3DQEBCwUA</X509Certificate></X509Data></KeyInfo></KeyDescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.example.com/00000000-0000-0000-0000-000000000000/saml2" /></IDPSSODescriptor></EntityDescriptor>`;
-
-const ROLES: Role[] = [
-  {
-    id: 'role-data-consumer',
-    name: 'DataConsumer',
-    displayName: 'Data Consumer',
-    fullyQualifiedName: 'DataConsumer',
-    policies: [],
-  },
-  {
-    id: 'role-data-steward',
-    name: 'DataSteward',
-    displayName: 'Data Steward',
-    fullyQualifiedName: 'DataSteward',
-    policies: [],
-  },
-];
-
-interface SecurityWrites {
-  puts: SecurityConfig[];
-  patches: Operation[][];
-  roleSearches: string[];
-  current: () => SecurityConfig;
-}
-
-/**
- * The security configuration as the server keeps it: PUT stores and returns
- * it, a JSON Patch applies to it (204); validation passes.
- */
-const serveSecurityConfig = (initial: SecurityConfig): SecurityWrites => {
-  let current = structuredClone(initial);
-  const writes: SecurityWrites = {
-    puts: [],
-    patches: [],
-    roleSearches: [],
-    current: () => current,
-  };
-  worker.use(
-    http.get('/api/v1/system/security/config', () =>
-      HttpResponse.json(current)
-    ),
-    http.put('/api/v1/system/security/config', async ({ request }) => {
-      current = (await request.json()) as SecurityConfig;
-      writes.puts.push(current);
-
-      return HttpResponse.json(current);
-    }),
-    http.patch('/api/v1/system/security/config', async ({ request }) => {
-      const ops = (await request.json()) as Operation[];
-      writes.patches.push(ops);
-      current = applyPatch(structuredClone(current), ops).newDocument;
-
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.post('/api/v1/system/security/validate', () =>
-      HttpResponse.json({
-        status: 'success',
-        message: 'ok',
-        results: [],
-        errors: [],
-      })
-    ),
-    http.get('/api/v1/roles/search', ({ request }) => {
-      const q = new URL(request.url).searchParams.get('q')?.toLowerCase();
-      if (q) {
-        writes.roleSearches.push(q);
-      }
-      const data = ROLES.filter(
-        ({ name }) => !q || name.toLowerCase().includes(q)
-      );
-
-      return HttpResponse.json({ data, paging: { total: data.length } });
-    })
-  );
-
-  return writes;
-};
 
 const ssoField = (path: string) => page.getByCSS(`[id="root/${path}"]`);
 
@@ -337,6 +252,20 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
 
     await expect.element(clientId).toHaveValue('okta-client-id');
     expect(writes.puts).toHaveLength(0);
+  });
+
+  test('an existing configuration shows its client type but does not let it change', async () => {
+    serveSecurityConfig(EXISTING_OKTA_CONFIG);
+    await openSso();
+
+    await userEvent.click(page.getByTestId('sso-tab-configure'));
+    const publicClient = page.getByRole('radio', { name: /^public$/i });
+
+    await expect.element(publicClient).toBeChecked();
+    await expect.element(publicClient).toBeDisabled();
+    await expect
+      .element(page.getByRole('radio', { name: /^confidential$/i }))
+      .toBeDisabled();
   });
 
   test('Test Login opens as a sub page and Back keeps the edited values', async () => {

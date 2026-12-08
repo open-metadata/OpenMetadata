@@ -1,0 +1,258 @@
+import { Meta, Unstyled } from '@storybook/addon-docs/blocks';
+import { Box } from '../components/base/box/box';
+import { Card } from '../components/base/card/card';
+import { Typography } from '../components/foundations/typography';
+
+<Meta title="Foundations/Typography rules" />
+
+# Typography rules — OpenMetadata & Collate
+
+**Default text: 14px, Regular (400).** Use anything else only when the tables below say so.
+
+The font is **Inter** (`--font-body`, `--font-display`); code uses **Geist Mono** (`--font-mono`).
+Every size below is a `Typography` `size` value, and the same name with a `tw:` prefix is the
+utility class (`size="text-sm"` ⇔ `tw:text-sm`, `size="display-xs"` ⇔ `tw:text-display-xs`). Each
+size carries its own line height from `styles/globals.css`.
+
+## Sizes
+
+| Size      | `Typography size` / class | Line height | Use for                                                                          |
+| --------- | ------------------------- | ----------- | -------------------------------------------------------------------------------- |
+| **12px**  | `text-xs`                 | 18px        | Metadata, timestamps, counts, table column headers, badges, tags, tooltips       |
+| **14px**  | `text-sm`                 | 20px        | **Default.** Body, descriptions, table cells, labels, buttons, tabs, card titles |
+| **16px**  | `text-md`                 | 24px        | Subsection headings, modal and drawer titles                                     |
+| **18px**  | `text-lg`                 | 28px        | Section headings, empty-state titles                                             |
+| **20px**  | `text-xl`                 | 30px        | Page title only (one per page, set by `PageHeader`)                              |
+| **24px**  | `display-xs`              | 32px        | KPI numbers, sign-in and onboarding titles                                       |
+| **30px+** | `display-sm` and up       | 38px+       | 404 and welcome screens only                                                     |
+
+<Unstyled>
+  <Card className="tw:font-body">
+    <Card.Content>
+      <Box direction="col" gap={4}>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            12 · text-xs
+          </Typography>
+          <Typography size="text-xs">
+            Updated 2 hours ago · 24 assets
+          </Typography>
+        </Box>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            14 · text-sm
+          </Typography>
+          <Typography size="text-sm">
+            Orders placed through the storefront, refreshed hourly.
+          </Typography>
+        </Box>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            16 · text-md
+          </Typography>
+          <Typography size="text-md" weight="semibold">
+            Edit description
+          </Typography>
+        </Box>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            18 · text-lg
+          </Typography>
+          <Typography size="text-lg" weight="semibold">
+            Recent activity
+          </Typography>
+        </Box>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            20 · text-xl
+          </Typography>
+          <Typography size="text-xl" weight="semibold">
+            Data assets
+          </Typography>
+        </Box>
+        <Box align="baseline" gap={6}>
+          <Typography
+            className="tw:w-24 tw:shrink-0"
+            color="secondary"
+            size="text-xs">
+            24 · display-xs
+          </Typography>
+          <Typography size="display-xs" weight="semibold">
+            1,284
+          </Typography>
+        </Box>
+      </Box>
+    </Card.Content>
+  </Card>
+</Unstyled>
+
+## Weights
+
+| Weight           | `Typography weight` / class     | Use for                                                               |
+| ---------------- | ------------------------------- | --------------------------------------------------------------------- |
+| **Regular 400**  | `regular` / `tw:font-normal`    | Reading text: body, descriptions, metadata, table cells               |
+| **Medium 500**   | `medium` / `tw:font-medium`     | Clickable or scannable: buttons, labels, tabs, badges, names in lists |
+| **Semibold 600** | `semibold` / `tw:font-semibold` | Every heading and title, table column headers                         |
+
+No Bold 700 (`weight="bold"`, `tw:font-bold`). No Light 300.
+
+<Unstyled>
+  <Card className="tw:font-body">
+    <Card.Content>
+      <Box direction="col" gap={3}>
+        <Typography size="text-sm" weight="regular">
+          Regular 400 — a description someone reads.
+        </Typography>
+        <Typography size="text-sm" weight="medium">
+          Medium 500 — a label, tab or name someone scans or clicks.
+        </Typography>
+        <Typography size="text-sm" weight="semibold">
+          Semibold 600 — a heading or a title.
+        </Typography>
+      </Box>
+    </Card.Content>
+  </Card>
+</Unstyled>
+
+## Common elements
+
+The heading rows below render larger today; see `Typography as="h1"`–`"h4"` in [Known gaps](#known-gaps-in-core-components).
+
+| Element                    | Size | Weight | `Typography` props                                            |
+| -------------------------- | ---- | ------ | ------------------------------------------------------------- |
+| Page title                 | 20   | 600    | `PageHeader` renders it (`size="text-xl" weight="semibold"`)  |
+| Section heading            | 18   | 600    | `as="h2" size="text-lg" weight="semibold"`                    |
+| Subsection / modal title   | 16   | 600    | `as="h3" size="text-md" weight="semibold"`                    |
+| Card / widget title        | 14   | 600    | `size="text-sm" weight="semibold"` (`Card.Header` sets it)    |
+| Body text, table cell      | 14   | 400    | `size="text-sm"`                                              |
+| Button, tab, form label    | 14   | 500    | set by `Button`, `Tabs`, `Label` — don't override             |
+| Table column header        | 12   | 600    | set by `Table.Head` — don't override                          |
+| Badge, tag, chip           | 12   | 500    | set by `Badge`, `Tag` — don't override                        |
+| Timestamp, metadata, count | 12   | 400    | `size="text-xs" color="secondary"`                            |
+| KPI number                 | 24   | 600    | `StatCard` renders it (`size="display-xs" weight="semibold"`) |
+
+<Unstyled>
+  <Card className="tw:font-body">
+    <Card.Content>
+      <Box direction="col" gap={5}>
+        <Typography as="h1" size="text-xl" weight="semibold">
+          Data assets
+        </Typography>
+        <Typography as="h2" size="text-lg" weight="semibold">
+          Recent activity
+        </Typography>
+        <Typography as="h3" size="text-md" weight="semibold">
+          Edit description
+        </Typography>
+        <Card size="sm" variant="muted">
+          <Card.Content>
+            <Box direction="col" gap={1}>
+              <Typography size="text-sm" weight="semibold">
+                orders_daily
+              </Typography>
+              <Typography size="text-sm">
+                Orders placed through the storefront, refreshed hourly.
+              </Typography>
+              <Typography color="secondary" size="text-xs">
+                Updated 2 hours ago · 24 columns
+              </Typography>
+            </Box>
+          </Card.Content>
+        </Card>
+        <Box direction="col" gap={1}>
+          <Typography color="secondary" size="text-xs">
+            Total assets
+          </Typography>
+          <Typography size="display-xs" weight="semibold">
+            1,284
+          </Typography>
+        </Box>
+      </Box>
+    </Card.Content>
+  </Card>
+</Unstyled>
+
+## Rules
+
+1. Use only the sizes and weights above. Nothing below 12px, no arbitrary sizes (`tw:text-[13px]`).
+2. Every heading is Semibold 600.
+3. Don't set line height or letter spacing; each size has its own.
+4. Supporting text (descriptions, metadata) uses the secondary colour: `Typography color="secondary"`,
+   which renders the `text-tertiary` token.
+5. Don't override fonts on core components (`Button`, `Tabs`, `Badge`, `Table`, `Modal`/`Dialog`,
+   `PageHeader`, `Card.Header`); they own their typography. Where one still drifts (see
+   [Known gaps](#known-gaps-in-core-components)), the fix goes in the core component, not the call site.
+6. Not sure? 12px if it labels something, 14px if people read it.
+7. Use one page title per page, and let `PageHeader` render it.
+
+## Old → new
+
+| Old      | New                            |
+| -------- | ------------------------------ |
+| 10, 11px | 12px                           |
+| 13px     | 12px (metadata) or 14px (body) |
+| 15px     | 14px, or 16px for a heading    |
+| 22px     | 20px or 24px                   |
+| Bold 700 | Semibold 600                   |
+
+## What core components render
+
+Use these components and the right size and weight come with them.
+
+| Component                                     | Slot                        | Size / weight                                              |
+| --------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
+| `PageHeader`                                  | title · subtitle            | 20/600 · 14/400 `text-secondary`                           |
+| `StatCard`                                    | label · value · description | 14/500 `text-tertiary` · 24/600 · 12/400 `text-quaternary` |
+| `Dialog`                                      | `title`                     | 16/600                                                     |
+| `Card.Header`                                 | title · subtitle            | 14/600 · 14/400 tertiary                                   |
+| `Table.Head` (via `label`) · `Table.Cell`     | column header · cell        | 12/600 quaternary · 14/400 tertiary                        |
+| `Button` `sm` `md` `lg`                       | label                       | 14/500                                                     |
+| `Label`, `Checkbox` / `Radio` / `Toggle` `sm` | label · hint                | 14/500 · 14/400 tertiary                                   |
+| `Input`, `Select`, `TextArea`                 | value, placeholder          | 14/400                                                     |
+| `Tag` `sm`                                    | label                       | 12/500                                                     |
+| `Tooltip`                                     | title · description         | 12/600 · 12/500                                            |
+| `Alert`, `Accordion` header, `ConfirmPopover` | title                       | 14/600                                                     |
+| `EmptyPlaceholder` (blank)                    | title · description         | 14/600 · 12/400 `text-secondary`                           |
+| `Breadcrumbs` (as `PageHeader` passes it)     | items · current             | 14/400 · 14/500                                            |
+| `Divider` with `label`                        | label                       | 12/500 tertiary                                            |
+
+## Known gaps in core components
+
+These core components don't match the rules yet. Until they are fixed in core, pick the prop in the
+right column.
+
+| Component                                                                          | Renders today                                                                                       | Rule                                         | Until fixed                                                              |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
+| `Badge`, `BadgeWithDot`                                                            | default `md` 14px; no weight, so 400                                                                | 12/500                                       | Pass `size="sm"` (12px). Weight stays 400 until fixed                    |
+| Entity tags (`ClassificationTag`, `GlossaryTag`, …)                                | 12/400 (built on `Badge`)                                                                           | 12/500                                       | —                                                                        |
+| Any `Badge*` `size="xs"`                                                           | 10px                                                                                                | ≥ 12px                                       | Don't use `xs`                                                           |
+| `Tabs`                                                                             | selected tab 600; `size="md"` 16px; count badge 10px                                                | 14/500                                       | Use `size="sm"`                                                          |
+| `TableCard.Header` title                                                           | 18/600 (16 at `sm`)                                                                                 | card title 14/600                            | —                                                                        |
+| `Button` `xs` · `xl`                                                               | 12px · 16px                                                                                         | 14/500                                       | Use `sm`–`lg`                                                            |
+| `ButtonGroup`                                                                      | 600                                                                                                 | 500                                          | —                                                                        |
+| `ButtonGroup` `lg`                                                                 | 16px                                                                                                | 14px                                         | Use `sm` or `md`                                                         |
+| `Checkbox`, `RadioButton`, `Toggle`, `Dropdown` item at `lg`                       | 16px                                                                                                | 14px                                         | Use `sm`                                                                 |
+| `ComboBox`, `MultiSelect`, `InputGroup`, `TimePicker`, `DateInput`, `NativeSelect` | 16px value                                                                                          | 14px                                         | —                                                                        |
+| `Avatar` `xxs` · `xs` initials                                                     | 8px · 10px                                                                                          | ≥ 12px                                       | Use `sm` and up for initials                                             |
+| `EmptyPlaceholder` (blank)                                                         | title 14/600                                                                                        | empty-state title 18/600                     | —                                                                        |
+| `PageHeader` title                                                                 | an `h3`                                                                                             | the page's one `h1`, above its `h2` sections | —                                                                        |
+| `Typography as="h1"`–`"h4"`                                                        | the `.prose` heading style beats `size`: 30 / 24 / 20 / 18px (`styles/typography.css` is unlayered) | the `size` you pass                          | Still write `as="h2" size="text-lg"`; it renders 18px once core is fixed |
+| `Typography` `color`                                                               | no `primary` value, so text inside a `Table.Cell` (which sets tertiary) can't be made primary       | a row's name reads in the primary colour     | Leave it; don't override with `className`                                |
+| `Typography weight="bold"`, `.prose strong` in headings, inline `code`             | 700–900                                                                                             | ≤ 600                                        | Never pass `weight="bold"`                                               |
+
+The same rules, for agents, are in `skills/ui-core-components/SKILL.md` § Typography.

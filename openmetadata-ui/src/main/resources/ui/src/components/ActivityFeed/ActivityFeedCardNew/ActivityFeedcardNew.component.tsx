@@ -32,7 +32,6 @@ import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { EntityReference } from '../../../generated/entity/type';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useUserProfile } from '../../../hooks/user-profile/useUserProfile';
 import {
@@ -43,6 +42,7 @@ import {
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import {
+  canDeleteFeedPost,
   canManageFeedPost,
   entityDisplayName,
   getEntityFQN,
@@ -54,6 +54,7 @@ import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import EntityPopOverCard from '../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
+import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/useFeedDeleteAccess';
 import FeedCardBodyNew from '../ActivityFeedCard/FeedCardBody/FeedCardBodyNew';
 import ActivityEventFooter from '../ActivityFeedCardV2/FeedCardFooter/ActivityEventFooter';
 import FeedCardFooterNew from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew';
@@ -77,8 +78,8 @@ import {
   getHeaderTagsItemClassName,
 } from './ActivityFeedcardNew.utils';
 import CommentCard from './CommentCard.component';
-const ActivityFeedEditorNew = withSuspenseFallback(
-  lazy(() => import('../ActivityFeedEditor/ActivityFeedEditorNew'))
+const CommentComposer = withSuspenseFallback(
+  lazy(() => import('../../common/CommentComposer/CommentComposer'))
 );
 
 const POST_SKELETON_KEYS = ['first', 'second', 'third'];
@@ -119,7 +120,7 @@ const getLinkedOwnerType = (entityType: EntityType): OwnerType =>
 interface ThreadPanelEntityLinkProps {
   about: string;
   entityFQN: string;
-  entityRef?: EntityReference;
+  entityName?: string;
   entityType: EntityType;
   showField: boolean;
 }
@@ -129,7 +130,7 @@ interface ThreadPanelEntityLinkProps {
 const ThreadPanelEntityLink = ({
   about,
   entityFQN,
-  entityRef,
+  entityName,
   entityType,
   showField,
 }: ThreadPanelEntityLinkProps) => (
@@ -152,9 +153,7 @@ const ThreadPanelEntityLink = ({
             to={entityUtilClassBase.getEntityLink(entityType, entityFQN)}>
             {/* Truncated on the text: .header-link sets the link's wrapping. */}
             <Typography ellipsis color="brand">
-              {entityRef
-                ? getEntityName(entityRef)
-                : entityDisplayName(entityType, entityFQN)}
+              {entityName}
             </Typography>
           </Link>
         </Box>
@@ -237,6 +236,10 @@ const ActivityFeedCardNew = ({
     };
   }, [feed?.about, activity?.about, entityRef]);
 
+  const entityName = entityRef
+    ? getEntityName(entityRef)
+    : entityDisplayName(entityType, entityFQN);
+
   const createdBy = useMemo(() => {
     const feedCreator =
       feed?.createdBy?.name ?? feed?.createdBy?.fullyQualifiedName;
@@ -249,6 +252,7 @@ const ActivityFeedCardNew = ({
 
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
+  const deleteAccess = useFeedDeleteAccess(true);
   const {
     selectedThread,
     postFeed,
@@ -316,9 +320,7 @@ const ActivityFeedCardNew = ({
               className={classNames('text-sm', {
                 'tw:block tw:truncate': !isPanelLayout,
               })}>
-              {entityRef
-                ? getEntityName(entityRef)
-                : entityDisplayName(entityType, entityFQN)}
+              {entityName}
             </span>
           </Link>
         </UserPopOverCard>
@@ -329,7 +331,7 @@ const ActivityFeedCardNew = ({
           <ThreadPanelEntityLink
             about={about}
             entityFQN={entityFQN}
-            entityRef={entityRef}
+            entityName={entityName}
             entityType={entityType}
             showField={!isActivityEvent}
           />
@@ -377,11 +379,7 @@ const ActivityFeedCardNew = ({
                   })}
                   data-testid="entity-link"
                   to={entityUtilClassBase.getEntityLink(entityType, entityFQN)}>
-                  <span>
-                    {entityRef
-                      ? getEntityName(entityRef)
-                      : entityDisplayName(entityType, entityFQN)}
-                  </span>
+                  <span>{entityName}</span>
                 </Link>
               </Box>
             </EntityPopOverCard>
@@ -432,7 +430,8 @@ const ActivityFeedCardNew = ({
   const feedActions = canManageConversation(
     currentUser,
     feed,
-    !isActivityEvent
+    !isActivityEvent,
+    deleteAccess
   ) ? (
     <ActivityFeedActions
       className={ACTIONS_CLASS_NAME}
@@ -476,12 +475,15 @@ const ActivityFeedCardNew = ({
         direction="col">
         {orderedPosts.map((reply, index, arr) => {
           const conversationId = activity?.id ?? feed?.id ?? '';
-          const canManage = canManageFeedPost(currentUser, reply.author);
 
           return (
             <CommentCard
-              canDelete={canManage}
-              canEdit={canManage}
+              canDelete={canDeleteFeedPost(
+                currentUser,
+                deleteAccess,
+                reply.author
+              )}
+              canEdit={canManageFeedPost(currentUser, reply.author)}
               closeFeedEditor={closeFeedEditor}
               isLastReply={index === arr.length - 1}
               isThreadPanel={isThreadPanel}
@@ -572,15 +574,14 @@ const ActivityFeedCardNew = ({
 
   const renderCommentInput = (editorClassName?: string) =>
     showFeedEditor ? (
-      <ActivityFeedEditorNew
-        // Revealed by a click on its trigger, so it takes focus.
-        focused
-        className={classNames(
-          'feed-editor activity-feed-editor-container-new',
-          editorClassName
-        )}
-        onSave={onSave}
-      />
+      <div className={editorClassName}>
+        <CommentComposer
+          // Revealed by a click on its trigger, so it takes focus.
+          focused
+          placeHolder={t('label.reply-in-conversation')}
+          onSave={onSave}
+        />
+      </div>
     ) : (
       <Box gap={2}>
         <div>
