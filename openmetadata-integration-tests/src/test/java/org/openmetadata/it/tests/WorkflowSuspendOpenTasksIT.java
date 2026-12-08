@@ -271,7 +271,7 @@ public class WorkflowSuspendOpenTasksIT {
     try {
       management.executeJob(executable.getId());
     } catch (FlowableOptimisticLockingException | FlowableObjectNotFoundException ranByExecutor) {
-      LOG.debug("Timer {} was run by the async executor first", timer.getId());
+      log.debug("Timer {} was run by the async executor first", timer.getId());
     }
   }
 
