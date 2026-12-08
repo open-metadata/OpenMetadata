@@ -37,6 +37,14 @@ export const DOCUMENT_LINK_PREFIX = '#document/';
 // such as a chat conversation, stays put.
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//i;
 
+// Types with no page of their own: getEntityLink would give them its Table
+// fallback, a page that does not exist, so their reference keeps its hover card
+// but does not navigate.
+const PAGELESS_ENTITY_TYPES = new Set<string>([
+  EntityType.TEST_DEFINITION,
+  EntityType.INCIDENT,
+]);
+
 const parseEntityLink = (href: string): ParsedEntityLink => {
   if (!href || !href.startsWith('#')) {
     return { isEntityLink: false };
@@ -114,24 +122,18 @@ const EntityLinkAnchor: React.FC<{
     }
   };
 
-  // A type with no page of its own (a test definition, an incident) would get
-  // getEntityLink's Table fallback, a page that does not exist: it keeps its
-  // hover card but is not a link.
-  const hasPage =
-    Boolean(entityInfo.serviceFqn) ||
-    entityUtilClassBase.hasEntityLink(entityInfo.entityType);
   const linkClassName = `entity-markdown-link ${className || ''}`;
 
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      {hasPage ? (
+      {PAGELESS_ENTITY_TYPES.has(entityInfo.entityType) ? (
+        <span className={linkClassName}>{children}</span>
+      ) : (
         <Link className={linkClassName} to={entityPath} onClick={handleClick}>
           {children}
         </Link>
-      ) : (
-        <span className={linkClassName}>{children}</span>
       )}
     </EntityPopOverCard>
   );

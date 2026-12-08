@@ -97,8 +97,6 @@ jest.mock('../../../../utils/EntityUtilClassBase', () => ({
         serviceFqn
       ),
     getEntityTypes: () => Object.values(EntityType),
-    hasEntityLink: (type: string) =>
-      type !== EntityType.TEST_DEFINITION && type !== EntityType.INCIDENT,
   },
 }));
 

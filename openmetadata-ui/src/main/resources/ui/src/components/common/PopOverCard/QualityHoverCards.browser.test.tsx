@@ -257,6 +257,7 @@ describe('quality hover cards', () => {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0430',
       name: 'columnValuesToBeBetween',
       displayName: 'Column Values To Be Between',
+      description: LONG_DESCRIPTION,
       enabled: true,
       dataQualityDimension: 'Accuracy',
       supportedDataTypes: ['INT', 'BIGINT', 'DOUBLE', 'STRING'],
@@ -460,7 +461,7 @@ describe('quality hover cards', () => {
 
     await expectStatus('Enabled', 'success');
     await expectPills([
-      'Trigger:Test Case',
+      'Trigger:Test case',
       'Destinations:Slack, Email',
       'Filters:2',
     ]);

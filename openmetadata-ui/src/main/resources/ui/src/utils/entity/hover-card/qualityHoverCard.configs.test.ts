@@ -42,6 +42,7 @@ import {
 import { HOVER_CARD_CONFIGS } from './hoverCard.configs';
 import { HOVER_CARD_FAMILY_BY_TYPE } from './hoverCard.constants';
 import type { HoverCardView } from './hoverCard.types';
+import { getHoverCardViewMoreHref } from './hoverCardViewMore.utils';
 import {
   ALERT_HOVER_CARD_CONFIG,
   INCIDENT_HOVER_CARD_CONFIG,
@@ -401,9 +402,20 @@ describe('quality hover-card configs', () => {
 
       expect(view.status).toEqual({ status: 'gray', label: 'label.disabled' });
       expect(Object.values(pillValues(view)).filter(Boolean)).toEqual([]);
-      expect(TEST_DEFINITION_HOVER_CARD_CONFIG.viewMoreHref?.('custom')).toBe(
-        undefined
-      );
+      expect(
+        getHoverCardViewMoreHref(
+          EntityType.TEST_DEFINITION,
+          'custom',
+          HOVER_CARD_CONFIGS[EntityType.TEST_DEFINITION]
+        )
+      ).toBeUndefined();
+      expect(
+        getHoverCardViewMoreHref(
+          EntityType.INCIDENT,
+          's1',
+          HOVER_CARD_CONFIGS[EntityType.INCIDENT]
+        )
+      ).toBeUndefined();
     });
 
     it('reads the definition by name', async () => {
@@ -627,7 +639,7 @@ describe('quality hover-card configs', () => {
         label: 'label.enabled',
       });
       expect(pillValues(view)).toEqual({
-        trigger: 'Test Case',
+        trigger: 'label.test-case',
         destinations: 'label.slack, label.email',
         filters: 2,
       });

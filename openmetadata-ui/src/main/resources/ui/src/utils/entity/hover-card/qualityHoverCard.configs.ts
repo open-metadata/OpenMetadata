@@ -65,6 +65,7 @@ import type {
   HoverCardView,
 } from './hoverCard.types';
 import {
+  getHoverCardTypeLabel,
   getMinimalHoverCardView,
   HoverCardEntityFields,
 } from './hoverCard.utils';
@@ -435,7 +436,9 @@ export const INCIDENT_HOVER_CARD_CONFIG: HoverCardConfig<IncidentHoverCardEntity
 
         return incident;
       }),
-    // The incident lives on its test case's Issues tab.
+    // An incident has no page of its own; the Test case row names where it is
+    // worked on.
+    viewMoreHref: () => undefined,
     toCard: ({ latest, openedAt, failureSummary }, stateId, t) => {
       const state = INCIDENT_STATUS_CONFIG[latest.testCaseResolutionStatusType];
       const testCase = latest.testCaseReference;
@@ -587,7 +590,7 @@ const getDestinationsText = (alert: EventSubscription, t: TFunction) =>
 const getTriggerText = (alert: EventSubscription, t: TFunction) =>
   (alert.filteringRules?.resources ?? [])
     .map((resource) =>
-      resource === 'all' ? t('label.all') : startCase(resource)
+      resource === 'all' ? t('label.all') : getHoverCardTypeLabel(resource)
     )
     .join(', ') || undefined;
 
