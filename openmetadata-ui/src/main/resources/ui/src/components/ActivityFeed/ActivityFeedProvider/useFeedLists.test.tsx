@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { AxiosError } from 'axios';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
 import { Conversation } from '../../../generated/entity/feed/conversation';
@@ -40,6 +47,7 @@ import {
   useFeedActivity,
   useFeedConversations,
   useFeedTasks,
+  useLoadMoreWhenInView,
 } from './useFeedLists';
 
 const mockUseApplicationStore = jest.fn();
@@ -650,5 +658,36 @@ describe('getFeedConversationParams window', () => {
         startTs: 1000,
       })
     ).toEqual(expect.objectContaining({ startTs: 1000 }));
+  });
+});
+
+describe('useLoadMoreWhenInView', () => {
+  const loadMore = jest.fn();
+
+  it('reads the next page once the list end is in view', () => {
+    renderHook(() =>
+      useLoadMoreWhenInView({ hasMore: true, isBusy: false, loadMore }, true)
+    );
+
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-read a failed page on its own', () => {
+    const { rerender } = renderHook(
+      ({ isBusy }) =>
+        useLoadMoreWhenInView(
+          {
+            error: new AxiosError('failed'),
+            hasMore: true,
+            isBusy,
+            loadMore,
+          },
+          true
+        ),
+      { initialProps: { isBusy: true } }
+    );
+    rerender({ isBusy: false });
+
+    expect(loadMore).not.toHaveBeenCalled();
   });
 });
