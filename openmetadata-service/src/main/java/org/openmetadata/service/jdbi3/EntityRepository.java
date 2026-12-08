@@ -4388,18 +4388,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return page;
   }
 
-  /**
-   * Evicts the cached tags of every asset labelled with a tag or glossary term being deleted, whose
-   * usage rows the delete removes. Called from {@code postDelete}, which runs before {@code
-   * deleteFromSearch}, so the search lookup still finds the labelled assets. Without a tag cache
-   * there is nothing to evict and the search is skipped.
-   */
-  protected static void invalidateCachedTagsOfAssetsTaggedWith(String tagFqn) {
-    if (CacheBundle.getCachedTagUsageDao() != null) {
-      invalidateCacheForTaggedEntities(tagFqn);
-    }
-  }
-
   /** Bulk variant — invalidates entities tagged with any of the supplied tag FQNs. */
   public static int invalidateCacheForTaggedEntities(Collection<String> tagFqns) {
     int total = 0;
