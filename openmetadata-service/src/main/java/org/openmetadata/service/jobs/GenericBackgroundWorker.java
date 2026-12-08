@@ -26,6 +26,11 @@ public class GenericBackgroundWorker implements Managed {
   private static final int INITIAL_BACKOFF_SECONDS = 1;
   private static final int MAX_BACKOFF_SECONDS = 600; // 10 minutes
   public static final int NO_JOB_SLEEP_SECONDS = 10; // Sleep if no jobs are available
+
+  // A job queued on this server wakes an idle poller at once rather than after
+  // NO_JOB_SLEEP_SECONDS; a job queued on another server is still found by polling. A permit
+  // released between a poll and the wait is kept, so that job is not missed.
+  private static final Semaphore JOB_QUEUED = new Semaphore(0);
   // A single long-running job (e.g. a recursive CSV export of a large service)
   // must not head-of-line-block every other queued job, so jobs execute on a
   // small pool. Jobs are claimed atomically before submission, which also
@@ -181,7 +186,7 @@ public class GenericBackgroundWorker implements Managed {
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
-        sleep(NO_JOB_SLEEP_SECONDS);
+        awaitQueuedJob();
       }
       // A present-but-unclaimed job was taken by another worker/server; loop
       // again immediately to pick up the next pending job.
@@ -293,6 +298,18 @@ public class GenericBackgroundWorker implements Managed {
         job.getMethodName(),
         e.getMessage(),
         e);
+  }
+
+  /** Tells an idle poller on this server that a job was just queued. */
+  public static void jobQueued() {
+    JOB_QUEUED.release();
+  }
+
+  // Waits for a job queued here, or NO_JOB_SLEEP_SECONDS for one queued elsewhere.
+  private static void awaitQueuedJob() throws InterruptedException {
+    if (JOB_QUEUED.tryAcquire(NO_JOB_SLEEP_SECONDS, TimeUnit.SECONDS)) {
+      JOB_QUEUED.drainPermits();
+    }
   }
 
   private void sleep(int seconds) throws InterruptedException {

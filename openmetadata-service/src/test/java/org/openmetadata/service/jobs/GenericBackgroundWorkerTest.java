@@ -272,6 +272,54 @@ class GenericBackgroundWorkerTest {
     return statuses;
   }
 
+  @Test
+  void aJobQueuedWhileThePollerIsIdleRunsWithoutWaitingOutThePoll() throws InterruptedException {
+    JobDAO jobDao = mock(JobDAO.class);
+    BackgroundJob csvImport = job(6L, BackgroundJobTypes.CSV_IMPORT);
+    AtomicBoolean queued = new AtomicBoolean();
+    AtomicBoolean offered = new AtomicBoolean();
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenAnswer(
+            invocation ->
+                queued.get() && offered.compareAndSet(false, true)
+                    ? Optional.of(csvImport)
+                    : Optional.empty());
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    CountDownLatch ran = new CountDownLatch(1);
+    GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(
+            jobDao,
+            registry(
+                new JobHandler() {
+                  @Override
+                  public void runJob(BackgroundJob job) {
+                    ran.countDown();
+                  }
+
+                  @Override
+                  public boolean sendStatusToWebSocket() {
+                    return false;
+                  }
+                }));
+    worker.start();
+    try {
+      // The poller found nothing and is waiting out its NO_JOB_SLEEP_SECONDS.
+      verify(jobDao, timeout(5_000)).fetchPendingJob(anyBoolean());
+      Thread.sleep(500);
+      queued.set(true);
+      GenericBackgroundWorker.jobQueued();
+
+      assertTrue(
+          ran.await(3, TimeUnit.SECONDS),
+          "the queued job runs at once, not after the poller's "
+              + GenericBackgroundWorker.NO_JOB_SLEEP_SECONDS
+              + " s sleep");
+    } finally {
+      worker.stop();
+    }
+  }
+
   private static JobHandlerRegistry registry(JobHandler handler) {
     JobHandlerRegistry registry = new JobHandlerRegistry();
     registry.register("test", handler);
