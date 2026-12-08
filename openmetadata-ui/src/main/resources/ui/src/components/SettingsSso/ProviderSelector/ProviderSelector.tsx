@@ -13,12 +13,12 @@
 
 import { Button, Typography } from '@openmetadata/ui-core-components';
 import { ArrowUpRight } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthProvider } from '../../../generated/settings/settings';
 import { PROVIDER_OPTIONS } from '../../../utils/SSOUtils';
 import SsoProviderIcon from '../SsoProviderIcon/SsoProviderIcon';
-import './provider-selector.less';
 import { ProviderSelectorProps } from './ProviderSelector.interface';
 
 const ProviderSelector: React.FC<ProviderSelectorProps> = ({
@@ -42,8 +42,12 @@ const ProviderSelector: React.FC<ProviderSelectorProps> = ({
 
   return (
     <div className="provider-selector-container">
-      <div className="provider-selector-header">
-        <Typography as="h5" className="m-b-lg" size="text-md" weight="semibold">
+      <div className="provider-selector-header tw:mb-6 tw:flex tw:items-center tw:justify-between">
+        <Typography
+          as="h5"
+          className="not-prose tw:m-0 tw:leading-6 tw:text-secondary"
+          size="text-lg"
+          weight="semibold">
           {t('label.choose-provider')}
         </Typography>
         <Button
@@ -55,12 +59,14 @@ const ProviderSelector: React.FC<ProviderSelectorProps> = ({
         </Button>
       </div>
 
-      <div className="provider-selection-container d-flex flex-wrap">
+      <div className="provider-selection-container d-flex flex-wrap tw:gap-6">
         {PROVIDER_OPTIONS.map((provider) => (
           <div
-            className={`provider-item ${
-              selectedProvider === provider.key ? 'selected' : ''
-            }`}
+            className={classNames(
+              'provider-item tw:flex tw:w-85 tw:cursor-pointer tw:items-center tw:gap-5 tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:py-3 tw:shadow-xs',
+              'tw:outline-offset-4 tw:outline-utility-brand-600 tw:hover:outline-2',
+              { 'selected tw:outline-2': selectedProvider === provider.key }
+            )}
             key={provider.key}
             role="button"
             tabIndex={0}
@@ -70,12 +76,17 @@ const ProviderSelector: React.FC<ProviderSelectorProps> = ({
                 handleCardClick(provider.key);
               }
             }}>
-            <div className="provider-icon">
-              <div className="provider-icon-inner">
+            <div className="provider-icon tw:flex tw:size-14 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-2xl tw:border tw:border-primary tw:bg-surface">
+              <div className="provider-icon-inner tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-xl tw:border tw:border-primary tw:bg-surface tw:shadow-lg">
                 <SsoProviderIcon alt={provider.label} icon={provider.icon} />
               </div>
             </div>
-            <Typography className="provider-name">{provider.label}</Typography>
+            <Typography
+              className="provider-name tw:whitespace-nowrap tw:text-center tw:text-primary"
+              size="text-md"
+              weight="semibold">
+              {provider.label}
+            </Typography>
           </div>
         ))}
       </div>
