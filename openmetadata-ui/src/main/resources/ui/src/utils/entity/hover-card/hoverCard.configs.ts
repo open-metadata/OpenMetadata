@@ -39,11 +39,29 @@ import {
   TOPIC_HOVER_CARD_CONFIG,
   WORKSHEET_HOVER_CARD_CONFIG,
 } from './dataAssetHoverCard.configs';
+import {
+  CLASSIFICATION_HOVER_CARD_CONFIG,
+  DATA_CONTRACT_HOVER_CARD_CONFIG,
+  DATA_PRODUCT_HOVER_CARD_CONFIG,
+  DOMAIN_HOVER_CARD_CONFIG,
+  GLOSSARY_HOVER_CARD_CONFIG,
+  GLOSSARY_TERM_HOVER_CARD_CONFIG,
+  ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG,
+  POLICY_HOVER_CARD_CONFIG,
+  TAG_HOVER_CARD_CONFIG,
+} from './governanceHoverCard.configs';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
   getTableHoverCardView,
 } from './hoverCard.utils';
+import {
+  BOT_HOVER_CARD_CONFIG,
+  PERSONA_HOVER_CARD_CONFIG,
+  ROLE_HOVER_CARD_CONFIG,
+  TEAM_HOVER_CARD_CONFIG,
+  USER_HOVER_CARD_CONFIG,
+} from './peopleHoverCard.configs';
 import {
   createServiceHoverCardConfig,
   DATABASE_HOVER_CARD_CONFIG,
@@ -154,6 +172,24 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
     DATABASE_SCHEMA_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.INGESTION_PIPELINE]:
     INGESTION_PIPELINE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DOMAIN]: DOMAIN_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATA_PRODUCT]: DATA_PRODUCT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.GLOSSARY]: GLOSSARY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.GLOSSARY_TERM]:
+    GLOSSARY_TERM_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.CLASSIFICATION]:
+    CLASSIFICATION_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TAG]: TAG_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATA_CONTRACT]:
+    DATA_CONTRACT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.POLICY]: POLICY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.ONTOLOGY_CONCEPT]:
+    ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.USER]: USER_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TEAM]: TEAM_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.ROLE]: ROLE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.PERSONA]: PERSONA_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.BOT]: BOT_HOVER_CARD_CONFIG as HoverCardConfig,
   ...Object.fromEntries(
     SERVICE_HOVER_CARD_TYPES.map((entityType) => [
       entityType,

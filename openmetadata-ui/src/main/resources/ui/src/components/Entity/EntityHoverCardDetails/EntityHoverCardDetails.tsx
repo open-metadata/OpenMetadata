@@ -20,7 +20,7 @@ import {
   MetricTag,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { ReactNode } from 'react';
+import { Fragment, ReactNode } from 'react';
 import type { EntityReference } from '../../../generated/entity/type';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import type {
@@ -94,6 +94,20 @@ const ROW_BUILDERS: {
     label: row.label,
     chips: row.metrics.map((metric) => entityChip(metric, MetricTag)),
   }),
+  refs: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.refs.map((ref) => ({
+      id: ref.id,
+      name: getEntityName(ref),
+      node: (
+        <Badge color="gray" size="sm" type="color">
+          {getEntityName(ref)}
+        </Badge>
+      ),
+    })),
+  }),
   text: (row) => ({
     kind: 'custom',
     id: row.id,
@@ -116,8 +130,12 @@ export const EntityHoverCardDetails = ({
   extraInfo,
 }: EntityHoverCardDetailsProps) => {
   const badges = view.badges ?? [];
+  const visualTags = view.visualTags ?? [];
   const hasVisual =
-    badges.length > 0 || Boolean(view.visualText) || Boolean(extraInfo);
+    badges.length > 0 ||
+    visualTags.length > 0 ||
+    Boolean(view.visualText) ||
+    Boolean(extraInfo);
 
   return (
     <>
@@ -131,6 +149,9 @@ export const EntityHoverCardDetails = ({
             <Badge color={badge.color} key={badge.id} size="sm" type="color">
               {badge.label}
             </Badge>
+          ))}
+          {visualTags.map((tag) => (
+            <Fragment key={tag.tagFQN}>{tagChip(tag).node}</Fragment>
           ))}
           {view.visualText && (
             <Typography size="text-sm" weight="medium">

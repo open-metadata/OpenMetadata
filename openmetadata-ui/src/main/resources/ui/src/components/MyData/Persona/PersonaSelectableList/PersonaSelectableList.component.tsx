@@ -63,6 +63,7 @@ export const PersonaSelectableList = ({
   onUpdate,
   personaList,
   isDefaultPersona,
+  titleProps,
   multiSelect,
 }: PersonaSelectableListProps) => {
   const [popupVisible, setPopupVisible] = useState(false);
@@ -241,7 +242,9 @@ export const PersonaSelectableList = ({
               <Persona className="tw:text-utility-gray-500" size={16} />
             </div>
 
-            <Typography className="user-profile-edit-popover-card-title">
+            <Typography
+              className="user-profile-edit-popover-card-title"
+              {...titleProps}>
               {isDefaultPersona
                 ? t('label.default-persona')
                 : t('label.persona')}

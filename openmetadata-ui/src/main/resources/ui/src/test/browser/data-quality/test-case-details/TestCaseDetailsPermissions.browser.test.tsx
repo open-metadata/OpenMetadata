@@ -17,6 +17,7 @@ import { Operation } from '../../../../generated/entity/policies/policy';
 import { TestCaseStatus } from '../../../../generated/tests/testCase';
 import { queryClient } from '../../../../queryClient';
 import {
+  makeFailedRowsSample,
   makeIncident,
   makeTestCase,
   persona,
@@ -25,7 +26,7 @@ import {
   TEST_CASE_EDITOR,
   TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
-import { Persona, servePersona } from '../../fixtures/personas';
+import { DATA_CONSUMER, Persona, servePersona } from '../../fixtures/personas';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
@@ -33,6 +34,10 @@ import { scaled, suiteTimeout } from '../../timeouts';
 const DEFINITION = makeTestCase(1).testDefinition;
 const TEST_CASE = makeTestCase(1, {
   status: TestCaseStatus.Failed,
+  parameterValues: [
+    { name: 'minValue', value: '10' },
+    { name: 'maxValue', value: '100' },
+  ],
   testDefinition: {
     ...DEFINITION,
     displayName: 'Table Row Count To Be Between',
@@ -53,10 +58,13 @@ const byTestId = (id: string) => page.getByTestId(id);
 
 const openTestCase = async (
   user: Persona,
-  options: Parameters<typeof serveTestCasePage>[1] = {}
+  options: Parameters<typeof serveTestCasePage>[1] = {},
+  owned = false
 ) => {
   queryClient.clear();
-  servePersona(user);
+  servePersona(user, () => ({
+    owners: owned ? [{ id: user.user.id, type: 'user' }] : [],
+  }));
   const server = serveTestCasePage(TEST_CASE, options);
   await renderApp(`/test-case/${TEST_CASE.fullyQualifiedName}`, user.user);
 
@@ -105,4 +113,34 @@ describe('Test case details permissions', suiteTimeout(120_000), () => {
       await expect.element(byTestId('closed-task')).toBeVisible();
     }
   );
+
+  test('test case EditAll edits parameters but cannot delete the failed-rows sample', async () => {
+    await openTestCase(TEST_CASE_EDITOR, {
+      failedRows: makeFailedRowsSample(),
+    });
+
+    // The sample must be on screen, or a hidden Delete would pass vacuously.
+    await expect.element(byTestId('sample-data-table')).toBeVisible();
+    // Parameter edit comes from the same test case permission that gates Delete,
+    // so the absence below is checked once that permission has applied.
+    await expect.element(byTestId('edit-parameter-icon')).toBeVisible();
+    expect(byTestId('sample-data-manage-button').query()).toBeNull();
+  });
+
+  test('the owner deletes the failed-rows sample', async () => {
+    const server = await openTestCase(
+      DATA_CONSUMER,
+      { failedRows: makeFailedRowsSample() },
+      true
+    );
+
+    await expect.element(byTestId('sample-data-table')).toBeVisible();
+
+    await userEvent.click(byTestId('sample-data-manage-button'));
+    await userEvent.click(byTestId('delete-button'));
+    await userEvent.click(byTestId('confirm-button'));
+
+    await expect.poll(() => server.deletedSamples).toEqual([TEST_CASE.id]);
+    await expect.element(byTestId('sample-data-table')).not.toBeInTheDocument();
+  });
 });
