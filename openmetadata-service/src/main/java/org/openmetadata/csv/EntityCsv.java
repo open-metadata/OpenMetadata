@@ -69,6 +69,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVFormat.Builder;
@@ -2469,6 +2470,35 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * A cell's value for a field. A blank cell clears a value the field has, and leaves a field that
+   * has none absent rather than an empty string, so an unchanged row changes nothing.
+   */
+  static String blankStaysAbsent(String stored, String cell) {
+    return cell.isEmpty() && stored == null ? null : cell;
+  }
+
+  /**
+   * A column's tags as a row gives them. Parsed labels carry only a tag's name and source; when
+   * they name exactly the column's stored tags, the stored labels stay, so a row that leaves its
+   * tags as they are does not turn its table's PATCH into a rewrite of every tag.
+   */
+  static List<TagLabel> sameTagsKept(List<TagLabel> stored, List<TagLabel> parsed) {
+    List<TagLabel> tags = nullOrEmpty(parsed) ? null : parsed;
+    if (tagKeys(stored).equals(tagKeys(parsed))) {
+      tags = stored;
+    }
+    return tags;
+  }
+
+  // A column with no tags may store none or an empty list; either names no tag.
+  private static Set<String> tagKeys(List<TagLabel> labels) {
+    return (labels == null ? List.<TagLabel>of() : labels)
+        .stream()
+            .map(label -> label.getSource() + ":" + label.getTagFQN())
+            .collect(Collectors.toSet());
+  }
+
   // Whether this batch has queued the creation of the table named fqn.
   private boolean isQueuedCreate(String fqn) {
     return pendingEntityOperations.stream()
@@ -2480,32 +2510,35 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   protected void createColumnEntity(CSVPrinter printer, CSVRecord csvRecord, String entityFQN) {
-    if (entityFQN == null) {
-      LOG.error("Column entry is missing table reference in fullyQualifiedName");
-      return;
-    }
-
-    String tableFQN = FullyQualifiedName.getTableFQN(entityFQN);
-    String schemaFQN = FullyQualifiedName.getParentFQN(tableFQN);
-
+    String tableFQN = entityFQN == null ? null : FullyQualifiedName.getTableFQN(entityFQN);
     // A table this batch creates (not yet persisted) takes its columns with it. A table it only
     // updates does not: its column rows are one PATCH after the update, like any other column
-    // edit, so they keep their change events and the approval gate.
-    if (pendingEntityFQNs.contains(tableFQN) && isQueuedCreate(tableFQN)) {
-      EntityInterface<?> cachedEntity = dryRunCreatedEntities.get(tableFQN);
-      if (cachedEntity instanceof Table cachedTable) {
-        updateColumnsFromCsvRecursive(cachedTable, csvRecord, printer);
-        // Count this row as processed and passed - it will be persisted with the table
-        if (processRecord) {
-          pendingCsvResults.put(csvRecord, ENTITY_UPDATED);
-          importResult.withNumberOfRowsProcessed((int) csvRecord.getRecordNumber() - 1);
-          importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
-        }
-        return;
+    // edit, so they keep their change events.
+    Table createdTable =
+        tableFQN != null
+                && pendingEntityFQNs.contains(tableFQN)
+                && isQueuedCreate(tableFQN)
+                && dryRunCreatedEntities.get(tableFQN) instanceof Table table
+            ? table
+            : null;
+    if (tableFQN == null) {
+      LOG.error("Column entry is missing table reference in fullyQualifiedName");
+    } else if (createdTable != null) {
+      updateColumnsFromCsvRecursive(createdTable, csvRecord, printer);
+      // Counted as passed now: it is persisted with the table
+      if (processRecord) {
+        pendingCsvResults.put(csvRecord, ENTITY_UPDATED);
+        importResult.withNumberOfRowsProcessed((int) csvRecord.getRecordNumber() - 1);
+        importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       }
+    } else {
+      queueColumnPatch(printer, csvRecord, tableFQN);
     }
+  }
 
-    // Check if we have a cached table context for batching (for tables from DB)
+  /** Adds a column row to its table's PATCH, loading the table on the batch's first such row. */
+  private void queueColumnPatch(CSVPrinter printer, CSVRecord csvRecord, String tableFQN) {
+    String schemaFQN = FullyQualifiedName.getParentFQN(tableFQN);
     TableUpdateContext tableContext = pendingTableUpdates.get(tableFQN);
 
     if (tableContext == null) {
@@ -2645,18 +2678,22 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     String tableFQN = context.updatedTable.getFullyQualifiedName();
     try {
       JsonPatch jsonPatch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
-      authorizeColumnPatch(context, () -> jsonPatch);
-      PatchResponse<Table> response =
-          searchBatch.patch(
-              context.updatedTable,
-              () -> tableRepo.patch(null, context.updatedTable.getId(), importedBy, jsonPatch));
-      UUID pendingChangeRequestId = response.pendingChangeRequestId();
-      if (pendingChangeRequestId != null) {
-        markPendingApproval(context.csvRecords, pendingApprovalDetail(pendingChangeRequestId));
+      // Column rows equal to the stored columns change nothing: an import that does not skip
+      // unchanged rows (a non-admin's) sends no PATCH for them.
+      if (!jsonPatch.toJsonArray().isEmpty()) {
+        authorizeColumnPatch(context, () -> jsonPatch);
+        PatchResponse<Table> response =
+            searchBatch.patch(
+                context.updatedTable,
+                () -> tableRepo.patch(null, context.updatedTable.getId(), importedBy, jsonPatch));
+        UUID pendingChangeRequestId = response.pendingChangeRequestId();
+        if (pendingChangeRequestId != null) {
+          markPendingApproval(context.csvRecords, pendingApprovalDetail(pendingChangeRequestId));
+        }
+        recordPatchEvent(response);
+        LOG.info(
+            "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
       }
-      recordPatchEvent(response);
-      LOG.info(
-          "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
     } catch (Exception ex) {
       LOG.error("Failed to batch patch table {}", tableFQN, ex);
       failTableRows(context, failureMessage(ex));
@@ -2666,9 +2703,16 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   @SuppressWarnings("unchecked")
   private void previewTableUpdate(TableRepository tableRepo, TableUpdateContext context) {
     boolean authorized = true;
+    // A PATCH that changes nothing is not sent, so it is neither authorized nor held.
+    boolean changes =
+        !JsonUtils.getJsonPatch(context.originalTable, context.updatedTable)
+            .toJsonArray()
+            .isEmpty();
     try {
-      authorizeColumnPatch(
-          context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
+      if (changes) {
+        authorizeColumnPatch(
+            context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
+      }
     } catch (Exception ex) {
       failTableRows(context, failureMessage(ex));
       authorized = false;
@@ -2678,7 +2722,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       tableRepo.setFullyQualifiedName(context.updatedTable);
       dryRunCreatedEntities.put(
           context.updatedTable.getFullyQualifiedName(), (T) context.updatedTable);
-      if (wouldBeHeld(tableRepo, context)) {
+      if (changes && wouldBeHeld(tableRepo, context)) {
         markPendingApproval(context.csvRecords, ENTITY_PENDING_APPROVAL);
       }
     }
@@ -2798,9 +2842,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
             csvRecord,
             List.of(Pair.of(4, TagSource.CLASSIFICATION), Pair.of(5, TagSource.GLOSSARY)));
     if (processRecord) {
-      column.withDisplayName(csvRecord.get(1));
-      column.withDescription(csvRecord.get(2));
-      column.withDataTypeDisplay(csvRecord.get(14));
+      column.withDisplayName(blankStaysAbsent(column.getDisplayName(), csvRecord.get(1)));
+      column.withDescription(blankStaysAbsent(column.getDescription(), csvRecord.get(2)));
+      column.withDataTypeDisplay(blankStaysAbsent(column.getDataTypeDisplay(), csvRecord.get(14)));
       column.withDataType(dataType);
       if (arrayDataType != null) {
         column.withArrayDataType(arrayDataType);
@@ -2809,7 +2853,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         column.withChildren(new ArrayList<>());
       }
       column.withDataLength(dataLength);
-      column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
+      column.withTags(sameTagsKept(column.getTags(), tagLabels));
     }
 
     if (processRecord && !columnExists) {

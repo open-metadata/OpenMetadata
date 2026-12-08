@@ -1859,8 +1859,13 @@ public class EntityCsvTest {
 
     Table original =
         new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    // The row adds a column: a PATCH that changes nothing is not sent.
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(
+                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1905,8 +1910,13 @@ public class EntityCsvTest {
 
     Table original =
         new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    // The row adds a column: a PATCH that changes nothing is not sent.
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(
+                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1952,8 +1962,13 @@ public class EntityCsvTest {
 
     Table original =
         new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    // The row adds a column: a PATCH that changes nothing is not sent.
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(
+                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1993,8 +2008,13 @@ public class EntityCsvTest {
 
     Table original =
         new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    // The row adds a column: a PATCH that changes nothing is not sent.
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(
+                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -2066,8 +2086,8 @@ public class EntityCsvTest {
 
   @Test
   void test_createColumnEntityDoesNotFoldIntoAQueuedTableUpdate() {
-    // A table the batch only updates is written without the approval gate and without column
-    // change events, so its column rows are a PATCH of their own instead.
+    // A table the batch only updates is written without the columns' change events, so its column
+    // rows are a PATCH of their own instead.
     TestCsv testCsv = new TestCsv();
     testCsv.enableProcessing();
     testCsv.setDryRun(false);
@@ -2079,6 +2099,17 @@ public class EntityCsvTest {
     testCsv.pendingEntityFQNs.add(queuedTable.getFullyQualifiedName());
     testCsv.pendingEntityOperations.add(
         new EntityCsv.PendingEntityOperation(queuedTable, queuedTable, null, Entity.TABLE, false));
+    DatabaseSchema schema =
+        new DatabaseSchema()
+            .withId(UUID.randomUUID())
+            .withName("schema")
+            .withFullyQualifiedName("service.db.schema");
+    Table stored =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(new ArrayList<>());
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -2091,14 +2122,67 @@ public class EntityCsvTest {
             "",
             "");
 
-    // It goes on to load the table for its PATCH, as any column edit does; there is no catalog
-    // here.
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            testCsv.createColumnEntity(
-                mock(CSVPrinter.class), record, "service.db.schema.orders.customer_id"));
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      Entity.DATABASE_SCHEMA,
+                      "service.db.schema",
+                      "name,displayName,service,database",
+                      org.openmetadata.schema.type.Include.NON_DELETED))
+          .thenReturn(schema);
+      entity
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      Entity.TABLE,
+                      "service.db.schema.orders",
+                      "name,displayName,fullyQualifiedName,columns,tags",
+                      org.openmetadata.schema.type.Include.NON_DELETED))
+          .thenReturn(stored);
+
+      testCsv.createColumnEntity(
+          mock(CSVPrinter.class), record, "service.db.schema.orders.customer_id");
+    }
+
     assertTrue(queuedTable.getColumns().isEmpty(), "nothing was folded into the queued update");
+    Table patched = testCsv.pendingTableUpdates.get("service.db.schema.orders").updatedTable;
+    assertEquals(
+        "Customer identifier",
+        patched.getColumns().stream()
+            .filter(column -> "customer_id".equals(column.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getDescription());
+  }
+
+  @Test
+  void test_aRowNamingAColumnsStoredTagsKeepsTheirLabels() {
+    TagLabel storedPii =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.DERIVED)
+            .withName("Sensitive");
+    TagLabel parsedPii =
+        new TagLabel().withTagFQN("PII.Sensitive").withSource(TagLabel.TagSource.CLASSIFICATION);
+    TagLabel parsedOther =
+        new TagLabel().withTagFQN("PII.None").withSource(TagLabel.TagSource.CLASSIFICATION);
+
+    // Kept whole: the stored label's type and name differ from what the row could give.
+    assertEquals(
+        List.of(storedPii), EntityCsv.sameTagsKept(List.of(storedPii), List.of(parsedPii)));
+    assertEquals(
+        List.of(parsedOther), EntityCsv.sameTagsKept(List.of(storedPii), List.of(parsedOther)));
+    assertNull(EntityCsv.sameTagsKept(List.of(storedPii), List.of()), "a blank cell clears them");
+  }
+
+  @Test
+  void test_aBlankCellLeavesAnAbsentFieldAbsentAndClearsAStoredOne() {
+    assertNull(EntityCsv.blankStaysAbsent(null, ""));
+    assertEquals("", EntityCsv.blankStaysAbsent("stored", ""));
+    assertEquals("new", EntityCsv.blankStaysAbsent(null, "new"));
   }
 
   @Test

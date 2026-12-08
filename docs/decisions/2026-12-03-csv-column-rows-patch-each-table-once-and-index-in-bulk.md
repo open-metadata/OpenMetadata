@@ -4,7 +4,10 @@
 - **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-08 (a hierarchy's rows are imported in tree order)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `EntityCsvTableBatchTest`, `CsvBatchBoundaryTest`, `TableSearchBatchTest`,
-  `CsvImportPlannerTest` (the tree order, its blanked-row numbers, results in file order)
+  `CsvImportPlannerTest` (the tree order, its blanked-row numbers, results in file order),
+  `EntityCsvTest#test_createColumnEntityDoesNotFoldIntoAQueuedTableUpdate`,
+  `EntityCsvTableBatchTest#columnRowsEqualToTheStoredColumnsSendNoPatch`,
+  `CsvImportFlexibleFilesIT#partialSpreadsheetFileChangesOnlyItsColumnsAndKeepsConstraints`
 - **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows,
   ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
@@ -70,6 +73,11 @@ order, and the results return to file order, matched by their values.
 
 Tree order puts a table's row before its column rows, and the pipeline folded column rows into a
 table the batch had queued, so for a table the file both updates and edits columns of, the column
-edits were written with the queued update: without decision 1's approval gate or the columns'
-change events. A column row now folds into its table only when the batch creates that table; a
+edits were written with the queued update, which records no change event for them (the gate
+still saw them: a gated column edit held the whole update). A column row now folds into its table only when the batch creates that table; a
 table it only updates takes the column rows as one PATCH after the update, as decision 1 states.
+The batch writes its queued entities before its table PATCHes, and a PATCH applies to the stored
+table, so both changes land. A table updated with column rows costs that one more write; a column
+row equal to the stored column costs none, because a PATCH that changes nothing is not sent (a
+blank cell leaves an absent value absent, and a row that names a column's stored tags keeps their
+labels). That matters to an import that does not skip unchanged rows, such as a non-admin's.

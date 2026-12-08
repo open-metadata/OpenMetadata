@@ -99,6 +99,24 @@ class EntityCsvTableBatchTest {
   }
 
   @Test
+  void columnRowsEqualToTheStoredColumnsSendNoPatch() throws IOException {
+    // As a non-admin's import sends them: rows not skipped, the cells the export wrote, blanks
+    // where the column has no display name or type display.
+    Table orders = store("orders", 20);
+    String csv = csvEditing(orders).replace(",edited,", ",stored,");
+
+    CsvImportResult result;
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      stubCatalog(entity);
+      result = new ColumnRowsCsv().importCsv(csv, false);
+    }
+
+    assertTrue(patchedTables.isEmpty(), "a table its rows do not change is not patched");
+    assertEquals(ApiStatus.SUCCESS, result.getStatus());
+    assertEquals(20, result.getNumberOfRowsPassed());
+  }
+
+  @Test
   void anImportOfParsedRecordsStopsWhenItsJobIsCancelled() throws IOException {
     Table orders = store("orders", 3);
     ColumnRowsCsv importer = new ColumnRowsCsv();
