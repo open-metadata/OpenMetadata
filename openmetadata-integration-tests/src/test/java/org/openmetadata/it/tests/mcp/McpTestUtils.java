@@ -141,7 +141,6 @@ public class McpTestUtils {
     Map<String, Object> arguments = new HashMap<>(options);
     arguments.put("entityType", entityType);
     arguments.put("fqn", fqn);
-    arguments.put("Authorization", createAuthorizationHeader("test-token"));
 
     return createToolCallRequest("get_entity_lineage", arguments);
   }
@@ -154,7 +153,6 @@ public class McpTestUtils {
     arguments.put("column", column);
     arguments.put("upstreamDepth", upstreamDepth);
     arguments.put("downstreamDepth", downstreamDepth);
-    arguments.put("Authorization", createAuthorizationHeader("test-token"));
 
     return createToolCallRequest("get_entity_lineage", arguments);
   }
