@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
 import { ReactNode, useState } from 'react';
 import { RouterProvider } from 'react-aria-components';
 import { DndProvider } from 'react-dnd';
@@ -25,7 +26,9 @@ import {
 } from 'react-router-dom';
 import { render } from 'vitest-browser-react';
 import AuthenticatedAppRouter from '../../components/AppRouter/AuthenticatedAppRouter';
+import AppModeRoutes from '../../components/platform/ai-shell/AppModeRoutes/AppModeRoutes';
 import ApplicationsProvider from '../../components/Settings/Applications/ApplicationsProvider/ApplicationsProvider';
+import { AI_APP_MODE } from '../../constants/appMode.constants';
 import AirflowStatusProvider from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import AsyncDeleteProvider from '../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import PermissionProvider from '../../context/PermissionProvider/PermissionProvider';
@@ -33,7 +36,9 @@ import RuleEnforcementProvider from '../../context/RuleEnforcementProvider/RuleE
 import { ThemeProvider as UntitledUIThemeProvider } from '../../context/UntitledUIThemeProvider/theme-provider';
 import { User } from '../../generated/entity/teams/user';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import { useAppModeStore } from '../../hooks/useAppMode';
 import { ADMIN_USER } from './fixtures/user';
+import { worker } from './msw';
 
 /** Same bridge AuthenticatedApp uses so react-aria links/menus navigate via the router. */
 const AriaRouterBridge = ({ children }: { children: ReactNode }) => {
@@ -159,6 +164,29 @@ export const renderApp = (
       )}
     </AppProviders>
   );
+};
+
+/**
+ * Renders the signed-in app in AI mode: the app-mode shell (`AppModeRoutes`)
+ * in place of the classic routes, as AppRouter does when the stored mode is AI.
+ * Serves what the shell's sidebar reads (the signed-in user, the server
+ * version); a test's own handlers, added later, take precedence. setup.ts
+ * resets the mode after each test.
+ */
+export const renderAiApp = (
+  url: string,
+  user: User = ADMIN_USER,
+  options: Omit<RenderAppOptions, 'router'> = {}
+) => {
+  worker.use(
+    http.get('/api/v1/users/name/:name', () => HttpResponse.json(user)),
+    http.get('/api/v1/system/version', () =>
+      HttpResponse.json({ version: '1.12.0' })
+    )
+  );
+  useAppModeStore.setState({ currentMode: AI_APP_MODE });
+
+  return renderApp(url, user, { ...options, router: <AppModeRoutes /> });
 };
 
 export const currentUrl = () =>
