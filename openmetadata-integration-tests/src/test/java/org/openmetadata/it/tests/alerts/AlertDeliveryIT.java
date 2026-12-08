@@ -7,17 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -44,8 +43,11 @@ import org.openmetadata.sdk.services.events.EventSubscriptionService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
 
-/** Isolated for the same reason as the dispatch scenarios: it drives a tick over inserted events. */
-@Tag(TestTags.SERIAL)
+/**
+ * What an alert sends over the change events a test writes. Each alert matches only the test's own
+ * entities, or the test counts only what was sent for its own event, so other tests' events change
+ * nothing it checks.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class AlertDeliveryIT {
 
@@ -63,17 +65,18 @@ class AlertDeliveryIT {
   void mentionOfDeletedUserStillNotifiesOthers(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
       EventSubscription alert = createMentionAlert(ns, receiver.url("/mentions"));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       String ghost = ns.prefix("ghost_user");
       ChangeEvent comment =
           conversationSaying("ping <#E::user::" + ghost + "> and <#E::user::" + LIVE_USER + ">");
 
-      Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(comment));
-      DirectTick.run(alert);
+      // Other tests mention the same user, so only what was sent for this comment is counted.
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(List.of(JsonUtils.pojoToJson(comment))));
 
-      List<RecordingReceiver.Received> received = receiver.received();
-      assertEquals(1, received.size(), "the live mention must still be notified");
-      assertTrue(received.getFirst().body().contains(comment.getId().toString()));
+      assertEquals(
+          1,
+          sendsOf(receiver, comment.getId().toString()),
+          "the live mention must still be notified");
     }
   }
 
@@ -82,21 +85,25 @@ class AlertDeliveryIT {
   @Test
   void multiSourceWorkedExample(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = createWorkedExample(ns, receiver.url("/webhook"));
-      QuietAlert.settle(alert);
+      String table = ns.prefix("orders");
+      String topic = ns.prefix("orders_topic");
+      String pipeline = ns.prefix("nightly");
+      EventSubscription alert =
+          createWorkedExample(ns, receiver.url("/webhook"), List.of(table, topic, pipeline));
+      QuietAlert.awaitScheduledTickIsOver(alert);
       int deliveredBefore = counters(alert).getSuccessEvents();
       Map<String, ChangeEvent> events = SampleEvents.events();
+      // The conversation is about the test's own table, so only its type keeps it from a trigger.
       List<String> sent =
           List.of(
-              "table created",
-              "table columns changed",
-              "topic schema changed",
-              "pipeline run failed",
-              "conversation about the table");
+              ownSample("table created", table),
+              ownSample("table columns changed", table),
+              ownSample("topic schema changed", topic),
+              ownSample("pipeline run failed", pipeline),
+              ownConversation(
+                  JsonUtils.pojoToJson(events.get("conversation about the table")), table));
 
-      FixtureEvents.insert(
-          sent.stream().map(label -> JsonUtils.pojoToJson(events.get(label))).toList());
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(sent));
 
       List<String> received =
           receiver.received().stream()
@@ -113,17 +120,18 @@ class AlertDeliveryIT {
   @Test
   void endpointsThatRouteByQueryParameterEachReceiveTheEvent(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
+      String table = ns.prefix("orders");
       EventSubscription alert =
           AlertFixtures.tableAlert(
               ns,
               "routes_by_query",
               null,
-              List.of(routedTo(receiver, "a"), routedTo(receiver, "b"), routedTo(receiver, "a")));
-      QuietAlert.settle(alert);
+              List.of(routedTo(receiver, "a"), routedTo(receiver, "b"), routedTo(receiver, "a")),
+              table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
 
-      FixtureEvents.insert(
-          List.of(JsonUtils.pojoToJson(SampleEvents.events().get("table created"))));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table created", table))));
 
       List<String> routes =
           receiver.received().stream().map(RecordingReceiver.Received::query).sorted().toList();
@@ -137,11 +145,12 @@ class AlertDeliveryIT {
   @Test
   void alertSwitchedBackOnSendsOnlyWhatHappensFromThen(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = webhookTableAlert(ns, "switched_back_on", receiver);
-      QuietAlert.settle(alert);
+      String table = ns.prefix("orders");
+      EventSubscription alert = webhookTableAlert(ns, "switched_back_on", receiver, table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       EventSubscriptionService alerts = SdkClients.adminClient().eventSubscriptions();
       alerts.patch(alert.getId(), JsonUtils.readTree(SWITCH_OFF));
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      long writtenWhileOff = FixtureEvents.insert(List.of(ownSample("table created", table)));
 
       assertTrue(
           AlertFixtures.offsetOf(alert.getId())
@@ -151,11 +160,11 @@ class AlertDeliveryIT {
 
       alerts.patch(alert.getId(), JsonUtils.readTree(SWITCH_ON));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, writtenWhileOff);
       assertEquals(0, receiver.received().size(), "nothing from while it was off");
 
-      FixtureEvents.insert(List.of(sampleEvent("table columns changed")));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table columns changed", table))));
       assertEquals(1, receiver.received().size(), "and what happens once it is on");
       assertRunning(alert);
     }
@@ -167,23 +176,24 @@ class AlertDeliveryIT {
   void alertCreatedOffWithAPositionAnOlderReleaseWroteHasNothingPending(TestNamespace ns)
       throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = createdSwitchedOff(ns, "created_off", receiver);
+      String table = ns.prefix("orders");
+      EventSubscription alert = createdSwitchedOff(ns, "created_off", receiver, table);
       assertNothingPending(alert);
       assertNull(AlertFixtures.position(alert.getId()), "a read writes no position");
 
       writePositionAtTheLatestOffset(alert);
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      long writtenWhileOff = FixtureEvents.insert(List.of(ownSample("table created", table)));
       assertNothingPending(alert);
 
       SdkClients.adminClient()
           .eventSubscriptions()
           .patch(alert.getId(), JsonUtils.readTree(SWITCH_ON));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, writtenWhileOff);
       assertEquals(0, receiver.received().size(), "nothing from before it was switched on");
 
-      FixtureEvents.insert(List.of(sampleEvent("table columns changed")));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table columns changed", table))));
       assertEquals(1, receiver.received().size(), "and what happens once it is on");
       assertRunning(alert);
     }
@@ -192,15 +202,16 @@ class AlertDeliveryIT {
   @Test
   void editOfAnAlertThatStaysOnKeepsWhatItHasNotSentYet(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = webhookTableAlert(ns, "edited_while_on", receiver);
-      QuietAlert.settle(alert);
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      String table = ns.prefix("orders");
+      EventSubscription alert = webhookTableAlert(ns, "edited_while_on", receiver, table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
+      long inserted = FixtureEvents.insert(List.of(ownSample("table created", table)));
 
       SdkClients.adminClient()
           .eventSubscriptions()
           .patch(alert.getId(), JsonUtils.readTree(DESCRIBE));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, inserted);
 
       assertEquals(1, receiver.received().size());
     }
@@ -279,12 +290,13 @@ class AlertDeliveryIT {
   }
 
   private static EventSubscription createdSwitchedOff(
-      TestNamespace ns, String name, RecordingReceiver receiver) {
+      TestNamespace ns, String name, RecordingReceiver receiver, String tableFqn) {
     CreateEventSubscription request =
         new CreateEventSubscription()
             .withName(ns.prefix(name))
             .withAlertType(AlertType.NOTIFICATION)
             .withResources(List.of(Entity.TABLE))
+            .withInput(AlertFixtures.onlyTables(List.of(tableFqn)))
             .withEnabled(false)
             .withBatchSize(100)
             .withPollInterval(ONE_DAY_SECONDS)
@@ -311,13 +323,33 @@ class AlertDeliveryIT {
   }
 
   private static EventSubscription webhookTableAlert(
-      TestNamespace ns, String name, RecordingReceiver receiver) {
+      TestNamespace ns, String name, RecordingReceiver receiver, String tableFqn) {
     return AlertFixtures.tableAlert(
-        ns, name, null, List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))));
+        ns,
+        name,
+        null,
+        List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))),
+        tableFqn);
   }
 
-  private static String sampleEvent(String label) {
-    return JsonUtils.pojoToJson(SampleEvents.events().get(label));
+  private static String ownSample(String label, String fqn) {
+    return FixtureEvents.ownEvent(JsonUtils.pojoToJson(SampleEvents.events().get(label)), fqn);
+  }
+
+  // A conversation event with an id of its own, about the table tableFqn.
+  private static String ownConversation(String event, String tableFqn) {
+    ObjectNode node = (ObjectNode) JsonUtils.readTree(event);
+    ObjectNode conversation = (ObjectNode) JsonUtils.readTree(node.get("entity").asText());
+    conversation.put("about", "<#E::table::" + tableFqn + ">");
+    ((ObjectNode) conversation.get("entityRef")).put("fullyQualifiedName", tableFqn);
+    node.put("id", UUID.randomUUID().toString());
+    node.put("timestamp", System.currentTimeMillis());
+    node.put("entity", conversation.toString());
+    return node.toString();
+  }
+
+  private static long sendsOf(RecordingReceiver receiver, String eventId) {
+    return receiver.received().stream().filter(sent -> sent.body().contains(eventId)).count();
   }
 
   private static SubscriptionDestination routedTo(RecordingReceiver receiver, String route) {
@@ -330,9 +362,11 @@ class AlertDeliveryIT {
                 .withQueryParams(Map.of("route", route)));
   }
 
-  private static EventSubscription createWorkedExample(TestNamespace ns, String endpoint) {
+  private static EventSubscription createWorkedExample(
+      TestNamespace ns, String endpoint, List<String> ownEntities) {
     AlertFilteringInput triggers =
         new AlertFilteringInput()
+            .withFilters(List.of(AlertFixtures.onlyEntities(ownEntities)))
             .withActions(
                 List.of(
                     new ArgumentsInput().withName("GetTableSchemaChanges"),
