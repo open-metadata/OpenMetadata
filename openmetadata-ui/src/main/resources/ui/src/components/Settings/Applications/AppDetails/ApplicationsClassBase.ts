@@ -195,7 +195,10 @@ class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
     // `fqn` comes from the URL: only call a loader the glob actually produced.
-    const loader = Object.hasOwn(applicationSchemaLoaders, key)
+    const loader = Object.prototype.hasOwnProperty.call(
+      applicationSchemaLoaders,
+      key
+    )
       ? applicationSchemaLoaders[key]
       : undefined;
     if (!loader) {
@@ -230,7 +233,7 @@ class ApplicationsClassBase {
   }
   public async importAppLogo(appName: string) {
     const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = Object.hasOwn(appLogoLoaders, key)
+    const loader = Object.prototype.hasOwnProperty.call(appLogoLoaders, key)
       ? appLogoLoaders[key]
       : undefined;
     if (!loader) {
