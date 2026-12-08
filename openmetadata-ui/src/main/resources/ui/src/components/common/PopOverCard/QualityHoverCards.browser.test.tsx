@@ -33,6 +33,9 @@ const TEST_CASE_REF = {
   fullyQualifiedName: TEST_CASE_FQN,
 };
 const NOW = Date.now();
+// View more shows only under a description the card clamps.
+const LONG_DESCRIPTION =
+  'Checks the shape of the data before it reaches the reports. '.repeat(6);
 
 /** Records each request's query string. */
 const serve = (route: string, body: JsonBodyType, status = 200) => {
@@ -64,6 +67,11 @@ const openCard = async (type: string, fqn: string) => {
 };
 
 const card = () => page.getByTestId('context-card');
+
+const expectViewMore = (href: string) =>
+  expect
+    .element(page.getByTestId('context-card-view-more'))
+    .toHaveAttribute('href', href);
 
 /** Each entry is `Label:value`; the card draws the two in separate spans. */
 const expectPills = async (pills: string[]) => {
@@ -144,7 +152,7 @@ describe('quality hover cards', () => {
   });
 
   test('a test case that never ran: the family wash, no status, pills or rows', async () => {
-    serve('/api/v1/dataQuality/testCases/name/:fqn', {
+    const requests = serve('/api/v1/dataQuality/testCases/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0411',
       name: 'not_run',
       entityLink: '<#E::table::svc.db.shop.orders>',
@@ -163,12 +171,14 @@ describe('quality hover cards', () => {
     expect(page.getByTestId('context-card-rows').query()).toBeNull();
     await expect.element(card()).toHaveAttribute('data-family', 'quality');
     expect(card().element().hasAttribute('data-tone')).toBe(false);
+    expect(requests).toHaveLength(1);
   });
 
   test("a table's test suite: amber, named after the table, pass rate, Tests and the pipeline's schedule", async () => {
     const requests = serve('/api/v1/dataQuality/testSuites/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0420',
       name: 'svc.db.shop.dim_address.testSuite',
+      description: LONG_DESCRIPTION,
       basic: true,
       basicEntityReference: {
         id: ALEC.id,
@@ -208,14 +218,19 @@ describe('quality hover cards', () => {
 
     await expectPills(['Tests:12', 'Schedule:At 06:30 AM']);
 
+    await expectViewMore(
+      '/table/svc.db.shop.dim_address/profiler/data-quality'
+    );
+
     expect(requests[0].get('fields')).toBe('summary,pipelines');
     expect(pipelineRequests).toHaveLength(1);
   });
 
   test('a test suite that never ran: no status, no bar, no schedule request', async () => {
-    serve('/api/v1/dataQuality/testSuites/name/:fqn', {
+    const requests = serve('/api/v1/dataQuality/testSuites/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0421',
       name: 'Logical',
+      description: LONG_DESCRIPTION,
     });
     const pipelineRequests = serve(
       '/api/v1/services/ingestionPipelines/name/:fqn',
@@ -231,7 +246,10 @@ describe('quality hover cards', () => {
 
     expect(page.getByTestId('context-card-status').query()).toBeNull();
     expect(page.getByTestId('context-card-progress').query()).toBeNull();
+    expect(requests).toHaveLength(1);
     expect(pipelineRequests).toHaveLength(0);
+
+    await expectViewMore('/test-suites/Logical');
   });
 
   test('an enabled test definition: green, Dimension, Data types, Platforms', async () => {
@@ -345,6 +363,24 @@ describe('quality hover cards', () => {
     expect(page.getByTestId('context-card-row-assignee').query()).toBeNull();
   });
 
+  test('an incident that cannot be read is named "Incident", never its stateId', async () => {
+    const STATE_ID = '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0442';
+    serve(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:id',
+      { code: 403, message: 'denied' },
+      403
+    );
+    await openCard(EntityType.INCIDENT, STATE_ID);
+
+    await expect
+      .element(page.getByTestId('context-card-title'))
+      .toHaveTextContent('Incident');
+
+    expect(
+      page.getByTestId('context-card-title').element()
+    ).not.toHaveTextContent(STATE_ID);
+  });
+
   test('a KPI behind target: amber, a 62% amber bar, Target and Ends', async () => {
     const requests = serve('/api/v1/kpi/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0450',
@@ -405,6 +441,7 @@ describe('quality hover cards', () => {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0460',
       name: 'failed-tests',
       displayName: 'Failed tests to #data-quality',
+      description: LONG_DESCRIPTION,
       alertType: 'Observability',
       enabled: true,
       filteringRules: { resources: ['testCase'] },
@@ -427,6 +464,8 @@ describe('quality hover cards', () => {
       'Destinations:Slack, Email',
       'Filters:2',
     ]);
+
+    await expectViewMore('/observability/alert/failed-tests/configuration');
 
     expect(requests[0].get('fields')).toBe('filteringRules');
   });

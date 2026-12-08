@@ -305,6 +305,9 @@ describe('quality hover-card configs', () => {
           name: 'Logical',
         })
       ).toBe('/test-suites/Logical');
+      expect(
+        TEST_SUITE_HOVER_CARD_CONFIG.viewMoreHref?.(SUITE.name)
+      ).toBeUndefined();
     });
 
     it('reads the schedule from its pipeline, and has none without one', async () => {
@@ -327,6 +330,24 @@ describe('quality hover-card configs', () => {
         'svc.dim_address_tests'
       );
       expect(fact?.load({ name: 'x' }, 'x', t)).toBeNull();
+    });
+
+    it('shows no schedule for a suite with several pipelines', () => {
+      const pipeline = (fqn: string) => ({
+        id: fqn,
+        type: 'ingestionPipeline',
+        fullyQualifiedName: fqn,
+      });
+      const fact = TEST_SUITE_HOVER_CARD_CONFIG.liveFacts?.[0];
+
+      expect(
+        fact?.load(
+          { ...SUITE, pipelines: [pipeline('a'), pipeline('b')] },
+          SUITE.name,
+          t
+        )
+      ).toBeNull();
+      expect(getIngestionPipelineByFqn).not.toHaveBeenCalled();
     });
 
     it('asks for the summary and pipelines', async () => {
@@ -386,10 +407,12 @@ describe('quality hover-card configs', () => {
     });
 
     it('reads the definition by name', async () => {
-      await TEST_DEFINITION_HOVER_CARD_CONFIG.fetch?.('custom', 'owners');
+      await TEST_DEFINITION_HOVER_CARD_CONFIG.fetch?.(
+        'custom',
+        TEST_DEFINITION_HOVER_CARD_CONFIG.fields
+      );
 
       expect(getTestDefinitionByName).toHaveBeenCalledWith('custom', {
-        fields: 'owners',
         include: 'all',
       });
     });
@@ -455,15 +478,6 @@ describe('quality hover-card configs', () => {
       expect(view.status?.status).toBe('error');
       expect(view.badges).toBeUndefined();
       expect(pillValues(view)).toEqual({ failure: undefined });
-    });
-
-    it("opens on its test case's Issues tab once loaded", () => {
-      expect(INCIDENT_HOVER_CARD_CONFIG.viewMoreHref?.('s1')).toBeUndefined();
-      expect(
-        INCIDENT_HOVER_CARD_CONFIG.viewMoreHref?.('s1', {
-          latest: ASSIGNED,
-        })
-      ).toBe('/test-case/svc.db.shop.dim_address.zip.zip_in_range/issues');
     });
 
     it('reads its records by state id, and fails when there are none', async () => {

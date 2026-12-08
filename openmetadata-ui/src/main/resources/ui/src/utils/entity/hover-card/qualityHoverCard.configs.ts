@@ -22,7 +22,6 @@ import {
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import { NO_VALUE } from '../../../components/Database/Profiler/TestSummary/TestSummary.constants';
 import { EntityType } from '../../../enums/entity.enum';
-import { TestCasePageTabs } from '../../../enums/TestSuite.enum';
 import { Kpi, KpiTargetType } from '../../../generated/dataInsight/kpi/kpi';
 import {
   AlertType,
@@ -55,7 +54,6 @@ import { getNameFromFQN } from '../../FqnUtils';
 import {
   getNotificationAlertDetailsPath,
   getObservabilityAlertDetailsPath,
-  getTestCaseDetailPagePath,
 } from '../../RouterUtils';
 import { getSettingsLink } from '../../SettingsModalLinkUtils';
 import { getTestSuiteDetailsPath } from '../../TestSuiteUtils';
@@ -281,13 +279,22 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
   fields: 'summary,pipelines',
   fetch: (fqn, fields) =>
     getTestSuiteByName(fqn, { fields, include: Include.All }),
-  viewMoreHref: (fqn, suite) =>
-    suite?.basic && suite.basicEntityReference?.fullyQualifiedName
-      ? getTestSuiteDetailsPath({
-          isExecutableTestSuite: true,
-          fullyQualifiedName: suite.basicEntityReference.fullyQualifiedName,
-        })
-      : getTestSuiteDetailsPath({ fullyQualifiedName: fqn }),
+  // Until the suite loads, whether it is a table's own (opened on the table)
+  // or a logical one is unknown, so there is no View more yet.
+  viewMoreHref: (fqn, suite) => {
+    let href: string | undefined;
+
+    if (suite?.basic && suite.basicEntityReference?.fullyQualifiedName) {
+      href = getTestSuiteDetailsPath({
+        isExecutableTestSuite: true,
+        fullyQualifiedName: suite.basicEntityReference.fullyQualifiedName,
+      });
+    } else if (suite) {
+      href = getTestSuiteDetailsPath({ fullyQualifiedName: fqn });
+    }
+
+    return href;
+  },
   toCard: (suite, fqn, t) => {
     const { total = 0, success = 0 } = suite.summary ?? {};
 
@@ -315,9 +322,14 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
     {
       id: 'schedule',
       pills: (t) => [{ id: 'schedule', label: t('label.schedule') }],
-      // The suite's schedule is its test pipeline's, read from that pipeline.
+      // The suite's schedule is its test pipeline's, read from that pipeline. A
+      // suite with several pipelines (listed in no fixed order) has no single
+      // schedule, so it shows none.
       load: (suite, _fqn, t) => {
-        const pipelineFqn = suite.pipelines?.[0]?.fullyQualifiedName;
+        const pipelineFqn =
+          suite.pipelines?.length === 1
+            ? suite.pipelines[0].fullyQualifiedName
+            : undefined;
 
         return pipelineFqn
           ? Promise.all([
@@ -356,9 +368,8 @@ const formatDataTypes = (types: string[] = []) =>
 
 export const TEST_DEFINITION_HOVER_CARD_CONFIG: HoverCardConfig<TestDefinition> =
   {
-    fields: 'owners',
-    fetch: (fqn, fields) =>
-      getTestDefinitionByName(fqn, { fields, include: Include.All }),
+    fields: '',
+    fetch: (fqn) => getTestDefinitionByName(fqn, { include: Include.All }),
     // Test definitions have no page of their own to open.
     viewMoreHref: () => undefined,
     toCard: (definition, fqn, t) =>
@@ -425,14 +436,6 @@ export const INCIDENT_HOVER_CARD_CONFIG: HoverCardConfig<IncidentHoverCardEntity
         return incident;
       }),
     // The incident lives on its test case's Issues tab.
-    viewMoreHref: (_stateId, incident) => {
-      const testCaseFqn =
-        incident?.latest.testCaseReference?.fullyQualifiedName;
-
-      return testCaseFqn
-        ? getTestCaseDetailPagePath(testCaseFqn, TestCasePageTabs.ISSUES)
-        : undefined;
-    },
     toCard: ({ latest, openedAt, failureSummary }, stateId, t) => {
       const state = INCIDENT_STATUS_CONFIG[latest.testCaseResolutionStatusType];
       const testCase = latest.testCaseReference;

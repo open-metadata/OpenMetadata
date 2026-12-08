@@ -99,8 +99,9 @@ them:
 The quality and observability cards (open-metadata/openmetadata-collate#9187) read what their pages
 read, plus one live fact:
 
-- **A test case** asks for `testCaseResult,incidentStatus` in `fields`, so its last run and its open
-  incident come with the entity; no second request.
+- **A test case** asks for `testCaseResult,incidentStatus` in `fields`, so its last run and its
+  latest incident record come with the entity; no second request. That record may be a resolved
+  one, and the card says so ("Incident: Resolved").
 - **An incident** has no entity of its own: it is the records of one `stateId`. The card reads
   `testCaseIncidentStatus/stateId/{stateId}` (the incident page's request) and shows the newest
   record's status, severity and assignee, timed from the oldest record (when it opened).
@@ -108,8 +109,12 @@ read, plus one live fact:
   `scheduleInterval` described in words. A suite with no pipeline sends no request and shows no
   Schedule pill. Its pass rate comes from `summary` in `fields`.
 - **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
-- **A Data Insight chart** has no card yet: its API has no GET by name (only `/name/{fqn}/data`),
-  and these cards use existing endpoints only.
+- **A Data Insights chart** such as "Owner coverage by team" is a custom chart
+  (`DataInsightCustomChart`), whose API has no GET by name (only `/name/{fqn}/data`), so it has no
+  card yet: these cards use existing endpoints only. The legacy `dataInsightChart` type, which has
+  one, keeps the minimal card in the quality family.
+- **A suite's schedule** is shown only for a suite with exactly one pipeline: the server lists
+  pipelines in no fixed order, so with several no one schedule is the suite's.
 
 A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
 enabled green. Other families keep their colour whatever their status.
