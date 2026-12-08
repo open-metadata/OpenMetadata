@@ -250,6 +250,7 @@ describe('service and hierarchy hover-card configs', () => {
         arrQueryFields: ['pipelineStatuses'],
         serviceFilter: 'snowflake_prod',
         serviceType: EntityType.DATABASE_SERVICE,
+        include: 'non-deleted',
         limit: SERVICE_PIPELINE_LOOKUP_LIMIT,
       });
       expect(result?.pills).toEqual([
@@ -392,8 +393,8 @@ describe('service and hierarchy hover-card configs', () => {
         include: 'deleted',
         limit: 0,
       });
-      expect(schemas?.pills[0].value).toBe(3);
-      expect(tables?.pills[0].value).toBe(9);
+      expect(schemas?.pills?.[0].value).toBe(3);
+      expect(tables?.pills?.[0].value).toBe(9);
     });
 
     it('database and schema fetch with the card fields, which the shared fetchers drop', async () => {

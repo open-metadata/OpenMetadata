@@ -140,6 +140,7 @@ describe('service and hierarchy hover cards', () => {
         service: params.get('service'),
         serviceType: params.get('serviceType'),
         fields: params.get('fields'),
+        include: params.get('include'),
         limit: params.get('limit'),
       }))
     ).toEqual([
@@ -147,9 +148,33 @@ describe('service and hierarchy hover cards', () => {
         service: SERVICE_FQN,
         serviceType: EntityType.DATABASE_SERVICE,
         fields: 'pipelineStatuses',
+        include: 'non-deleted',
         limit: '50',
       },
     ]);
+  });
+
+  test('a run with only a start date is still the last run', async () => {
+    serve('/api/v1/services/databaseServices/name/:fqn', {
+      id: ID,
+      name: SERVICE_FQN,
+    });
+    serve('/api/v1/services/ingestionPipelines', {
+      data: [
+        {
+          id: '7b2f0c2e-4b0e-4c55-9a51-000000000000',
+          name: 'pipeline_0',
+          pipelineType: 'metadata',
+          pipelineStatuses: [
+            { pipelineState: 'running', startDate: Date.now() - 2 * DAY },
+          ],
+        },
+      ],
+      paging: { total: 1 },
+    });
+    await openCard(EntityType.DATABASE_SERVICE, SERVICE_FQN);
+
+    await expectPills(['Ingestion:1 pipeline', `Last Run:${relativeDays(-2)}`]);
   });
 
   test('a service with only a name: no status, no logo, 0 pipelines and an empty Owner row', async () => {
@@ -286,21 +311,27 @@ describe('service and hierarchy hover cards', () => {
     expect(counted.map((params) => params.get('include'))).toEqual(['deleted']);
   });
 
-  test('a soft-deleted service shows as Deleted, not as unavailable', async () => {
+  test('a soft-deleted service shows as Deleted and counts its deleted pipelines', async () => {
     const requested = serve('/api/v1/services/databaseServices/name/:fqn', {
       id: ID,
       name: SERVICE_FQN,
       deleted: true,
       updatedAt: Date.now(),
     });
-    servePipelineList([]);
+    const listed = servePipelineList([Date.now() - 2 * DAY], 2);
     await openCard(EntityType.DATABASE_SERVICE, SERVICE_FQN);
 
     await expect
       .element(page.getByTestId('context-card-status'))
       .toHaveTextContent('Deleted');
 
+    await expectPills([
+      'Ingestion:2 pipelines',
+      `Last Run:${relativeDays(-2)}`,
+    ]);
+
     expect(requested.map((params) => params.get('include'))).toEqual(['all']);
+    expect(listed.map((params) => params.get('include'))).toEqual(['deleted']);
   });
 
   test('an ingestion pipeline shows its last run, schedule, state, runner and service', async () => {

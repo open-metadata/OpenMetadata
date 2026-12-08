@@ -126,9 +126,19 @@ export const getServiceConnectionStatus = (
     : undefined;
 };
 
+// Deleting a parent soft-deletes its children, so a deleted parent counts the
+// deleted ones; a live parent counts only the live ones.
+const getChildInclude = (parent: { deleted?: boolean }) =>
+  parent.deleted ? Include.Deleted : Include.NonDeleted;
+
+// A run may carry only its start date; the pipeline's own card falls back the same way.
 const getLastRunTime = (pipelines: IngestionPipeline[]) => {
   const times = pipelines
-    .map((pipeline) => pipeline.pipelineStatuses?.[0]?.timestamp)
+    .map((pipeline) => {
+      const run = pipeline.pipelineStatuses?.[0];
+
+      return run?.timestamp ?? run?.startDate;
+    })
     .filter((time): time is number => time !== undefined);
 
   return times.length ? new Date(Math.max(...times)) : undefined;
@@ -136,6 +146,7 @@ const getLastRunTime = (pipelines: IngestionPipeline[]) => {
 
 export const loadServiceIngestionFact = async (
   entityType: string,
+  service: HoverCardService,
   fqn: string,
   t: TFunction
 ): Promise<HoverCardFactResult> => {
@@ -145,6 +156,7 @@ export const loadServiceIngestionFact = async (
     // Service names are unique per kind only: a database and a dashboard
     // service may share one.
     serviceType: entityType,
+    include: getChildInclude(service),
     limit: SERVICE_PIPELINE_LOOKUP_LIMIT,
   });
 
@@ -163,11 +175,6 @@ export const loadServiceIngestionFact = async (
     ],
   };
 };
-
-// Deleting a parent soft-deletes its children, so a deleted parent counts the
-// deleted ones; a live parent counts only the live ones.
-const getChildInclude = (parent: { deleted?: boolean }) =>
-  parent.deleted ? Include.Deleted : Include.NonDeleted;
 
 export const createServiceHoverCardConfig = (
   entityType: string
@@ -202,7 +209,8 @@ export const createServiceHoverCardConfig = (
         { id: 'ingestion', label: t('label.ingestion') },
         { id: 'last-run', label: t('label.last-run') },
       ],
-      load: (_service, fqn, t) => loadServiceIngestionFact(entityType, fqn, t),
+      load: (service, fqn, t) =>
+        loadServiceIngestionFact(entityType, service, fqn, t),
     },
   ],
 });
