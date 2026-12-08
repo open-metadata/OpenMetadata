@@ -67,10 +67,10 @@ class WebhookSecretsMigrationSerialIT {
     try {
       assertThrows(RuntimeException.class, () -> runProfileStep(stepVersion(ns)));
       assertEquals(rowBefore, dao.findById(dao.getTableName(), team.getId(), ""));
-      deleteChangeEvent(unreadable);
+      makeReadable(unreadable);
       runProfileStep(stepVersion(ns));
     } finally {
-      deleteChangeEvent(unreadable);
+      makeReadable(unreadable);
       deleteMarkersOf(stepVersion(ns));
     }
 
@@ -101,11 +101,15 @@ class WebhookSecretsMigrationSerialIT {
     return id;
   }
 
-  private static void deleteChangeEvent(UUID eventId) {
+  // Rewritten in place, never deleted: a deleted row leaves a hole in the change event offsets, and
+  // every consumer on the server stops at a hole for its grace period before it steps over it.
+  private static void makeReadable(UUID eventId) {
     String sql =
         dialect() == ConnectionType.MYSQL
-            ? "DELETE FROM change_event WHERE json ->> '$.id' = :id"
-            : "DELETE FROM change_event WHERE json ->> 'id' = :id";
+            ? "UPDATE change_event SET json = JSON_SET(json, '$.entity', '{}')"
+                + " WHERE json ->> '$.id' = :id"
+            : "UPDATE change_event SET json = jsonb_set(json, '{entity}', '\"{}\"'::jsonb)"
+                + " WHERE json ->> 'id' = :id";
     TestSuiteBootstrap.getJdbi()
         .useHandle(handle -> handle.createUpdate(sql).bind("id", eventId.toString()).execute());
   }
