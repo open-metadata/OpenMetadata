@@ -47,6 +47,9 @@ import org.openmetadata.schema.api.data.MetricMeasure;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
@@ -91,6 +94,7 @@ import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.drive.ContextFileVisibility;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -869,6 +873,123 @@ class AIContextBuilderTest {
     }
 
     assertEquals(20, AIContextBuilder.pillsForContext(attached, pills -> pills).size());
+  }
+
+  @Test
+  void linkedDocuments_addTheirApprovedPillsAfterTheAssetsOwn() {
+    ContextMemory own = pill("own", ContextMemoryStatus.APPROVED);
+    ContextFile document = document(null, null);
+    ContextMemory approved = pill("approved", ContextMemoryStatus.APPROVED);
+    ContextMemory unapproved = pill("unapproved", ContextMemoryStatus.UNPROCESSED);
+
+    List<ContextMemory> selected =
+        AIContextBuilder.pillsForContext(
+            AIContextBuilder.withLinkedDocumentPills(
+                List.of(own),
+                List.of(document),
+                files -> files,
+                ids ->
+                    ids.equals(List.of(document.getId()))
+                        ? List.of(approved, unapproved)
+                        : List.of()),
+            pills -> pills);
+
+    assertEquals(List.of(own, approved), selected);
+  }
+
+  @Test
+  void linkedDocuments_skipThoseTheCallerMayNotOpen() {
+    ContextFile othersPrivate = document(MemoryVisibility.PRIVATE, "bob");
+    ContextFile ownPrivate = document(MemoryVisibility.PRIVATE, "alice");
+    ContextFile open = document(MemoryVisibility.ENTITY, "bob");
+    List<UUID> asked = new ArrayList<>();
+
+    AIContextBuilder.withLinkedDocumentPills(
+        List.of(),
+        List.of(othersPrivate, ownPrivate, open),
+        files ->
+            files.stream()
+                .filter(file -> ContextFileVisibility.isVisibleToUser(file, "alice", false))
+                .toList(),
+        ids -> {
+          asked.addAll(ids);
+          return List.of();
+        });
+
+    assertEquals(List.of(ownPrivate.getId(), open.getId()), asked);
+  }
+
+  @Test
+  void linkedDocuments_skipADeletedDocument() {
+    ContextFile deleted = document(null, null).withDeleted(true);
+    List<UUID> asked = new ArrayList<>();
+
+    AIContextBuilder.withLinkedDocumentPills(
+        List.of(),
+        List.of(deleted),
+        files -> files,
+        ids -> {
+          asked.addAll(ids);
+          return List.of();
+        });
+
+    assertEquals(List.of(), asked);
+  }
+
+  @Test
+  void linkedDocuments_shareTheAssetsPillCapAndReadAtMostTwentyDocuments() {
+    List<ContextFile> documents =
+        IntStream.range(0, 25).mapToObj(i -> document(null, null)).toList();
+    List<ContextMemory> own =
+        IntStream.range(0, 15)
+            .mapToObj(i -> pill("own-" + i, ContextMemoryStatus.APPROVED))
+            .toList();
+    List<UUID> asked = new ArrayList<>();
+
+    List<ContextMemory> selected =
+        AIContextBuilder.pillsForContext(
+            AIContextBuilder.withLinkedDocumentPills(
+                own,
+                documents,
+                files -> files,
+                ids -> {
+                  asked.addAll(ids);
+                  return ids.stream()
+                      .map(id -> pill("doc-" + id, ContextMemoryStatus.APPROVED))
+                      .toList();
+                }),
+            pills -> pills);
+
+    assertEquals(20, asked.size());
+    assertEquals(20, selected.size());
+    assertEquals(own, selected.subList(0, 15));
+  }
+
+  @Test
+  void linkedDocuments_doNotRepeatAPillAlsoAttachedToTheAsset() {
+    ContextMemory shared = pill("shared", ContextMemoryStatus.APPROVED);
+
+    List<ContextMemory> merged =
+        AIContextBuilder.withLinkedDocumentPills(
+            List.of(shared), List.of(document(null, null)), files -> files, ids -> List.of(shared));
+
+    assertEquals(List.of(shared), merged);
+  }
+
+  private static ContextFile document(MemoryVisibility visibility, String owner) {
+    ContextFile file = new ContextFile().withId(UUID.randomUUID()).withName("doc");
+    if (visibility != null) {
+      file.withShareConfig(new MemoryShareConfig().withVisibility(visibility));
+    }
+    if (owner != null) {
+      file.withOwners(
+          List.of(
+              new EntityReference()
+                  .withType(Entity.USER)
+                  .withName(owner)
+                  .withId(UUID.randomUUID())));
+    }
+    return file;
   }
 
   private static ContextMemory pill(String name, ContextMemoryStatus status) {

@@ -13,7 +13,9 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,8 +41,17 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.context.ContextMemoryScope;
+import org.openmetadata.schema.entity.context.ContextMemorySourceType;
+import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.context.ContextMemoryType;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -55,6 +67,9 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 
 /**
  * AI Context returns only what the caller may view. A user holding the seeded {@code
@@ -137,6 +152,119 @@ public class AIContextKnowledgeAuthorizationIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  @Test
+  void assetContext_carriesApprovedPillsOfLinkedDocumentsTheCallerMayOpen(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<CleanupStep> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain own = createDomain(admin, p + "_own", cleanup);
+      Table table = createTable(admin, p + "_t", createSchema(ns, cleanup), own);
+      User owner = createUser(admin, p + "_owner", cleanup);
+      EntityReference ownerRef = owner.getEntityReference();
+
+      EntityReference open = linkedDocument(ns, "open-doc", null, table, admin);
+      EntityReference closed =
+          linkedDocument(
+              ns,
+              "private-doc",
+              new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE),
+              table,
+              admin,
+              ownerRef);
+      ContextMemory approved = extractedPill(ns, open, ContextMemoryStatus.APPROVED);
+      ContextMemory unapproved = extractedPill(ns, open, ContextMemoryStatus.UNPROCESSED);
+      ContextMemory hidden = extractedPill(ns, closed, ContextMemoryStatus.APPROVED);
+
+      User readerUser = createUser(admin, p + "_reader", cleanup);
+      OpenMetadataClient reader =
+          SdkClients.createClient(readerUser.getEmail(), readerUser.getEmail(), new String[] {});
+      Set<String> readerPills = articleFqns(assetContext(reader, table));
+      assertTrue(readerPills.contains(approved.getFullyQualifiedName()));
+      assertFalse(readerPills.contains(unapproved.getFullyQualifiedName()));
+      assertFalse(readerPills.contains(hidden.getFullyQualifiedName()));
+
+      Set<String> adminPills = articleFqns(assetContext(admin, table));
+      assertTrue(adminPills.contains(hidden.getFullyQualifiedName()));
+      assertFalse(adminPills.contains(unapproved.getFullyQualifiedName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private static Set<String> articleFqns(JsonNode context) {
+    Set<String> fqns = new TreeSet<>();
+    context.path("articles").forEach(item -> fqns.add(item.path("fullyQualifiedName").asText()));
+    return fqns;
+  }
+
+  private static EntityReference linkedDocument(
+      TestNamespace ns,
+      String label,
+      MemoryShareConfig sharing,
+      Table table,
+      OpenMetadataClient admin,
+      EntityReference... owners) {
+    ContextFile file =
+        ((ContextFileRepository) Entity.getEntityRepository(Entity.CONTEXT_FILE))
+            .create(
+                null,
+                new ContextFile()
+                    .withId(UUID.randomUUID())
+                    .withName(ns.prefix(label))
+                    .withHeadContentId(UUID.randomUUID().toString())
+                    .withProcessingStatus(ProcessingStatus.Processed)
+                    .withOwners(owners.length == 0 ? null : List.of(owners))
+                    .withShareConfig(sharing)
+                    .withUpdatedBy(Entity.ADMIN_USER_NAME)
+                    .withUpdatedAt(System.currentTimeMillis()));
+    ns.trackRoot(Entity.CONTEXT_FILE, file);
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/contextCenter/drive/files/" + file.getId() + "/relatedEntities",
+            List.of(table.getEntityReference()),
+            ContextFile.class);
+    return file.getEntityReference();
+  }
+
+  private static ContextMemory extractedPill(
+      TestNamespace ns, EntityReference source, ContextMemoryStatus status) {
+    String name = ns.prefix("pill-" + UUID.randomUUID());
+    ContextMemory memory =
+        new ContextMemory()
+            .withId(UUID.randomUUID())
+            .withName(name)
+            .withFullyQualifiedName(name)
+            .withTitle("What is the refund window?")
+            .withQuestion("What is the refund window?")
+            .withAnswer("30 days")
+            .withMemoryType(ContextMemoryType.NOTE)
+            .withMemoryScope(ContextMemoryScope.ENTITY_SCOPED)
+            .withEntityStatus(status)
+            .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
+            .withSourceEntity(source)
+            .withPrimaryEntity(source)
+            .withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.ENTITY))
+            .withUpdatedBy(Entity.ADMIN_USER_NAME)
+            .withUpdatedAt(System.currentTimeMillis());
+    ((ContextMemoryRepository) Entity.getEntityRepository(Entity.CONTEXT_MEMORY))
+        .create(null, memory);
+    ns.trackRoot(Entity.CONTEXT_MEMORY, memory.getId());
+    return memory;
+  }
+
+  private User createUser(OpenMetadataClient admin, String name, Deque<CleanupStep> cleanup) {
+    User user =
+        admin
+            .users()
+            .create(new CreateUser().withName(name).withEmail(name + "@test.openmetadata.org"));
+    cleanup.push(new CleanupStep("user " + name, () -> admin.users().delete(user.getId())));
+    return user;
   }
 
   private JsonNode assetContext(OpenMetadataClient client, Table table) throws Exception {
