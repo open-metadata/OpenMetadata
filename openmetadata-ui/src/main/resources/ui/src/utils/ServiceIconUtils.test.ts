@@ -17,7 +17,6 @@ jest.mock(
   { virtual: true }
 );
 
-import rill from '../assets/svg/service-icon-rill.svg';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {
@@ -25,8 +24,8 @@ describe('ServiceIconUtils', () => {
     expect(getServiceIcon('Clickzetta')).toBe('clickzetta-icon');
   });
 
-  it('should return the Rill service icon', () => {
-    expect(getServiceIcon('Rill')).toBe(rill);
+  it('renders the Rill service icon from core-ui as an image URL', () => {
+    expect(getServiceIcon('Rill')).toMatch(/^data:image\/svg\+xml,/);
   });
 });
 

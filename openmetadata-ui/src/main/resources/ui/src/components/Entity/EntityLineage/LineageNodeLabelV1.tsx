@@ -21,6 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Dataflow01,
+  DbtModel as IconDBTModel,
   Table as TableIcon,
   Trash01,
 } from '@openmetadata/ui-core-components/icons';
@@ -35,7 +36,6 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconDBTModel } from '../../../assets/svg/dbt-model.svg';
 import { EntityType } from '../../../enums/entity.enum';
 import { ModelType, Table } from '../../../generated/entity/data/table';
 import {
@@ -212,7 +212,7 @@ const EntityLabel = ({
         <NodeCountBadge count={node.lineageMapCount} />
         {showDbtIcon && (
           <div className="m-r-xs" data-testid="dbt-icon">
-            <IconDBTModel />
+            <IconDBTModel size={16} />
           </div>
         )}
         {showDeletedIcon && (

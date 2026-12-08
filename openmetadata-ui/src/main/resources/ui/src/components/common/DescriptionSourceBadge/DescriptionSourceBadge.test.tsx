@@ -27,10 +27,6 @@ jest.mock('../../../utils/date-time/DateTimeUtils', () => ({
   getShortRelativeTime: jest.fn((ts: number) => `relative-${ts}`),
 }));
 
-jest.mock('../../../assets/svg/ic-ai-suggestion.svg', () => ({
-  ReactComponent: () => <div data-testid="ai-suggestion-icon" />,
-}));
-
 jest.mock('../PopOverCard/UserPopOverCard', () => ({
   __esModule: true,
   default: ({ userName }: { userName: string }) => (

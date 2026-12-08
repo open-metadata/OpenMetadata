@@ -18,14 +18,14 @@ import {
   CheckCircle02,
   Clipboard,
   Eye,
+  PauseColored as PendingIcon,
   Play,
   Rocket01,
   SlashCircle01,
+  StopCircleColored as StoppedIcon,
   XCircle,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { ReactComponent as PendingIcon } from '../assets/svg/ic-pause.svg';
-import { ReactComponent as StoppedIcon } from '../assets/svg/ic-stop-circle.svg';
 import { StatusType } from '../components/common/StatusBadge/StatusBadge.interface';
 import { Status as AppStatus } from '../generated/entity/applications/appRunRecord';
 import { EntityStatus } from '../generated/entity/data/glossaryTerm';

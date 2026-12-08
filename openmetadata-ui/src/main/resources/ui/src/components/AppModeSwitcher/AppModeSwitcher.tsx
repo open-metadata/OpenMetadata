@@ -20,6 +20,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
+  AppModeAi,
+  AppModeClassic as AppModeClassicIcon,
   Check,
   ChevronRight,
   ChevronUp,
@@ -28,8 +30,6 @@ import classNames from 'classnames';
 import { FC, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import appModeAIIcon from '../../assets/svg/app-mode-ai.svg';
-import { ReactComponent as AppModeClassicIcon } from '../../assets/svg/app-mode-classic.svg';
 import {
   AI_APP_MODE,
   DEFAULT_APP_MODE,
@@ -75,18 +75,16 @@ const AppModeSwitcherTrigger: FC<AppModeSwitcherTriggerProps> = ({
       type="button"
       onClick={onClick}>
       {isAiMode ? (
-        <img
-          alt={aiLabel}
+        <AppModeAi
+          aria-label={aiLabel}
           data-testid="app-mode-trigger-icon-ai"
-          height={iconSize}
-          src={appModeAIIcon}
-          width={iconSize}
+          role="img"
+          size={iconSize}
         />
       ) : (
         <AppModeClassicIcon
           data-testid="app-mode-trigger-icon-classic"
-          height={iconSize}
-          width={iconSize}
+          size={iconSize}
         />
       )}
       {label && (
@@ -212,7 +210,7 @@ const AppModeSwitcher: FC<AppModeSwitcherProps> = ({
               type="button"
               onClick={handleClassicClick}>
               <Box align="center" className={OPTION_ICON_BOX} justify="center">
-                <AppModeClassicIcon height={23} width={23} />
+                <AppModeClassicIcon size={23} />
               </Box>
               <Box align="center" className="tw:flex-1 tw:min-w-0" gap={2}>
                 <Typography
@@ -253,7 +251,7 @@ const AppModeSwitcher: FC<AppModeSwitcherProps> = ({
             type="button"
             onClick={handleAIClick}>
             <Box align="center" className={OPTION_ICON_BOX} justify="center">
-              <img alt="" height={30} src={appModeAIIcon} width={30} />
+              <AppModeAi size={30} />
             </Box>
             <Box className="tw:flex-1 tw:min-w-0" direction="col">
               <Typography

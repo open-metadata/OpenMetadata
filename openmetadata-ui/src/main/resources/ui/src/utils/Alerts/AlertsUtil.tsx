@@ -15,22 +15,23 @@ import { Divider, Skeleton } from '@openmetadata/ui-core-components';
 import {
   Alert,
   AlertCircle,
+  AppMicrosoftTeams,
   Check,
   CheckCircle,
   Clock02,
   GridView,
   Mail,
+  Slack as SlackIcon,
   Webhook,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { uniq, uniqBy } from 'lodash';
 import { Fragment } from 'react';
-import { ReactComponent as MSTeamsIcon } from '../../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../../assets/svg/slack.svg';
 import AlertPendingEvents from '../../components/Alerts/AlertPendingEvents/AlertPendingEvents';
 import { InlineAlertType } from '../../components/common/InlineAlert/InlineAlert.interface';
 import { PAGE_SIZE_LARGE } from '../../constants/constants';
 import { UUID_REGEX } from '../../constants/regex.constants';
+import { MS_TEAMS_ICON_CLASS } from '../../constants/Teams.constants';
 import { AlertRecentEventFilters } from '../../enums/Alerts.enum';
 import { EntityType } from '../../enums/entity.enum';
 import { SearchIndex } from '../../enums/search.enum';
@@ -53,9 +54,9 @@ import { formatEventCount, getAlertEventsFilterLabels } from './AlertsUtilPure';
 export const getAlertsActionTypeIcon = (type?: SubscriptionType) => {
   switch (type) {
     case SubscriptionType.Slack:
-      return <SlackIcon height={16} width={16} />;
+      return <SlackIcon size={16} />;
     case SubscriptionType.MSTeams:
-      return <MSTeamsIcon height={16} width={16} />;
+      return <AppMicrosoftTeams className={MS_TEAMS_ICON_CLASS} size={16} />;
     case SubscriptionType.Email:
       return <Mail className="tw:text-utility-gray-500" size={16} />;
     case SubscriptionType.ActivityFeed:

@@ -11,6 +11,31 @@
  *  limitations under the License.
  */
 
+import {
+  CustomDatabase as databasedefault,
+  CustomDrive as customdrivedefault,
+  CustomModel as mlmodeldefault,
+  CustomSearch as searchdefault,
+  CustomStorage as storagedefault,
+  Dashboard,
+  DefaultServiceIcon as defaultservice,
+  Elasticsearch as elasticsearch,
+  LogoMonogramOmd as openMetadataLogo,
+  OpenSearch as opensearch,
+  PipelineFilled,
+  ServiceIconGoogleDrive as googledrive,
+  ServiceIconMlflow as mlflow,
+  ServiceIconPubsub as pubsub,
+  ServiceIconRill as rill,
+  ServiceIconSftp as sftp,
+  ServiceRestApi as restservice,
+  Teradata as teradata,
+  Topic,
+} from '@openmetadata/ui-core-components/icons';
+import {
+  getIconDataUrl,
+  type IconComponent,
+} from '@openmetadata/ui-core-components/utils';
 import athena from '../assets/img/service-icon-athena.webp';
 import azuresql from '../assets/img/service-icon-azuresql.webp';
 import bigtable from '../assets/img/service-icon-bigtable.webp';
@@ -60,14 +85,12 @@ import timescale from '../assets/img/service-icon-timescale.svg';
 import trino from '../assets/img/service-icon-trino.webp';
 import unitycatalog from '../assets/img/service-icon-unitycatalog.svg';
 import vertica from '../assets/img/service-icon-vertica.webp';
-import teradata from '../assets/svg/teradata.svg';
 
 // Messaging services
 import kafka from '../assets/img/service-icon-kafka.svg';
 import kinesis from '../assets/img/service-icon-kinesis.webp';
 import nats from '../assets/img/service-icon-nats.png';
 import redpanda from '../assets/img/service-icon-redpanda.webp';
-import pubsub from '../assets/svg/service-icon-pubsub.svg';
 
 // Dashboard services
 import domo from '../assets/img/service-icon-domo.svg';
@@ -86,7 +109,6 @@ import sigma from '../assets/img/service-icon-sigma.svg';
 import ssrs from '../assets/img/service-icon-ssrs.svg';
 import superset from '../assets/img/service-icon-superset.webp';
 import tableau from '../assets/img/service-icon-tableau.webp';
-import rill from '../assets/svg/service-icon-rill.svg';
 
 // Pipeline services
 import airbyte from '../assets/img/Airbyte.webp';
@@ -104,15 +126,12 @@ import spline from '../assets/img/service-icon-spline.webp';
 // ML Model services
 import sagemaker from '../assets/img/service-icon-sagemaker.webp';
 import scikit from '../assets/img/service-icon-scikit.webp';
-import mlflow from '../assets/svg/service-icon-mlflow.svg';
 
 // Storage services
 import amazons3 from '../assets/img/service-icon-amazon-s3.svg';
 import gcs from '../assets/img/service-icon-gcs.webp';
 
 // Search services
-import elasticsearch from '../assets/svg/elasticsearch.svg';
-import opensearch from '../assets/svg/open-search.svg';
 
 // Metadata services
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
@@ -120,29 +139,22 @@ import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.svg';
 
 // Drive services
-import googledrive from '../assets/svg/service-icon-google-drive.svg';
-import sftp from '../assets/svg/service-icon-sftp.svg';
 
 // Default icons
 import drivedefault from '../assets/img/service-icon-drive-default.svg';
 import securitydefault from '../assets/img/service-icon-security-default.svg';
 import synapse from '../assets/img/service-icon-synapse.webp';
-import dashboarddefault from '../assets/svg/dashboard.svg';
-import defaultservice from '../assets/svg/default-service-icon.svg';
-import databasedefault from '../assets/svg/ic-custom-database.svg';
-import customdrivedefault from '../assets/svg/ic-custom-drive.svg';
-import mlmodeldefault from '../assets/svg/ic-custom-model.svg';
-import searchdefault from '../assets/svg/ic-custom-search.svg';
-import storagedefault from '../assets/svg/ic-custom-storage.svg';
-import restservice from '../assets/svg/ic-service-rest-api.svg';
-import openMetadataLogo from '../assets/svg/logo-monogram.svg';
-import pipelinedefault from '../assets/svg/pipeline.svg';
-import topicdefault from '../assets/svg/topic.svg';
 import brandClassBase from './BrandData/BrandClassBase';
 
-const { src: LogoSrc } = brandClassBase.getMonogram();
+// Same blue as the remaining legacy default-service logos; an image URL cannot
+// read theme tokens.
+const DEFAULT_SERVICE_ICON_COLOR = '#0968DA';
+const dashboarddefault = Dashboard;
+const pipelinedefault = PipelineFilled;
+const topicdefault = Topic;
 
-const SERVICE_ICON_LOADERS: Record<string, string> = {
+// Values are image URLs, or core icons rendered to one on lookup.
+const SERVICE_ICON_LOADERS: Record<string, string | IconComponent> = {
   // Database services
   mysql: mysql,
   sqlite: sqlite,
@@ -297,7 +309,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   securityservice: securitydefault,
   restservice: restservice,
   // Dynamic logo based on build
-  logo: LogoSrc,
+  logo: brandClassBase.getMonogram().svg,
   synapse: synapse,
 };
 
@@ -305,7 +317,9 @@ export const getServiceIcon = (iconKey: string): string => {
   const normalizedKey = iconKey.toLowerCase().replaceAll(/[_-]/g, '');
   const icon = SERVICE_ICON_LOADERS[normalizedKey];
 
-  return icon;
+  return typeof icon === 'function'
+    ? getIconDataUrl(icon, DEFAULT_SERVICE_ICON_COLOR)
+    : icon;
 };
 
 // No connector logo needs a dark-mode invert any more: Kafka and Power BI, the only monochrome

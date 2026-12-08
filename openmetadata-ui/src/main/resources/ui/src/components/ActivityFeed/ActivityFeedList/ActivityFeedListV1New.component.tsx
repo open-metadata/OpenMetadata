@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
-import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -179,7 +179,7 @@ const ActivityFeedListV1New = ({
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
             description={emptyPlaceholderDescription}
-            icon={<FeedEmptyIcon height={140} width={140} />}
+            icon={<TaskIcon />}
             title={emptyPlaceholderText}
           />
         </div>

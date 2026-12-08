@@ -19,7 +19,7 @@ import {
 import {
   Clock,
   CpuChip02,
-  Database01,
+  Database,
   Flag04,
   MessageTextSquare01,
   UsersRight,
@@ -207,7 +207,7 @@ const FeedbackApprovalTask: FC<FeedbackApprovalTaskProps> = ({ task }) => {
             <Typography
               as="p"
               className="tw:flex tw:items-center tw:gap-2 tw:text-secondary tw:min-w-0">
-              <Database01 className="tw:shrink-0 tw:text-gray-500" size={16} />
+              <Database className="tw:shrink-0 tw:text-gray-500" size={16} />
               {t('label.entity-link')}
             </Typography>
           </Grid.Item>

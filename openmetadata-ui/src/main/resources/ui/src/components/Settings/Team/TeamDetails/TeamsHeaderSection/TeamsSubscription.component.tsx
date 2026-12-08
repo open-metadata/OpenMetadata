@@ -22,6 +22,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Edit01 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import { MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -33,7 +34,10 @@ import {
   SUBSCRIPTION_WEBHOOK_OPTIONS,
 } from '../../../../../constants/Teams.constants';
 import { isValidUrl } from '../../../../../utils/SSOUtils';
-import { getWebhookIcon } from '../../../../../utils/TeamUtils';
+import {
+  getWebhookIcon,
+  getWebhookIconClassName,
+} from '../../../../../utils/TeamUtils';
 
 import { SubscriptionWebhook, TeamsSubscriptionProps } from '../team.interface';
 import './teams-subscription.less';
@@ -58,7 +62,7 @@ const TeamsSubscription = ({
 
     return (
       <Icon
-        className="align-middle"
+        className={classNames('align-middle', getWebhookIconClassName(item))}
         data-testid={`${item}-icon`}
         height={20}
         width={20}

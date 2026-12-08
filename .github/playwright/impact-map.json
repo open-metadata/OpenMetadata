@@ -1702,14 +1702,6 @@
       ]
     },
     {
-      "_comment": "The Context Center icon in the classic left sidebar (also the Context Center asset and knowledge-page logo). Navbar.spec.ts walks the classic sidebar that renders it; its stroke weight is otherwise only visible to the visual-regression baselines.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/assets/svg/context-center.svg"
-      ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Flow/Navbar.spec.ts"]
-    },
-    {
       "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/playwright/e2e/lineage-data.helper.ts"

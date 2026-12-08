@@ -20,7 +20,6 @@ import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Layout } from 'react-grid-layout';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { ReactComponent as CuratedAssetsEmptyIcon } from '../../../../assets/svg/curated-assets-no-data-placeholder.svg';
 import { ReactComponent as CuratedAssetsNoDataIcon } from '../../../../assets/svg/curated-assets-not-found-placeholder.svg';
 import withSuspenseFallback from '../../../../components/AppRouter/withSuspenseFallback';
 import { CURATED_ASSETS_LIST } from '../../../../constants/AdvancedSearch.constants';
@@ -340,13 +339,7 @@ const CuratedAssetsWidgetContent = ({
         showActionButton
         actionButtonText={t('label.create')}
         description={t('message.no-curated-assets')}
-        icon={
-          <CuratedAssetsEmptyIcon
-            data-testid="curated-assets-empty-icon"
-            height={SIZE.MEDIUM}
-            width={SIZE.MEDIUM}
-          />
-        }
+        icon={<CuratedAssets data-testid="curated-assets-empty-icon" />}
         onActionClick={handleModalOpen}
       />
     ),

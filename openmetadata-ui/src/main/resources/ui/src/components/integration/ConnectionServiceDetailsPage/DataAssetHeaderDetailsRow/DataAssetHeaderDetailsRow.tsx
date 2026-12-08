@@ -22,7 +22,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Edit01,
   Globe01,
   User03,
@@ -194,7 +194,7 @@ const DataAssetHeaderDetailsRow: React.FC<DataAssetHeaderDetailsRowProps> = ({
             arrow
             title={t('label.tier')}
             triggerClassName="tw:flex tw:cursor-default tw:items-center">
-            <Database01 className="tw:h-4 tw:w-4 tw:shrink-0 tw:text-utility-gray-500" />
+            <Database className="tw:h-4 tw:w-4 tw:shrink-0 tw:text-utility-gray-500" />
           </Tooltip>
           <Typography
             className={tier ? 'tw:truncate' : 'tw:whitespace-nowrap'}

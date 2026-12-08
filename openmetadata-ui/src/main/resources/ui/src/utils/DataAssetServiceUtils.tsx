@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DefaultServiceIcon } from '@openmetadata/ui-core-components/icons';
+import { getIconDataUrl } from '@openmetadata/ui-core-components/utils';
 import { startCase } from 'lodash';
-import defaultServiceIconUrl from '../assets/svg/default-service-icon.svg';
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import { APIServiceType } from '../generated/entity/services/apiService';
 import { DashboardServiceType } from '../generated/entity/services/dashboardService';
@@ -204,7 +205,7 @@ export const DataAssetServiceLogo = ({
       SERVICE_ICON_ALIASES[normalizedServiceType] ?? normalizedServiceType
     ) ??
     getServiceIcon(DEFAULT_ICON_KEYS[category]) ??
-    defaultServiceIconUrl;
+    getIconDataUrl(DefaultServiceIcon, 'currentColor');
 
   return <img alt="" className={className} src={logo} />;
 };

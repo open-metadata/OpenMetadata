@@ -23,7 +23,7 @@ import {
   CheckCircle,
   ChevronRight,
   Columns03,
-  Database01,
+  Database,
   Dataflow03,
   Globe01,
   Table,
@@ -85,7 +85,7 @@ export const getNodeTypeLabel = (type: string, t: (key: string) => string) => {
 };
 
 export const getNodeIcon = (type: string): typeof Table =>
-  NODE_ICONS[type.toLowerCase() as keyof typeof NODE_ICONS] ?? Database01;
+  NODE_ICONS[type.toLowerCase() as keyof typeof NODE_ICONS] ?? Database;
 
 const getNodeView = (nodeData: NodeData) => {
   const data = nodeData.data ?? {};

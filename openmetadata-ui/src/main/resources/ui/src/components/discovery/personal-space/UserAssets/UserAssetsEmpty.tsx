@@ -12,7 +12,7 @@
  */
 
 import { Box, Button } from '@openmetadata/ui-core-components';
-import { Database01, Eye } from '@openmetadata/ui-core-components/icons';
+import { Database, Eye } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -52,7 +52,7 @@ const UserAssetsEmpty: React.FC<{ kind: UserAssetsKind; user: User }> = ({
             </Button>
           ) : undefined
         }
-        icon={kind === 'owned' ? <Database01 /> : <Eye />}
+        icon={kind === 'owned' ? <Database /> : <Eye />}
         title={t(titleKey, { name })}
       />
     </Box>

@@ -28,7 +28,7 @@ import {
 import {
   Activity,
   ChevronDown,
-  Database01,
+  Database,
   InfoCircle,
   Link01,
   Search,
@@ -631,7 +631,7 @@ const OntologyDataAssetPicker = ({
   };
 
   const renderDialogLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
     const { service } = details.get(asset.id) ?? {};
 
     return (
@@ -690,7 +690,7 @@ const OntologyDataAssetPicker = ({
 
   // The design's row: type tile, then name and type, the path, and any reason under them.
   const renderInlineLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
 
     return (
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">

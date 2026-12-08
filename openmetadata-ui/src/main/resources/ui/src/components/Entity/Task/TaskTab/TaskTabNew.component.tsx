@@ -31,7 +31,7 @@ import {
   AppRdfInferenceMaterialization,
   Assignees as AssigneesIcon,
   Column,
-  Database01,
+  Database,
   Edit01,
   IconProps,
   Key01,
@@ -235,7 +235,7 @@ const TaskPayloadSchemaFields = withSuspenseFallback(
 );
 
 const DAR_FIELD_ICONS: Record<string, FC<IconProps>> = {
-  accessType: Database01,
+  accessType: Database,
   columns: Column,
   duration: Version,
   reason: AppRdfInferenceMaterialization,

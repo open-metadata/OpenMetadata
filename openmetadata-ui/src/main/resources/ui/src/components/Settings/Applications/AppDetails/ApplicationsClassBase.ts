@@ -54,6 +54,7 @@ import {
   AppTelemetryColored,
   AppWeeklyInsightsDigest,
   AppWeeklyInsightsDigestColored,
+  AutoTaggerApplication,
   LayoutGrid01,
   WeeklyEmails,
 } from '@openmetadata/ui-core-components/icons';
@@ -127,6 +128,7 @@ const APP_ICONS: Record<string, AppIcon> = {
 const APP_COLORED_ICONS: Record<string, AppIcon> = {
   AIChatApplication: AppCollateAiChatColored,
   AutoPilotApplication: AppAutopilotColored,
+  AutoTaggerApplication,
   CacheWarmupApplication: AppCacheWarmupColored,
   CollateSupport: AppSupportColored,
   DataContractValidationApplication: AppDataContractValidationColored,

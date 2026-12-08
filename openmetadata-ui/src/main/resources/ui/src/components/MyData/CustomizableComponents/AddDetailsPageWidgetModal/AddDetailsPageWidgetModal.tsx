@@ -17,7 +17,7 @@ import {
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, sortBy } from 'lodash';
 import { Heading } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
@@ -88,7 +88,7 @@ function AddDetailsPageWidgetModal({
         <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
-            icon={<Database01 />}
+            icon={<Database />}
             title={t('message.no-widgets-to-add')}
           />
         </div>

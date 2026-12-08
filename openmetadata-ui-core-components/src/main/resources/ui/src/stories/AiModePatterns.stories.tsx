@@ -36,7 +36,7 @@ import {
   ArrowRight,
   CheckCircle,
   Clock,
-  Database01,
+  Database,
   DotsVertical,
   Edit01,
   Plus,
@@ -329,7 +329,7 @@ export const DetailPage: Story = {
             { id: 'automations', label: 'AI Automations', href: '#' },
             { id: 'docs', label: 'Describe new Snowflake tables' },
           ]}
-          icon={Database01}
+          icon={Database}
           subtitle="Documentation agent · Daily at 09:00"
           title="Describe new Snowflake tables"
           variant="gradient"

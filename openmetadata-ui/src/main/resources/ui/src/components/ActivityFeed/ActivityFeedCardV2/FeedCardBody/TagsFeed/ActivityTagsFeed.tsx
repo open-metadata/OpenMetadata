@@ -12,10 +12,9 @@
  */
 
 import { Box } from '@openmetadata/ui-core-components';
-import { Minus } from '@openmetadata/ui-core-components/icons';
+import { Minus, Plus } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
-import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
 import { ActivityEvent } from '../../../../../generated/entity/activity/activityEvent';
 import { TagLabel } from '../../../../../generated/type/tagLabel';
 import { parseActivityValues } from '../../../../discovery/personal-space/InboxPage/inbox.utils';
@@ -47,7 +46,7 @@ function ActivityTagsFeed({ activity }: Readonly<ActivityTagsFeedProps>) {
       {!isEmpty(updatedTags) && (
         <Box align="center" gap={3}>
           <div className="h-4">
-            <AddIcon height={16} width={16} />
+            <Plus className="tw:text-fg-success-secondary" size={16} />
           </div>
           <div>
             <TagsViewer tags={updatedTags} />

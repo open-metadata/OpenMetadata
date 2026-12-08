@@ -19,7 +19,7 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isEmpty, uniqueId } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -134,7 +134,7 @@ const ApplicationPage = () => {
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
             description={t('message.no-installed-applications-found')}
-            icon={<Database01 />}
+            icon={<Database />}
           />
         </div>
       </Grid.Item>

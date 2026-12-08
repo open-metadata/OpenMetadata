@@ -10,14 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  LogoMonogramOmd,
+  LogoOmd,
+} from '@openmetadata/ui-core-components/icons';
+import { getIconDataUrl } from '@openmetadata/ui-core-components/utils';
+import { createElement } from 'react';
 import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.svg';
 import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.svg';
 import WelcomeScreenDarkSrc from '../../assets/img/welcome-screen-dark.svg';
 import WelcomeScreenLightSrc from '../../assets/img/welcome-screen-light.svg';
-import MonogramSrc, {
-  ReactComponent as Monogram,
-} from '../../assets/svg/logo-monogram.svg';
-import LogoSrc, { ReactComponent as Logo } from '../../assets/svg/logo.svg';
 import { Theme } from '../../context/UntitledUIThemeProvider/theme-provider.interface';
 import { t } from '../i18next/LocalUtil';
 
@@ -31,13 +33,28 @@ export interface WelcomeTheme {
   buttonHover: string;
 }
 
+// The component defaults to the mark's own width/height (callers such as the
+// sidebar render it without size props and let CSS scale it by height); `src`
+// is a getter so the image URL is only rendered when a caller reads it.
+const brandMark = (Mark: typeof LogoOmd, width: number, height: number) => {
+  const svg: typeof LogoOmd = (props) =>
+    createElement(Mark, { width, height, ...props });
+
+  return {
+    get src() {
+      return getIconDataUrl(Mark, 'currentColor', height, { width, height });
+    },
+    svg,
+  };
+};
+
 class BrandClassBase {
   public getMonogram() {
-    return { src: MonogramSrc, svg: Monogram };
+    return brandMark(LogoMonogramOmd, 40, 49);
   }
 
   public getLogo() {
-    return { src: LogoSrc, svg: Logo };
+    return brandMark(LogoOmd, 99, 40);
   }
 
   /**

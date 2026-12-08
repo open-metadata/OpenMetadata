@@ -17,7 +17,7 @@ import {
   FeaturedIcon,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import React, { useMemo } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -227,7 +227,7 @@ const DataQualityTestRows: React.FC<DataQualityTestRowsProps> = ({
           <div className="tw:-mx-5 tw:flex tw:min-w-0 tw:items-center tw:gap-2.5 tw:bg-secondary tw:px-5 tw:py-2">
             <FeaturedIcon
               color="brand"
-              icon={Database01}
+              icon={Database}
               radius="md"
               shape="square"
               size="sm"

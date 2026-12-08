@@ -12,7 +12,7 @@
  */
 
 import { Typography } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import Qs from 'qs';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -123,7 +123,7 @@ const SearchEmptyState = ({ query }: Props) => {
                 </Typography>
               </>
             }
-            icon={<Database01 />}
+            icon={<Database />}
             title={t('message.no-data-available-entity', {
               entity: activeDomain,
             })}
