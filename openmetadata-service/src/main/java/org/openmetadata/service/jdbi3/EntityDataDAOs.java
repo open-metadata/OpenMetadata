@@ -767,6 +767,15 @@ public interface EntityDataDAOs {
       return getCursorAtOffset(getTableName(), filter.getQueryParams(), condition, offset);
     }
 
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      String condition =
+          addHierarchyCondition(filter, filter.getConditionForEntity(getTableName()));
+      return getCursorAfter(
+          getTableName(), filter.getQueryParams(), condition, afterName, afterId, offset);
+    }
+
     @ConnectionAwareSqlQuery(
         value =
             "SELECT DISTINCT customUnitOfMeasurement AS customUnit "

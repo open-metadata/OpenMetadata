@@ -1003,6 +1003,34 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("offset") int offset);
 
   /**
+   * The key {@code offset} rows past the {@code (afterName, afterId)} key, in {@code listAfter}
+   * order: the keyset form of {@link #getCursorAtOffset}, so a caller can step from one known key
+   * to the next without re-scanning from the first row. Reads only the key columns for the same
+   * index-only reason. Empty-string keys start from the first row. A DAO that overrides {@code
+   * getCursorAtOffset} to change the order or the rows has to override this the same way.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(CursorRowMapper.class)
+  CursorRow getCursorAfter(
+      @Define("table") String table,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @Bind("afterName") String afterName,
+      @Bind("afterId") String afterId,
+      @Bind("offset") int offset);
+
+  /**
    * Ordered {@code (name, id)} keys, for callers that merge several entity types into one globally
    * sorted page. Selects only the key columns for the same index-only reason documented on {@link
    * #getCursorAtOffset} — the caller fetches {@code json} for the merged page alone, so the number
@@ -1373,6 +1401,17 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         getTableName(),
         filter.getQueryParams(),
         filter.getConditionForEntity(getTableName()),
+        offset);
+  }
+
+  default CursorRow getCursorAfter(
+      ListFilter filter, String afterName, String afterId, int offset) {
+    return getCursorAfter(
+        getTableName(),
+        filter.getQueryParams(),
+        filter.getConditionForEntity(getTableName()),
+        afterName,
+        afterId,
         offset);
   }
 

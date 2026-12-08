@@ -35,7 +35,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,9 +53,10 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.system.EventPublisherJob;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO;
@@ -116,26 +116,81 @@ class DistributedSearchIndexCoordinatorTest {
     }
   }
 
+  /**
+   * A partition starting at row N resumes after the row at offset N - 1, read for every boundary
+   * at once through the repository's reindex filter. The precompute used to page full entity
+   * documents to find those rows, which exhausted the heap on large table catalogs.
+   */
   @Test
-  void precomputedPartitionCursorsUseRepositoryReindexFilter() throws Exception {
+  void initializePartitionsSeedsEachPartitionWithTheCursorOfTheRowBeforeIt() {
+    UUID jobId = UUID.randomUUID();
+    Set<String> entities = Set.of(Entity.TABLE);
+    when(jobDAO.findById(jobId.toString())).thenReturn(initializingJobRecord(jobId, entities));
+    when(jobDAO.markReadyIfInitializing(eq(jobId.toString()), anyString(), anyLong()))
+        .thenReturn(1);
+    when(partitionCalculator.calculatePartitions(jobId, entities, null))
+        .thenReturn(
+            List.of(
+                tablePartition(jobId, 0, 0, 6666),
+                tablePartition(jobId, 1, 6666, 13332),
+                tablePartition(jobId, 2, 13332, 19998)));
+    ListFilter reindexFilter = new ListFilter(Include.ALL);
     @SuppressWarnings("unchecked")
     EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
-    @SuppressWarnings("unchecked")
-    EntityDAO<EntityInterface<?>> dao = mock(EntityDAO.class);
-    ListFilter reindexFilter = mock(ListFilter.class);
     when(repository.getReindexFilter()).thenReturn(reindexFilter);
-    when(repository.getDao()).thenReturn(dao);
-    when(dao.listAfter(any(ListFilter.class), eq(1), eq(""), eq(""))).thenReturn(List.of());
+    when(repository.getCursorsAtOffsets(reindexFilter, List.of(6665, 13331)))
+        .thenReturn(Map.of(6665, "cursor-of-row-6665", 13331, "cursor-of-row-13331"));
 
-    Method walkAndRecord =
-        DistributedSearchIndexCoordinator.class.getDeclaredMethod(
-            "walkAndRecord", EntityRepository.class, List.class, Map.class);
-    walkAndRecord.setAccessible(true);
-    walkAndRecord.invoke(coordinator, repository, List.of(1L), new HashMap<Long, String>());
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      coordinator.initializePartitions(jobId);
+    }
 
-    ArgumentCaptor<ListFilter> filterCaptor = ArgumentCaptor.forClass(ListFilter.class);
-    verify(dao).listAfter(filterCaptor.capture(), eq(1), eq(""), eq(""));
-    assertSame(reindexFilter, filterCaptor.getValue());
+    assertEquals(
+        "cursor-of-row-6665", coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 6666));
+    assertEquals(
+        "cursor-of-row-13331", coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 13332));
+    assertNull(coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 0));
+  }
+
+  private static SearchIndexJobRecord initializingJobRecord(UUID jobId, Set<String> entities) {
+    long now = System.currentTimeMillis();
+    return new SearchIndexJobRecord(
+        jobId.toString(),
+        IndexJobStatus.INITIALIZING.name(),
+        JsonUtils.pojoToJson(new EventPublisherJob().withEntities(entities)),
+        "staged_123_",
+        null,
+        19998,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        null,
+        null,
+        now,
+        null,
+        now - 5000,
+        1);
+  }
+
+  private static SearchIndexPartition tablePartition(
+      UUID jobId, int partitionIndex, long rangeStart, long rangeEnd) {
+    return SearchIndexPartition.builder()
+        .id(UUID.randomUUID())
+        .jobId(jobId)
+        .entityType(Entity.TABLE)
+        .partitionIndex(partitionIndex)
+        .rangeStart(rangeStart)
+        .rangeEnd(rangeEnd)
+        .estimatedCount(rangeEnd - rangeStart)
+        .workUnits(rangeEnd - rangeStart)
+        .priority(50)
+        .status(PartitionStatus.PENDING)
+        .cursor(rangeStart)
+        .build();
   }
 
   @Test

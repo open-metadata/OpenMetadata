@@ -3261,6 +3261,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           filter.getCondition(dao.getTableName()));
       return null;
     }
+    return toCursor(row);
+  }
+
+  /**
+   * The cursors {@link #getCursorAtOffset} returns for each of {@code offsets}, read in one forward
+   * keyset pass rather than one scan from the first row per offset. Each step reads only the key at
+   * the next offset, so no entity document is loaded however far apart the offsets are; loading
+   * them made a reindex of a large table catalog run out of heap before it indexed anything.
+   * Offsets past the last row have no entry.
+   */
+  public Map<Integer, String> getCursorsAtOffsets(ListFilter filter, Collection<Integer> offsets) {
+    Map<Integer, String> cursors = new HashMap<>();
+    Iterator<Integer> ascending = offsets.stream().sorted().distinct().iterator();
+    EntityDAO.CursorRow previous = new EntityDAO.CursorRow("", "");
+    int nextOffset = 0;
+    while (previous != null && ascending.hasNext()) {
+      final int offset = ascending.next();
+      previous = dao.getCursorAfter(filter, previous.name(), previous.id(), offset - nextOffset);
+      if (previous != null) {
+        cursors.put(offset, toCursor(previous));
+      }
+      nextOffset = offset + 1;
+    }
+    return Map.copyOf(cursors);
+  }
+
+  private String toCursor(EntityDAO.CursorRow row) {
     return RestUtil.encodeCursor(getCursorValue(row.name(), row.id()));
   }
 
