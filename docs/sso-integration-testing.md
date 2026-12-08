@@ -44,9 +44,9 @@ void loginRoundTrip(TestNamespace ns) {
 
 ## Rules for new SSO tests
 
-- **Name the class `Sso*IT`, annotate it `@Isolated` and `@Execution(SAME_THREAD)`.** The classes swap
-  the server-wide authentication provider, so the pom runs them serially in the global-state lane, and
-  the local test planner recognises the lane by class name. A multi-node class must not start with
+- **Name the class `Sso*IT`, tag it `@Tag(TestTags.SERIAL)` and annotate it `@Execution(SAME_THREAD)`.**
+  The classes swap the server-wide authentication provider, so the tag sends them to the global-state
+  lane, which runs one class at a time, and the local test planner reads the same tag. A multi-node class must not start with
   `Sso`; list it in `integrationTests.multiNodeTests` instead.
 - **Restore through `SecurityConfigSwap`.** Restoring from a masked `GET` would keep any secret a test
   changed, because the server fills masked values from what is stored.
