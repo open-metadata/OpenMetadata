@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial); v2 2026-12-07 (allow-listed types, unknown assets 404,
-  links kept out of search); v3 2026-12-08 (link endpoints write one edge per asset, unversioned)
+  links kept out of search); v3 2026-12-08 (link endpoints write one edge per asset, unversioned;
+  listing condition scoped to the Documents filter)
 - **Deciders:** Karan Hotchandani
 - **Guard:** `ContextFileIT` (`testRelatedEntitiesLinkAFileToAnAsset`,
   `testAnAssetListsOnlyTheLinkedFilesTheCallerMaySee`,
@@ -13,7 +14,8 @@
   `testALinkToAnAssetTheCallerMayNotViewIsHiddenAndKept`,
   `testTheSearchDocumentNeverNamesTheLinkedAssets`), `ContextFileRepositoryTest`,
   `ContextFileIndexTest.theIndexedDocumentNeverNamesTheLinkedAssets`,
-  `ListFilterTest.relatedEntityIdKeepsOnlyFilesLinkedToThatAsset`
+  `ListFilterTest.relatedEntityIdKeepsOnlyFilesLinkedToThatAsset`,
+  `ListFilterTest.relatedEntityIdFiltersNoListingButTheDocumentsOne`
 - **Related:** open-metadata/openmetadata-collate#7952,
   ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction,
   ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view
@@ -48,7 +50,9 @@ not be found from the table.
 - **Listing.** `GET /v1/contextCenter/drive/files?relatedEntityId=<asset id>` lists the files linked
   to that asset, on the default cursor listing and on `orderBy`, under the same visibility filter
   and visible total as every other listing. The parameter is not `entityId`, because a listing with
-  `entityId` authorizes against that entity as its parent.
+  `entityId` authorizes against that entity as its parent. The condition lives on the Documents
+  listing's own filter (`ContextFileRepository.ContextFileListFilter`), not the shared `ListFilter`,
+  so another listing given `relatedEntityId` is not filtered on document links.
 - **Linking from the asset.** `PUT` and `DELETE /v1/contextCenter/drive/files/{id}/relatedEntities`
   take a list of asset references and add or remove them; an asset already linked, or not linked,
   changes nothing. They need `EditAll` on the file, as an article's usage endpoints need on the

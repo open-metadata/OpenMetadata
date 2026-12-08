@@ -1,6 +1,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.context.center.MemoryExtractionState.NEVER_EXTRACTED;
 import static org.openmetadata.service.jdbi3.FolderRepository.FOLDER_ENTITY;
@@ -1099,6 +1100,44 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
   }
 
   private record UpdatedAtCursor(long updatedAt, String id) {}
+
+  /**
+   * The Documents listing's filter. {@code relatedEntityId} keeps the files linked to that asset,
+   * a condition only files have, so it is not on the shared {@link ListFilter}
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public static class ContextFileListFilter extends ListFilter {
+    public static final String RELATED_ENTITY_ID = "relatedEntityId";
+
+    public ContextFileListFilter(Include include) {
+      super(include);
+    }
+
+    @Override
+    public String getCondition(String tableName) {
+      String condition = super.getCondition(tableName);
+      String relatedEntityCondition = getRelatedEntityCondition();
+      return relatedEntityCondition.isEmpty()
+          ? condition
+          : condition + " AND " + relatedEntityCondition;
+    }
+
+    String getRelatedEntityCondition() {
+      String relatedEntityId = getQueryParam(RELATED_ENTITY_ID);
+      String condition = "";
+      if (!nullOrEmpty(relatedEntityId)) {
+        addQueryParam("relatedEntityIdParam", relatedEntityId);
+        condition =
+            String.format(
+                "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+                    + "WHERE entity_relationship.fromId = :relatedEntityIdParam "
+                    + "AND entity_relationship.toEntity = '%s' "
+                    + "AND entity_relationship.relation = %d))",
+                CONTEXT_FILE_ENTITY, Relationship.RELATED_TO.ordinal());
+      }
+      return condition;
+    }
+  }
 
   private UUID parseUuid(String value) {
     if (value == null || value.isEmpty()) {

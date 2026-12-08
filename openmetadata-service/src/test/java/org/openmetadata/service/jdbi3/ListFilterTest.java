@@ -31,6 +31,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.ContextFileRepository.ContextFileListFilter;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -173,10 +174,11 @@ class ListFilterTest {
   @Test
   void relatedEntityIdKeepsOnlyFilesLinkedToThatAsset() {
     String assetId = UUID.randomUUID().toString();
-    ListFilter filter = new ListFilter(Include.NON_DELETED);
+    ContextFileListFilter filter = new ContextFileListFilter(Include.NON_DELETED);
     assertEquals("", filter.getRelatedEntityCondition());
+    assertEquals(new ListFilter(Include.NON_DELETED).getCondition(), filter.getCondition());
 
-    filter.addQueryParam("relatedEntityId", assetId);
+    filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, assetId);
     String condition = filter.getCondition("context_file");
 
     assertTrue(
@@ -190,6 +192,17 @@ class ListFilterTest {
         condition);
     assertFalse(condition.contains(assetId), "the id is bound, never inlined: " + condition);
     assertEquals(assetId, filter.getQueryParam("relatedEntityIdParam"));
+  }
+
+  @Test
+  void relatedEntityIdFiltersNoListingButTheDocumentsOne() {
+    ListFilter filter = new ListFilter(Include.NON_DELETED);
+    String unfiltered = filter.getCondition("table_entity");
+
+    filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, UUID.randomUUID().toString());
+
+    assertEquals(unfiltered, filter.getCondition("table_entity"));
+    assertNull(filter.getQueryParam("relatedEntityIdParam"));
   }
 
   @Test

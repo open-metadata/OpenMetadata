@@ -78,6 +78,7 @@ import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.ContextFileRepository.ContextFileListFilter;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -227,7 +228,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
                       + "asset's page can list its documents.")
           @QueryParam("relatedEntityId")
           String relatedEntityId) {
-    ListFilter filter = new ListFilter(include);
+    ListFilter filter = new ContextFileListFilter(include);
     if (folderId != null && !folderId.isBlank()) {
       filter.addQueryParam("folderId", folderId);
     }
@@ -235,7 +236,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       filter.addQueryParam("assetId", assetId);
     }
     if (relatedEntityId != null && !relatedEntityId.isBlank()) {
-      filter.addQueryParam("relatedEntityId", relatedEntityId);
+      filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, relatedEntityId);
     }
     if (updatedBy != null && !updatedBy.isBlank()) {
       filter.addQueryParam("updatedBy", updatedBy);
