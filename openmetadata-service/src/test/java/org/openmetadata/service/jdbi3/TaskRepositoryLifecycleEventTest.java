@@ -71,6 +71,22 @@ class TaskRepositoryLifecycleEventTest {
         .storeChangeEventForAsyncOperation(task, EventType.ENTITY_UPDATED, false, USER);
   }
 
+  @Test
+  void resolvingBuildsTheUpdateFromTheRowReadUnderTheLock() {
+    Task callerCopy = openTask().withVersion(0.1);
+    Task committed =
+        new Task().withId(callerCopy.getId()).withStatus(TaskEntityStatus.Open).withVersion(0.2);
+    TaskRepository repository = repositoryPersisting(callerCopy);
+    doReturn(committed).when(repository).lockCurrentTask(callerCopy);
+    doReturn(new PutResponse<>(Response.Status.OK, committed, EventType.ENTITY_UPDATED))
+        .when(repository)
+        .update(isNull(), eq(committed), any(Task.class), eq(USER));
+
+    resolve(repository, callerCopy, false);
+
+    verify(repository).update(isNull(), eq(committed), any(Task.class), eq(USER));
+  }
+
   private static void resolve(TaskRepository repository, Task task, boolean inMigration) {
     try (MockedStatic<WorkflowHandler> workflowHandler = mockStatic(WorkflowHandler.class)) {
       workflowHandler.when(WorkflowHandler::isMigrationContext).thenReturn(inMigration);
@@ -91,7 +107,7 @@ class TaskRepositoryLifecycleEventTest {
         .executeInTransaction(any());
     Fields allFields = new Fields(Set.of());
     doReturn(allFields).when(repository).getFields("*");
-    doReturn(task).when(repository).get(isNull(), eq(task.getId()), eq(allFields));
+    doReturn(task).when(repository).lockCurrentTask(task);
     doReturn(new PutResponse<>(Response.Status.OK, task, EventType.ENTITY_UPDATED))
         .when(repository)
         .update(isNull(), any(Task.class), any(Task.class), eq(USER));

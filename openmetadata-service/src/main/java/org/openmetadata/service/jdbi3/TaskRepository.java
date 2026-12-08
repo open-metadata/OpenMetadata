@@ -932,7 +932,7 @@ public class TaskRepository extends EntityRepository<Task> {
     return executeInTransaction(
         () -> {
           // The caller's snapshot may predate a comment or task edit that already committed.
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           Task original = JsonUtils.deepCopy(current, Task.class);
           appendComment(current, comment);
           PostCommitActionQueue.runOrDefer(() -> postUpdate(original, current));
@@ -940,7 +940,8 @@ public class TaskRepository extends EntityRepository<Task> {
         });
   }
 
-  private Task lockTaskForComment(Task task) {
+  /** The task's committed row, read under its row lock; call inside a transaction. */
+  Task lockCurrentTask(Task task) {
     UUID taskId = task.getId();
     Task current = dao.jsonToEntity(dao.findJsonByIdForUpdate(taskId, NON_DELETED), taskId);
     Fields fields = getFields("*");
@@ -1021,7 +1022,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task editComment(Task task, UUID commentId, String newMessage, String userName) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1041,7 +1042,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task deleteComment(Task task, UUID commentId, String userName, boolean isAdmin) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isAdmin && !isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1717,12 +1718,30 @@ public class TaskRepository extends EntityRepository<Task> {
     if (resolution == null) {
       throw new IllegalArgumentException("Resolution cannot be null");
     }
-    Task original = get(null, task.getId(), getFields("*"));
-    if (OntologyApprovalWorkflow.isReview(original)
-        && original.getStatus() == TaskEntityStatus.Cancelled
-        && resolution.getType() == TaskResolutionType.Cancelled) {
-      return original;
-    }
+    // Read under the row lock inside the transaction: a deadlock replay re-runs this body, and a
+    // writer that committed in between, such as an assignee cleanup, must be the base of the
+    // update, or its version check fails the resolve with 412.
+    return executeInTransaction(
+        () -> {
+          Task original = lockCurrentTask(task);
+          return isCancelledReviewCancelledAgain(original, resolution)
+              ? original
+              : resolveLockedTask(original, resolution, transition, updatedBy, reviewVotes);
+        });
+  }
+
+  private static boolean isCancelledReviewCancelledAgain(Task task, TaskResolution resolution) {
+    return OntologyApprovalWorkflow.isReview(task)
+        && task.getStatus() == TaskEntityStatus.Cancelled
+        && resolution.getType() == TaskResolutionType.Cancelled;
+  }
+
+  private Task resolveLockedTask(
+      Task original,
+      TaskResolution resolution,
+      TaskAvailableTransition transition,
+      String updatedBy,
+      List<TaskReviewVote> reviewVotes) {
     Task updated = JsonUtils.deepCopy(original, Task.class);
     updated.setStatus(mapResolutionToStatus(resolution.getType()));
     updated.setResolution(resolution);
@@ -1741,11 +1760,8 @@ public class TaskRepository extends EntityRepository<Task> {
                   resolution.getResolvedAt())));
     }
     applyTransitionTarget(updated, transition, resolution.getResolvedBy());
-    return executeInTransaction(
-        () -> {
-          Task resolved = persistLifecycleChange(original, updated, updatedBy);
-          return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
-        });
+    Task resolved = persistLifecycleChange(original, updated, updatedBy);
+    return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
   }
 
   private Task addIncidentResolutionComment(
