@@ -187,6 +187,7 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
       canvasRef,
       edges,
       dqHighlightedEdges,
+      layerOrderIssueEdges,
       colors: edgeColors,
       hoverEdge,
       pathHighlightedEdgeIds,
