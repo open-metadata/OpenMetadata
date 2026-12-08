@@ -20,6 +20,7 @@ import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.playwright.ui.UiSession;
@@ -37,7 +38,7 @@ import org.slf4j.LoggerFactory;
  * between what the job claims it indexed and what's actually searchable shows up here.
  */
 @ExtendWith({UiSessionExtension.class, TestNamespaceExtension.class})
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 @Tag("search-direct")
 class DistributedAutoTuneReindexUIIT {
 
