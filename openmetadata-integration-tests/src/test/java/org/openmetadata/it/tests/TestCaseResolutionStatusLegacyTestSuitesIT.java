@@ -27,7 +27,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
@@ -35,7 +34,6 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -68,7 +66,6 @@ import org.openmetadata.sdk.models.ListResponse;
  * deserialize successfully.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Tag(TestTags.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class TestCaseResolutionStatusLegacyTestSuitesIT {
 

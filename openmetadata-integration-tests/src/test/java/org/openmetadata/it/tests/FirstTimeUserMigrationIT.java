@@ -6,14 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.util.Locale;
 import java.util.UUID;
 import org.jdbi.v3.core.Jdbi;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -23,8 +21,6 @@ import org.openmetadata.service.migration.utils.v210.FirstTimeUserMigration;
  * Exercises the 2.1.0 backfill that marks users who signed in or were active before the upgrade as
  * no longer first-time users, against the real database.
  */
-// runs the 2.1.0 first-time-user backfill over the shared user_entity table
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class FirstTimeUserMigrationIT {
 

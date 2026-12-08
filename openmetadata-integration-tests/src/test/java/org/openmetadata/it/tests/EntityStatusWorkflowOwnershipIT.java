@@ -12,7 +12,6 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.HashMap;
 import java.util.List;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -20,7 +19,6 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.EntityLifecycleStages;
@@ -41,10 +39,9 @@ import org.openmetadata.service.Entity;
 
 /**
  * An active governance workflow owns the lifecycle stage of the entities it applies to, so their
- * stage changes only through the workflow. Isolated because the workflow each test deploys applies
- * to every entity of its type that passes the workflow's filter.
+ * stage changes only through the workflow. The workflow each test deploys excludes every entity
+ * whose name lacks a marker only this class uses, so other classes' entities keep their stage.
  */
-@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class EntityStatusWorkflowOwnershipIT {
