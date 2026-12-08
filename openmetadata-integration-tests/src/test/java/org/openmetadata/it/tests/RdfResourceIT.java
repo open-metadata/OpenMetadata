@@ -63,8 +63,9 @@ import org.openmetadata.service.Entity;
  * <p>Tests verify that entities are properly stored in the RDF knowledge graph when RDF is enabled.
  * Uses the Fuseki SPARQL endpoint to verify entity creation, updates, and deletion.
  *
- * <p>Test isolation: Uses TestNamespace for unique entity naming
- * Parallelization: Safe for concurrent execution via @Execution(ExecutionMode.CONCURRENT)
+ * <p>Isolated in the rdf lane, pending de-isolation: its waits give the server's shared RDF live
+ * write queue 10 seconds to deliver its own entities, which holds only while no other class's
+ * writes queue ahead of them.
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */

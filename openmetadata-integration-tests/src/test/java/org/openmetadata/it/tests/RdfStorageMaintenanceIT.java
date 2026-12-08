@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
@@ -65,8 +66,15 @@ import org.testcontainers.containers.GenericContainer;
  * Storage maintenance against real MySQL/PostgreSQL and Fuseki: a compaction or clear pauses
  * writes to the serving dataset, queued writes wait without using a delivery attempt or reading as
  * degraded, and they are all applied once the pause ends.
+ *
+ * <p>Isolated in the rdf lane, pending de-isolation: a serving writer waits for a pause for {@code
+ * WRITER_WAIT} of wall-clock time, so the test must release its pause within that wait. The JVM and
+ * host it shares with the server's classes are the shared state: next to the large pack import of
+ * RdfLibraryPackActivationIT, the steps before the release took 7 to 10 seconds instead of 2, and
+ * the writer gave up.
  */
 @Tag(TestTags.RDF)
+@Isolated
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Execution(ExecutionMode.SAME_THREAD)
 public class RdfStorageMaintenanceIT {
