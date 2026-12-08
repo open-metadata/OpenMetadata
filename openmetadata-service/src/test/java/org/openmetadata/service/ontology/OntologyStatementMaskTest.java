@@ -13,7 +13,9 @@
 package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.api.data.OntologyStatementDirection.FORWARD;
 import static org.openmetadata.service.ontology.OntologyMappingShapeModel.plan;
 import static org.openmetadata.service.ontology.OntologyMappingShapeModel.sql;
@@ -21,6 +23,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_REL
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.OntologyStatementColumn;
 import org.openmetadata.schema.api.data.OntologyStatementMask;
@@ -135,6 +138,43 @@ class OntologyStatementMaskTest {
                     OntologyConceptSqlGenerator.find(
                         model.mapped("Customer"), "ada", columns(model, "customers", "name")))
             .getMessage());
+  }
+
+  @Test
+  void aMaskedNestedFieldHidesTheColumnThatHoldsItAndTheFieldsInsideIt() {
+    final UUID table = UUID.randomUUID();
+    final OntologyStatementMasks mask =
+        OntologyStatementMasks.of(
+            new OntologyStatementMask()
+                .withColumns(
+                    List.of(
+                        new OntologyStatementMaskedColumns()
+                            .withTable(table)
+                            .withNames(List.of("profile.contact.email")))));
+
+    assertTrue(mask.hides(table, List.of("profile")));
+    assertTrue(mask.hides(table, List.of("profile", "contact")));
+    assertTrue(mask.hides(table, List.of("profile", "contact", "email")));
+    assertTrue(mask.hides(table, List.of("profile", "contact", "email", "domain")));
+    assertFalse(mask.hides(table, List.of("profile", "contact", "phone")));
+    assertFalse(mask.hides(table, List.of("profile", "address")));
+    assertFalse(mask.hides(table, List.of("profile_name")));
+    assertFalse(mask.hides(UUID.randomUUID(), List.of("profile")));
+  }
+
+  @Test
+  void aMaskedFieldOfTheNameColumnWritesTheWholeColumnAsNull() {
+    final OntologyMappingShapeModel model = model(UNFILTERED_IDENTITY);
+
+    final RecordStatement find =
+        OntologyConceptSqlGenerator.find(
+            model.mapped("Customer"), null, columns(model, "customers", "name.first"));
+
+    assertEquals(
+        "SELECT t0.id, NULL AS name, t0.email\nFROM shop.customers t0\n"
+            + "WHERE t0.id IS NOT NULL\nLIMIT 25",
+        sql(find));
+    assertEquals(List.of(false, true, false), masked(find));
   }
 
   private static OntologyMappingShapeModel model(final Shape shape) {

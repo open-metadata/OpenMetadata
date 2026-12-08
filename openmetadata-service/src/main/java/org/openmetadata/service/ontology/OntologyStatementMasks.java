@@ -52,9 +52,23 @@ final class OntologyStatementMasks {
 
   /** Whether the mask withholds the column at {@code path} of {@code table}. */
   boolean hides(final MappedTable table, final List<String> path) {
-    final UUID id = table.table().getId();
-    return tables.contains(id)
-        || columns.getOrDefault(id, Set.of()).stream()
-            .anyMatch(name -> name.equals(String.join(".", path)) || name.equals(path.getFirst()));
+    return hides(table.table().getId(), path);
+  }
+
+  /**
+   * A name hides the column it names, every column inside it, and every column that holds it, so a
+   * value cannot be read through its parent or through one of its children.
+   */
+  boolean hides(final UUID table, final List<String> path) {
+    if (tables.contains(table)) {
+      return true;
+    }
+    final String column = String.join(".", path);
+    return columns.getOrDefault(table, Set.of()).stream()
+        .anyMatch(
+            name ->
+                name.equals(column)
+                    || column.startsWith(name + ".")
+                    || name.startsWith(column + "."));
   }
 }
