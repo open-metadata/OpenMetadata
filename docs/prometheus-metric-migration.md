@@ -15,7 +15,7 @@ servers.
 | `jetty_http_sent_bytes_total`, `jetty_http_received_bytes_total` | Counters. Bytes Jetty wrote and read, respectively. | `jetty_bytes_sent`, `jetty_bytes_received` |
 | `jetty_http_request_failures_total` | Counter. Jetty recorded a failure when processing the request to completion. | `jetty_failures` |
 | `jetty_http_handler_failures_total` | Counter. Jetty caught an exception during handler execution. | `jetty_failures_handling` |
-| `jetty_response_time_{max,mean,stddev}_seconds` | Gauges. Jetty's request duration statistics in seconds. | `jetty_response_time_max`, `jetty_response_time_mean` and `jetty_response_time_stddev` remain in nanoseconds and are deprecated. |
+| `jetty_response_time_{max,mean,stddev}_seconds` | Gauges. Jetty's request duration statistics in seconds. The standard deviation is unreliable in both series: Jetty sums squared deviations in a 64-bit integer that overflows once a request is more than about 0.3 seconds from the mean, and the gauge then reads NaN or a wrong value. Use the `request_latency_total_seconds` histogram for spread. | `jetty_response_time_max`, `jetty_response_time_mean` and `jetty_response_time_stddev` remain in nanoseconds and are deprecated. |
 | `process_cpu_seconds_total` | Counter. Cumulative process CPU time in seconds from the JVM's existing CPU time source. The series is absent on unsupported JVMs. | `process_cpu_time_ns_total` |
 | `search_index_shard_usage_ratio` | Gauge. Fraction of configured shard capacity in use, bounded to 0–1. The existing cached snapshot supplies the counts. | `search_index_shard_usage_percent` can exceed 100. `search_index_shard_current` and `search_index_shard_max` retain the actual counts. |
 
