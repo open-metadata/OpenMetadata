@@ -71,6 +71,33 @@ class TaskRepositoryLifecycleEventTest {
         .storeChangeEventForAsyncOperation(task, EventType.ENTITY_UPDATED, false, USER);
   }
 
+  /**
+   * A deadlock replays the transaction body. A concurrent writer, such as an assignee cleanup, may
+   * have committed the task in between, so the replay must build its update from the row it reads
+   * again, not from a copy taken before the transaction; that stale copy failed the resolve's
+   * version check with 412.
+   */
+  @Test
+  void aReplayedResolveBuildsItsUpdateFromTheRowCommittedBeforeTheReplay() {
+    Task beforeCleanup = openTask().withVersion(0.1);
+    Task afterCleanup =
+        new Task().withId(beforeCleanup.getId()).withStatus(TaskEntityStatus.Open).withVersion(0.2);
+    TaskRepository repository = repositoryPersisting(beforeCleanup);
+    doReturn(beforeCleanup, afterCleanup).when(repository).lockCurrentTask(beforeCleanup);
+    doAnswer(
+            invocation -> {
+              Supplier<?> body = invocation.getArgument(0);
+              body.get();
+              return body.get();
+            })
+        .when(repository)
+        .executeInTransaction(any());
+
+    resolve(repository, beforeCleanup, false);
+
+    verify(repository).update(isNull(), eq(afterCleanup), any(Task.class), eq(USER));
+  }
+
   private static void resolve(TaskRepository repository, Task task, boolean inMigration) {
     try (MockedStatic<WorkflowHandler> workflowHandler = mockStatic(WorkflowHandler.class)) {
       workflowHandler.when(WorkflowHandler::isMigrationContext).thenReturn(inMigration);
@@ -91,7 +118,7 @@ class TaskRepositoryLifecycleEventTest {
         .executeInTransaction(any());
     Fields allFields = new Fields(Set.of());
     doReturn(allFields).when(repository).getFields("*");
-    doReturn(task).when(repository).get(isNull(), eq(task.getId()), eq(allFields));
+    doReturn(task).when(repository).lockCurrentTask(task);
     doReturn(new PutResponse<>(Response.Status.OK, task, EventType.ENTITY_UPDATED))
         .when(repository)
         .update(isNull(), any(Task.class), any(Task.class), eq(USER));

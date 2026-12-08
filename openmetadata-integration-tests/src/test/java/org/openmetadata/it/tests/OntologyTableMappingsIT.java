@@ -95,6 +95,11 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   private static final String EVERY_RESOURCE = "All";
   private static final int CLASSES = 300;
 
+  /** The statements of a warm read without a cache; the Redis cache can answer some of them. */
+  private static final int MAX_RELEASE_STATEMENTS = 45;
+
+  private static final int MAX_DRAFT_STATEMENTS = 46;
+
   /** Three classes and a relation: Customer with a contributing table, Order, and Product. */
   private record Scene(
       Ontology ontology,
@@ -668,13 +673,17 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
         read("admin", ontology, null).classes().stream()
             .mapToInt(type -> type.tables().size())
             .sum());
-    assertEquals(45, threeRelease);
-    assertEquals(46, threeDraft);
-    assertEquals(45, release);
-    assertEquals(46, draft);
+    assertTrue(threeRelease <= MAX_RELEASE_STATEMENTS, "release read of 3 classes " + threeRelease);
+    assertTrue(threeDraft <= MAX_DRAFT_STATEMENTS, "draft read of 3 classes " + threeDraft);
+    assertTrue(
+        release <= threeRelease,
+        "release read: %d for 300, %d for 3".formatted(release, threeRelease));
+    assertTrue(
+        draft <= threeDraft, "draft read: %d for 300, %d for 3".formatted(draft, threeDraft));
   }
 
   private static int statements(final Ontology ontology, final OntologyStatementVersion version) {
+    read("admin", ontology, version);
     final SqlQueryCounter counter = new SqlQueryCounter(Entity.getJdbi(), "");
     try {
       read("admin", ontology, version);

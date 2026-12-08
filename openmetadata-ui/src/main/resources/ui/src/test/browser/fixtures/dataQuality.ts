@@ -10,9 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Operation as PatchOperation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
+import {
+  Task,
+  TaskCategory,
+  TaskStatus,
+  TaskType,
+} from '../../../generated/entity/tasks/task';
 import { DataQualityReport } from '../../../generated/tests/dataQualityReport';
 import {
   DataQualityReportBatchRequest,
@@ -28,10 +36,12 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../generated/tests/testCaseResolutionStatus';
+import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { TestSuite } from '../../../generated/tests/testSuite';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
+import { serveEntity } from './entityPage';
 import { isListPage, offsetPage } from './paging';
 import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
@@ -447,3 +457,113 @@ export const TEST_SUITE_MANAGER = persona('test_suite_manager', 13, {
 export const TEST_SUITE_EDITOR = persona('test_suite_editor', 14, {
   [ResourceEntity.TEST_SUITE]: [Operation.EditAll, Operation.ViewAll],
 });
+
+/** A failed-rows sample as GET …/testCases/:id/failedRowsSample returns it. */
+export const makeFailedRowsSample = (): TableData => ({
+  columns: ['id', 'amount'],
+  rows: [
+    ['1', '-10'],
+    ['2', '-20'],
+  ],
+});
+
+/**
+ * Serves what the test case details page (`/test-case/:fqn`) reads: the test
+ * case, its definition and results, the incident (with its task) when one is
+ * given, and the failed-rows sample when one is given (404 otherwise, as
+ * TestCaseResource answers). Records each incident status JSON patch, applied
+ * like the server does, and each failed-rows sample DELETE.
+ */
+export const serveTestCasePage = (
+  testCase: TestCase,
+  {
+    incident,
+    failedRows,
+  }: { incident?: TestCaseResolutionStatus; failedRows?: TableData } = {}
+) => {
+  let storedIncident = incident;
+  let storedSample = failedRows;
+  const server = {
+    incidentPatches: [] as PatchOperation[][],
+    deletedSamples: [] as string[],
+  };
+  const testDefinition: TestDefinition = {
+    ...testCase.testDefinition,
+    name: testCase.testDefinition.name ?? '',
+    testPlatforms: [],
+    parameterDefinition: [],
+  };
+  const incidentTask: Task | undefined = incident && {
+    id: incident.stateId ?? '',
+    taskId: 'TASK-00001',
+    name: 'TASK-00001',
+    category: TaskCategory.Incident,
+    type: TaskType.IncidentResolution,
+    status: TaskStatus.Open,
+    createdBy: { id: ADMIN.user.id, type: 'user' },
+  };
+
+  serveEntity('dataQuality/testCases', {
+    ...testCase,
+    id: testCase.id ?? '',
+    incidentId: incident?.stateId,
+  });
+  // The results tab's run details card reads the test case's table.
+  serveEntity('tables', makeTable());
+  worker.use(
+    http.get('/api/v1/dataQuality/testDefinitions/:id', () =>
+      HttpResponse.json(testDefinition)
+    ),
+    http.get('/api/v1/dataQuality/testCases/testCaseResults/:fqn', () =>
+      HttpResponse.json({
+        data: testCase.testCaseResult ? [testCase.testCaseResult] : [],
+        paging: { total: testCase.testCaseResult ? 1 : 0 },
+      })
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+      () =>
+        HttpResponse.json({
+          data: storedIncident ? [storedIncident] : [],
+          paging: { total: storedIncident ? 1 : 0 },
+        })
+    ),
+    http.patch(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/:id',
+      async ({ request }) => {
+        const ops = (await request.json()) as PatchOperation[];
+        server.incidentPatches.push(ops);
+        const severity = ops.find((op) => op.path === '/severity');
+        if (storedIncident && severity && 'value' in severity) {
+          storedIncident = {
+            ...storedIncident,
+            severity: severity.value as Severities,
+          };
+        }
+
+        return HttpResponse.json(storedIncident);
+      }
+    ),
+    http.get('/api/v1/tasks/:id', () =>
+      incidentTask
+        ? HttpResponse.json(incidentTask)
+        : HttpResponse.json({ code: 404 }, { status: 404 })
+    ),
+    http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () =>
+      storedSample
+        ? HttpResponse.json(storedSample)
+        : HttpResponse.json({ code: 404 }, { status: 404 })
+    ),
+    http.delete(
+      '/api/v1/dataQuality/testCases/:id/failedRowsSample',
+      ({ params }) => {
+        server.deletedSamples.push(String(params.id));
+        storedSample = undefined;
+
+        return HttpResponse.json(testCase);
+      }
+    )
+  );
+
+  return server;
+};

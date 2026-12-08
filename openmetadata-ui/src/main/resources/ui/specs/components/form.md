@@ -8,7 +8,7 @@
 | **Category** | Data entry |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/form.less`](../../src/styles/components/form.less) |
-| **Component** | `@openmetadata/ui-core-components` → `HookForm` / `Form` (new work); Ant Design `Form` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `HookForm` / `Form` (replaced the removed Ant Design `Form`) |
 
 ## Overview
 

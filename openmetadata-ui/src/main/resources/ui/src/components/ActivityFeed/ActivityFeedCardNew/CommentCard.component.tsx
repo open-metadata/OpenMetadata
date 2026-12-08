@@ -24,10 +24,7 @@ import {
   getRelativeTime,
 } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  getFrontEndFormat,
-  MarkdownToHTMLConverter,
-} from '../../../utils/FeedUtilsPure';
+import { getFrontEndFormat } from '../../../utils/FeedUtilsPure';
 import { getUserPath } from '../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
@@ -37,9 +34,6 @@ import '../ActivityFeedTab/activity-feed-tab.less';
 import Reactions from '../Reactions/Reactions';
 import ActivityFeedActions from '../Shared/ActivityFeedActions';
 import { getReplyLayout } from './CommentCard.utils';
-const ActivityFeedEditor = withSuspenseFallback(
-  lazy(() => import('../ActivityFeedEditor/ActivityFeedEditorNew'))
-);
 const CommentEditForm = withSuspenseFallback(
   lazy(() =>
     import('../../common/CommentComposer/CommentComposer').then((module) => ({
@@ -82,7 +76,7 @@ interface CommentCardProps {
    * outside the activity feed have no second editor to close.
    */
   closeFeedEditor?: () => void;
-  /** In the activity thread panels the reply is edited in the comment edit form. */
+  /** In the activity thread panels the reply is laid out as a compact row. */
   isThreadPanel?: boolean;
 }
 
@@ -101,8 +95,6 @@ const CommentCard = ({
   // regardless of which comment shape the caller handed over.
   const { author, createdAt, message, reactions } = reply;
   const [isEditPost, setIsEditPost] = useState<boolean>(false);
-  const [postMessage, setPostMessage] = useState<string>('');
-  const [isSaving, setIsSaving] = useState(false);
   const seperator = '.';
   const editorRef = useRef<HTMLDivElement>(null);
   const authorName = author.name ?? author.fullyQualifiedName ?? '';
@@ -135,30 +127,6 @@ const CommentCard = ({
     setIsEditPost(!isEditPost);
   };
 
-  const handleSave = useCallback(async () => {
-    // The editor stays open while the save is in flight, so guard against a
-    // second submit firing a concurrent edit.
-    if (isSaving) {
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      await onEdit(postMessage ?? '');
-      setIsEditPost(false);
-    } catch {
-      // Keep the editor open and the draft intact so the edit can be retried.
-      // The caller owns reporting the failure.
-    } finally {
-      setIsSaving(false);
-    }
-  }, [isSaving, onEdit, postMessage]);
-
-  const defaultValue = useMemo(
-    () => MarkdownToHTMLConverter.makeHtml(getFrontEndFormat(message)),
-    [message]
-  );
-
   const handleFormSave = useCallback(
     async (updatedMessage: string) => {
       await onEdit(updatedMessage);
@@ -168,7 +136,7 @@ const CommentCard = ({
   );
 
   const feedBodyRender = useMemo(() => {
-    if (isEditPost && isThreadPanel) {
+    if (isEditPost) {
       return (
         <Box direction="col" ref={editorRef}>
           <CommentEditForm
@@ -180,20 +148,6 @@ const CommentCard = ({
         </Box>
       );
     }
-    if (isEditPost) {
-      return (
-        <div ref={editorRef}>
-          <ActivityFeedEditor
-            focused
-            className="mb-8 reply-feed-editor"
-            defaultValue={defaultValue}
-            editorClass="is_edit_post"
-            onSave={handleSave}
-            onTextChange={(message) => setPostMessage(message)}
-          />
-        </div>
-      );
-    }
 
     return (
       <RichTextEditorPreviewerV1
@@ -201,14 +155,7 @@ const CommentCard = ({
         markdown={getFrontEndFormat(message)}
       />
     );
-  }, [
-    isEditPost,
-    isThreadPanel,
-    message,
-    defaultValue,
-    handleSave,
-    handleFormSave,
-  ]);
+  }, [isEditPost, message, handleFormSave]);
 
   const layout = getReplyLayout(isThreadPanel, isLastReply);
 

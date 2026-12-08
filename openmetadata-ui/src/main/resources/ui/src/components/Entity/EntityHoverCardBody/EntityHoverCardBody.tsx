@@ -66,6 +66,7 @@ export const EntityHoverCardBody = ({
       )}
       <ContextCard.Header
         icon={searchClassBase.getEntityIconMapper()[view.entityType]?.icon}
+        iconSrc={view.iconSrc}
         path={view.path}
         title={view.title}
         typeLabel={view.typeLabel}

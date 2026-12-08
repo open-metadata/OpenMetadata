@@ -27882,6 +27882,296 @@
                     "hostPort"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "title": "PurviewConnection",
+                  "description": "Microsoft Purview curated-metadata migration connection. Only governance objects and curated fields on existing OpenMetadata assets are processed.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.metadata.PurviewConnection",
+                  "definitions": {
+                    "purviewType": {
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ],
+                      "default": "Purview"
+                    },
+                    "assetMapping": {
+                      "type": "object",
+                      "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                      "properties": {
+                        "purviewType": {
+                          "type": "string",
+                          "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                        },
+                        "targetEntity": {
+                          "type": "string",
+                          "enum": [
+                            "Table",
+                            "Database",
+                            "DatabaseSchema",
+                            "Container",
+                            "Dashboard",
+                            "DashboardDataModel",
+                            "Chart",
+                            "Pipeline",
+                            "Topic",
+                            "MlModel",
+                            "SearchIndex",
+                            "StoredProcedure",
+                            "APIEndpoint"
+                          ]
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Existing OpenMetadata service name used by the target asset."
+                        },
+                        "qualifiedNamePattern": {
+                          "type": "string",
+                          "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                        },
+                        "targetFqnTemplate": {
+                          "type": "string",
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                        },
+                        "columnNameGroup": {
+                          "type": "string",
+                          "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                        }
+                      },
+                      "required": [
+                        "purviewType",
+                        "targetEntity",
+                        "serviceName",
+                        "qualifiedNamePattern",
+                        "targetFqnTemplate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "default": "Purview",
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ]
+                    },
+                    "accountName": {
+                      "title": "Purview Account Name",
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "title": "Entra Tenant ID",
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "title": "Entra Application Client ID",
+                      "type": "string"
+                    },
+                    "authType": {
+                      "title": "Entra Service Principal Credential",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Client Secret Authentication",
+                          "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "clientSecret"
+                          ]
+                        },
+                        {
+                          "title": "Certificate Authentication",
+                          "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "certificate": {
+                              "title": "Certificate",
+                              "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKey": {
+                              "title": "Private Key",
+                              "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".key",
+                                ".p8"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKeyPassphrase": {
+                              "title": "Private Key Passphrase",
+                              "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "certificate",
+                            "privateKey"
+                          ]
+                        }
+                      ]
+                    },
+                    "authorityUri": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://login.microsoftonline.com/"
+                    },
+                    "dataMapEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com."
+                    },
+                    "unifiedCatalogEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.purview-service.microsoft.com"
+                    },
+                    "enableClassicCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "enableUnifiedCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "dryRun": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Inventory and validate mappings without writing to OpenMetadata."
+                    },
+                    "overwriteMetadata": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Replace existing curated descriptions when true. Existing owners and labels are retained and merged."
+                    },
+                    "includeLegacyDescriptions": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
+                    },
+                    "classificationName": {
+                      "type": "string",
+                      "default": "Purview"
+                    },
+                    "assetMappings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                        "properties": {
+                          "purviewType": {
+                            "type": "string",
+                            "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                          },
+                          "targetEntity": {
+                            "type": "string",
+                            "enum": [
+                              "Table",
+                              "Database",
+                              "DatabaseSchema",
+                              "Container",
+                              "Dashboard",
+                              "DashboardDataModel",
+                              "Chart",
+                              "Pipeline",
+                              "Topic",
+                              "MlModel",
+                              "SearchIndex",
+                              "StoredProcedure",
+                              "APIEndpoint"
+                            ]
+                          },
+                          "serviceName": {
+                            "type": "string",
+                            "description": "Existing OpenMetadata service name used by the target asset."
+                          },
+                          "qualifiedNamePattern": {
+                            "type": "string",
+                            "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                          },
+                          "targetFqnTemplate": {
+                            "type": "string",
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          },
+                          "columnNameGroup": {
+                            "type": "string",
+                            "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                          }
+                        },
+                        "required": [
+                          "purviewType",
+                          "targetEntity",
+                          "serviceName",
+                          "qualifiedNamePattern",
+                          "targetFqnTemplate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "identityLimit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000,
+                      "default": 100000,
+                      "description": "Maximum existing users plus teams indexed for deterministic SCIM identity resolution."
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000,
+                      "default": 100
+                    },
+                    "requestTimeoutSeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 300,
+                      "default": 60
+                    },
+                    "maxRetries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "default": 5
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "required": [
+                    "accountName",
+                    "tenantId",
+                    "clientId",
+                    "authType"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -66118,6 +66408,296 @@
                     "username",
                     "password",
                     "hostPort"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "title": "PurviewConnection",
+                  "description": "Microsoft Purview curated-metadata migration connection. Only governance objects and curated fields on existing OpenMetadata assets are processed.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.metadata.PurviewConnection",
+                  "definitions": {
+                    "purviewType": {
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ],
+                      "default": "Purview"
+                    },
+                    "assetMapping": {
+                      "type": "object",
+                      "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                      "properties": {
+                        "purviewType": {
+                          "type": "string",
+                          "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                        },
+                        "targetEntity": {
+                          "type": "string",
+                          "enum": [
+                            "Table",
+                            "Database",
+                            "DatabaseSchema",
+                            "Container",
+                            "Dashboard",
+                            "DashboardDataModel",
+                            "Chart",
+                            "Pipeline",
+                            "Topic",
+                            "MlModel",
+                            "SearchIndex",
+                            "StoredProcedure",
+                            "APIEndpoint"
+                          ]
+                        },
+                        "serviceName": {
+                          "type": "string",
+                          "description": "Existing OpenMetadata service name used by the target asset."
+                        },
+                        "qualifiedNamePattern": {
+                          "type": "string",
+                          "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                        },
+                        "targetFqnTemplate": {
+                          "type": "string",
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                        },
+                        "columnNameGroup": {
+                          "type": "string",
+                          "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                        }
+                      },
+                      "required": [
+                        "purviewType",
+                        "targetEntity",
+                        "serviceName",
+                        "qualifiedNamePattern",
+                        "targetFqnTemplate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "default": "Purview",
+                      "type": "string",
+                      "enum": [
+                        "Purview"
+                      ]
+                    },
+                    "accountName": {
+                      "title": "Purview Account Name",
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "title": "Entra Tenant ID",
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "title": "Entra Application Client ID",
+                      "type": "string"
+                    },
+                    "authType": {
+                      "title": "Entra Service Principal Credential",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Client Secret Authentication",
+                          "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "clientSecret"
+                          ]
+                        },
+                        {
+                          "title": "Certificate Authentication",
+                          "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
+                          "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
+                          "type": "object",
+                          "properties": {
+                            "certificate": {
+                              "title": "Certificate",
+                              "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKey": {
+                              "title": "Private Key",
+                              "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".key",
+                                ".p8"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "privateKeyPassphrase": {
+                              "title": "Private Key Passphrase",
+                              "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "certificate",
+                            "privateKey"
+                          ]
+                        }
+                      ]
+                    },
+                    "authorityUri": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://login.microsoftonline.com/"
+                    },
+                    "dataMapEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com."
+                    },
+                    "unifiedCatalogEndpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.purview-service.microsoft.com"
+                    },
+                    "enableClassicCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "enableUnifiedCatalog": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "dryRun": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Inventory and validate mappings without writing to OpenMetadata."
+                    },
+                    "overwriteMetadata": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Replace existing curated descriptions when true. Existing owners and labels are retained and merged."
+                    },
+                    "includeLegacyDescriptions": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
+                    },
+                    "classificationName": {
+                      "type": "string",
+                      "default": "Purview"
+                    },
+                    "assetMappings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                        "properties": {
+                          "purviewType": {
+                            "type": "string",
+                            "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                          },
+                          "targetEntity": {
+                            "type": "string",
+                            "enum": [
+                              "Table",
+                              "Database",
+                              "DatabaseSchema",
+                              "Container",
+                              "Dashboard",
+                              "DashboardDataModel",
+                              "Chart",
+                              "Pipeline",
+                              "Topic",
+                              "MlModel",
+                              "SearchIndex",
+                              "StoredProcedure",
+                              "APIEndpoint"
+                            ]
+                          },
+                          "serviceName": {
+                            "type": "string",
+                            "description": "Existing OpenMetadata service name used by the target asset."
+                          },
+                          "qualifiedNamePattern": {
+                            "type": "string",
+                            "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                          },
+                          "targetFqnTemplate": {
+                            "type": "string",
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          },
+                          "columnNameGroup": {
+                            "type": "string",
+                            "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                          }
+                        },
+                        "required": [
+                          "purviewType",
+                          "targetEntity",
+                          "serviceName",
+                          "qualifiedNamePattern",
+                          "targetFqnTemplate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "identityLimit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000,
+                      "default": 100000,
+                      "description": "Maximum existing users plus teams indexed for deterministic SCIM identity resolution."
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000,
+                      "default": 100
+                    },
+                    "requestTimeoutSeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 300,
+                      "default": 60
+                    },
+                    "maxRetries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "default": 5
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "required": [
+                    "accountName",
+                    "tenantId",
+                    "clientId",
+                    "authType"
                   ],
                   "additionalProperties": false
                 }
