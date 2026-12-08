@@ -50,6 +50,8 @@ export interface HoverCardProgress {
   max: number;
   /** The bar's colour; the brand colour when omitted. */
   tone?: 'success' | 'warning' | 'error';
+  /** A bar (the default), or a ring with the value text inside, such as a KPI's. */
+  shape?: 'bar' | 'circle';
 }
 
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */

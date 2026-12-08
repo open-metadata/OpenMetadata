@@ -20,6 +20,7 @@ import {
   GlossaryTag,
   MetricTag,
   ProgressBar,
+  ProgressBarCircle,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Fragment, ReactNode } from 'react';
@@ -132,15 +133,43 @@ const PROGRESS_FILL: Record<NonNullable<HoverCardProgress['tone']>, string> = {
   error: 'tw:bg-fg-error-secondary',
 };
 
-/** A labelled bar ("Pass rate … 10 of 12 passed"), or a bar with its value beside it ("62%"). */
+/**
+ * A labelled bar ("Pass rate … 10 of 12 passed"), a bar with its value beside
+ * it ("62%"), or a ring with the value inside, labelled on its right.
+ */
 const ProgressVisual = ({ progress }: { progress: HoverCardProgress }) => {
+  const value = Math.min(progress.value, progress.max);
+
+  if (progress.shape === 'circle') {
+    return (
+      <Box
+        align="center"
+        className="tw:gap-3"
+        data-testid="context-card-progress">
+        <ProgressBarCircle
+          aria-label={progress.label ?? progress.valueText}
+          color={progress.tone ?? 'brand'}
+          max={progress.max}
+          size="xxs"
+          value={value}
+          valueFormatter={() => progress.valueText}
+        />
+        {progress.label && (
+          <Typography color="secondary" size="text-xs">
+            {progress.label}
+          </Typography>
+        )}
+      </Box>
+    );
+  }
+
   const bar = (
     <ProgressBar
       aria-label={progress.label ?? progress.valueText}
       labelPosition={progress.label ? undefined : 'right'}
       max={progress.max}
       progressClassName={progress.tone && PROGRESS_FILL[progress.tone]}
-      value={Math.min(progress.value, progress.max)}
+      value={value}
       valueFormatter={() => progress.valueText}
     />
   );
