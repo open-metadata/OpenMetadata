@@ -125,6 +125,9 @@ describe('ProposalCard', () => {
       'label.percent-confidence'
     );
     expect(screen.queryByTestId('proposal-evidence')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('message.ai-proposal-rule')
+    ).not.toBeInTheDocument();
 
     const toggle = screen.getByTestId('toggle-proposal-evidence');
     fireEvent.click(toggle);
@@ -137,6 +140,34 @@ describe('ProposalCard', () => {
       'Joint accounts'
     );
     expect(screen.getByText('message.ai-proposal-rule')).toBeInTheDocument();
+  });
+
+  it('shows the rule, with no reasons toggle, for an AI proposal without evidence', () => {
+    renderCard({ proposal: { ...aiProposal, derivation: undefined } });
+
+    expect(
+      screen.queryByTestId('toggle-proposal-evidence')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('message.ai-proposal-rule')).toBeInTheDocument();
+  });
+
+  it('lists a reason the agent recorded twice only once', () => {
+    const reason = 'ownership_type is JOINT for 41k accounts';
+    renderCard({
+      proposal: {
+        ...aiProposal,
+        derivation: {
+          ...aiProposal.derivation,
+          evidence: {
+            ...aiProposal.derivation?.evidence,
+            reasons: [reason, reason],
+          },
+        } as GlossaryProposal['derivation'],
+      },
+    });
+    fireEvent.click(screen.getByTestId('toggle-proposal-evidence'));
+
+    expect(screen.getAllByText(reason)).toHaveLength(1);
   });
 
   it('offers no reasons toggle for a person proposal', () => {

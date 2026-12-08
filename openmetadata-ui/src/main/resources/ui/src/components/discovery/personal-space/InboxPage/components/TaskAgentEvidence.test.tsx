@@ -62,12 +62,14 @@ describe('TaskAgentEvidence', () => {
     renderEvidence(approval({ payload: { proposal: { provider: 'user' } } }));
 
     expect(mockUseTermDerivations).toHaveBeenCalledWith([]);
+    expect(screen.queryByTestId('proposal-evidence')).not.toBeInTheDocument();
   });
 
   it('asks for no evidence on a task about another entity type', () => {
     renderEvidence(approval({ about: { id: 'table-id', type: 'table' } }));
 
     expect(mockUseTermDerivations).toHaveBeenCalledWith([]);
+    expect(screen.queryByTestId('proposal-evidence')).not.toBeInTheDocument();
   });
 
   it('shows nothing when the agent recorded no evidence for the term', () => {

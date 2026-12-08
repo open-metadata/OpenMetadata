@@ -19,6 +19,7 @@ import {
   ProgressBarBase,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { uniq } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
@@ -68,7 +69,7 @@ const ProposalEvidence = ({
             </Typography>
           )}
           <Box direction="col" gap={1} role="list">
-            {(derivation.evidence?.reasons ?? []).map((reason) => (
+            {uniq(derivation.evidence?.reasons ?? []).map((reason) => (
               <Box align="start" gap={2} key={reason} role="listitem">
                 <Dot
                   className="tw:mt-1.5 tw:shrink-0 tw:text-utility-purple-500"

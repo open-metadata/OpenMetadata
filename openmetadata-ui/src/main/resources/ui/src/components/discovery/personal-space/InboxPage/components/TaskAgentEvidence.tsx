@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../../enums/entity.enum';
 import { Task } from '../../../../../generated/entity/tasks/task';
@@ -25,8 +24,7 @@ const TaskAgentEvidence = ({ task }: { task: Task }) => {
     task.about?.type === EntityType.GLOSSARY_TERM && getProposingAgent(task, t)
       ? task.about.id
       : undefined;
-  const termIds = useMemo(() => (termId ? [termId] : []), [termId]);
-  const derivation = useTermDerivations(termIds).find(
+  const derivation = useTermDerivations(termId ? [termId] : []).find(
     (item) => item.entity.id === termId
   );
 

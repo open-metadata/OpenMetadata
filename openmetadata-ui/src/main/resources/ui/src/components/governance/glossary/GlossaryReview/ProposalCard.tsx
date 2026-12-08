@@ -186,16 +186,40 @@ const DecidersNote = ({ proposal }: { proposal: GlossaryProposal }) => {
   );
 };
 
+/** An agent's evidence stays behind its toggle; the review rule shows with it, or alone when there is none. */
+const ProposalDetails = ({
+  derivation,
+  isAi,
+  isEvidenceOpen,
+}: {
+  derivation?: GlossaryProposal['derivation'];
+  isAi: boolean;
+  isEvidenceOpen: boolean;
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {derivation && isEvidenceOpen && (
+        <ProposalEvidence compact derivation={derivation} />
+      )}
+      {(!derivation || isEvidenceOpen) && (
+        <Typography color="secondary" size="text-xs">
+          {isAi
+            ? t('message.ai-proposal-rule')
+            : t('message.person-proposal-rule')}
+        </Typography>
+      )}
+    </>
+  );
+};
+
 const ProposalCard = ({ proposal, canDecide, onDecide }: ProposalCardProps) => {
   const { t } = useTranslation();
   const [isEvidenceOpen, setIsEvidenceOpen] = useState(false);
   const isAi = proposal.source === 'ai';
   const { derivation } = proposal;
-  const rule = (
-    <Typography color="secondary" size="text-xs">
-      {isAi ? t('message.ai-proposal-rule') : t('message.person-proposal-rule')}
-    </Typography>
-  );
+  const hasEvidence = isAi && derivation;
 
   return (
     <Card
@@ -209,7 +233,7 @@ const ProposalCard = ({ proposal, canDecide, onDecide }: ProposalCardProps) => {
           <Box align="center" gap={3} justify="between" wrap="wrap">
             <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
               <ProposedBy proposal={proposal} />
-              {isAi && derivation && (
+              {hasEvidence && (
                 <Button
                   aria-expanded={isEvidenceOpen}
                   color="link-color"
@@ -227,14 +251,11 @@ const ProposalCard = ({ proposal, canDecide, onDecide }: ProposalCardProps) => {
               <DecidersNote proposal={proposal} />
             )}
           </Box>
-          {isAi && derivation
-            ? isEvidenceOpen && (
-                <>
-                  <ProposalEvidence compact derivation={derivation} />
-                  {rule}
-                </>
-              )
-            : rule}
+          <ProposalDetails
+            derivation={hasEvidence ? derivation : undefined}
+            isAi={isAi}
+            isEvidenceOpen={isEvidenceOpen}
+          />
         </Box>
       </Card.Content>
     </Card>
