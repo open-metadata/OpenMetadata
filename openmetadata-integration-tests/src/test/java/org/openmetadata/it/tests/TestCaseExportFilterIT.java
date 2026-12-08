@@ -26,7 +26,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.awaitility.Awaitility;
@@ -53,6 +55,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -76,15 +79,46 @@ public class TestCaseExportFilterIT {
 
   @BeforeEach
   void createExportCaller(TestNamespace ns) {
+    exportClient = createCaller(ns, new CreateUser().withIsAdmin(true));
+  }
+
+  private static OpenMetadataClient createCaller(TestNamespace ns, CreateUser user) {
     // Export retention is capped per user; sharing admin lets concurrent tests evict our result.
     String name = "export_caller_" + ns.uniqueShortId();
     String email = name + "@example.com";
     ns.trackRoot(
-        Entity.USER,
-        SdkClients.adminClient()
-            .users()
-            .create(new CreateUser().withName(name).withEmail(email).withIsAdmin(true)));
-    exportClient = SdkClients.createClient(email, email, new String[] {});
+        Entity.USER, SdkClients.adminClient().users().create(user.withName(name).withEmail(email)));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  @Test
+  void test_exportAllowedForNonAdminViewers(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTable(ns);
+    TestCase testCase =
+        createTestCase(
+            admin, "exp_viewer_" + ns.uniqueShortId(), table, null, TestCaseStatus.Success);
+    Set<String> names = Set.of(testCase.getName());
+    String tableFqn = table.getFullyQualifiedName();
+    awaitIndexed(tableFqn, 1, 0);
+    UUID dataSteward = admin.roles().getByName("DataSteward").getId();
+    Map<String, OpenMetadataClient> viewers =
+        Map.of(
+            "Data Consumer by the Organization default role",
+            createCaller(ns, new CreateUser()),
+            "Data Steward",
+            createCaller(ns, new CreateUser().withRoles(List.of(dataSteward))),
+            "ViewAll on testCase",
+            TestCaseResourceIT.clientGrantedOnTestCase(
+                ns.shortPrefix("expview"), MetadataOperation.VIEW_ALL));
+
+    for (Map.Entry<String, OpenMetadataClient> viewer : viewers.entrySet()) {
+      exportClient = viewer.getValue();
+      assertEquals(
+          names,
+          exportedNames(tableFqn, "", names),
+          viewer.getKey() + " must export the table's test case from both endpoints");
+    }
   }
 
   @Test

@@ -1327,6 +1327,32 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate(TestNamespace ns) {
+    Table table = createTable(ns);
+    String name = ns.prefix("csv_editor_import");
+    String fqn = table.getFullyQualifiedName() + "." + name;
+    OpenMetadataClient editor =
+        clientGrantedOnTestCase(
+            ns.shortPrefix("csvedit"), MetadataOperation.CREATE, MetadataOperation.EDIT_ALL);
+
+    CsvImportResult created = importForTable(editor, table, displayNameCsv(table, name, "Created"));
+
+    assertAllRowsPassed(created);
+    assertTrue(
+        importRows(created).getFirst().contains(EntityCsv.ENTITY_CREATED),
+        created.getImportResultsCsv());
+    assertEquals("Created", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+
+    CsvImportResult updated = importForTable(editor, table, displayNameCsv(table, name, "Updated"));
+
+    assertAllRowsPassed(updated);
+    assertTrue(
+        importRows(updated).getFirst().contains(EntityCsv.ENTITY_UPDATED),
+        updated.getImportResultsCsv());
+    assertEquals("Updated", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+  }
+
+  @Test
   void csvImport_dryRunMatchesRealImportRowResults(TestNamespace ns) {
     Table table = createTable(ns);
     TestDefinition disabled = disableDefinition(createTableDefinition(ns, "csv_match_disabled"));
@@ -1458,6 +1484,32 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             "",
             "")
         + "\n";
+  }
+
+  private static String displayNameCsv(Table table, String name, String displayName) {
+    return CSV_HEADER
+        + String.join(
+            ",",
+            name,
+            displayName,
+            "",
+            "tableRowCountToEqual",
+            table.getFullyQualifiedName(),
+            "",
+            ROW_COUNT_100,
+            "",
+            "",
+            "",
+            "",
+            "")
+        + "\n";
+  }
+
+  private static CsvImportResult importForTable(
+      OpenMetadataClient client, Table table, String csv) {
+    return JsonUtils.readValue(
+        client.testCases().importCsv(table.getFullyQualifiedName(), csv, false, "table"),
+        CsvImportResult.class);
   }
 
   private static final String CSV_HEADER =
@@ -5057,14 +5109,14 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return testCase;
   }
 
-  private static OpenMetadataClient clientGrantedOnTestCase(
-      String uniquePrefix, MetadataOperation operation) {
+  static OpenMetadataClient clientGrantedOnTestCase(
+      String uniquePrefix, MetadataOperation... operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Rule allow =
         new Rule()
             .withName(uniquePrefix + "_allow")
             .withResources(List.of(Entity.TEST_CASE))
-            .withOperations(List.of(operation))
+            .withOperations(List.of(operations))
             .withEffect(Rule.Effect.ALLOW);
     Policy policy =
         admin
@@ -5072,7 +5124,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .create(
                 new CreatePolicy()
                     .withName(uniquePrefix + "_policy")
-                    .withDescription("Grants one test case operation for a permission IT")
+                    .withDescription("Grants test case operations for a permission IT")
                     .withRules(List.of(allow)));
     Role role =
         admin
