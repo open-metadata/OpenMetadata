@@ -267,6 +267,41 @@ describe('ContextCard.Header', () => {
     expect(screen.getByRole('img', { name: 'User' })).toHaveTextContent('AJ');
   });
 
+  it('draws a logo in the family tile in place of the glyph', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/snowflake.svg"
+        title="snowflake_prod"
+        typeLabel="Database Service"
+      />
+    );
+    const tile = screen.getByRole('img', { name: 'Database Service' });
+
+    expect(within(tile).getByTestId('context-card-icon-logo')).toHaveAttribute(
+      'src',
+      '/logos/snowflake.svg'
+    );
+    expect(tile.querySelector('svg')).toBeNull();
+  });
+
+  it('falls back to the glyph when the logo fails to load', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/missing.svg"
+        title="snowflake_prod"
+      />
+    );
+
+    fireEvent.error(screen.getByTestId('context-card-icon-logo'));
+
+    expect(screen.queryByTestId('context-card-icon-logo')).toBeNull();
+    expect(
+      screen.getByTestId('context-card-icon-tile').querySelector('svg')
+    ).not.toBeNull();
+  });
+
   it('draws a node icon (an avatar) without the family tile', () => {
     render(
       <ContextCard.Header
@@ -364,6 +399,48 @@ describe('ContextCard.Pills', () => {
     );
     expect(rows.closest('button')).toBeNull();
     expect(pillValue('Columns')).toHaveTextContent('12');
+  });
+
+  it('shows a date value as relative time under 7 days, and a date after that', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const ran = new Date(NOW.getTime() - 3 * DAY);
+    const modified = new Date(NOW.getTime() - 30 * DAY);
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: ran },
+          { label: 'Modified', value: modified },
+        ]}
+      />
+    );
+
+    expect(pillValue('Ran')).toHaveTextContent(relative(-3, 'day'));
+    expect(pillValue('Ran').querySelector('time')).toHaveAttribute(
+      'dateTime',
+      ran.toISOString()
+    );
+    expect(pillValue('Modified')).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+        modified
+      )
+    );
+    vi.useRealTimers();
+  });
+
+  it('hides a pill whose date is invalid', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: new Date(Number.NaN) },
+          { label: 'Rows', value: 3 },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId('context-card-pill').map((pill) => pill.textContent)
+    ).toEqual(['Rows:3']);
   });
 
   it('caps a pill at 200 px and ellipsizes a long value', () => {
@@ -482,6 +559,34 @@ describe('ContextCard.Rows', () => {
     expect(screen.getByTestId('context-card-chips-more')).toHaveTextContent(
       '+3'
     );
+  });
+});
+
+describe('ContextCard.Code', () => {
+  it('shows a query on one line, ellipsized, on the pill surface', () => {
+    render(
+      <ContextCard.Code>
+        {'SELECT customer_id,\n  SUM(total)\nFROM orders'}
+      </ContextCard.Code>
+    );
+    const code = screen.getByTestId('context-card-code');
+
+    expect(code.tagName).toBe('CODE');
+    expect(code).toHaveTextContent(
+      'SELECT customer_id, SUM(total) FROM orders'
+    );
+    expect(code).toHaveClass(
+      'tw:truncate',
+      'tw:font-mono',
+      'tw:bg-secondary',
+      'tw:border-secondary'
+    );
+  });
+
+  it.each([undefined, '', '   '])('renders nothing for %j', (text) => {
+    render(<ContextCard.Code>{text}</ContextCard.Code>);
+
+    expect(screen.queryByTestId('context-card-code')).toBeNull();
   });
 });
 
@@ -803,7 +908,9 @@ describe('ContextCard edge cases', () => {
   it('no owner: the owner row stays with a dash', () => {
     tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
 
-    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '--'
+    );
   });
 
   it('many owners: three avatars then +N', () => {

@@ -20,17 +20,42 @@ import { Include } from '../../../generated/type/include';
 import { getColumnByFQN } from '../../../rest/tableAPI';
 import { getTableFQNFromColumnFQN } from '../../FqnUtils';
 import { getEntityDetailsPath } from '../../RouterUtils';
+import {
+  API_COLLECTION_HOVER_CARD_CONFIG,
+  API_ENDPOINT_HOVER_CARD_CONFIG,
+  CHART_HOVER_CARD_CONFIG,
+  CONTAINER_HOVER_CARD_CONFIG,
+  DASHBOARD_DATA_MODEL_HOVER_CARD_CONFIG,
+  DASHBOARD_HOVER_CARD_CONFIG,
+  DIRECTORY_HOVER_CARD_CONFIG,
+  FILE_HOVER_CARD_CONFIG,
+  METRIC_HOVER_CARD_CONFIG,
+  MLMODEL_HOVER_CARD_CONFIG,
+  PIPELINE_HOVER_CARD_CONFIG,
+  QUERY_HOVER_CARD_CONFIG,
+  SEARCH_INDEX_HOVER_CARD_CONFIG,
+  SPREADSHEET_HOVER_CARD_CONFIG,
+  STORED_PROCEDURE_HOVER_CARD_CONFIG,
+  TOPIC_HOVER_CARD_CONFIG,
+  WORKSHEET_HOVER_CARD_CONFIG,
+} from './dataAssetHoverCard.configs';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
   getTableHoverCardView,
 } from './hoverCard.utils';
+import {
+  createServiceHoverCardConfig,
+  DATABASE_HOVER_CARD_CONFIG,
+  DATABASE_SCHEMA_HOVER_CARD_CONFIG,
+  INGESTION_PIPELINE_HOVER_CARD_CONFIG,
+  SERVICE_HOVER_CARD_TYPES,
+} from './serviceHoverCard.configs';
 
 // The live facts load their builders on first use: see hoverCard.facts.
 const loadFacts = () => import('./hoverCard.facts');
 
 export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
-  family: 'data',
   fields: [
     TabSpecificField.OWNERS,
     TabSpecificField.TAGS,
@@ -77,7 +102,6 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
 };
 
 export const COLUMN_HOVER_CARD_CONFIG: HoverCardConfig<Column> = {
-  family: 'data',
   fields: [TabSpecificField.TAGS, TabSpecificField.PROFILE].join(','),
   fetch: (fqn, fields) =>
     getColumnByFQN(fqn, {
@@ -105,4 +129,35 @@ export const COLUMN_HOVER_CARD_CONFIG: HoverCardConfig<Column> = {
 export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
   [EntityType.TABLE]: TABLE_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.TABLE_COLUMN]: COLUMN_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TOPIC]: TOPIC_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DASHBOARD]: DASHBOARD_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.CHART]: CHART_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DASHBOARD_DATA_MODEL]:
+    DASHBOARD_DATA_MODEL_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.PIPELINE]: PIPELINE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.MLMODEL]: MLMODEL_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.CONTAINER]: CONTAINER_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.SEARCH_INDEX]: SEARCH_INDEX_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.STORED_PROCEDURE]:
+    STORED_PROCEDURE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.API_COLLECTION]:
+    API_COLLECTION_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.API_ENDPOINT]: API_ENDPOINT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.METRIC]: METRIC_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.QUERY]: QUERY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DIRECTORY]: DIRECTORY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.FILE]: FILE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.SPREADSHEET]: SPREADSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.WORKSHEET]: WORKSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE]: DATABASE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE_SCHEMA]:
+    DATABASE_SCHEMA_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.INGESTION_PIPELINE]:
+    INGESTION_PIPELINE_HOVER_CARD_CONFIG as HoverCardConfig,
+  ...Object.fromEntries(
+    SERVICE_HOVER_CARD_TYPES.map((entityType) => [
+      entityType,
+      createServiceHoverCardConfig(entityType) as HoverCardConfig,
+    ])
+  ),
 };

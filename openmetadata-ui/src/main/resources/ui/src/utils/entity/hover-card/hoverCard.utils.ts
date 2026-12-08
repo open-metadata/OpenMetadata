@@ -10,10 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type {
-  ContextCardFamily,
-  ContextCardPill,
-} from '@openmetadata/ui-core-components';
+import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
 import type { Column, Table } from '../../../generated/entity/data/table';
@@ -24,10 +21,6 @@ import { TagSource } from '../../../generated/type/tagLabel';
 import { EntityTypeName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
 import { isTierTag } from '../../TablePureUtils';
-import {
-  DEFAULT_HOVER_CARD_FAMILY,
-  HOVER_CARD_FAMILY_BY_TYPE,
-} from './hoverCard.constants';
 import type {
   HoverCardBadge,
   HoverCardFactResult,
@@ -53,9 +46,6 @@ export type HoverCardFactState =
   | { state: 'loading' }
   | { state: 'error'; reason: string }
   | { state: 'success'; result: HoverCardFactResult };
-
-export const getHoverCardFamily = (entityType: string): ContextCardFamily =>
-  HOVER_CARD_FAMILY_BY_TYPE[entityType] ?? DEFAULT_HOVER_CARD_FAMILY;
 
 export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??
@@ -171,6 +161,55 @@ const getTagRows = (
     },
   ];
 };
+
+/** What a data-asset card adds to the shared header, description and Tier pill. */
+export interface DataAssetViewParts {
+  status?: HoverCardStatus;
+  badges?: HoverCardBadge[];
+  visualText?: string;
+  code?: string;
+  pills?: ContextCardPill[];
+  /** Rows above the Owner row, such as a storage path. */
+  leadingRows?: HoverCardRow[];
+  /** Rows below the Owner row, such as related metrics or Modified by. */
+  trailingRows?: HoverCardRow[];
+}
+
+/**
+ * A data asset's card: the shared header, a Tier pill before the type's own
+ * pills, and the Owner row that data assets always show ("--" when empty).
+ * Deleted wins over the type's status.
+ */
+export const getDataAssetHoverCardView = (
+  entity: HoverCardEntityFields,
+  entityType: string,
+  fqn: string,
+  t: TFunction,
+  parts: DataAssetViewParts = {}
+): HoverCardView => {
+  const base = getBaseView(entity, entityType, fqn, t);
+
+  return {
+    ...base,
+    status: base.status ?? parts.status,
+    badges: parts.badges,
+    visualText: parts.visualText,
+    code: parts.code,
+    pills: [...base.pills, ...(parts.pills ?? [])],
+    rows: [
+      ...(parts.leadingRows ?? []),
+      getOwnerRow(entity, t, true),
+      ...(parts.trailingRows ?? []),
+    ],
+  };
+};
+
+/** A one-value row, or none when there is no value. */
+export const getTextRows = (
+  id: string,
+  label: string,
+  text?: string
+): HoverCardRow[] => (text?.trim() ? [{ kind: 'text', id, label, text }] : []);
 
 /**
  * The card for a type with no config: name, type and path, then whatever the

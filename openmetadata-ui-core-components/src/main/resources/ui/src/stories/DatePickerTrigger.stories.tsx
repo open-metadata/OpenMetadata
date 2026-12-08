@@ -1,4 +1,4 @@
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { DatePicker } from '@/components/application/date-picker/date-picker';
 import { Label } from '@/components/base/input/label';
 import { Input } from '@/components/base/input/input';

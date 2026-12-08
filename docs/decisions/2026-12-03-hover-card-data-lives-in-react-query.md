@@ -1,9 +1,9 @@
 # Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection); reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -47,3 +47,16 @@ elsewhere in the app does not update an open hover card until its entity entry g
 matters for a type, invalidate its `['entity-hover-card', entityType, fqn]` prefix after the edit.
 Revisit the lifetimes if a type's facts need to be live to the second (an incident feed, a running
 pipeline), by giving that fact a shorter stale time rather than shortening them all.
+
+## Amendment (v2, 2026-12-07): counts and a service's last run
+
+The service and hierarchy cards (open-metadata/openmetadata-collate#9185) add two lookups:
+
+- **Counts of children** (a database's schemas, a schema's tables, a service's ingestion
+  pipelines) come from the list endpoint's `paging.total`, as on the detail pages: `limit=0` when
+  only the count is needed, so the children are never listed.
+- **A service's last run**: one request to `services/ingestionPipelines` with `service` and
+  `serviceType` (service names are unique per kind only), `fields=pipelineStatuses` and up to 50
+  pipelines; the card shows the newest `pipelineStatuses[0].timestamp` among them, and the count
+  from the same response's paging total. A service with more than 50 pipelines may show an older
+  run; that is accepted for a hover preview.
