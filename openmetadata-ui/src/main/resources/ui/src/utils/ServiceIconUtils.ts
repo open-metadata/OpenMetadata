@@ -12,7 +12,7 @@
  */
 
 import customdrivedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-drive.svg';
-import dashboarddefault from '@openmetadata/ui-core-components/svg/icons/dashboard.svg';
+import dashboarddefault from '@openmetadata/ui-core-components/svg/icons-custom/default-dashboard.svg';
 import databasedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-database.svg';
 import defaultservice from '@openmetadata/ui-core-components/svg/icons-custom/default-service-icon.svg';
 import elasticsearch from '@openmetadata/ui-core-components/svg/icons-custom/elasticsearch.svg';
@@ -21,7 +21,7 @@ import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-ic
 import mlmodeldefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-model.svg';
 import openMetadataLogo from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
 import opensearch from '@openmetadata/ui-core-components/svg/icons-custom/open-search.svg';
-import pipelinedefault from '@openmetadata/ui-core-components/svg/icons/pipeline-filled.svg';
+import pipelinedefault from '@openmetadata/ui-core-components/svg/icons-custom/default-pipeline.svg';
 import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
 import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
 import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
@@ -29,7 +29,7 @@ import searchdefault from '@openmetadata/ui-core-components/svg/icons-custom/cus
 import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
 import storagedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-storage.svg';
 import teradata from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
-import topicdefault from '@openmetadata/ui-core-components/svg/icons/topic.svg';
+import topicdefault from '@openmetadata/ui-core-components/svg/icons-custom/default-topic.svg';
 import athena from '../assets/img/service-icon-athena.webp';
 import azuresql from '../assets/img/service-icon-azuresql.webp';
 import bigtable from '../assets/img/service-icon-bigtable.webp';
