@@ -26,9 +26,6 @@ public class GenericBackgroundWorker implements Managed {
   private static final int INITIAL_BACKOFF_SECONDS = 1;
   private static final int MAX_BACKOFF_SECONDS = 600; // 10 minutes
   public static final int NO_JOB_SLEEP_SECONDS = 10; // Sleep if no jobs are available
-  // Released when a job is inserted on this server, so an idle poller claims it at once rather than
-  // after NO_JOB_SLEEP_SECONDS. Other servers still find the job on their next poll.
-  private static final Semaphore JOB_INSERTED = new Semaphore(0);
   // A single long-running job (e.g. a recursive CSV export of a large service)
   // must not head-of-line-block every other queued job, so jobs execute on a
   // small pool. Jobs are claimed atomically before submission, which also
@@ -184,7 +181,7 @@ public class GenericBackgroundWorker implements Managed {
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
-        awaitInsertedJobOrIdleTimeout();
+        sleep(NO_JOB_SLEEP_SECONDS);
       }
       // A present-but-unclaimed job was taken by another worker/server; loop
       // again immediately to pick up the next pending job.
@@ -300,19 +297,6 @@ public class GenericBackgroundWorker implements Managed {
 
   private void sleep(int seconds) throws InterruptedException {
     Thread.sleep(seconds * 1000L);
-  }
-
-  /** Wakes this server's idle poller after a job is inserted; a busy poller needs no signal. */
-  public static void signalJobInserted() {
-    if (JOB_INSERTED.availablePermits() == 0) {
-      JOB_INSERTED.release();
-    }
-  }
-
-  private static void awaitInsertedJobOrIdleTimeout() throws InterruptedException {
-    if (JOB_INSERTED.tryAcquire(NO_JOB_SLEEP_SECONDS, TimeUnit.SECONDS)) {
-      JOB_INSERTED.drainPermits();
-    }
   }
 
   private void sendJobStatusUpdate(BackgroundJob job) {

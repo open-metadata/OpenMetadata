@@ -53,8 +53,10 @@ import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -89,8 +91,14 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
  * for the properties and once for the tables. So a class with eighty constraints is read in the
  * statements of a class with one, and a class of twelve tables in the statements of one of three.
  * No statement of a request locks the rows it reads.
+ *
+ * <p>The counts are database reads, so the class runs without the Redis entity cache: with it on,
+ * the cache answers some of these reads and the totals depend on what earlier classes cached.
  */
 @Isolated("Counts the SQL statements that serve one request")
+@DisabledIf(
+    value = "readsAreServedByTheEntityCache",
+    disabledReason = "Counts database reads; the Redis entity cache answers some of them")
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String SELECT = "select";
@@ -99,6 +107,10 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String BINDING_ROWS = "from ontology_concept_binding";
   private static final String RELEASE_MEMBERS = "from ontology_release_member";
   private static final String SETTINGS = "from openmetadata_settings";
+
+  static boolean readsAreServedByTheEntityCache() {
+    return TestSuiteBootstrap.isRedisEnabled();
+  }
 
   /** What a read that locks its rows ends with, on MySQL and on Postgres. */
   private static final List<String> LOCKS =

@@ -69,6 +69,10 @@ import org.slf4j.LoggerFactory;
  * two reads would change it, and the {@link Scenario#OWNER_ALLOWED} cases edit seeded policies that
  * every user holds. The class is {@code @Isolated}: JUnit runs no other test class beside it, and
  * the fixture is built once for all cases.
+ *
+ * <p>Each case reads every row of a type through the item endpoint, so its cost grows with the
+ * rows other classes left behind. It runs in the global-state lane: at the end of the parallel lane
+ * that is every table the lane created, about 60,000 item reads in one serial class.
  */
 @Isolated(
     "Compares totals with every row of a type, and edits the seeded policies every user holds")

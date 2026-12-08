@@ -27,7 +27,7 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT,DomainLineageRebuildIT,DomainLineageRecoveryIT,DomainLineageConcurrencyIT,DataInsightAiAssetCoverageIT,IncidentWorkflowUpgradeIT,SecretsManagerNullSecretIT,WorkflowTriggeringBotsIT,EntityCacheMemoryIT</integrationTests.globalStateTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT,DomainLineageRebuildIT,DomainLineageRecoveryIT,DomainLineageConcurrencyIT,DataInsightAiAssetCoverageIT,IncidentWorkflowUpgradeIT,SecretsManagerNullSecretIT,WorkflowTriggeringBotsIT,EntityCacheMemoryIT,RowFilterDifferentialIT</integrationTests.globalStateTests>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
@@ -482,6 +482,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -580,6 +581,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -711,6 +713,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -809,6 +812,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -941,6 +945,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -1040,6 +1045,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -1172,6 +1178,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -1270,6 +1277,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -1401,6 +1409,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -1499,6 +1508,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -1629,6 +1639,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -1728,6 +1739,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -1875,6 +1887,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -1975,6 +1988,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>
@@ -2113,6 +2127,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/RowFilterDifferentialIT.java</include>
                     <include>**/DomainLineageRebuildIT.java</include>
                     <include>**/DomainLineageRecoveryIT.java</include>
                     <include>**/DomainLineageConcurrencyIT.java</include>
@@ -2212,6 +2227,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/RowFilterDifferentialIT.java</exclude>
                     <exclude>**/DomainLineageRebuildIT.java</exclude>
                     <exclude>**/DomainLineageRecoveryIT.java</exclude>
                     <exclude>**/DomainLineageConcurrencyIT.java</exclude>

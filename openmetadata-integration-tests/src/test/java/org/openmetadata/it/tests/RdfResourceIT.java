@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -65,6 +66,7 @@ import org.openmetadata.service.Entity;
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
+@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfResourceIT {
 

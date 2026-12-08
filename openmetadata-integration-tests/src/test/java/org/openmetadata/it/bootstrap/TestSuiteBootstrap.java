@@ -344,8 +344,21 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       mysql.withDatabaseName("openmetadata");
       mysql.withUsername("test");
       mysql.withPassword("test");
+      boolean durable = Boolean.parseBoolean(System.getProperty("dbDurable", "false"));
+      LOG.info("MySQL durability (redo flush per commit, doublewrite)={}", durable);
       mysql.withCommand(
           "mysqld",
+          // The same trade the PostgreSQL container makes with fsync, synchronous_commit and
+          // full_page_writes off: a throwaway database on tmpfs gains nothing from flushing the
+          // redo log at every commit or writing each page twice, and every write of the lane
+          // pays for both.
+          "--innodb_flush_log_at_trx_commit=" + (durable ? "1" : "0"),
+          "--innodb_doublewrite=" + (durable ? "ON" : "OFF"),
+          // The defaults are a 128MB buffer pool, which a lane's tables outgrow within minutes,
+          // and a 100MB redo log, which the parallel lane's writes fill every few seconds. Both
+          // stay small because the datadir and the redo log share the tmpfs below.
+          "--innodb_buffer_pool_size=512M",
+          "--innodb_redo_log_capacity=256M",
           "--max_allowed_packet=" + mysqlMaxAllowedPacket,
           // The tag list query (TagDAO.listAfter) joins three tables and sorts by tag.name,
           // tag.id; under the parallel-tests fork the tag table grows large and the default

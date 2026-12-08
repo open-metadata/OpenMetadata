@@ -36,8 +36,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -75,14 +74,14 @@ import org.slf4j.LoggerFactory;
  * RDF test profile via {@code assumeTrue(RdfTestUtils.isRdfEnabled(), ...)} and skip cleanly when
  * RDF is disabled.
  *
- * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The rdf lane starts the
- * server with RDF on, so enabling it in {@code @BeforeAll} changes no shared state.
+ * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The class is
+ * {@code @Isolated} because it mutates global RDF state in {@code @BeforeAll}.
  *
  * <p>Authenticated REST calls reuse the harness raw-REST mechanism — {@code java.net.http.HttpClient}
  * with a Bearer token from {@link SdkClients#getAdminToken()} against {@link SdkClients#getServerUrl()}
  * — the same pattern used by {@link RdfRelationExclusionsIT}. The endpoint is admin-only.
  */
-@Execution(ExecutionMode.SAME_THREAD)
+@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfGraphExploreIT {
 
@@ -347,7 +346,7 @@ public class RdfGraphExploreIT {
 
   // NOTE: A per-method "503 when RDF disabled" assertion is intentionally omitted here. The
   // class-level @BeforeAll enables RDF for the whole class, and toggling it off per-method would
-  // fight the harness (and race other RDF state). The 503 disabled-path branch of
+  // fight the harness (and race other @Isolated RDF state). The 503 disabled-path branch of
   // RdfResource.exploreEntityGraph / exportEntityGraph is covered by the RdfResourceTest unit
   // layer.
 
