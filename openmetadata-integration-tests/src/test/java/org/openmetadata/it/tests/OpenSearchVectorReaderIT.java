@@ -42,9 +42,18 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
+/**
+ * Embedding updates survive OpenSearch readers releasing segments concurrently, on an entity index
+ * and on the chunk index, against an OpenSearch container of its own.
+ *
+ * <p>Serial: the knn mapping an entity index gets, and the chunk index name, are read from the
+ * process-wide {@code Entity.getSearchRepository()}, so the test installs an embedding-enabled
+ * repository process-wide. Building it replaces the search index handler on the shared lifecycle
+ * dispatcher, so while it is installed every entity write of the server, from any test, is indexed
+ * into this container instead of the suite's search cluster.
+ */
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-// Temporarily installs an embedding-enabled search repository
 @Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class OpenSearchVectorReaderIT {

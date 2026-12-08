@@ -21,7 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateMetric;
@@ -52,9 +55,13 @@ import org.openmetadata.service.search.SearchRepository;
  *   <li>Filter parameter should work correctly with chart data APIs
  *   <li>For aggregate charts (depend on report indexes), we accept 404 if indexes don't exist
  * </ul>
+ *
+ * <p>The charts read the shared Data Insights snapshot streams, so the class holds {@link
+ * SharedResourceLocks#DATA_INSIGHTS_STREAMS} for reading.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(value = SharedResourceLocks.DATA_INSIGHTS_STREAMS, mode = ResourceAccessMode.READ)
 public class DataInsightSystemChartResourceIT {
 
   private static final String BASE_URL = SdkClients.getServerUrl();

@@ -20,13 +20,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
@@ -43,9 +44,16 @@ import org.openmetadata.service.search.SearchRepository;
  * {@link SearchRepository#createMissingIndexes()} so a cluster that predates the alias — an upgraded
  * cluster, or one whose alias a past reindex dropped — gets it back. This exercises that startup
  * reconciliation against the live cluster.
+ *
+ * <p>It detaches a shared Data Insights alias, so it holds {@link
+ * SharedResourceLocks#DATA_INSIGHTS_STREAMS}, and it runs {@code createMissingIndexes()} over every
+ * entity type, so it holds {@link SharedResourceLocks#SEARCH_INDEX_APP} to stay clear of a reindex
+ * alias swap.
  */
-// Temporarily removes shared Data Insights aliases
-@Tag(TestTags.SERIAL)
+@ResourceLock(
+    value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+    mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 public class DataInsightAliasReconciliationIT {
 

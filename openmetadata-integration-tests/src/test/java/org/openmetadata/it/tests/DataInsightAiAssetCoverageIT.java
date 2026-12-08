@@ -59,8 +59,16 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
+/**
+ * New AI asset snapshots join the existing Data Insights snapshots. The test recreates the shared AI
+ * snapshot streams and rewrites the day's table snapshots; its counts are filtered to its own
+ * fixtures.
+ *
+ * <p>Serial, pending de-isolation: its Tier-tagged AI applications give the shared AI application
+ * search index a dynamic text mapping for {@code classificationTags}, which its mapping file does
+ * not declare, and from then on every search over the {@code all} alias fails that index's shard.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-// Recreates AI asset snapshot streams and runs the Data Insights workflow
 @Tag(TestTags.SERIAL)
 class DataInsightAiAssetCoverageIT {
   private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);

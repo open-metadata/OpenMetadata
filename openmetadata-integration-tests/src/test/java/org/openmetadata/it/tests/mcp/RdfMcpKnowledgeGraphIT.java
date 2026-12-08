@@ -43,7 +43,8 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -53,6 +54,7 @@ import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
@@ -94,14 +96,17 @@ import org.slf4j.LoggerFactory;
  * shape through the real lineage API and a real reindex to show the synthetic data matches real
  * output.
  *
- * <p>Runs alone in the {@code rdf} lane: tests remove the default SPARQL grant from the seeded
- * {@code DataConsumerPolicy} and record {@code RdfIndexApp} runs, and both gate every non-admin
- * SPARQL caller on the server.
+ * <p>Tests remove the default SPARQL grant from the seeded {@code DataConsumerPolicy} and record
+ * {@code RdfIndexApp} runs, and both gate every non-admin SPARQL caller, so the class holds
+ * {@link SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS} like every class that depends on them.
  */
 // Fully qualified: the catalog Tag entity is imported too.
 @org.junit.jupiter.api.Tag(TestTags.RDF)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(
+    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
+    mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
 public class RdfMcpKnowledgeGraphIT extends McpTestBase {
   static final String BASE_URI = "https://open-metadata.org/";
   private static final int INSERT_BATCH_CHARS = 60_000;
