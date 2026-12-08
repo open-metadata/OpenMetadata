@@ -13,10 +13,13 @@
 Test PowerBI API Client
 """
 
+import base64
+import json
 import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
+from requests import HTTPError
 
 from metadata.generated.schema.entity.services.connections.dashboard.powerBIConnection import (
     PowerBIConnection,
@@ -131,3 +134,91 @@ def test_fetch_all_workspaces_reports_a_listing_short_of_its_count(_msal, respon
 
     assert [workspace.id for workspace in workspaces] == listed
     assert on_incomplete.called is is_incomplete
+
+
+def _fabric_definition(mashup: str, queries_metadata: dict) -> dict:
+    parts = {"queryMetadata.json": json.dumps({"queriesMetadata": queries_metadata}), "mashup.pq": mashup}
+    return {
+        "definition": {
+            "parts": [
+                {"path": path, "payload": base64.b64encode(content.encode()).decode(), "payloadType": "InlineBase64"}
+                for path, content in parts.items()
+            ]
+        }
+    }
+
+
+FABRIC_DEFINITION = _fabric_definition(
+    "section Section1;\r\nshared Orders = let\r\n    Source = 1\r\nin\r\n    Source;\r\n",
+    {"Orders": {"queryName": "Orders"}, "P_DB": {"queryName": "P_DB", "loadEnabled": False}},
+)
+
+
+def _fabric_response(status_code: int, headers: dict | None = None, body: dict | None = None) -> MagicMock:
+    response = MagicMock(status_code=status_code, headers=headers or {})
+    response.json.return_value = body
+    if status_code >= 400:
+        response.raise_for_status.side_effect = HTTPError(f"{status_code} Client Error")
+    return response
+
+
+@patch("metadata.ingestion.source.dashboard.powerbi.client.sleep")
+@patch("metadata.ingestion.source.dashboard.powerbi.client.msal")
+def test_fetch_dataflow_definition(_msal, _sleep):
+    """A 200 carries the definition; queries without loadEnabled are the ones that load"""
+    api_client = PowerBiApiClient(PowerBIConnection(**CONNECTION_CONFIG))
+    api_client.fabric_client = MagicMock()
+    api_client.fabric_client._request.return_value = _fabric_response(200, body=FABRIC_DEFINITION)
+
+    export = api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1")
+
+    assert export.mashup.document.startswith("section Section1;")
+    assert {name: meta["loadEnabled"] for name, meta in export.mashup.queriesMetadata.items()} == {
+        "Orders": True,
+        "P_DB": False,
+    }
+    api_client.fabric_client._request.assert_called_once_with(
+        "POST", "/workspaces/ws-1/dataflows/df-1/getDefinition", raw=True
+    )
+
+
+@patch("metadata.ingestion.source.dashboard.powerbi.client.sleep")
+@patch("metadata.ingestion.source.dashboard.powerbi.client.msal")
+def test_fetch_dataflow_definition_polls_long_running_operation(_msal, _sleep):
+    """getDefinition may answer 202 and hand out the definition once its operation succeeds"""
+    api_client = PowerBiApiClient(PowerBIConnection(**CONNECTION_CONFIG))
+    api_client.fabric_client = MagicMock()
+    api_client.fabric_client._request.return_value = _fabric_response(
+        202, headers={"x-ms-operation-id": "op-1", "Retry-After": "1"}
+    )
+    replies = {
+        "/operations/op-1": [{"status": "Running"}, {"status": "Succeeded"}],
+        "/operations/op-1/result": [FABRIC_DEFINITION],
+    }
+    api_client.fabric_client.get.side_effect = lambda path: replies[path].pop(0)
+
+    export = api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1")
+
+    assert export.mashup.document.startswith("section Section1;")
+    assert replies == {"/operations/op-1": [], "/operations/op-1/result": []}
+
+
+@pytest.mark.parametrize(
+    "response, operation_status",
+    [(_fabric_response(401), None), (_fabric_response(202, headers={"x-ms-operation-id": "op-1"}), "Failed")],
+    ids=["no-fabric-access", "operation-failed"],
+)
+@patch("metadata.ingestion.source.dashboard.powerbi.client.sleep")
+@patch("metadata.ingestion.source.dashboard.powerbi.client.msal")
+def test_fetch_dataflow_definition_failure_warns_with_required_access(
+    _msal, _sleep, response, operation_status, caplog
+):
+    api_client = PowerBiApiClient(PowerBIConnection(**CONNECTION_CONFIG))
+    api_client.fabric_client = MagicMock()
+    api_client.fabric_client._request.return_value = response
+    api_client.fabric_client.get.return_value = {"status": operation_status}
+
+    with caplog.at_level(logging.WARNING, logger=utils_logger().name):
+        assert api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1") is None
+
+    assert "Fabric public APIs" in caplog.text
