@@ -54,9 +54,21 @@ public final class NamespaceCleanup {
   static final PollInterval CASCADE_POLL =
       IterativePollInterval.iterative(NamespaceCleanup::nextCascadePoll, INITIAL_CASCADE_POLL);
 
-  // OM entity type -> REST collection path. Only top-level (root) types need entries.
+  // OM entity type -> REST collection path. Every type a test tracks needs an entry: TestNamespace
+  // refuses to track a type that is missing here, so nothing a test created is left behind.
   private static final Map<String, String> COLLECTION_PATHS =
       Map.ofEntries(
+          Map.entry(Entity.AI_APPLICATION, "aiApplications"),
+          Map.entry(Entity.APPLICATION, "apps"),
+          Map.entry(Entity.APP_MARKET_PLACE_DEF, "apps/marketplace"),
+          Map.entry(Entity.EVENT_SUBSCRIPTION, "events/subscriptions"),
+          Map.entry(Entity.INGESTION_PIPELINE, "services/ingestionPipelines"),
+          Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
+          Map.entry(Entity.MLMODEL, "mlmodels"),
+          Map.entry(Entity.ONTOLOGY, "ontologies"),
+          Map.entry(Entity.TASK, "tasks"),
+          Map.entry(Entity.TEST_CASE, "dataQuality/testCases"),
+          Map.entry(Entity.WORKFLOW, "automations/workflows"),
           Map.entry(Entity.DATABASE_SERVICE, "services/databaseServices"),
           Map.entry(Entity.MESSAGING_SERVICE, "services/messagingServices"),
           Map.entry(Entity.DASHBOARD_SERVICE, "services/dashboardServices"),
@@ -92,9 +104,24 @@ public final class NamespaceCleanup {
           Entity.CONTEXT_MEMORY,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
-          Entity.METRIC_GROUP);
+          Entity.METRIC_GROUP,
+          Entity.ONTOLOGY,
+          Entity.TASK);
 
   private NamespaceCleanup() {}
+
+  /**
+   * Fails when a test tracks a type cleanup has no delete route for. Skipping it would leave the
+   * entity on the shared server for the rest of the run, where other tests see it.
+   */
+  static void requireDeletable(final String entityType) {
+    if (!COLLECTION_PATHS.containsKey(entityType)) {
+      throw new IllegalArgumentException(
+          "NamespaceCleanup has no delete route for entity type '"
+              + entityType
+              + "': add its collection path to COLLECTION_PATHS");
+    }
+  }
 
   public static void deleteRoots(final List<EntityRoot> roots) {
     if (roots.isEmpty()) {
@@ -104,11 +131,6 @@ public final class NamespaceCleanup {
     int deleted = 0;
     for (final EntityRoot root : roots) {
       final String collection = COLLECTION_PATHS.get(root.entityType());
-      if (collection == null) {
-        LOG.warn(
-            "No cleanup collection mapping for entity type '{}' — skipping", root.entityType());
-        continue;
-      }
       final String deletionPath = DIRECT_DELETE_TYPES.contains(root.entityType()) ? "/" : "/async/";
       final String path =
           "/v1/" + collection + deletionPath + root.id() + "?hardDelete=true&recursive=true";

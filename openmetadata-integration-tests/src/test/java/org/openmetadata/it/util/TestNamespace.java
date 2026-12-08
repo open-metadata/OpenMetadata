@@ -39,6 +39,7 @@ public class TestNamespace {
    * wrap their create fluently: {@code return ns.trackRoot(Entity.DATABASE_SERVICE, svc);}.
    */
   public <T extends EntityInterface<?>> T trackRoot(String entityType, T entity) {
+    NamespaceCleanup.requireDeletable(entityType);
     if (entity != null && entity.getId() != null) {
       roots.add(new EntityRoot(entityType, entity.getId()));
     }
@@ -46,6 +47,7 @@ public class TestNamespace {
   }
 
   public void trackRoot(String entityType, UUID id) {
+    NamespaceCleanup.requireDeletable(entityType);
     if (id != null) {
       roots.add(new EntityRoot(entityType, id));
     }
