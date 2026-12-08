@@ -70,7 +70,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The scale data is written in exactly the shape {@code RdfIndexApp} projects (see {@link
  * ColumnLineageFixture}) into a dedicated named graph, which reads see through the union default
- * graph, as production entity writes do. {@link RdfMcpKnowledgeGraphSerialIT} builds the same
+ * graph, as production entity writes do. {@link RdfMcpReindexColumnLineageIT} builds the same
  * shape through the real lineage API and a real reindex to show the synthetic data matches real
  * output.
  *

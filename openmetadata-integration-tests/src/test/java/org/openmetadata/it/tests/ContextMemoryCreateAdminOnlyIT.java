@@ -33,7 +33,7 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-public class ContextMemoryCreateGrantSerialIT {
+public class ContextMemoryCreateAdminOnlyIT {
   private static final String DATA_CONSUMER_POLICY = "DataConsumerPolicy";
   private static final String GRANT_RULE = "DataConsumerPolicy-CreateContextMemory-Rule";
 

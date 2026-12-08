@@ -55,7 +55,7 @@ import org.openmetadata.service.Entity;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-public class OntologyImpactSerialIT {
+public class OntologyImpactQueryBudgetIT {
 
   @AfterEach
   void cleanup(final TestNamespace namespace) {
@@ -103,7 +103,7 @@ public class OntologyImpactSerialIT {
             SqlQueryCounter.forRequests(
                 Entity.getJdbi(),
                 "select toId, toEntity, json from entity_relationship where fromId =",
-                OntologyImpactSerialIT::isContainmentRead)) {
+                OntologyImpactQueryBudgetIT::isContainmentRead)) {
       final OntologyDeleteResult result =
           admin.ontologyImpacts().deleteGlossaryTerm(hierarchy.parent().getId(), request);
 

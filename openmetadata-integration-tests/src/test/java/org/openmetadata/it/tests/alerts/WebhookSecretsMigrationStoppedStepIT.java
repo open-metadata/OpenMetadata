@@ -38,7 +38,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class WebhookSecretsMigrationSerialIT {
+class WebhookSecretsMigrationStoppedStepIT {
 
   /**
    * A step that stops part way leaves every row as it was and records nothing, so the next run

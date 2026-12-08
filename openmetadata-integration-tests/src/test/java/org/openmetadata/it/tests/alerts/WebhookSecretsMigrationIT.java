@@ -49,7 +49,8 @@ import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
  * the ones in the old form. Rows the server writes are already in the new form; only rows written
  * behind the server are not, here and in other classes on purpose, so this class and every class
  * that writes such rows share {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION}. The case that
- * stops the step on an unreadable change event lives in {@link WebhookSecretsMigrationSerialIT}.
+ * stops the step on an unreadable change event lives in {@link
+ * WebhookSecretsMigrationStoppedStepIT}.
  */
 @ResourceLock(
     value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,

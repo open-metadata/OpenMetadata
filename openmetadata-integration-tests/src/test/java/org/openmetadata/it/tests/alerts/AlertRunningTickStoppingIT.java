@@ -18,7 +18,7 @@ import org.quartz.Trigger;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class AlertRunningTickSerialIT {
+class AlertRunningTickStoppingIT {
 
   // A server that is asked to stop lets the event in progress finish, commits, and starts nothing.
   @Test

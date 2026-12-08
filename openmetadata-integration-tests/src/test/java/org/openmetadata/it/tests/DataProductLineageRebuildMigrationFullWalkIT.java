@@ -26,7 +26,7 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-public class DataProductLineageRebuildMigrationSerialIT {
+public class DataProductLineageRebuildMigrationFullWalkIT {
 
   @Test
   void theStepReachesEveryDataProduct(TestNamespace ns) {

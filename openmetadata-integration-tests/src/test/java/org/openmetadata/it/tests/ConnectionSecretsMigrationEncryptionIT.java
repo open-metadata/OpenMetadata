@@ -30,7 +30,7 @@ import org.openmetadata.it.util.TestTags;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class ConnectionSecretsMigrationSerialIT {
+class ConnectionSecretsMigrationEncryptionIT {
   @TempDir Path migrationRoot;
 
   @ParameterizedTest

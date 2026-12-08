@@ -40,7 +40,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-public class AutoAssignIncidentSerialIT {
+public class AutoAssignIncidentDisabledIT {
 
   @Test
   void ownedTestCase_autoAssignDisabled_incidentStaysNew(TestNamespace ns) {
