@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
@@ -272,7 +273,8 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
       return;
     }
 
-    if (fields.contains("folder")) {
+    // The folder is also what a file inherits its domain from, so a domains read loads it too.
+    if (fields.contains("folder") || fields.contains(Entity.FIELD_DOMAINS)) {
       var folderMap = batchFetchFromIdsAndRelationSingleRelation(entities, Relationship.CONTAINS);
       entities.forEach(file -> file.setFolder(folderMap.get(file.getId())));
     }
@@ -763,10 +765,47 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     return getFromEntityRef(file.getId(), Relationship.CONTAINS, FOLDER_ENTITY, false);
   }
 
+  /**
+   * A file with no domain of its own takes its folder's. Owners and data products are not
+   * inherited (ADR:2026-12-08-documents-inherit-their-folders-domain).
+   */
+  @Override
+  protected EntityReference getParentReference(ContextFile file) {
+    return file.getFolder();
+  }
+
+  @Override
+  public EntityInterface<?> getParentEntity(ContextFile file, String fields) {
+    EntityReference folder = file.getFolder() != null ? file.getFolder() : getFolder(file);
+    return folder == null ? null : Entity.getEntity(folder, fields, Include.ALL);
+  }
+
+  @Override
+  protected String getInheritableFields(String parentEntityType) {
+    return Entity.FIELD_DOMAINS;
+  }
+
+  @Override
+  protected boolean requiresParentForInheritance(ContextFile file, EntityUtil.Fields fields) {
+    return fields.contains(Entity.FIELD_DOMAINS) && nullOrEmpty(file.getDomains());
+  }
+
+  @Override
+  protected void applyInheritance(
+      ContextFile file, EntityUtil.Fields fields, EntityInterface<?> folder) {
+    inheritDomains(file, fields, folder);
+  }
+
   public ContextFile moveContextFile(UUID id, EntityReference newFolderRef, String user) {
     ContextFile original =
-        Entity.getEntity(CONTEXT_FILE_ENTITY, id, "folder,owners,tags", Include.NON_DELETED);
+        Entity.getEntity(
+            CONTEXT_FILE_ENTITY, id, "folder,owners,tags,domains", Include.NON_DELETED);
     ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class);
+    // Drop the old folder's domain, so the file takes the new folder's unless it has its own.
+    updated.setDomains(
+        listOrEmpty(original.getDomains()).stream()
+            .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+            .toList());
 
     EntityReference resolvedFolder = null;
     if (newFolderRef != null && newFolderRef.getId() != null) {

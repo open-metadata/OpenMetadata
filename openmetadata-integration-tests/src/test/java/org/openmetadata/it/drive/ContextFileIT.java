@@ -699,6 +699,146 @@ class ContextFileIT {
         "File FQN should contain child folder");
   }
 
+  // --- Folder domain inheritance ---
+
+  @Test
+  void testAFileInheritsItsFoldersDomainButNotItsOwners(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    User folderOwner = DriveTestUsers.createUser(ns, "folder-owner");
+    Folder folder =
+        createFolder(
+            rest,
+            new CreateFolder()
+                .withName(ns.prefix("finance-docs"))
+                .withDomains(List.of(finance.getFullyQualifiedName()))
+                .withOwners(List.of(folderOwner.getEntityReference())));
+
+    ContextFile file =
+        createFile(
+            rest, uploadedFile(ns.prefix("q3-report")).withFolder(folder.getFullyQualifiedName()));
+
+    ContextFile fetched = getFile(rest, file.getId(), "domains,owners");
+    assertInheritedDomain(finance, fetched.getDomains());
+    assertTrue(
+        listOrEmpty(fetched.getOwners()).stream()
+            .noneMatch(owner -> owner.getId().equals(folderOwner.getId())),
+        "a document does not take its folder's owners: " + fetched.getOwners());
+    assertInheritedDomain(finance, listedFile(rest, folder, file.getId()).getDomains());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> indexedDomain(doc, finance));
+  }
+
+  @Test
+  void testAFilesOwnDomainWinsOverItsFolders(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance-own");
+    Domain legal = createDomain(ns, "legal-own");
+    Folder folder = folderInDomain(rest, ns.prefix("finance-folder"), finance);
+
+    ContextFile file =
+        createFile(
+            rest,
+            uploadedFile(ns.prefix("contract"))
+                .withFolder(folder.getFullyQualifiedName())
+                .withDomains(List.of(legal.getFullyQualifiedName())));
+
+    List<EntityReference> domains = getFile(rest, file.getId(), "domains").getDomains();
+    assertEquals(List.of(legal.getId()), domains.stream().map(EntityReference::getId).toList());
+    assertNotEquals(Boolean.TRUE, domains.getFirst().getInherited());
+  }
+
+  @Test
+  void testAFoldersNewDomainReachesItsFiles(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance-later");
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("later-folder")));
+    ContextFile file =
+        createFile(
+            rest, uploadedFile(ns.prefix("budget")).withFolder(folder.getFullyQualifiedName()));
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> true);
+
+    String original = JsonUtils.pojoToJson(folder);
+    folder.withDomains(List.of(finance.getEntityReference()));
+    rest.patch(FOLDER_PATH, folder.getId(), original, folder, Folder.class);
+
+    assertInheritedDomain(finance, getFile(rest, file.getId(), "domains").getDomains());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> indexedDomain(doc, finance));
+  }
+
+  @Test
+  void testMovingAFileSwitchesTheDomainItInherits(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance-move");
+    Domain legal = createDomain(ns, "legal-move");
+    Folder from = folderInDomain(rest, ns.prefix("finance-move-folder"), finance);
+    Folder to = folderInDomain(rest, ns.prefix("legal-move-folder"), legal);
+    ContextFile file =
+        createFile(rest, uploadedFile(ns.prefix("memo")).withFolder(from.getFullyQualifiedName()));
+
+    moveFile(rest, file.getId(), to.getEntityReference());
+
+    assertInheritedDomain(legal, getFile(rest, file.getId(), "domains").getDomains());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> indexedDomain(doc, legal));
+  }
+
+  @Test
+  void testADomainRuleLetsTheDomainSeeDocumentsInItsFolders(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain mine = createDomain(ns, "my-folder-domain");
+    User reader =
+        userSeeingOnlyDocuments(
+            ns, "FolderDomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
+    Folder folder = folderInDomain(admin, ns.prefix("my-domain-folder"), mine);
+    ContextFile inFolder =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("folder-doc")).withFolder(folder.getFullyQualifiedName()));
+    ContextFile outside = createFile(admin, uploadedFile(ns.prefix("loose-doc")));
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+
+    assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + inFolder.getId()));
+    assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + outside.getId()));
+    assertEquals(
+        Set.of(inFolder.getId()),
+        listedIds(readListing(readerRest, FILE_PATH + "?limit=100&folderId=" + folder.getId())));
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) {
+    return new DomainService(SdkClients.adminClient().getHttpClient())
+        .create(aggregateDomain(ns.prefix(name)));
+  }
+
+  private Folder folderInDomain(RestClient rest, String name, Domain domain)
+      throws HttpResponseException {
+    return createFolder(
+        rest,
+        new CreateFolder().withName(name).withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private ContextFile listedFile(RestClient rest, Folder folder, UUID fileId) {
+    JsonNode listing =
+        readListing(
+            rest, FILE_PATH + "?limit=100&fields=domains&folderId=" + folder.getId().toString());
+    return StreamSupport.stream(listing.get("data").spliterator(), false)
+        .filter(row -> fileId.toString().equals(row.get("id").asText()))
+        .map(row -> JsonUtils.convertValue(row, ContextFile.class))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("file " + fileId + " not listed: " + listing));
+  }
+
+  private static void assertInheritedDomain(Domain domain, List<EntityReference> domains) {
+    assertEquals(
+        List.of(domain.getId()),
+        listOrEmpty(domains).stream().map(EntityReference::getId).toList(),
+        "the document takes its folder's domain");
+    assertEquals(Boolean.TRUE, domains.getFirst().getInherited());
+  }
+
+  private static boolean indexedDomain(JsonNode doc, Domain domain) {
+    JsonNode ref = SearchDocs.refOf(doc.path("domains"), domain.getId());
+    return !ref.isMissingNode() && doc.path("domains").size() == 1;
+  }
+
   // --- Source Provenance ---
 
   @Test
