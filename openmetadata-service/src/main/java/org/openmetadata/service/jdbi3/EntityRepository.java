@@ -116,7 +116,6 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
-import java.io.StringWriter;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -172,14 +171,11 @@ import lombok.NonNull;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVPrinter;
-import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.BulkImportVersionSummary;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -15915,7 +15911,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     T updated = JsonUtils.deepCopy(original, entityClass);
 
     // Create a lean version of the CsvImportResult for storage in ChangeDescription
-    CsvImportResult leanResult = createLeanCsvImportResult(result);
+    CsvImportResult leanResult = BulkImportVersionSummary.of(result);
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(original.getVersion());
     FieldChange fieldChange = new FieldChange().withName(BULK_IMPORT).withNewValue(leanResult);
@@ -15937,50 +15933,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         getChangeEvent(updated, change, entityType, change.getPreviousVersion());
     changeEvent.setEntity(JsonUtils.pojoToMaskedJson(updated));
     daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
-  }
-
-  private CsvImportResult createLeanCsvImportResult(CsvImportResult fullResult) {
-    CsvImportResult leanResult =
-        new CsvImportResult()
-            .withDryRun(fullResult.getDryRun())
-            .withStatus(fullResult.getStatus())
-            .withNumberOfRowsProcessed(fullResult.getNumberOfRowsProcessed())
-            .withNumberOfRowsPassed(fullResult.getNumberOfRowsPassed())
-            .withNumberOfRowsFailed(fullResult.getNumberOfRowsFailed())
-            .withAbortReason(fullResult.getAbortReason());
-
-    if (nullOrEmpty(fullResult.getImportResultsCsv())) {
-      return leanResult;
-    }
-
-    StringWriter stringWriter = new StringWriter();
-    try (CSVParser parser =
-        CSVParser.parse(
-            fullResult.getImportResultsCsv(), CSVFormat.DEFAULT.withFirstRecordAsHeader())) {
-      int nameIndex = -1;
-      List<String> headerNames = parser.getHeaderNames();
-      for (int i = 0; i < headerNames.size(); i++) {
-        if (headerNames.get(i).toLowerCase().contains("name")) {
-          nameIndex = i;
-          break;
-        }
-      }
-
-      String[] leanHeaders = {"status", "details", "name"};
-      try (CSVPrinter printer =
-          new CSVPrinter(stringWriter, CSVFormat.DEFAULT.withHeader(leanHeaders))) {
-        for (CSVRecord record : parser) {
-          String name = (nameIndex != -1 && nameIndex < record.size()) ? record.get(nameIndex) : "";
-          printer.printRecord(record.get("status"), record.get("details"), name);
-        }
-      }
-      leanResult.setImportResultsCsv(stringWriter.toString());
-    } catch (IOException | IllegalArgumentException e) {
-      // If parsing fails, just return the original CSV to avoid losing data
-      LOG.warn("Failed to create lean CSV for change description, returning full CSV", e);
-      leanResult.setImportResultsCsv(fullResult.getImportResultsCsv());
-    }
-    return leanResult;
   }
 
   private static final ConcurrentHashMap<String, CompletableFuture<BulkOperationResult>> BULK_JOBS =
