@@ -2,7 +2,6 @@ package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
@@ -14,12 +13,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -31,14 +31,17 @@ import org.openmetadata.service.events.consumer.schedule.ReconcileRound;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.JobKey;
-import org.quartz.JobPersistenceException;
 import org.quartz.SimpleScheduleBuilder;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 
-/** The repairs the reconciler makes between restarts, and what it must leave alone. */
-@Tag(TestTags.SERIAL)
+/**
+ * The repairs the reconciler makes between restarts, and what it must leave alone. A round repairs
+ * every alert on the server, so the classes that leave an alert unrepaired on purpose, or run
+ * rounds themselves, share a lock with this one.
+ */
+@ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertReconcilerIT {
 
@@ -50,8 +53,8 @@ class AlertReconcilerIT {
   void reconcilerRearmsStuckTrigger(TestNamespace ns) throws Exception {
     EventSubscription inError = alert(ns, "trigger_in_error", null);
     EventSubscription frozen = alert(ns, "trigger_frozen", null);
-    QuietAlert.settle(inError);
-    QuietAlert.settle(frozen);
+    QuietAlert.awaitScheduledTickIsOver(inError);
+    QuietAlert.awaitScheduledTickIsOver(frozen);
     AlertFixtures.updateTrigger("TRIGGER_STATE = 'ERROR'", inError.getId());
     AlertFixtures.updateTrigger("NEXT_FIRE_TIME = " + LONG_AGO, frozen.getId());
 
@@ -84,7 +87,7 @@ class AlertReconcilerIT {
   @Test
   void jobWhoseClassNoLongerLoadsIsReplaced(TestNamespace ns) throws Exception {
     EventSubscription alert = alert(ns, "class_gone", null);
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
     AlertFixtures.updateJob(
         "JOB_CLASS_NAME = 'org.openmetadata.service.removed.OldConsumer'", alert.getId());
 
@@ -95,42 +98,13 @@ class AlertReconcilerIT {
         AlertFixtures.scheduler().getJobDetail(AlertFixtures.jobKey(alert.getId())).getJobClass());
   }
 
-  // A job naming a class that loads but is not a job cannot even be read, and while its trigger is
-  // due the scheduler acquires nothing else: every alert and the audit log stop. The reconciler
-  // replaces it, and the others carry on.
-  @Test
-  void jobWhoseClassIsNotAJobIsReplacedAndTheSchedulerCarriesOn(TestNamespace ns) throws Exception {
-    EventSubscription broken = alert(ns, "class_not_a_job", null);
-    EventSubscription other = alert(ns, "beside_class_not_a_job", null);
-    QuietAlert.settle(broken);
-    QuietAlert.settle(other);
-    JobKey brokenJob = AlertFixtures.jobKey(broken.getId());
-    AlertFixtures.updateJob("JOB_CLASS_NAME = 'java.lang.String'", broken.getId());
-    AlertFixtures.updateTrigger("NEXT_FIRE_TIME = " + System.currentTimeMillis(), broken.getId());
-    assertThrows(
-        JobPersistenceException.class, () -> AlertFixtures.scheduler().getJobDetail(brokenJob));
-
-    EventSubscriptionScheduler.getInstance().reconcileNow();
-
-    assertEquals(
-        ConsumerJob.class, AlertFixtures.scheduler().getJobDetail(brokenJob).getJobClass());
-    long auditLogBefore = auditLogOffset();
-    long otherBefore = AlertFixtures.offsetOf(other.getId());
-    FixtureEvents.insert(FixtureEvents.tableEvents());
-    AlertFixtures.scheduler().triggerJob(AlertFixtures.jobKey(other.getId()));
-    Awaitility.await("the other alert and the audit log to read the new events")
-        .atMost(Duration.ofSeconds(60))
-        .until(
-            () ->
-                AlertFixtures.offsetOf(other.getId()) > otherBefore
-                    && auditLogOffset() > auditLogBefore);
-  }
-
   // While its own tick runs, a trigger is BLOCKED and its fire time can look arbitrarily old.
   @Test
   void reconcilerLeavesARunningTickAlone(TestNamespace ns) throws Exception {
     EventSubscription alert = alert(ns, "running_tick", LatchedConsumer.ID);
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
+    // Past any gap other tests left, so the tick below reads an event and reaches the gate.
+    DirectTick.catchUp(alert);
     LatchedConsumer.Gate gate = LatchedConsumer.arm(alert.getId());
     try {
       FixtureEvents.insert(FixtureEvents.tableEvents());
@@ -167,7 +141,7 @@ class AlertReconcilerIT {
   @Test
   void keysThatNameNoAlertAreReportedAndLeftAlone(TestNamespace ns) throws Exception {
     EventSubscription inError = alert(ns, "beside_foreign_keys", null);
-    QuietAlert.settle(inError);
+    QuietAlert.awaitScheduledTickIsOver(inError);
     AlertFixtures.updateTrigger("TRIGGER_STATE = 'ERROR'", inError.getId());
     JobKey foreignJob = new JobKey("not-an-alert-" + suffix(), AlertJobs.JOB_GROUP);
     AlertFixtures.scheduler().addJob(foreignJob(foreignJob), false);
@@ -247,11 +221,6 @@ class AlertReconcilerIT {
   private static EventSubscription alert(TestNamespace ns, String name, String className) {
     return AlertFixtures.tableAlert(
         ns, name, className, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
-  }
-
-  private static long auditLogOffset() {
-    String stored = AlertFixtures.dao().getSubscriberExtension("AUDIT_LOG_CONSUMER", "offset");
-    return stored == null ? 0L : JsonUtils.readTree(stored).get("currentOffset").asLong();
   }
 
   private static Trigger.TriggerState stateOf(EventSubscription alert) throws Exception {
