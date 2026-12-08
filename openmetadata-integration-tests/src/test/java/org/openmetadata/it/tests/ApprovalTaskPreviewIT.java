@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -728,11 +729,19 @@ public class ApprovalTaskPreviewIT {
   // Removes every variable of the task's run whose name ends with one of the given names.
   private static void forgetRunVariables(Task task, String... names) {
     RuntimeService runtime = WorkflowHandler.getInstance().getRuntimeService();
+    // The task row commits before the Flowable transaction that sets customTaskId, so the API can
+    // show the task before its run is queryable by it.
     String root =
-        runtime
-            .createProcessInstanceQuery()
-            .variableValueEquals("customTaskId", task.getId().toString())
-            .singleResult()
+        await("run of task " + task.getId())
+            .atMost(TIMEOUT)
+            .pollInterval(POLL_INTERVAL)
+            .until(
+                () ->
+                    runtime
+                        .createProcessInstanceQuery()
+                        .variableValueEquals("customTaskId", task.getId().toString())
+                        .singleResult(),
+                Objects::nonNull)
             .getRootProcessInstanceId();
     for (org.flowable.engine.runtime.Execution execution :
         runtime.createExecutionQuery().rootProcessInstanceId(root).list()) {

@@ -59,7 +59,6 @@ import type {
   ContextCardCodeProps,
 } from './context-card.types';
 import {
-  EMPTY_PEOPLE_VALUE,
   UNAVAILABLE_VALUE,
   collapsePath,
   formatCompactNumber,
@@ -306,13 +305,16 @@ const ContextCardStatus = ({ status, label, time }: ContextCardStatusProps) => {
 
 const HeaderIcon = ({
   icon,
+  iconSrc,
   typeLabel,
-}: Pick<ContextCardHeaderProps, 'icon' | 'typeLabel'>) => {
+}: Pick<ContextCardHeaderProps, 'icon' | 'iconSrc' | 'typeLabel'>) => {
   const color = useContext(CardColorContext);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const logo = iconSrc && iconSrc !== failedSrc ? iconSrc : undefined;
   let tile = null;
 
-  if (isReactComponent(icon)) {
-    const Icon = icon;
+  if (logo || isReactComponent(icon)) {
+    const Icon = isReactComponent(icon) ? icon : undefined;
     tile = (
       <span
         aria-hidden={typeLabel ? undefined : true}
@@ -323,7 +325,17 @@ const HeaderIcon = ({
         )}
         data-testid="context-card-icon-tile"
         role={typeLabel ? 'img' : undefined}>
-        <Icon className="tw:size-5" />
+        {logo ? (
+          <img
+            alt=""
+            className="tw:size-6 tw:object-contain"
+            data-testid="context-card-icon-logo"
+            src={logo}
+            onError={() => setFailedSrc(logo)}
+          />
+        ) : (
+          Icon && <Icon className="tw:size-5" />
+        )}
       </span>
     );
   } else if (icon) {
@@ -368,24 +380,35 @@ const PathSegment = ({
 
 const ContextCardHeader = ({
   icon,
+  iconSrc,
   typeLabel,
   title,
+  titleBadge,
   path = [],
 }: ContextCardHeaderProps) => {
   const items = collapsePath(path);
 
   return (
     <Box align="center" data-testid="context-card-header" gap={3}>
-      <HeaderIcon icon={icon} typeLabel={typeLabel} />
+      <HeaderIcon icon={icon} iconSrc={iconSrc} typeLabel={typeLabel} />
       <Box className="tw:min-w-0 tw:flex-1" direction="col" justify="center">
-        <Typography
-          className="tw:min-w-0"
-          data-testid="context-card-title"
-          ellipsis={{ rows: 1 }}
-          size="text-lg"
-          weight="semibold">
-          {title}
-        </Typography>
+        <Box align="center" className="tw:min-w-0" gap={2} wrap="nowrap">
+          <Typography
+            className="tw:min-w-0"
+            data-testid="context-card-title"
+            ellipsis={{ rows: 1 }}
+            size="text-lg"
+            weight="semibold">
+            {title}
+          </Typography>
+          {titleBadge && (
+            <span
+              className="tw:flex tw:shrink-0"
+              data-testid="context-card-title-badge">
+              {titleBadge}
+            </span>
+          )}
+        </Box>
         {items.length > 0 && (
           <Box
             align="center"
@@ -585,7 +608,6 @@ const RowValue = ({ row }: { row: ContextCardRow }) => {
         isCompactView={false}
         maxVisibleOwners={3}
         owners={row.people}
-        placeHolder={EMPTY_PEOPLE_VALUE}
         showLabel={false}
       />
     );

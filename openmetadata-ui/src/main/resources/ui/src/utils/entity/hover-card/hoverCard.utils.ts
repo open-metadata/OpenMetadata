@@ -13,6 +13,7 @@
 import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
+import { EntityType } from '../../../enums/entity.enum';
 import type { Column, Table } from '../../../generated/entity/data/table';
 import { Constraint } from '../../../generated/entity/data/table';
 import type { EntityReference } from '../../../generated/entity/type';
@@ -51,9 +52,30 @@ export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??
   startCase(entityType);
 
+/**
+ * Types whose FQN is the name alone. Their cards are often opened by a raw
+ * login such as `john.doe` (the owner popover), which is not split at the dot.
+ */
+const NAME_ONLY_FQN_TYPES = new Set<string>([
+  EntityType.USER,
+  EntityType.TEAM,
+  EntityType.ROLE,
+  EntityType.PERSONA,
+  EntityType.BOT,
+]);
+
 // Quotes only keep a dotted name together in the FQN; the card shows the name.
-const getFqnParts = (fqn: string): string[] =>
-  fqn ? Fqn.split(fqn).map((part) => Fqn.unquoteName(part)) : [];
+const getFqnParts = (entityType: string, fqn: string): string[] => {
+  let parts: string[] = [];
+
+  if (NAME_ONLY_FQN_TYPES.has(entityType)) {
+    parts = fqn ? [Fqn.unquoteName(fqn)] : [];
+  } else if (fqn) {
+    parts = Fqn.split(fqn).map((part) => Fqn.unquoteName(part));
+  }
+
+  return parts;
+};
 
 /**
  * The header from the FQN alone. The card opens with it at once, and keeps it
@@ -63,7 +85,7 @@ export const getHoverCardViewFromFqn = (
   entityType: string,
   fqn: string
 ): HoverCardView => {
-  const parts = getFqnParts(fqn);
+  const parts = getFqnParts(entityType, fqn);
 
   return {
     entityType,
@@ -177,7 +199,7 @@ export interface DataAssetViewParts {
 
 /**
  * A data asset's card: the shared header, a Tier pill before the type's own
- * pills, and the Owner row that data assets always show ("—" when empty).
+ * pills, and the Owner row that data assets always show ("--" when empty).
  * Deleted wins over the type's status.
  */
 export const getDataAssetHoverCardView = (

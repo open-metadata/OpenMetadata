@@ -37,8 +37,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
 import org.flowable.common.engine.api.FlowableException;
+import org.flowable.common.engine.api.FlowableObjectNotFoundException;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.job.api.Job;
@@ -72,6 +75,7 @@ import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
  * still rolls the edit back, a later stage still opens, and the run finishes.
  * ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started
  */
+@Slf4j
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 public class WorkflowSuspendOpenTasksIT {
@@ -259,6 +263,18 @@ public class WorkflowSuspendOpenTasksIT {
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
   }
 
+  // Moving the timer makes it executable, so the async executor may run and delete it before this
+  // thread does; losing that race means the tick already ran, which is all the test needs.
+  private static void fireNow(Job timer) {
+    ManagementService management = WorkflowHandler.getInstance().getManagementService();
+    Job executable = management.moveTimerToExecutableJob(timer.getId());
+    try {
+      management.executeJob(executable.getId());
+    } catch (FlowableOptimisticLockingException | FlowableObjectNotFoundException ranByExecutor) {
+      log.debug("Timer {} was run by the async executor first", timer.getId());
+    }
+  }
+
   // A periodic trigger keeps its timer while its workflow is suspended; a tick fetches nothing, so
   // the main workflow never starts.
   @Test
@@ -282,8 +298,7 @@ public class WorkflowSuspendOpenTasksIT {
     long mainRunsBefore = mainRuns(name);
 
     for (Job timer : triggerTimers(name)) {
-      ManagementService management = WorkflowHandler.getInstance().getManagementService();
-      management.executeJob(management.moveTimerToExecutableJob(timer.getId()).getId());
+      fireNow(timer);
     }
 
     Awaitility.await("no main run of " + name)

@@ -352,10 +352,13 @@ export const restoreOntologyDefinition = async (
 };
 
 /** Reads with include=all so a soft-deleted concept still holding the name is found. */
-export const getOntologyConceptByName = async (fqn: string) => {
+export const getOntologyConceptByName = async (
+  fqn: string,
+  params?: { fields?: string }
+) => {
   const response = await APIClient.get<OntologyConcept>(
     `${ONTOLOGY_CONCEPTS_PATH}/name/${getEncodedFqn(fqn)}`,
-    { params: { include: 'all' } }
+    { params: { ...params, include: 'all' } }
   );
 
   return response.data;
