@@ -9,7 +9,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withCapture;
+import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withScratchCapture;
 import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.repositoryRoot;
 
 import jakarta.json.Json;
@@ -46,13 +46,21 @@ import org.openmetadata.service.rdf.OntologyActiveGraph;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 
-// swaps the static Entity collection DAO and repository registry to a scratch database
+/**
+ * The active graph of an ontology follows its active release, and a rebuild never overwrites a
+ * delivery that landed while it ran.
+ *
+ * <p>A rebuild projects every active ontology in the database and takes the server's RDF writer
+ * lock for each, and the queue these tests drive is the server's single RDF live-write queue, which
+ * the server drains itself. Neither can be scoped to one ontology, so the tests run on a scratch
+ * database, with the static entity registry swapped to it, alone.
+ */
 @Tag(TestTags.SERIAL)
 class OntologyActiveGraphStorageIT {
   @Test
   void rebuildCannotOverwriteAnActivationDeliveredWhileItsModelWasBeingBuilt() {
     ConnectionType dialect = ScratchDatabase.dialect();
-    withCapture(
+    withScratchCapture(
         dialect,
         fixture -> {
           migrateQueue(fixture, dialect);
@@ -109,7 +117,7 @@ class OntologyActiveGraphStorageIT {
   @Test
   void projectionFollowsOnlyTheActiveReleaseAndRebuildRemovesArchivedGraphs() {
     ConnectionType dialect = ScratchDatabase.dialect();
-    withCapture(
+    withScratchCapture(
         dialect,
         fixture -> {
           migrateQueue(fixture, dialect);
@@ -172,7 +180,7 @@ class OntologyActiveGraphStorageIT {
   @Test
   void aWriteBeingDeliveredQueuesTheBoundAssetsItRefreshesAfterItself() {
     ConnectionType dialect = ScratchDatabase.dialect();
-    withCapture(
+    withScratchCapture(
         dialect,
         fixture -> {
           migrateQueue(fixture, dialect);

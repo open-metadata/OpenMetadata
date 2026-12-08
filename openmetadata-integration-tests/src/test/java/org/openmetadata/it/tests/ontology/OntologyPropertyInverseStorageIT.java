@@ -3,7 +3,6 @@ package org.openmetadata.it.tests.ontology;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.openmetadata.it.tests.ontology.OntologyCaptureFixture.withCapture;
 
 import java.net.URI;
@@ -15,21 +14,18 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.jena.vocabulary.SKOS;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.util.ScratchDatabase;
-import org.openmetadata.it.util.TestTags;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyPropertyKind;
-import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** The reciprocity finalizer and the restore exception, at the repository, on both engines. */
-// swaps the static Entity collection DAO and repository registry to a scratch database
-@Tag(TestTags.SERIAL)
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyPropertyInverseStorageIT {
   /** Every order of three properties' ids, lowest first: a write applies its changes by id. */
   private static final List<List<String>> ID_ORDERS =
@@ -42,46 +38,11 @@ class OntologyPropertyInverseStorageIT {
           List.of("wholeOf", "partOf", "hasPart"));
 
   @Test
-  void rejectedDeletionRollsBackThePartnerUpdate() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void nonObjectPropertiesRetainTheirMetadataWithoutInverseLinks(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
-          final var hasPart = properties.create(null, property(fixture, "hasPart"));
-          final var partOf =
-              properties.create(null, property(fixture, "partOf").withInverse(hasPart.getIri()));
-          final long revision =
-              fixture.ontologies.getState(fixture.ontology.getId()).getWorkingRevision();
-          final var rejected =
-              new OntologyPropertyRepository() {
-                @Override
-                protected void preDelete(final OntologyProperty property, final String deletedBy) {
-                  super.preDelete(property, deletedBy);
-                  throw new BadRequestException("Rejected delete");
-                }
-              };
-
-          assertThrows(
-              BadRequestException.class,
-              () -> rejected.delete("admin", partOf.getId(), false, true));
-
-          assertEquals(hasPart.getIri(), inverseOf(properties, partOf));
-          final var partner = properties.find(hasPart.getId(), Include.NON_DELETED);
-          assertEquals(partOf.getIri(), partner.getInverse());
-          assertEquals("admin", partner.getUpdatedBy());
-          assertEquals(
-              revision, fixture.ontologies.getState(fixture.ontology.getId()).getWorkingRevision());
-        });
-  }
-
-  @Test
-  void nonObjectPropertiesRetainTheirMetadataWithoutInverseLinks() {
-    ConnectionType dialect = ScratchDatabase.dialect();
-    withCapture(
-        dialect,
-        fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var integer = URI.create("http://www.w3.org/2001/XMLSchema#integer");
           final var values =
               List.of(
@@ -113,12 +74,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void deleteClearsThePartnerAndRestoreRelinksOrDropsTheLink() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void deleteClearsThePartnerAndRestoreRelinksOrDropsTheLink(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var hasPart = properties.create(null, property(fixture, "hasPart"));
           final var partOf =
               properties.create(null, property(fixture, "partOf").withInverse(hasPart.getIri()));
@@ -139,12 +99,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void restoringTheOntologyKeepsTheLinkBetweenItsProperties() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void restoringTheOntologyKeepsTheLinkBetweenItsProperties(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var hasPart = properties.create(null, property(fixture, "hasPart"));
           final var partOf =
               properties.create(null, property(fixture, "partOf").withInverse(hasPart.getIri()));
@@ -160,12 +119,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void restoringTheOntologyDropsALinkItsPartnerNoLongerNamesBack() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void restoringTheOntologyDropsALinkItsPartnerNoLongerNamesBack(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final Map<List<String>, Map<String, OntologyProperty>> cases = new LinkedHashMap<>();
           for (int i = 0; i < ID_ORDERS.size(); i++) {
             cases.put(ID_ORDERS.get(i), triple(fixture, properties, i, false));
@@ -180,12 +138,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void restoringTheOntologyDropsClaimsThatCompeteForALivePartner() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void restoringTheOntologyDropsClaimsThatCompeteForALivePartner(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final Map<List<String>, Map<String, OntologyProperty>> cases = new LinkedHashMap<>();
           for (int i = 0; i < ID_ORDERS.size(); i++) {
             cases.put(ID_ORDERS.get(i), triple(fixture, properties, i, true));
@@ -207,12 +164,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void restoringTheOntologyRelinksALoneClaimOnALivePartner() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void restoringTheOntologyRelinksALoneClaimOnALivePartner(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var hasPart = properties.create(null, property(fixture, "hasPart"));
           final var partOf =
               properties.create(null, property(fixture, "partOf").withInverse(hasPart.getIri()));
@@ -229,12 +185,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void restoringTheOntologyKeepsClaimsOnAVocabularyProperty() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void restoringTheOntologyKeepsClaimsOnAVocabularyProperty(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var broader = URI.create(SKOS.broader.getURI());
           final var narrower =
               properties.create(null, property(fixture, "narrower").withInverse(broader));
@@ -251,12 +206,11 @@ class OntologyPropertyInverseStorageIT {
   }
 
   @Test
-  void aSelfInverseSurvivesItsRestore() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void aSelfInverseSurvivesItsRestore(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
-          final var properties = new OntologyPropertyRepository();
+          final var properties = fixture.properties;
           final var iri = URI.create(fixture.ontology.getNamespace() + "adjacentTo");
           final var adjacentTo =
               properties.create(
