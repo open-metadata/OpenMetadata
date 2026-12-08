@@ -312,6 +312,23 @@ export interface InputProps extends InputBaseProps, BaseProps {
   hideRequiredIndicator?: boolean;
 }
 
+/**
+ * **What it is:** a text field with optional `label`, `hint`, `tooltip`, leading `icon` and
+ * validation.
+ *
+ * **Use for** free text and search. **Don't use** for a fixed set of choices (`Select`) or long text
+ * (`TextArea`).
+ *
+ * **Autocomplete** (ADR:2026-11-05-browser-autocomplete-only-on-form-fields): a search, filter or picker
+ * input sets `autoComplete="off"`; only sign-in, sign-up, profile and password fields keep browser
+ * autofill. `Input` has no `off` default on purpose, so a search must pass it.
+ *
+ * **In AI mode:** a search is `Input icon={Search} autoComplete="off"` — `size="sm"` in toolbars,
+ * `size="md"` (`w-80`) in a page header. Form fields wire errors with `isInvalid` + `hint`.
+ * Never force height or font size on it.
+ *
+ * **Typography:** label 14/500, value and placeholder 14/400, hint 14/400 tertiary.
+ */
 export const Input = forwardRef<HTMLInputElement, Omit<InputProps, 'ref'>>(
   function Input(
     {

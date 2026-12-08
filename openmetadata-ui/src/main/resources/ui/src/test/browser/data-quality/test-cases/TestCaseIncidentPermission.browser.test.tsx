@@ -17,29 +17,19 @@
  * .buildEditAuthRequests), so a user with table EditTests alone must get the
  * edit controls (issue 39934).
  */
-import { Operation as PatchOperation } from 'fast-json-patch';
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
-import {
-  Task,
-  TaskCategory,
-  TaskStatus,
-  TaskType,
-} from '../../../../generated/entity/tasks/task';
 import { TestCaseStatus } from '../../../../generated/tests/testCase';
-import {
-  Severities,
-  TestCaseResolutionStatus,
-} from '../../../../generated/tests/testCaseResolutionStatus';
-import { TestDefinition } from '../../../../generated/tests/testDefinition';
+import { Severities } from '../../../../generated/tests/testCaseResolutionStatus';
 import { queryClient } from '../../../../queryClient';
-import { makeIncident, makeTestCase } from '../../fixtures/dataQuality';
-import { serveEntity } from '../../fixtures/entityPage';
+import {
+  makeIncident,
+  makeTestCase,
+  serveTestCasePage,
+} from '../../fixtures/dataQuality';
 import { Persona, servePersona } from '../../fixtures/personas';
-import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
 import { chooseOption } from '../../settings/platformSettings';
@@ -75,73 +65,12 @@ const TABLE_TEST_EDITOR = persona('table_test_editor', 1, [
 
 const TEST_CASE_READER = persona('incident_reader', 2, [Operation.ViewAll]);
 
-const incidentTask: Task = {
-  id: incident.stateId ?? '',
-  taskId: 'TASK-00001',
-  name: 'TASK-00001',
-  category: TaskCategory.Incident,
-  type: TaskType.IncidentResolution,
-  status: TaskStatus.Open,
-  createdBy: { id: TABLE_TEST_EDITOR.user.id, type: 'user' },
-};
-
-const testDefinition: TestDefinition = {
-  ...testCase.testDefinition,
-  name: testCase.testDefinition.name ?? '',
-  testPlatforms: [],
-  parameterDefinition: [],
-};
-
-/**
- * Serves the test case page's incident reads, and records each JSON patch the
- * page sends for the incident status, applying it like the server does.
- */
-const serveIncident = () => {
-  let stored: TestCaseResolutionStatus = { ...incident };
-  const patches: PatchOperation[][] = [];
-  worker.use(
-    http.get(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
-      () => HttpResponse.json({ data: [stored], paging: { total: 1 } })
-    ),
-    http.patch(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/:id',
-      async ({ request }) => {
-        const ops = (await request.json()) as PatchOperation[];
-        patches.push(ops);
-        const severity = ops.find((op) => op.path === '/severity');
-        if (severity && 'value' in severity) {
-          stored = { ...stored, severity: severity.value as Severities };
-        }
-
-        return HttpResponse.json(stored);
-      }
-    ),
-    http.get('/api/v1/tasks/:id', () => HttpResponse.json(incidentTask)),
-    http.get('/api/v1/dataQuality/testCases/testCaseResults/:fqn', () =>
-      HttpResponse.json({ data: [], paging: { total: 0 } })
-    ),
-    http.get('/api/v1/dataQuality/testDefinitions/:id', () =>
-      HttpResponse.json(testDefinition)
-    ),
-    // TestCaseResource answers 404 when the test case has no failed rows sample.
-    http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () =>
-      HttpResponse.json({ code: 404 }, { status: 404 })
-    )
-  );
-
-  return patches;
-};
-
 const openTestCase = async (user: Persona) => {
   queryClient.clear();
   servePersona(user);
-  serveEntity('dataQuality/testCases', {
-    ...testCase,
-    id: testCase.id ?? '',
-    incidentId: incident.stateId,
+  const { incidentPatches: patches } = serveTestCasePage(testCase, {
+    incident,
   });
-  const patches = serveIncident();
   await renderApp(`/test-case/${testCase.fullyQualifiedName}`, user.user);
 
   await expect

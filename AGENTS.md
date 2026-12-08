@@ -164,6 +164,7 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `java-checkstyle` | after touching `.java` — runs `mvn spotless:apply` and verifies |
 | `ui-checkstyle` | after touching UI `*.{ts,tsx,js,jsx,json}` — the exact CI ESLint+Prettier+organize-imports pass |
 | `ui-core-components` | building UI layout/color before reaching for raw `<div>` + Tailwind |
+| `component-docs` / `write-stories` / `ui-review` | Storybook 11 skills, run in `openmetadata-ui-core-components/src/main/resources/ui`: look up a core component's props, usage and meaning before using it; write stories for a core component you add or change; show changed components in Storybook |
 | `test-locally` | spinning up the full local Docker stack to test a change/connector |
 | `connector-standards` / `connector-building` / `connector-review` | building or reviewing an ingestion connector |
 | `writing-browser-tests`; `playwright` / `writing-playwright-tests` / `playwright-validation` | writing a browser test for page behaviour; authoring or validating a Playwright journey |
