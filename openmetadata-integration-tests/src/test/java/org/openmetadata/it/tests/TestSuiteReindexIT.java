@@ -14,11 +14,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.server.ServerHandle;
@@ -26,6 +26,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -37,7 +38,7 @@ import org.openmetadata.service.Entity;
  * the rebuilt index; the next update to such a suite recreated its doc from an upsert (#33492).
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class TestSuiteReindexIT {
 

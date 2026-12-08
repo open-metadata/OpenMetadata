@@ -26,14 +26,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.catalog.security.client.SamlSSOClientConfig;
 import org.openmetadata.catalog.type.IdentityProviderConfig;
 import org.openmetadata.catalog.type.ServiceProviderConfig;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.security.ClientType;
@@ -61,7 +62,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  * fails.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestTags.SERIAL)
 public class SamlSecurityConfigIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();

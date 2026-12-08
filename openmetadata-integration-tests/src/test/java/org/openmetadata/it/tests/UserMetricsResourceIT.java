@@ -34,12 +34,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
@@ -51,6 +53,7 @@ import org.openmetadata.sdk.services.teams.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.CONCURRENT)
 public class UserMetricsResourceIT {
   private static final Logger LOG = LoggerFactory.getLogger(UserMetricsResourceIT.class);

@@ -28,16 +28,17 @@ import static org.openmetadata.it.tests.DomainLineageSteps.setDomains;
 import static org.openmetadata.it.tests.DomainLineageSteps.table;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.ForkedOperations;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -53,9 +54,9 @@ import org.openmetadata.service.util.LineageDomainInheritors;
  * until the documented recovery runs (#33961, PR review P1). The cap is lowered to two so three
  * tables go over it.
  */
-@Isolated(
-    "lowers the server's descendant cap, records drift in the server-wide rebuild state and runs"
-        + " the rebuild over the whole entity_relationship table")
+// lowers the server's descendant cap, records drift in the server-wide rebuild state and runs the
+// rebuild over the whole entity_relationship table
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
 public class DomainLineageRecoveryIT {

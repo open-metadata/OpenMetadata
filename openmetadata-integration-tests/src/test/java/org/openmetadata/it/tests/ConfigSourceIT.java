@@ -37,12 +37,13 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.configuration.ConfigSourceConfiguration;
 import org.openmetadata.schema.configuration.ConfigSourceMode;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
@@ -75,7 +76,7 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
  * the start-up reconciliation with a crafted deployment configuration.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestTags.SERIAL)
 public class ConfigSourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";

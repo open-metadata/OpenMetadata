@@ -6,11 +6,12 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 
 import java.time.Duration;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.service.events.consumer.Consumers;
 import org.quartz.SimpleTrigger;
@@ -20,7 +21,7 @@ import org.quartz.TriggerKey;
  * Quartz counts a repeating trigger's next slot from the slot before it. A tick that ends past its
  * alert's next slot restarts the timetable from its own end, so the trigger never stays behind.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTimetableIT {
 

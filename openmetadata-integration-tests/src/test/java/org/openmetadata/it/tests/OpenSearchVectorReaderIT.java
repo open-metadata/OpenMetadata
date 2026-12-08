@@ -16,13 +16,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.NaturalLanguageSearchConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -43,7 +44,8 @@ import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Isolated("Temporarily installs an embedding-enabled search repository")
+// Temporarily installs an embedding-enabled search repository
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class OpenSearchVectorReaderIT {
   private static final int DIMENSION = 64;

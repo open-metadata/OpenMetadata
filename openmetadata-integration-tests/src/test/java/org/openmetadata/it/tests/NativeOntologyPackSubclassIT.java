@@ -11,13 +11,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.OntologyChangeSetTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
 import org.openmetadata.schema.api.data.OntologyPackInstallJob;
@@ -47,7 +48,7 @@ import org.openmetadata.sdk.network.HttpMethod;
  * <p>It installs a pack, and concurrent pack installs deadlock on MySQL gap locks, so it runs in the
  * global-state lane with the other pack installs.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
   private static final URI GS1_PRODUCT = URI.create("https://ref.gs1.org/voc/Product");

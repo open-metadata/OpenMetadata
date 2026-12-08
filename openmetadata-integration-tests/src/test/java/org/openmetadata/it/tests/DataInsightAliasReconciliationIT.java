@@ -20,12 +20,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
@@ -43,7 +44,8 @@ import org.openmetadata.service.search.SearchRepository;
  * cluster, or one whose alias a past reindex dropped — gets it back. This exercises that startup
  * reconciliation against the live cluster.
  */
-@Isolated("Temporarily removes shared Data Insights aliases")
+// Temporarily removes shared Data Insights aliases
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 public class DataInsightAliasReconciliationIT {
 

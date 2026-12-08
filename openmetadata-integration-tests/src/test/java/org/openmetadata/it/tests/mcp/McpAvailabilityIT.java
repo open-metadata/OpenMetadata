@@ -13,10 +13,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 
 /**
@@ -24,7 +25,7 @@ import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
  * (ADR:2026-11-12-mcp-turns-off-at-request-time). Isolated, and its tests run one at a time,
  * because each switches MCP off for the whole server.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class McpAvailabilityIT extends McpTestBase {
 

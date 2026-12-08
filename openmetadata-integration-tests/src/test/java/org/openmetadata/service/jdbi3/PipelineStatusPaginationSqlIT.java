@@ -25,9 +25,10 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.type.PipelineRuntimeTrend;
@@ -42,7 +43,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
-@Isolated("replaces the static Entity collection DAO and pipeline repository")
+// replaces the static Entity collection DAO and pipeline repository
+@Tag(TestTags.SERIAL)
 class PipelineStatusPaginationSqlIT {
   private static final String FQN = "pipeline_service.demo_pipeline";
   private static final String OTHER_FQN = "other_pipeline";
