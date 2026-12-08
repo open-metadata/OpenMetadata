@@ -2265,17 +2265,20 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   void test_csvImportHyperlinkCustomProperty(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String propertyName = ns.prefix("docsLink");
+    String regionProperty = ns.prefix("region");
     try {
       CustomPropertyTestSupport.registerProperty(
           client, Entity.GLOSSARY_TERM, propertyName, "hyperlink-cp");
+      CustomPropertyTestSupport.registerProperty(
+          client, Entity.GLOSSARY_TERM, regionProperty, "string");
       Glossary glossary = createEntity(createMinimalRequest(ns));
       String linkTerm = ns.prefix("linkTerm");
       String urlOnlyTerm = ns.prefix("urlOnlyTerm");
       String unsafeTerm = ns.prefix("unsafeTerm");
       String linkRow =
           String.format(
-              ",%s,Link Term,desc,,,,,,,Approved,,,,%s:https://docs.example.com/a|Runbook | on-call\n",
-              linkTerm, propertyName);
+              ",%s,Link Term,desc,,,,,,,Approved,,,,\"%s:https://docs.example.com/a|Runbook | on-call;%s:eu-west-1\"\n",
+              linkTerm, propertyName, regionProperty);
       String urlOnlyRow =
           String.format(
               ",%s,Url Term,desc,,,,,,,Approved,,,,%s:https://docs.example.com/b\n",
@@ -2315,8 +2318,9 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
       Map<String, String> link =
           Map.of("url", "https://docs.example.com/a", "displayText", "Runbook | on-call");
       Map<String, String> urlOnly = Map.of("url", "https://docs.example.com/b");
-      assertEquals(link, storedLink(client, glossary, linkTerm, propertyName));
-      assertEquals(urlOnly, storedLink(client, glossary, urlOnlyTerm, propertyName));
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
 
       // The export writes the same form, and it imports back unchanged.
       String exportedCsv = client.glossaries().exportCsv(glossary.getFullyQualifiedName());
@@ -2330,14 +2334,16 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
               CsvImportResult.class);
       assertEquals(
           ApiStatus.SUCCESS, reimportResult.getStatus(), reimportResult.getImportResultsCsv());
-      assertEquals(link, storedLink(client, glossary, linkTerm, propertyName));
-      assertEquals(urlOnly, storedLink(client, glossary, urlOnlyTerm, propertyName));
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
     } finally {
       CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, propertyName);
+      CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, regionProperty);
     }
   }
 
-  private static Object storedLink(
+  private static Object storedExtension(
       OpenMetadataClient client, Glossary glossary, String termName, String propertyName) {
     GlossaryTerm term =
         client
@@ -2348,6 +2354,7 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
 
   /**
    * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: reading by name a glossary a
+   * deny rule refuses is refused, which is what sends the UI to its permission page.
    * deny rule refuses is refused, which is what sends the UI to its permission page.
    */
   @Test

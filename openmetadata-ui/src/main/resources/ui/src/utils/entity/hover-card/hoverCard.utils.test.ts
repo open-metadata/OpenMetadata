@@ -138,6 +138,18 @@ describe('getHoverCardViewFromFqn', () => {
       getHoverCardViewFromFqn(EntityType.TABLE, 'svc.db."a.b".tbl').path
     ).toEqual(['svc', 'db', 'a.b']);
   });
+
+  it.each([EntityType.USER, EntityType.TEAM, EntityType.BOT])(
+    'never splits a %s name at its dots',
+    (entityType) => {
+      expect(getHoverCardViewFromFqn(entityType, 'john.doe')).toEqual(
+        expect.objectContaining({ title: 'john.doe', path: [] })
+      );
+      expect(getHoverCardViewFromFqn(entityType, '"john.doe"')).toEqual(
+        expect.objectContaining({ title: 'john.doe', path: [] })
+      );
+    }
+  );
 });
 
 describe('splitTagsBySource', () => {

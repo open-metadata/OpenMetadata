@@ -208,25 +208,6 @@ export const formatHyperlinkCell = (value: ExtensionDataTypes) => {
   return displayText?.trim() ? `${url}|${displayText}` : url;
 };
 
-const formatTableCell = (value: ExtensionDataTypes) => {
-  const tableTypeValue = value as TableTypePropertyValueType;
-
-  const columns = tableTypeValue?.columns ?? [];
-  const rows = tableTypeValue?.rows ?? [];
-
-  const rowStringList = rows.map((row) => {
-    return columns
-      .map((column) => {
-        const cellValue = row[column] ?? '';
-
-        return cellValue.includes(',') ? `"${cellValue}"` : cellValue;
-      })
-      .join(',');
-  });
-
-  return `${rowStringList.join('|')}`;
-};
-
 const convertCustomPropertyStringToValueExtensionBasedOnType = (
   value: string,
   customProperty?: CustomProperty
@@ -307,6 +288,23 @@ const convertCustomPropertyStringToValueExtensionBasedOnType = (
   }
 };
 
+const formatTableCell = (tableTypeValue: TableTypePropertyValueType) => {
+  const columns = tableTypeValue?.columns ?? [];
+  const rows = tableTypeValue?.rows ?? [];
+
+  const rowStringList = rows.map((row) => {
+    return columns
+      .map((column) => {
+        const cellValue = row[column] ?? '';
+
+        return cellValue.includes(',') ? `"${cellValue}"` : cellValue;
+      })
+      .join(',');
+  });
+
+  return `${rowStringList.join('|')}`;
+};
+
 const convertCustomPropertyValueExtensionToStringBasedOnType = (
   value: ExtensionDataTypes,
   customProperty: CustomProperty
@@ -342,7 +340,7 @@ const convertCustomPropertyValueExtensionToStringBasedOnType = (
     }
 
     case TABLE_TYPE_CUSTOM_PROPERTY:
-      return formatTableCell(value);
+      return formatTableCell(value as TableTypePropertyValueType);
 
     default:
       return typeof value === 'object' ? JSON.stringify(value) : String(value);

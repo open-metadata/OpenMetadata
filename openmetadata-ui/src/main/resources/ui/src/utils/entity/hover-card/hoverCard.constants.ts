@@ -48,6 +48,7 @@ export const HOVER_CARD_FAMILY_BY_TYPE: Partial<
   [EntityType.DATA_PRODUCT]: 'governance',
   [EntityType.DATA_CONTRACT]: 'governance',
   [EntityType.POLICY]: 'governance',
+  [EntityType.ONTOLOGY_CONCEPT]: 'governance',
   [EntityType.USER]: 'people',
   [EntityType.TEAM]: 'people',
   [EntityType.ROLE]: 'people',

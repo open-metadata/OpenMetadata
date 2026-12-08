@@ -78,8 +78,8 @@ import {
   getHeaderTagsItemClassName,
 } from './ActivityFeedcardNew.utils';
 import CommentCard from './CommentCard.component';
-const ActivityFeedEditorNew = withSuspenseFallback(
-  lazy(() => import('../ActivityFeedEditor/ActivityFeedEditorNew'))
+const CommentComposer = withSuspenseFallback(
+  lazy(() => import('../../common/CommentComposer/CommentComposer'))
 );
 
 const POST_SKELETON_KEYS = ['first', 'second', 'third'];
@@ -574,15 +574,14 @@ const ActivityFeedCardNew = ({
 
   const renderCommentInput = (editorClassName?: string) =>
     showFeedEditor ? (
-      <ActivityFeedEditorNew
-        // Revealed by a click on its trigger, so it takes focus.
-        focused
-        className={classNames(
-          'feed-editor activity-feed-editor-container-new',
-          editorClassName
-        )}
-        onSave={onSave}
-      />
+      <div className={editorClassName}>
+        <CommentComposer
+          // Revealed by a click on its trigger, so it takes focus.
+          focused
+          placeHolder={t('label.reply-in-conversation')}
+          onSave={onSave}
+        />
+      </div>
     ) : (
       <Box gap={2}>
         <div>

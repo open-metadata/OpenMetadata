@@ -3,15 +3,15 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `EntityCsvTest#test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText`; UI `CSV.utils.test.tsx` (the hyperlink read and write cases)
-- **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows
+- **Guard:** `EntityCsvTest#test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText`, `EntityCsvTest#test_hyperlinkCustomPropertyExportImportsBackUnchanged`, `CsvUtilTest#testAddExtensionWritesAHyperlinkAsItsUrlThenItsDisplayText`; UI `CSV.utils.test.tsx` (the hyperlink read and write cases)
+- **Related:** #39996, #39836
 
 ## Context
 
 A hyperlink custom property (`hyperlink-cp`) holds an object, `{"url": …, "displayText": …}`, with
 the display text optional. The CSV importer had no form for it. A cell stayed a string whatever it
-held, and the JSON schema rejected it ("string found, object expected"), so a customer's glossary
-import failed that row however the cell was written. The export wrote Java's `Map.toString()`
+held, and the JSON schema rejected it ("string found, object expected"), so an import failed that
+row however the cell was written. The export wrote Java's `Map.toString()`
 (`{url=…, displayText=…}`), which nothing reads back. The UI's import grid wrote the value as JSON,
 which the server rejected too.
 

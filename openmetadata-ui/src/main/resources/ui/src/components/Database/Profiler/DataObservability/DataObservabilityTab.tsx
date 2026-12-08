@@ -29,7 +29,6 @@ import { ProfilerTabPath } from '../ProfilerDashboard/profilerDashboard.interfac
 import profilerClassBase from '../TableProfiler/ProfilerClassBase';
 import { TableProfilerProps } from '../TableProfiler/TableProfiler.interface';
 import { TableProfilerProvider } from '../TableProfiler/TableProfilerProvider';
-import './data-observability-tab.less';
 import TabFilters from './TabFilters/TabFilters';
 
 const DataObservabilityTab = (props: TableProfilerProps) => {
@@ -163,7 +162,7 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
   return (
     <TableProfilerProvider {...props}>
       <Card
-        className="data-observability-tab-container"
+        className="data-observability-tab-container tw:h-full tw:grow tw:overflow-y-scroll"
         data-testid="table-profiler-container"
         id="profilerDetails">
         <Card.Content>
@@ -208,7 +207,9 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
             )}
             <TabFilters />
           </Box>
-          <Box className="data-observability-content-panel" direction="col">
+          <Box
+            className="data-observability-content-panel tw:mt-7.5"
+            direction="col">
             {activeTabComponent}
           </Box>
         </Card.Content>

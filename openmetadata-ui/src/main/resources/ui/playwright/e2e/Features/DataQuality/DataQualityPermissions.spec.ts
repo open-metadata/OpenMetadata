@@ -671,35 +671,39 @@ test.describe(
         }
       );
 
-      test('User with TEST_CASE.VIEW_BASIC can view test case CONTENT details in UI', async ({
-        viewBasicPage,
-      }) => {
-        test.slow();
-        const testCaseName = table.testCasesResponseData[0].name;
-        const testCaseFqn = table.testCasesResponseData[0].fullyQualifiedName;
+      test(
+        'User with TEST_CASE.VIEW_BASIC can view test case CONTENT details in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          test.slow();
+          const testCaseName = table.testCasesResponseData[0].name;
+          const testCaseFqn = table.testCasesResponseData[0].fullyQualifiedName;
 
-        await visitProfilerPage(viewBasicPage);
-        await expect(viewBasicPage.getByTestId(testCaseName)).toBeVisible();
+          await visitProfilerPage(viewBasicPage);
+          await expect(viewBasicPage.getByTestId(testCaseName)).toBeVisible();
 
-        const testCaseDetailsPromise =
-          waitForTestCaseDetailsResponse(viewBasicPage);
-        await viewBasicPage.goto(
-          `/test-case/${encodeURIComponent(testCaseFqn)}`,
-          { waitUntil: 'domcontentloaded' }
-        );
-        await testCaseDetailsPromise;
-        await verifyTestCaseLastRunBanner(viewBasicPage, 'not-run-yet');
+          const testCaseDetailsPromise =
+            waitForTestCaseDetailsResponse(viewBasicPage);
+          await viewBasicPage.goto(
+            `/test-case/${encodeURIComponent(testCaseFqn)}`,
+            { waitUntil: 'domcontentloaded' }
+          );
+          await testCaseDetailsPromise;
+          await verifyTestCaseLastRunBanner(viewBasicPage, 'not-run-yet');
 
-        await expect(
-          viewBasicPage.getByTestId('entity-page-header')
-        ).toBeVisible();
+          await expect(
+            viewBasicPage.getByTestId('entity-page-header')
+          ).toBeVisible();
 
-        // Target the header's definition link: the configuration card renders the
-        // same name once the definition loads, so matching by text is ambiguous.
-        await expect(
-          viewBasicPage.getByTestId('test-definition-name')
-        ).toHaveText(/Table Row Count To Be Between/i);
-      });
+          // Target the header's definition link: the configuration card renders the
+          // same name once the definition loads, so matching by text is ambiguous.
+          await expect(
+            viewBasicPage.getByTestId('test-definition-name')
+          ).toHaveText(/Table Row Count To Be Between/i);
+        }
+      );
     });
 
     test.describe('Granular Permissions - TestSuite', () => {
