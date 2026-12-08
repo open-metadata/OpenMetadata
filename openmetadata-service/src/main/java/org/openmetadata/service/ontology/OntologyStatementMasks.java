@@ -27,6 +27,7 @@ import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 /**
  * The columns a statement must not return, as a request names them. A masked column is still
  * written in the joins, filters and order of the statement. Only the select list reads the mask.
+ * The contract is recorded in ADR:2026-12-08-statement-masks-withhold-columns-from-the-select-list.
  */
 final class OntologyStatementMasks {
   static final OntologyStatementMasks NONE = new OntologyStatementMasks(Set.of(), Map.of());
@@ -40,9 +41,10 @@ final class OntologyStatementMasks {
   }
 
   static OntologyStatementMasks of(final OntologyStatementMask mask) {
-    if (mask == null) {
-      return NONE;
-    }
+    return mask == null ? NONE : fromRequest(mask);
+  }
+
+  private static OntologyStatementMasks fromRequest(final OntologyStatementMask mask) {
     final Map<UUID, Set<String>> byTable = new HashMap<>();
     for (final OntologyStatementMaskedColumns named : listOrEmpty(mask.getColumns())) {
       byTable.computeIfAbsent(named.getTable(), table -> new HashSet<>()).addAll(named.getNames());
@@ -60,15 +62,13 @@ final class OntologyStatementMasks {
    * value cannot be read through its parent or through one of its children.
    */
   boolean hides(final UUID table, final List<String> path) {
-    if (tables.contains(table)) {
-      return true;
-    }
     final String column = String.join(".", path);
-    return columns.getOrDefault(table, Set.of()).stream()
-        .anyMatch(
-            name ->
-                name.equals(column)
-                    || column.startsWith(name + ".")
-                    || name.startsWith(column + "."));
+    return tables.contains(table)
+        || columns.getOrDefault(table, Set.of()).stream()
+            .anyMatch(
+                name ->
+                    name.equals(column)
+                        || column.startsWith(name + ".")
+                        || name.startsWith(column + "."));
   }
 }

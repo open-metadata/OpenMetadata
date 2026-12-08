@@ -116,7 +116,7 @@
       "additionalProperties": false
     },
     "mask": {
-      "description": "Columns and tables whose values a statement must not return. A masked column that is not a key column is written as `NULL AS <name>`. A masked column is still used to join, filter and order, and a key column is still returned, flagged `masked` in the plan. A request that sets match text against a masked display name column is a 400, because the match would reveal the values.",
+      "description": "Columns and tables whose values a statement must not return. A masked column that is not a key column is written as `NULL AS <name>`. A masked column is still used to join, filter and order, and a key column is still returned, flagged `masked` in the plan. A request that sets match text against a masked display name column is a 400, because the match would reveal the values. See ADR:2026-12-08-statement-masks-withhold-columns-from-the-select-list.",
       "type": "object",
       "javaType": "org.openmetadata.schema.api.data.OntologyStatementMask",
       "properties": {

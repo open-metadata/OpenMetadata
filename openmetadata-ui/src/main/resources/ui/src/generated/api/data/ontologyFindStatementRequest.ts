@@ -37,7 +37,8 @@ export interface OntologyFindStatementRequest {
  * a key column is written as `NULL AS <name>`. A masked column is still used to join,
  * filter and order, and a key column is still returned, flagged `masked` in the plan. A
  * request that sets match text against a masked display name column is a 400, because the
- * match would reveal the values.
+ * match would reveal the values. See
+ * ADR:2026-12-08-statement-masks-withhold-columns-from-the-select-list.
  */
 export interface Mask {
     /**
