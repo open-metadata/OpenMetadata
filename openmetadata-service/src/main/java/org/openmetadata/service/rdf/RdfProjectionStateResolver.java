@@ -84,7 +84,7 @@ public final class RdfProjectionStateResolver {
   }
 
   public RdfProjectionState resolveForScope(final AccessScope scope) {
-    return resolve(scope == null || scope.requiresUserPolicyPushdown());
+    return resolve(scope == null || KnowledgeGraphAccess.filtersFor(scope));
   }
 
   private RdfProjectionState resolve(final boolean requireAuthProjectionVersion) {

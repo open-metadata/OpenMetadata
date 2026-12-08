@@ -28,6 +28,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -41,7 +42,6 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -61,8 +61,6 @@ import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.schema.tests.Datum;
 import org.openmetadata.schema.tests.TestCase;
@@ -586,8 +584,9 @@ public class DomainIsolationIT {
       Domain d2 = createDomain(admin, p + "_d2", cleanup);
       OpenMetadataClient restricted = createRestrictedUserClient(admin, p, d1, cleanup);
 
-      // Domain-index search isolation is driven through search RBAC, which is gated on the global
-      // enableAccessControl setting.
+      // Domain-index search isolation is driven through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
       boolean originalAccessControl = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
 
@@ -1039,8 +1038,9 @@ public class DomainIsolationIT {
 
       OpenMetadataClient restricted = createRestrictedUserClient(admin, p, ownDomain, cleanup);
 
-      // Incident listing isolation is driven through search RBAC, which is gated on the global
-      // enableAccessControl setting.
+      // Incident listing isolation is driven through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
       boolean originalAccessControl = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
 
@@ -1139,8 +1139,9 @@ public class DomainIsolationIT {
       OpenMetadataClient parentUser = createRestrictedUserClient(admin, p, parent, cleanup);
       OpenMetadataClient childUser = createRestrictedUserClient(admin, p + "c", child, cleanup);
 
-      // Sub-domain coverage in search is applied through search RBAC, which is gated on the global
-      // enableAccessControl setting.
+      // Sub-domain coverage in search is applied through search RBAC, which is gated on the search
+      // toggle
+      // of RBAC preferences.
       boolean originalAccessControl = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
 
@@ -1626,47 +1627,12 @@ public class DomainIsolationIT {
     return fqns;
   }
 
-  private boolean enableSearchAccessControl(OpenMetadataClient admin) throws Exception {
-    String settingsJson =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings searchConfig =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original =
-        Boolean.TRUE.equals(searchConfig.getGlobalSettings().getEnableAccessControl());
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
-    Settings updated =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchConfig);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(updated),
-            RequestOptions.builder().build());
-    return original;
+  private boolean enableSearchAccessControl(OpenMetadataClient admin) {
+    return RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, true);
   }
 
   private void restoreSearchAccessControl(OpenMetadataClient admin, boolean original) {
-    if (!original) {
-      try {
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.PUT,
-                "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-      } catch (Exception ignored) {
-        // Best-effort restore.
-      }
-    }
+    RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, original);
   }
 
   private void drain(Deque<Runnable> cleanup) {

@@ -46,7 +46,6 @@ export const chooseOption = async (testId: string, option: string) => {
 /** The server's seeded search settings for tables, trimmed to what the pages read. */
 export const SEARCH_SETTINGS = {
   globalSettings: {
-    enableAccessControl: false,
     enableColumnIndexing: true,
     maxAggregateSize: 10000,
     maxResultHits: 10000,

@@ -427,7 +427,9 @@ export interface GlobalSettings {
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
