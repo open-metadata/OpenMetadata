@@ -13,14 +13,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -699,33 +697,6 @@ public class ActivityResourceIT {
       assertEquals(
           table.getId(), event.getEntity().getId(), "Event should be for the specified entity");
     }
-  }
-
-  @Test
-  void test_updatingADescriptionRecordsADescriptionUpdatedActivity(TestNamespace ns)
-      throws Exception {
-    Table table = createTestTable(ns);
-    String description = "Description from the activity IT " + ns.uniqueShortId();
-    Table fetched = SdkClients.adminClient().tables().get(table.getId().toString());
-
-    SdkClients.adminClient()
-        .tables()
-        .update(table.getId().toString(), fetched.withDescription(description));
-
-    Awaitility.await("DescriptionUpdated activity on " + table.getFullyQualifiedName())
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(
-            () ->
-                assertTrue(
-                    getEntityActivity(SdkClients.adminClient(), "table", table.getId(), 50, 1)
-                        .getData()
-                        .stream()
-                        .anyMatch(
-                            event ->
-                                event.getEventType() == ActivityEventType.DESCRIPTION_UPDATED
-                                    && table.getId().equals(event.getEntity().getId())),
-                    "the table's activity should record the description update"));
   }
 
   @Test

@@ -107,6 +107,7 @@ import org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth
 import org.openmetadata.schema.services.connections.metadata.AlationConnection;
 import org.openmetadata.schema.services.connections.metadata.AlationSinkConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.services.connections.mlmodel.VertexAIConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirbyteConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -411,6 +412,7 @@ public final class ClassConverterFactory {
                     new TestSparkEngineConnectionRequestClassConverter()),
                 Map.entry(TrinoConnection.class, new TrinoConnectionClassConverter()),
                 Map.entry(Workflow.class, new WorkflowClassConverter()),
+                Map.entry(PurviewConnection.class, new PurviewConnectionClassConverter()),
                 Map.entry(CockroachConnection.class, new CockroachConnectionClassConverter()),
                 Map.entry(ClickzettaConnection.class, new ClickzettaConnectionClassConverter()),
                 Map.entry(NifiConnection.class, new NifiConnectionClassConverter()),

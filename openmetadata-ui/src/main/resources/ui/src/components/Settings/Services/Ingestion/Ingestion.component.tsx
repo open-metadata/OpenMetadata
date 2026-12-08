@@ -39,7 +39,6 @@ import AirflowMessageBanner from '../../../common/AirflowMessageBanner/AirflowMe
 import DeploymentSummaryCard from '../../../ServiceAgents/components/DeploymentSummaryCard.component';
 import MetadataAgentsView from '../../../ServiceAgents/components/MetadataAgentsView.component';
 import { IngestionProps } from './ingestion.interface';
-import './ingestion.less';
 
 const Ingestion: React.FC<IngestionProps> = ({
   agents,
@@ -174,7 +173,9 @@ const Ingestion: React.FC<IngestionProps> = ({
   }, [agentCounts, t]);
 
   return (
-    <div className="agents-tab" data-testid="ingestion-details-container">
+    <div
+      className="agents-tab tw:flex tw:flex-col tw:gap-4 tw:rounded-xl tw:border tw:border-utility-gray-blue-100 tw:bg-surface tw:p-5"
+      data-testid="ingestion-details-container">
       {/* Carries the reason the pipeline service cannot be reached, or that there is no pipeline
           service at all. It is the one place that explains why the agent controls below are
           disabled — and, when the client is switched off, why the ones that are still offered do
