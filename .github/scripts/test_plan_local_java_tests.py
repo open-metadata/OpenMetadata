@@ -297,8 +297,8 @@ def test_lane_membership_is_read_from_the_it_pom() -> None:
     by_name = {name: relative for relative, name in REPO.it_classes.items()}
 
     assert planner.lane_for(by_name["SystemResourceIT"]) == "global-state"
-    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "global-state"
-    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "global-state"
+    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "multi-node"
+    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "retry-queue"
     assert planner.lane_for(by_name["TestCaseBulkAddAllIT"]) == "global-state"
     assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf"
     assert planner.lane_for(by_name["ReindexStatsIT"]) == "search-it"
@@ -559,7 +559,8 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
     )
 
     commands = it_commands(plan)
-    assert len(commands) == 4
+    # parallel, global-state, multi-node (a multi-node RDF class), rdf and search-it
+    assert len(commands) == 5
     for argv in commands:
         assert any(arg.startswith("-P") for arg in argv)
         assert "-am" in argv and "-Dfailsafe.failIfNoSpecifiedTests=false" in argv
@@ -574,6 +575,7 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
 
     assert "-DintegrationTests.lane=global-state" in command_running("SystemResourceIT")
     assert "-DintegrationTests.lane=rdf" in command_running("RdfResourceIT")
+    assert "-DintegrationTests.lane=multi-node" in command_running("RdfDisabledMarkLifecycleIT")
     assert "-DintegrationTests.lane=parallel" in command_running("TableResourceIT")
     assert "-Psearch-it" in command_running("ReindexStatsIT")
 
