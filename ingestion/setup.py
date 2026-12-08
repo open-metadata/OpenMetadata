@@ -23,14 +23,16 @@ VERSIONS = {
     # gadget and CVE-2026-54183 Variables unmasked in the UI (both need 3.3.1);
     # CVE-2026-86473 logout ignores a presented Authorization bearer token, leaving it
     # revocable only by expiry, and CVE-2026-75158 the asset events API returns events for
-    # every Dag with no per-Dag authorization filter (both need 3.3.2)
-    "airflow": "apache-airflow==3.3.2",
+    # every Dag with no per-Dag authorization filter (both need 3.3.2);
+    # CVE-2026-101031 and CVE-2026-68982 (both need 3.4.0, which requires Python 3.11)
+    "airflow": 'apache-airflow==3.4.0; python_version >= "3.11"',
+    "airflow-py310": 'apache-airflow==3.3.2; python_version < "3.11"',
     "adlfs": "adlfs>=2023.1.0",
     "aiobotocore": "aiobotocore~=3.9.2",
     # authlib >=1.6.9 required for: CVE-2026-27962 (critical, JWS JWK header injection),
     # CVE-2026-28490 (RSA1_5 Bleichenbacher), CVE-2026-28498 (OIDC hash fail-open),
-    # CVE-2026-28802 (alg:none bypass).
-    "authlib": "authlib>=1.6.9",
+    # CVE-2026-28802 (alg:none bypass); >=1.9.1 for CVE-2026-114615 and CVE-2026-114616.
+    "authlib": "authlib>=1.9.1",
     "avro": "avro>=1.11.4,<1.12",
     "boto3": "boto3>=1.43.101,<2",
     "cloud-sql-python-connector-pymysql": "cloud-sql-python-connector[pymysql]>=1.0.0,<2.0.0",
@@ -50,7 +52,7 @@ VERSIONS = {
     # both entries: their markers are mutually exclusive.
     "pyarrow": "pyarrow>=26.0.0,<27; python_version >= '3.11'",
     "pyarrow-py310": "pyarrow>=23.0.1,<26; python_version < '3.11'",
-    "pydantic": "pydantic>=2.12.5,<3",
+    "pydantic": "pydantic>=2.14.2,<3",  # GHSA-qpmf-fgh3-ff25, GHSA-3r8g-cqwr-jr29 extra-data validation bypasses
     "pydantic-settings": "pydantic-settings~=2.0,>=2.14.2",  # GHSA-4xgf-cpjx-pc3j secrets_dir symlink escape
     "pydomo": "pydomo~=0.3",
     # 2.6.0 annotates with typing.Self (3.11+) but declares no requires-python floor, so
@@ -110,6 +112,7 @@ VERSIONS = {
 }
 
 COMMONS = {
+    "nats": {"nats-py[nkeys]>=2.7.0,<3.0.0"},
     "storage-archive": {
         VERSIONS["pandas"],
         VERSIONS["pyarrow"],
@@ -208,7 +211,7 @@ base_requirements = {
     "Jinja2>=3.1.6",  # 3.1.5/3.1.6 close sandbox escapes; the Rule Library relies on the sandbox
     "idna>=3.15",  # CVE-2026-45409 idna.encode() bypass of CVE-2024-3651 fix
     "jsonpatch<2.0, >=1.24",
-    "kubernetes>=21.0.0,<36",  # 36.0.0 regressed in-cluster auth (https://github.com/kubernetes-client/python/issues/2582)
+    "kubernetes>=36.0.3,<37",  # 35.0.0 ignores NO_PROXY; 36.0.0 broke in-cluster auth (fixed 36.0.1); 37 rewrites the client
     "lxml>=6.1.0",  # CVE-2026-41066 iterparse/ETCompatXMLParser XXE
     "Mako>=1.3.12",  # CVE-2026-44307 TemplateLookup path traversal
     "memory-profiler",
@@ -227,18 +230,15 @@ base_requirements = {
     # private in SQLAlchemy 2.1 — importing the Snowflake dialect raises AttributeError there.
     # Raise the ceiling once a snowflake-sqlalchemy release supports 2.1.
     "sqlalchemy>=2.0.0,<2.1",
-    "collate-sqllineage==2.1.9",
+    "collate-sqllineage==2.1.11",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
     "tabulate==0.9.0",
     "tenacity>=8.0,<10",
     "typing-inspect",
     "packaging",  # For version parsing
     "setuptools>=83",  # CVE-2026-59890: MANIFEST.in exclusion bypass through Unicode normalization
     "shapely",
-    "collate-data-diff>=0.11.18",  # get_stats_dict(sample_size=...) and UTC on every pooled connection
-    # Floor on dbt-extractor (transitive via collate-data-diff -> dbt-core).
-    # Pre-0.5 versions ship no cp310-manylinux_2_17_aarch64 wheel, forcing a
-    # Rust/Cargo source build on ARM runners. 0.5+ uses cp38-abi3 wheels.
-    "dbt-extractor>=0.5.0",
+    # 0.11.19 moves dbt-core to an extra so dbt 2 (`dbt`/`dbt-oss`) can share the environment
+    "collate-data-diff>=0.11.19",
     "jaraco.functools<4.2.0",  # above 4.2 breaks the build
     "jaraco.context>=6.1.0",
     "httpx~=0.28.0",
@@ -246,7 +246,7 @@ base_requirements = {
     "oauthlib>=4.0.1",  # GHSA-3jp2-3mrg-2vxc: device-code grant issues a token for any device_code
     # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
     'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m: name decompression CPU DoS; CVE-2026-128089
-    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8: ReadWriteLock follows planted symlinks
+    'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8 (symlinks); GHSA-jcf5-mpj4-xfg8 (ReadWriteLock removes unrelated empty dirs)
 }
 
 plugins: dict[str, set[str]] = {
@@ -254,6 +254,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",
         VERSIONS["airflow"],
+        VERSIONS["airflow-py310"],
         VERSIONS["pygtrie"],
         # Transitive floor pins for Airflow 3.x stack — Dependabot CVEs.
         "apache-airflow-providers-http>=6.0.0",  # CVE-2025-69219 unsafe pickle RCE
@@ -359,6 +360,7 @@ plugins: dict[str, set[str]] = {
     "doris": {VERSIONS["pydoris"]},
     "starrocks": {VERSIONS["pymysql"]},
     "druid": {"pydruid>=0.6.5"},
+    "duckdb": {"duckdb>=1.1.0,<3", "duckdb-engine~=0.17"},
     "dynamodb": {VERSIONS["boto3"]},
     "elasticsearch": {
         VERSIONS["elasticsearch"],
@@ -382,6 +384,11 @@ plugins: dict[str, set[str]] = {
         "thrift-sasl~=0.4",
         "impyla~=0.24.0",
     },
+    "informix": {
+        # JDBC-only: the driver generation must match the server, and the
+        # bson jar is fetched alongside it. See informix/dialect.py.
+        "sqlalchemy-jdbcapi>=2.2.1,<3",
+    },
     "iomete": {
         "iomete-sqlalchemy>=1.0.22",
         # ADBC 1.13 requires Python >=3.11; retain 1.12 for Python 3.10 compatibility.
@@ -400,7 +407,7 @@ plugins: dict[str, set[str]] = {
     "kafka": {*COMMONS["kafka"]},
     "kafkaconnect": {VERSIONS["kafka-connect"]},
     "kinesis": {VERSIONS["boto3"]},
-    "nats": {"nats-py[nkeys]>=2.7.0,<3.0.0"},
+    "nats": {*COMMONS["nats"]},
     "pubsub": {VERSIONS["google-cloud-pubsub"]},
     "looker": {
         VERSIONS["looker-sdk"],
@@ -409,6 +416,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["giturlparse"],
         "python-liquid~=2.3",  # 3.x removed Template(source); Looker renders sql_table_name with it
     },
+    "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
     "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
@@ -434,7 +442,7 @@ plugins: dict[str, set[str]] = {
     },
     "neo4j": {VERSIONS["neo4j"]},
     "nifi": {},  # uses requests
-    "openlineage": {*COMMONS["kafka"]},
+    "openlineage": {*COMMONS["kafka"], *COMMONS["nats"]},
     "oracle": {"oracledb>=3.4.2,<4", DATA_DIFF["oracle"]},
     "pgspider": {"psycopg2-binary", "sqlalchemy-pgspider"},
     "pinotdb": {"pinotdb~=5.0"},
@@ -540,6 +548,7 @@ test_unit = {
     "testcontainers",
     VERSIONS["factory-boy"],
     *plugins["exasol"],
+    *plugins["mcp"],
     *plugins["teradata"],
 }
 
@@ -552,6 +561,7 @@ test = {
     # Install Airflow as it's not part of `all` plugin
     VERSIONS["opentelemetry-exporter-otlp"],
     VERSIONS["airflow"],
+    VERSIONS["airflow-py310"],
     VERSIONS["pygtrie"],
     "boto3-stubs",
     "mypy-boto3-glue",
@@ -606,6 +616,7 @@ test = {
     *plugins["pgspider"],
     *plugins["clickhouse"],
     *plugins["databend"],
+    *plugins["duckdb"],
     *plugins["dagster"],
     *plugins["oracle"],
     *plugins["mssql"],

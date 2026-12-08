@@ -63,6 +63,7 @@ import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -348,6 +349,12 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     return Set.of(Entity.PAGE);
   }
 
+  /** A top-level page's FQN is its bare name, dots included. */
+  @Override
+  protected boolean nestsUnderUnrelatedFqns() {
+    return true;
+  }
+
   @Override
   public void setFullyQualifiedName(Page page) {
     if (page.getParent() == null) {
@@ -485,7 +492,8 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     String pageTypeValue = pageType != null ? pageType.value() : null;
     return searchRepository
         .getSearchClient()
-        .listPageHierarchy(parent, pageTypeValue, sortFilter, offset, limit, caller);
+        .listPageHierarchy(
+            parent, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public ResultList<PageHierarchy> getHierarchyWithSearchForActivePage(
@@ -499,7 +507,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     return searchRepository
         .getSearchClient()
         .listPageHierarchyForActivePage(
-            activeFqn, pageTypeValue, sortFilter, offset, limit, caller);
+            activeFqn, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public List<PageHierarchy> listHierarchy(
@@ -994,6 +1002,26 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   @Transaction
   protected void hardDeleteAdditionalChildren(UUID pageId, String deletedBy) {
     memorySourceLifecycle().releaseExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
+  }
+
+  /**
+   * A page delete is always permanent (a page has no deleted field), so it always releases its
+   * memories, but a memory a person decided (its release was refused) keeps its source edge until
+   * cleanup() runs. Capture such memories while that edge stands, and reindex them once cleanup has
+   * committed, so the search document no longer names the deleted page. A refresh inside {@link
+   * #hardDeleteAdditionalChildren} would re-embed the page before the edge is gone.
+   */
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<Page> pages) {
+    List<Runnable> reindexRefused =
+        pages.stream()
+            .map(
+                page ->
+                    memorySourceLifecycle()
+                        .reindexRefusedMemoriesAfterSourceDelete(
+                            page.getId(), KNOWLEDGE_PAGE_ENTITY))
+            .toList();
+    return () -> reindexRefused.forEach(Runnable::run);
   }
 
   private MemorySourceLifecycle memorySourceLifecycle() {

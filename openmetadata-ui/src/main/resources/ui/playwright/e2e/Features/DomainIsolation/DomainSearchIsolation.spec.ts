@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
@@ -172,44 +173,58 @@ test.describe('Domain isolation - search and explore @domain-isolation', () => {
     }
   });
 
-  test('userA finds tenantA and domainless tables but not tenantB', async ({
-    userAPage,
-  }) => {
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableA), { timeout: 30_000 })
-      .toContain(fqnOf(tableA));
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableNoDomain), {
-        timeout: 30_000,
-      })
-      .toContain(fqnOf(tableNoDomain));
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableB), { timeout: 30_000 })
-      .not.toContain(fqnOf(tableB));
-  });
+  test(
+    'userA finds tenantA and domainless tables but not tenantB',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ userAPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableA), { timeout: 30_000 })
+        .toContain(fqnOf(tableA));
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableNoDomain), {
+          timeout: 30_000,
+        })
+        .toContain(fqnOf(tableNoDomain));
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableB), { timeout: 30_000 })
+        .not.toContain(fqnOf(tableB));
+    }
+  );
 
-  test('userB finds tenantB and domainless tables but not tenantA', async ({
-    userBPage,
-  }) => {
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableB), { timeout: 30_000 })
-      .toContain(fqnOf(tableB));
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableNoDomain), {
-        timeout: 30_000,
-      })
-      .toContain(fqnOf(tableNoDomain));
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableA), { timeout: 30_000 })
-      .not.toContain(fqnOf(tableA));
-  });
+  test(
+    'userB finds tenantB and domainless tables but not tenantA',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ userBPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableB), { timeout: 30_000 })
+        .toContain(fqnOf(tableB));
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableNoDomain), {
+          timeout: 30_000,
+        })
+        .toContain(fqnOf(tableNoDomain));
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableA), { timeout: 30_000 })
+        .not.toContain(fqnOf(tableA));
+    }
+  );
 
-  test('admin finds tables from both tenants', async ({ adminPage }) => {
-    await expect
-      .poll(() => searchHitsAsUser(adminPage, tableA), { timeout: 30_000 })
-      .toContain(fqnOf(tableA));
-    await expect
-      .poll(() => searchHitsAsUser(adminPage, tableB), { timeout: 30_000 })
-      .toContain(fqnOf(tableB));
-  });
+  test(
+    'admin finds tables from both tenants',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ adminPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(adminPage, tableA), { timeout: 30_000 })
+        .toContain(fqnOf(tableA));
+      await expect
+        .poll(() => searchHitsAsUser(adminPage, tableB), { timeout: 30_000 })
+        .toContain(fqnOf(tableB));
+    }
+  );
 });

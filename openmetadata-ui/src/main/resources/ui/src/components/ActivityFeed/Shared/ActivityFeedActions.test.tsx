@@ -17,15 +17,24 @@ import {
   ConversationReply,
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import ActivityFeedActions from './ActivityFeedActions';
 
 const mockDeleteFeed = jest.fn().mockResolvedValue(undefined);
 const mockHideDrawer = jest.fn();
 const mockUseApplicationStore = jest.fn();
+const mockUseFeedDeleteAccess = jest.fn();
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
   useApplicationStore: () => mockUseApplicationStore(),
 }));
+
+jest.mock(
+  '../../discovery/personal-space/InboxPage/useFeedDeleteAccess',
+  () => ({
+    useFeedDeleteAccess: (enabled: boolean) => mockUseFeedDeleteAccess(enabled),
+  })
+);
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => ({
@@ -88,6 +97,7 @@ describe('ActivityFeedActions', () => {
     mockUseApplicationStore.mockReturnValue({
       currentUser: { id: 'author-id', name: 'alice', isAdmin: false },
     });
+    mockUseFeedDeleteAccess.mockReturnValue(Access.ConditionalAllow);
   });
 
   it('offers only Edit and Delete for a conversation', async () => {
@@ -140,6 +150,52 @@ describe('ActivityFeedActions', () => {
     expect(
       screen.queryByTestId('conversation-actions')
     ).not.toBeInTheDocument();
+  });
+
+  it('offers an author only Edit when the policy does not allow Delete', async () => {
+    mockUseFeedDeleteAccess.mockReturnValue(Access.NotAllow);
+
+    render(
+      <ActivityFeedActions
+        isReply
+        conversationId={conversation.id}
+        reply={reply}
+      />
+    );
+    openMenu();
+
+    expect(await getMenuLabels()).toEqual(['label.edit']);
+  });
+
+  it('offers only Delete on another users reply when the policy allows Delete', async () => {
+    mockUseApplicationStore.mockReturnValue({
+      currentUser: { id: 'other-id', name: 'bob', isAdmin: false },
+    });
+    mockUseFeedDeleteAccess.mockReturnValue(Access.Allow);
+
+    render(
+      <ActivityFeedActions
+        isReply
+        conversationId={conversation.id}
+        reply={reply}
+      />
+    );
+    openMenu();
+
+    expect(await getMenuLabels()).toEqual(['label.delete']);
+  });
+
+  it('skips the delete permission lookup when the caller states canDelete', () => {
+    render(
+      <ActivityFeedActions
+        canDelete
+        isReply
+        conversationId={conversation.id}
+        reply={reply}
+      />
+    );
+
+    expect(mockUseFeedDeleteAccess).toHaveBeenCalledWith(false);
   });
 
   it('allows an administrator to edit and delete another users reply', async () => {

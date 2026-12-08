@@ -1,0 +1,238 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyStatementPlan.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyStatementPlan",
+  "description": "One generated SELECT about the records of a class, with a column plan that says what each result column holds. A record is a row of the identity table of its class, and its id is the class IRI with the values of the subject key of that table. OpenMetadata writes the statement and never runs it (ADR:2026-11-22-record-statements-start-from-the-identity-table).",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyStatementPlan",
+  "definitions": {
+    "version": {
+      "description": "Which version of the ontology a statement reads. `release` is the active release. `draft` is the working draft, and reading it takes `EditAll` on the ontology. The class, its properties, the display name flag and the relations come from that version. Bindings sit outside versions and are always current.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementVersion",
+      "enum": ["release", "draft"],
+      "default": "release"
+    },
+    "direction": {
+      "description": "Which way a statement follows a relation. `forward` goes from a record of the class that binds the relation to the records it names. `inverse` goes from a named record back to the records that name it.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementDirection",
+      "enum": ["forward", "inverse"]
+    },
+    "key": {
+      "description": "The key of one record: one value for each column of the subject key of the identity table of its class, in key order. Each value is parsed as the data type of its column, and a value that does not parse is a 400 that names the column, the data type and the problem.",
+      "type": "array",
+      "items": { "description": "A string, a number or a boolean." }
+    },
+    "measure": {
+      "description": "What an aggregate over a relation counts. `topRecords` returns the 8 records of the class that relate to the most records along the relation, each with its count. Each record's number counts its joined rows, so a pair that two rows hold counts twice. In either direction the related record must exist, with a whole key, and pass the row filter of its class, which a forward link count does not ask. So the numbers need not add up to `linkCount`. `linkCount` returns one number, the links of the relation. A link is a pair of a record of the class that binds the relation and an object key with no null part. The record passes the row filter of its class, and a row of a link table or another contributing table counts only when it passes that table's own row filter. Forward from the binding class the count is every link. Inverse from the other class it is the links whose object is a record of the start class, and the object need not be a record when the count starts from the binding class. A request that names none asks for `topRecords`.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementMeasure",
+      "enum": ["topRecords", "linkCount"]
+    },
+    "statementKind": {
+      "description": "What a statement asks. `find` lists records of a class. `expand` lists the records that one record relates to. `open` reads every bound column of one record. `aggregate` counts.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementKind",
+      "enum": ["find", "expand", "open", "aggregate"]
+    },
+    "engineFamily": {
+      "description": "The engines that read a name, a string and a `LIKE` pattern the same way. The family of the service writes every name and every value of the statement.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementEngineFamily",
+      "enum": [
+        "postgres",
+        "redshift",
+        "trino",
+        "mysql",
+        "clickhouse",
+        "bigquery",
+        "snowflake",
+        "spark",
+        "tsql"
+      ]
+    },
+    "columnKind": {
+      "description": "What a result column holds. `key` is one part of a record key. `displayName` is the value of the display name property of the class. `property` is the value of one data property. `count` is a number of records.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementColumnKind",
+      "enum": ["key", "displayName", "property", "count"]
+    },
+    "column": {
+      "description": "One result column of the statement.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementColumn",
+      "properties": {
+        "index": {
+          "description": "Position of the column in each result row, from zero.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": { "$ref": "#/definitions/columnKind" },
+        "classIri": {
+          "description": "IRI of the class whose record the column describes. A `count` column of a class count carries the counted class, and a `count` column of a relation carries the class of the records that were counted.",
+          "$ref": "../../type/ontologyIri.json"
+        },
+        "keyPart": {
+          "description": "For a `key` column, its position in the subject key of the class, from zero.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "propertyIri": {
+          "description": "For a `displayName` or `property` column, the IRI of the data property it holds.",
+          "$ref": "../../type/ontologyIri.json"
+        }
+      },
+      "required": ["index", "kind", "classIri"],
+      "additionalProperties": false
+    },
+    "relation": {
+      "description": "The relation a statement follows.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementRelation",
+      "properties": {
+        "propertyIri": {
+          "description": "IRI of the object property.",
+          "$ref": "../../type/ontologyIri.json"
+        },
+        "direction": { "$ref": "#/definitions/direction" },
+        "relatedClassIri": {
+          "description": "IRI of the class at the far end of the relation.",
+          "$ref": "../../type/ontologyIri.json"
+        }
+      },
+      "required": ["propertyIri", "direction", "relatedClassIri"],
+      "additionalProperties": false
+    },
+    "versionRead": {
+      "description": "The version of the ontology that the statement was built from.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementVersionRead",
+      "properties": {
+        "kind": { "$ref": "#/definitions/version" },
+        "releaseId": {
+          "description": "Id of the active release, when the statement read a release.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "releaseRevision": {
+          "description": "Release number of that release.",
+          "type": "integer",
+          "minimum": 1,
+          "existingJavaType": "java.lang.Long"
+        },
+        "semanticVersion": {
+          "description": "Semantic version of that release. Absent on a release that has none.",
+          "type": "string"
+        },
+        "workingRevision": {
+          "description": "Working revision of the ontology, when the statement read the draft.",
+          "type": "integer",
+          "minimum": 0,
+          "existingJavaType": "java.lang.Long"
+        }
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "bindingRevision": {
+      "description": "The binding revision of one class whose bindings the statement was built from.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyStatementBindingRevision",
+      "properties": {
+        "conceptId": {
+          "description": "Id of the class.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "classIri": {
+          "description": "IRI of the class.",
+          "$ref": "../../type/ontologyIri.json"
+        },
+        "revision": {
+          "description": "Revision of the bindings of the class, as the bindings endpoint returns it.",
+          "type": "integer",
+          "minimum": 0,
+          "existingJavaType": "java.lang.Long"
+        }
+      },
+      "required": ["conceptId", "classIri", "revision"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "statement": { "$ref": "#/definitions/statementKind" },
+    "sql": {
+      "description": "The statement for a person to read, with every colon written as a colon. It is a single SELECT in the dialect of the engine and carries its own `LIMIT` or `TOP`. Do not pass it to a library that reads `:name` as a bind parameter.",
+      "type": "string"
+    },
+    "escapedSql": {
+      "description": "The same statement with every colon written as a backslash and a colon. It is the only form to run through a SQLAlchemy `text()` call, which reads `\\:` as a colon and would read a bare colon as the start of a bind parameter.",
+      "type": "string"
+    },
+    "family": { "$ref": "#/definitions/engineFamily" },
+    "dialect": { "$ref": "ontologyConceptQuery.json#/definitions/dialect" },
+    "service": {
+      "description": "Name of the database service that holds the tables the statement reads.",
+      "type": "string"
+    },
+    "serviceType": {
+      "description": "Type of that database service.",
+      "type": "string"
+    },
+    "tables": {
+      "description": "Fully qualified names of the tables the statement reads, in join order. A table the caller may not view is never listed.",
+      "type": "array",
+      "items": { "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName" },
+      "default": []
+    },
+    "columns": {
+      "description": "The result columns in order.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/column" },
+      "default": []
+    },
+    "relation": { "$ref": "#/definitions/relation" },
+    "measure": {
+      "description": "What an aggregate over a relation counts. Absent on every other statement, including the count of a class.",
+      "$ref": "#/definitions/measure"
+    },
+    "rowCap": {
+      "description": "The most rows a reader takes from the result. `find` and `expand` take 25, `open` takes 100, a relation count takes 8, and a class count and a link count take 1.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "extraRow": {
+      "description": "Whether the statement asks for one row more than `rowCap`. That row is not part of the answer. It says only that more rows exist.",
+      "type": "boolean",
+      "default": false
+    },
+    "orderedBy": {
+      "description": "The indexes of the result columns that hold the key of the related record, in key order, for a client to send the values of these columns in the last row it keeps as `after` and read the next page. Only an `expand` statement sets it, and only when every column of its related key has a type the generator writes values for, such as a number or a string and not JSON. Every other statement leaves it empty, `topRecords` too, though it orders by its count. An empty list means the statement takes no `after`.",
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 },
+      "default": []
+    },
+    "version": { "$ref": "#/definitions/versionRead" },
+    "bindingRevisions": {
+      "description": "The binding revision of every class whose bindings the statement read. A statement that follows a relation names both classes.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/bindingRevision" },
+      "default": []
+    }
+  },
+  "required": [
+    "statement",
+    "sql",
+    "escapedSql",
+    "family",
+    "dialect",
+    "service",
+    "serviceType",
+    "tables",
+    "columns",
+    "rowCap",
+    "extraRow",
+    "version",
+    "bindingRevisions"
+  ],
+  "additionalProperties": false
+}

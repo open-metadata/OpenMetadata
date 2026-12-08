@@ -16,4 +16,6 @@ export interface AdvancedSearchSuggestionField {
   searchIndex: string;
   fieldName: string;
   q?: string;
+  /** The browser test that now checks the field's suggestion request. */
+  browserTest: string;
 }

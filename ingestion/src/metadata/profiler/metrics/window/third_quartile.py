@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Median Metric definition
+Third Quartile definition
 """
 # pylint: disable=duplicate-code
 
@@ -56,13 +56,22 @@ class ThirdQuartile(StaticMetric, PercentilMixin):
 
     @_label
     def fn(self):
-        """sqlalchemy function"""
+        """sqlalchemy function
+
+        Supports optional dimension_col property for GROUP BY correlation.
+        Set via: add_props(dimension_col=col.name)(Metrics.thirdQuartile.value)
+        """
+        # Get optional dimension_col property (for dimensionality validation)
+        # Expected to be a string column name, not a Column object
+        dimension_col = getattr(self, "dimension_col", None)
+
         if is_quantifiable(self.col.type):
             # col fullname is only needed for MySQL and SQLite
             return self._compute_sqa_fn(
                 column(self.col.name, self.col.type),
                 self.col.table.name if self.col.table is not None else None,
                 0.75,
+                dimension_col,
             )
 
         if is_concatenable(self.col.type):
@@ -70,6 +79,7 @@ class ThirdQuartile(StaticMetric, PercentilMixin):
                 LenFn(column(self.col.name, self.col.type)),
                 self.col.table.name if self.col.table is not None else None,
                 0.75,
+                dimension_col,
             )
 
         logger.debug(f"Don't know how to process type {self.col.type} when computing Third Quartile")
@@ -83,15 +93,16 @@ class ThirdQuartile(StaticMetric, PercentilMixin):
         import pandas as pd
 
         if is_quantifiable(self.col.type):
-            # we can't compute the median unless we have
+            # we can't compute the third quartile unless we have
             # the entire set. Median of Medians could be used
             # though it would required set to be sorted before hand
             try:
                 df = pd.concat([df[self.col.name] for df in dfs])
             except MemoryError:
                 logger.error(
-                    f"Unable to compute Median for {self.col.name} due to memory constraints."
-                    f"We recommend using a smaller sample size or partitioning."
+                    "Unable to compute Third Quartile for %s due to memory constraints."
+                    "We recommend using a smaller sample size or partitioning.",
+                    self.col.name,
                 )
                 return None
             # check if nan

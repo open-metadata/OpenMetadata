@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { expect, test as base } from '../../../support/fixtures/base';
@@ -214,28 +215,32 @@ test.describe(
   'Test Definition Permissions - View Only User',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should allow viewing test definitions but not create, edit, or delete', async ({
-      viewOnlyPage,
-    }) => {
-      await redirectToHomePage(viewOnlyPage);
+    test(
+      'should allow viewing test definitions but not create, edit, or delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await redirectToHomePage(viewOnlyPage);
 
-      // Navigate to Test Library
-      await viewOnlyPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await viewOnlyPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await viewOnlyPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await viewOnlyPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        viewOnlyPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          viewOnlyPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      await actionNotAllowed(viewOnlyPage);
-    });
+        await actionNotAllowed(viewOnlyPage);
+      }
+    );
   }
 );
 
@@ -243,28 +248,32 @@ test.describe(
   'Test Definition Permissions - Data Consumer',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should allow viewing test definitions but not create, edit, or delete', async ({
-      dataConsumerPage,
-    }) => {
-      await redirectToHomePage(dataConsumerPage);
+    test(
+      'should allow viewing test definitions but not create, edit, or delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
 
-      // Navigate to Test Library
-      await dataConsumerPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await dataConsumerPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await dataConsumerPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await dataConsumerPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        dataConsumerPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          dataConsumerPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      await actionNotAllowed(dataConsumerPage);
-    });
+        await actionNotAllowed(dataConsumerPage);
+      }
+    );
   }
 );
 
@@ -313,72 +322,76 @@ test.describe(
       await afterAction();
     });
 
-    test('should allow viewing and editing but not creating or deleting test definitions', async ({
-      dataStewardPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
+    test(
+      'should allow viewing and editing but not creating or deleting test definitions',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ dataStewardPage }) => {
+        await redirectToHomePage(dataStewardPage);
 
-      // Navigate to Test Library
-      await dataStewardPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await dataStewardPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await dataStewardPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await dataStewardPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        dataStewardPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          dataStewardPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      // Data Steward should NOT have Create permission
-      const addButton = dataStewardPage.getByTestId(
-        'add-test-definition-button'
-      );
+        // Data Steward should NOT have Create permission
+        const addButton = dataStewardPage.getByTestId(
+          'add-test-definition-button'
+        );
 
-      await expect(addButton).not.toBeVisible();
+        await expect(addButton).not.toBeVisible();
 
-      // Data Steward should be able to toggle enabled/disabled switches (EditAll permission)
-      const stewardSwitch = dataStewardPage.getByTestId(
-        `enable-switch-${stewardDefinitionName}`
-      );
+        // Data Steward should be able to toggle enabled/disabled switches (EditAll permission)
+        const stewardSwitch = dataStewardPage.getByTestId(
+          `enable-switch-${stewardDefinitionName}`
+        );
 
-      await expect(stewardSwitch.getByRole('switch')).toBeEnabled();
+        await expect(stewardSwitch.getByRole('switch')).toBeEnabled();
 
-      // Wait for API call
-      const response = dataStewardPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
-          response.request().method() === 'PATCH'
-      );
+        // Wait for API call
+        const response = dataStewardPage.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
+            response.request().method() === 'PATCH'
+        );
 
-      // Try to toggle the switch
-      await stewardSwitch.click();
-      await response;
+        // Try to toggle the switch
+        await stewardSwitch.click();
+        await response;
 
-      // Verify switch state changed
-      await expect(stewardSwitch.getByRole('switch')).not.toBeChecked();
+        // Verify switch state changed
+        await expect(stewardSwitch.getByRole('switch')).not.toBeChecked();
 
-      const response2 = dataStewardPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
-          response.request().method() === 'PATCH'
-      );
-      // Toggle back to original state
-      await stewardSwitch.click();
-      await response2;
+        const response2 = dataStewardPage.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
+            response.request().method() === 'PATCH'
+        );
+        // Toggle back to original state
+        await stewardSwitch.click();
+        await response2;
 
-      await expect(stewardSwitch.getByRole('switch')).toBeChecked();
+        await expect(stewardSwitch.getByRole('switch')).toBeChecked();
 
-      // Data Steward should NOT see delete buttons (no Delete permission)
-      await expect(
-        dataStewardPage.getByTestId(
-          `delete-test-definition-${stewardDefinitionName}`
-        )
-      ).toBeDisabled();
-    });
+        // Data Steward should NOT see delete buttons (no Delete permission)
+        await expect(
+          dataStewardPage.getByTestId(
+            `delete-test-definition-${stewardDefinitionName}`
+          )
+        ).toBeDisabled();
+      }
+    );
 
     test('should be able to edit only the dimension of system test definitions', async ({
       dataStewardPage,
@@ -433,114 +446,125 @@ test.describe(
   'Test Definition Permissions - API Level Validation',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should prevent unauthorized users from creating test definitions via API', async ({
-      dataConsumerPage,
-    }) => {
-      await redirectToHomePage(dataConsumerPage);
-      const { apiContext } = await getApiContext(dataConsumerPage);
+    test(
+      'should prevent unauthorized users from creating test definitions via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#post_testDefinitionWithoutCreatePermission_403'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
+        const { apiContext } = await getApiContext(dataConsumerPage);
 
-      // Try to create a test definition via API (should fail)
-      const createResponse = await apiContext.post(
-        '/api/v1/dataQuality/testDefinitions',
-        {
-          data: {
-            name: 'unauthorizedTest',
-            description: 'Should not be created',
-            entityType: 'COLUMN',
-            testPlatforms: ['OpenMetadata'],
-          },
+        // Try to create a test definition via API (should fail)
+        const createResponse = await apiContext.post(
+          '/api/v1/dataQuality/testDefinitions',
+          {
+            data: {
+              name: 'unauthorizedTest',
+              description: 'Should not be created',
+              entityType: 'COLUMN',
+              testPlatforms: ['OpenMetadata'],
+            },
+          }
+        );
+
+        // Verify the request failed with 403 Forbidden
+        expect(createResponse.status()).toBe(403);
+      }
+    );
+
+    test(
+      'should prevent unauthorized users from deleting test definitions via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#delete_testDefinitionWithEditAllOnly_403'
+      ),
+      async ({ dataStewardPage, adminPage }) => {
+        await redirectToHomePage(dataStewardPage);
+        await redirectToHomePage(adminPage);
+        const { apiContext } = await getApiContext(dataStewardPage);
+        const { apiContext: adminApiContext } = await getApiContext(adminPage);
+
+        const createResponse = await adminApiContext.post(
+          '/api/v1/dataQuality/testDefinitions',
+          {
+            data: {
+              name: `unauthorizedTest${uuid()}`,
+              description: `unauthorizedTest`,
+              entityType: 'COLUMN',
+              testPlatforms: ['OpenMetadata'],
+            },
+          }
+        );
+
+        const data = await createResponse.json();
+
+        // Try to delete the test definition (should fail - no Delete permission)
+        const deleteResponse = await apiContext.delete(
+          `/api/v1/dataQuality/testDefinitions/${data.id}`
+        );
+
+        // Verify the request failed with 403 Forbidden
+        expect(deleteResponse.status()).toBe(403);
+      }
+    );
+
+    test(
+      'should prevent all users from modifying system test definition entity type via API',
+      migratedTo.javaIT(
+        'TestDefinitionResourceIT#patch_systemTestDefinitionEntityType_400'
+      ),
+      async ({ adminPage }) => {
+        await redirectToHomePage(adminPage);
+        const { apiContext } = await getApiContext(adminPage);
+
+        // Get a system test definition via API directly to ensure we find one
+        const response = await apiContext.get(
+          '/api/v1/dataQuality/testDefinitions?limit=100&testPlatform=OpenMetadata'
+        );
+        expect(response.ok()).toBeTruthy();
+        const data = await response.json();
+
+        // Find a system test definition with COLUMN entity type
+        const systemTestDef = data.data.find(
+          (def: { provider: string; entityType: string }) =>
+            def.provider === 'system' && def.entityType === 'COLUMN'
+        );
+
+        // Ensure we found one to test against
+        if (!systemTestDef) {
+          throw new Error(
+            'System test definition with COLUMN entity type not found'
+          );
         }
-      );
 
-      // Verify the request failed with 403 Forbidden
-      expect(createResponse.status()).toBe(403);
-    });
+        const { id } = systemTestDef;
 
-    test('should prevent unauthorized users from deleting test definitions via API', async ({
-      dataStewardPage,
-      adminPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
-      await redirectToHomePage(adminPage);
-      const { apiContext } = await getApiContext(dataStewardPage);
-      const { apiContext: adminApiContext } = await getApiContext(adminPage);
+        // Try to patch the test definition to change entity type (should fail even for admin)
+        const patchResponse = await apiContext.patch(
+          `/api/v1/dataQuality/testDefinitions/${id}`,
+          {
+            data: [
+              {
+                op: 'replace',
+                path: '/entityType',
+                value: 'TABLE',
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
 
-      const createResponse = await adminApiContext.post(
-        '/api/v1/dataQuality/testDefinitions',
-        {
-          data: {
-            name: `unauthorizedTest${uuid()}`,
-            description: `unauthorizedTest`,
-            entityType: 'COLUMN',
-            testPlatforms: ['OpenMetadata'],
-          },
-        }
-      );
+        // Verify the request failed with 400 Bad Request
+        expect(patchResponse.status()).toBe(400);
 
-      const data = await createResponse.json();
+        const errorBody = await patchResponse.json();
 
-      // Try to delete the test definition (should fail - no Delete permission)
-      const deleteResponse = await apiContext.delete(
-        `/api/v1/dataQuality/testDefinitions/${data.id}`
-      );
-
-      // Verify the request failed with 403 Forbidden
-      expect(deleteResponse.status()).toBe(403);
-    });
-
-    test('should prevent all users from modifying system test definition entity type via API', async ({
-      adminPage,
-    }) => {
-      await redirectToHomePage(adminPage);
-      const { apiContext } = await getApiContext(adminPage);
-
-      // Get a system test definition via API directly to ensure we find one
-      const response = await apiContext.get(
-        '/api/v1/dataQuality/testDefinitions?limit=100&testPlatform=OpenMetadata'
-      );
-      expect(response.ok()).toBeTruthy();
-      const data = await response.json();
-
-      // Find a system test definition with COLUMN entity type
-      const systemTestDef = data.data.find(
-        (def: { provider: string; entityType: string }) =>
-          def.provider === 'system' && def.entityType === 'COLUMN'
-      );
-
-      // Ensure we found one to test against
-      if (!systemTestDef) {
-        throw new Error(
-          'System test definition with COLUMN entity type not found'
+        expect(errorBody.message).toContain(
+          'System test definitions cannot have their entity type modified'
         );
       }
-
-      const { id } = systemTestDef;
-
-      // Try to patch the test definition to change entity type (should fail even for admin)
-      const patchResponse = await apiContext.patch(
-        `/api/v1/dataQuality/testDefinitions/${id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/entityType',
-              value: 'TABLE',
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
-
-      // Verify the request failed with 400 Bad Request
-      expect(patchResponse.status()).toBe(400);
-
-      const errorBody = await patchResponse.json();
-
-      expect(errorBody.message).toContain(
-        'System test definitions cannot have their entity type modified'
-      );
-    });
+    );
   }
 );

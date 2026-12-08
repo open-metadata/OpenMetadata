@@ -7,7 +7,6 @@ import static org.openmetadata.service.search.SearchUtils.getEntityRelationshipD
 import static org.openmetadata.service.util.AwsCredentialsUtil.buildCredentialsProvider;
 import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabled;
 
-import jakarta.json.JsonObject;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
@@ -32,7 +31,6 @@ import org.apache.hc.client5.http.ssl.ClientTlsStrategyBuilder;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
-import org.jetbrains.annotations.NotNull;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
@@ -42,18 +40,12 @@ import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
-import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
-import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
-import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
-import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.service.configuration.elasticsearch.AwsConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
-import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.utils.ResultList;
@@ -62,16 +54,19 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
-import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
+import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
+import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.SearchUtils;
@@ -132,6 +127,7 @@ public class OpenSearchClient implements SearchClient {
   private final OpenSearchAggregationManager aggregationManager;
   private final OpenSearchDataInsightAggregatorManager dataInsightAggregatorManager;
   private final OpenSearchSearchManager searchManager;
+  private final SearchEngine searchEngine;
 
   private final NLQService nlqService;
 
@@ -171,6 +167,18 @@ public class OpenSearchClient implements SearchClient {
         new OpenSearchDataInsightAggregatorManager(newClient, rbacConditionEvaluator);
     searchManager =
         new OpenSearchSearchManager(newClient, rbacConditionEvaluator, clusterAlias, nlqService);
+    searchEngine =
+        new OpenSearchEngine(searchManager, aggregationManager, dataInsightAggregatorManager);
+  }
+
+  @Override
+  public SearchEngine searchEngine() {
+    return searchEngine;
+  }
+
+  @Override
+  public RBACConditionEvaluator getRbacConditionEvaluator() {
+    return rbacConditionEvaluator;
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(
@@ -236,6 +244,11 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public Object getLowLevelClient() {
     return MeteredOpenSearchTransport.unwrap(transport);
+  }
+
+  @Override
+  public SearchQueryDsl getQueryDsl() {
+    return new OpenSearchQueryDsl(newClient._transport().jsonpMapper());
   }
 
   @Override
@@ -344,101 +357,25 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return searchManager.search(request, subjectContext);
-  }
-
-  @Override
-  public SearchResultListMapper searchForExport(
-      SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return searchManager.searchForExport(request, subjectContext);
-  }
-
-  @Override
   public SearchResultListMapper searchSimilarContextMemories(
       String text, String filterJson, int size) throws IOException {
     return searchManager.searchSimilarContextMemories(text, filterJson, size);
   }
 
   @Override
-  public Response previewSearch(
-      SearchRequest request, SubjectContext subjectContext, SearchSettings searchSettings)
-      throws IOException {
-    return searchManager.previewSearch(request, subjectContext, searchSettings);
+  public Response searchWithNLQ(SearchRequest request, AccessScope scope) {
+    return searchManager.searchWithNLQ(request, scope);
   }
 
   @Override
-  public Response searchWithNLQ(SearchRequest request, SubjectContext subjectContext) {
-    return searchManager.searchWithNLQ(request, subjectContext);
-  }
-
-  @Override
-  public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
+  public Response searchWithDirectQuery(SearchRequest request, AccessScope scope)
       throws IOException {
-    return searchManager.searchWithDirectQuery(request, subjectContext);
+    return searchManager.searchWithDirectQuery(request, scope);
   }
 
   @Override
   public Response getDocByID(String indexName, String entityId) throws IOException {
     return entityManager.getDocByID(indexName, entityId);
-  }
-
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString)
-      throws IOException {
-    return searchManager.listWithOffset(
-        filter, limit, offset, index, searchSortFilter, q, queryString);
-  }
-
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString,
-      SubjectContext subjectContext,
-      List<ContextMemoryStatus> memoryStatuses)
-      throws IOException {
-    return searchManager.listWithOffset(
-        filter,
-        limit,
-        offset,
-        index,
-        searchSortFilter,
-        q,
-        queryString,
-        subjectContext,
-        memoryStatuses);
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter)
-      throws IOException {
-    return searchManager.listWithDeepPagination(
-        index, query, filter, fields, searchSortFilter, size, searchAfter);
-  }
-
-  @Override
-  public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
-      throws IOException {
-    return searchManager.searchBySourceUrl(sourceUrl, subjectContext);
   }
 
   @Override
@@ -529,14 +466,9 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn,
-      int upstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      SubjectContext subjectContext)
+      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
@@ -548,117 +480,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Response searchByField(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      SubjectContext subjectContext)
-      throws IOException {
-    return searchManager.searchByField(
-        fieldName, fieldValue, index, deleted, from, size, subjectContext);
-  }
-
-  @Override
-  public Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchManager.searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits);
-  }
-
-  @Override
-  public Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchManager.searchByTerms(
-        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
-  }
-
-  @Override
   public boolean isFieldMappedInIndex(String index, String fieldPath) throws IOException {
     return searchManager.isFieldMappedInIndex(index, fieldPath);
-  }
-
-  @Override
-  public Response getEntityTypeCounts(SearchRequest request, String index) throws IOException {
-    return searchManager.getEntityTypeCounts(request, index, null);
-  }
-
-  @Override
-  public Response getEntityTypeCounts(
-      SearchRequest request, String index, SubjectContext subjectContext) throws IOException {
-    return searchManager.getEntityTypeCounts(request, index, subjectContext);
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request) throws IOException {
-    return aggregationManager.aggregate(request);
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request, SubjectContext subjectContext)
-      throws IOException {
-    return aggregationManager.aggregate(request, subjectContext);
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query, String index, SearchAggregation aggregationMetadata) throws IOException {
-    return aggregationManager.genericAggregation(query, index, aggregationMetadata);
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query,
-      String index,
-      SearchAggregation aggregationMetadata,
-      SubjectContext subjectContext)
-      throws IOException {
-    return aggregationManager.genericAggregation(query, index, aggregationMetadata, subjectContext);
-  }
-
-  @Override
-  public JsonObject aggregate(
-      String query, String index, SearchAggregation searchAggregation, String filter)
-      throws IOException {
-    return aggregationManager.aggregate(query, index, searchAggregation, filter);
-  }
-
-  @Override
-  public JsonObject aggregate(
-      String query,
-      String index,
-      SearchAggregation searchAggregation,
-      String filter,
-      SubjectContext subjectContext)
-      throws IOException {
-    return aggregationManager.aggregate(query, index, searchAggregation, filter, subjectContext);
   }
 
   @Override
@@ -926,24 +749,6 @@ public class OpenSearchClient implements SearchClient {
     return dataInsightAggregatorManager.fetchDIChartFields();
   }
 
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart, long start, long end, boolean live)
-      throws IOException {
-    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live);
-  }
-
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart,
-      long start,
-      long end,
-      boolean live,
-      SubjectContext caller)
-      throws IOException {
-    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live, caller);
-  }
-
   /**
    * Parses the host string for AwsSdk2Transport. Strips protocol prefix, trailing slash, handles
    * comma-separated hosts (uses first), and removes port. AwsSdk2Transport expects a bare hostname.
@@ -1072,13 +877,9 @@ public class OpenSearchClient implements SearchClient {
 
             httpClientBuilder.useSystemProperties();
 
-            // httpclient5 5.6.0 turned on automatic gzip decompression in the async client
-            // pipeline by default. opensearch-java's ApacheHttpClient5Transport also
-            // decompresses the response body itself, so leaving both enabled makes the second
-            // pass run on already-inflated bytes and throws
-            // "java.util.zip.ZipException: Not in GZIP format" out of LazyDecompressingInputStream.
-            // Disable at the transport layer and let opensearch-java own decompression.
-            httpClientBuilder.disableContentCompression();
+            // Leave httpclient5's automatic gzip decompression on: since opensearch-java 3.6 the
+            // ApacheHttpClient5Transport no longer inflates responses itself, so disabling it here
+            // hands gzip bytes to the JSON parser.
 
             return httpClientBuilder;
           });
@@ -1366,30 +1167,17 @@ public class OpenSearchClient implements SearchClient {
   @Override
   @lombok.SneakyThrows
   public ResultList<PageHierarchy> listPageHierarchy(
-      String parentFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    return listPageHierarchy(parentFqn, pageType, sortFilter, offset, limit, null);
-  }
-
-  @Override
-  @lombok.SneakyThrows
-  public ResultList<PageHierarchy> listPageHierarchy(
       String parentFqn,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
+      AccessScope scope) {
+    SubjectContext caller = scope.subjectOrNull();
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
     return getPageHierarchyFromSearch(pages, sortFilter, offset, limit);
-  }
-
-  @Override
-  @lombok.SneakyThrows
-  public ResultList<PageHierarchy> listPageHierarchyForActivePage(
-      String activeFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    return listPageHierarchyForActivePage(activeFqn, pageType, sortFilter, offset, limit, null);
   }
 
   @Override
@@ -1400,7 +1188,8 @@ public class OpenSearchClient implements SearchClient {
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
+      AccessScope scope) {
+    SubjectContext caller = scope.subjectOrNull();
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQueryForActivePage(activeFqn, pageType),

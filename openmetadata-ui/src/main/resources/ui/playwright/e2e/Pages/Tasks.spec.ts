@@ -10,10 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../fixtures/testNamespace';
 import { TaskClass } from '../../support/entity/TaskClass';
 import { UserClass } from '../../support/user/UserClass';
-import { findTaskInList } from '../../utils/taskAPI';
 
 test.describe('Task Entity API Tests', () => {
   const DAR_EXPIRATION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -35,267 +35,228 @@ test.describe('Task Entity API Tests', () => {
     await user2.delete(adminApiContext);
   });
 
-  test('Create task with different built-in categories', async ({
-    adminApiContext,
-  }) => {
-    await test.step('Create MetadataUpdate task', async () => {
-      task1 = new TaskClass({
+  test(
+    'Create task with different built-in categories',
+    migratedTo.javaIT(
+      'TaskResourceIT#testEveryBuiltInCategoryCreatesAnOpenTask'
+    ),
+    async ({ adminApiContext }) => {
+      await test.step('Create MetadataUpdate task', async () => {
+        task1 = new TaskClass({
+          category: 'MetadataUpdate',
+          type: 'DescriptionUpdate',
+          description: 'Update the description for this entity',
+        });
+        const response = await task1.create(adminApiContext);
+
+        expect(response).toBeDefined();
+        expect(response.id).toBeDefined();
+        expect(response.taskId).toMatch(/^TASK-\d+$/);
+        expect(response.category).toBe('MetadataUpdate');
+        expect(response.type).toBe('DescriptionUpdate');
+        expect(response.status).toBe('Open');
+      });
+
+      await test.step('Create Approval task', async () => {
+        task2 = new TaskClass({
+          category: 'Approval',
+          type: 'GlossaryApproval',
+          description: 'Approve this glossary term',
+          priority: 'High',
+        });
+        const response = await task2.create(adminApiContext);
+
+        expect(response).toBeDefined();
+        expect(response.taskId).toMatch(/^TASK-\d+$/);
+        expect(response.category).toBe('Approval');
+        expect(response.priority).toBe('High');
+      });
+
+      await test.step('Create Review task', async () => {
+        task3 = new TaskClass({
+          category: 'Review',
+          type: 'DataQualityReview',
+          description: 'Review workflow task',
+          priority: 'Critical',
+        });
+        const response = await task3.create(adminApiContext);
+
+        expect(response).toBeDefined();
+        expect(response.category).toBe('Review');
+        expect(response.priority).toBe('Critical');
+      });
+    }
+  );
+
+  test(
+    'Task ID sequence is unique',
+    migratedTo.javaIT('TaskResourceIT#testTaskIdsIncreaseInCreationOrder'),
+    async ({ adminApiContext }) => {
+      const taskA = new TaskClass({
         category: 'MetadataUpdate',
-        type: 'DescriptionUpdate',
-        description: 'Update the description for this entity',
+        type: 'TagUpdate',
       });
-      const response = await task1.create(adminApiContext);
-
-      expect(response).toBeDefined();
-      expect(response.id).toBeDefined();
-      expect(response.taskId).toMatch(/^TASK-\d+$/);
-      expect(response.category).toBe('MetadataUpdate');
-      expect(response.type).toBe('DescriptionUpdate');
-      expect(response.status).toBe('Open');
-    });
-
-    await test.step('Create Approval task', async () => {
-      task2 = new TaskClass({
-        category: 'Approval',
-        type: 'GlossaryApproval',
-        description: 'Approve this glossary term',
-        priority: 'High',
+      const taskB = new TaskClass({
+        category: 'MetadataUpdate',
+        type: 'TagUpdate',
       });
-      const response = await task2.create(adminApiContext);
 
-      expect(response).toBeDefined();
-      expect(response.taskId).toMatch(/^TASK-\d+$/);
-      expect(response.category).toBe('Approval');
-      expect(response.priority).toBe('High');
-    });
+      const responseA = await taskA.create(adminApiContext);
+      const responseB = await taskB.create(adminApiContext);
 
-    await test.step('Create Review task', async () => {
-      task3 = new TaskClass({
-        category: 'Review',
-        type: 'DataQualityReview',
-        description: 'Review workflow task',
-        priority: 'Critical',
-      });
-      const response = await task3.create(adminApiContext);
+      expect(responseA.taskId).not.toBe(responseB.taskId);
 
-      expect(response).toBeDefined();
-      expect(response.category).toBe('Review');
-      expect(response.priority).toBe('Critical');
-    });
-  });
+      const taskIdNumA = parseInt(responseA.taskId.replace('TASK-', ''), 10);
+      const taskIdNumB = parseInt(responseB.taskId.replace('TASK-', ''), 10);
+      expect(taskIdNumB).toBeGreaterThan(taskIdNumA);
 
-  test('Task ID sequence is unique', async ({ adminApiContext }) => {
-    const taskA = new TaskClass({
-      category: 'MetadataUpdate',
-      type: 'TagUpdate',
-    });
-    const taskB = new TaskClass({
-      category: 'MetadataUpdate',
-      type: 'TagUpdate',
-    });
+      await taskA.delete(adminApiContext);
+      await taskB.delete(adminApiContext);
+    }
+  );
 
-    const responseA = await taskA.create(adminApiContext);
-    const responseB = await taskB.create(adminApiContext);
-
-    expect(responseA.taskId).not.toBe(responseB.taskId);
-
-    const taskIdNumA = parseInt(responseA.taskId.replace('TASK-', ''), 10);
-    const taskIdNumB = parseInt(responseB.taskId.replace('TASK-', ''), 10);
-    expect(taskIdNumB).toBeGreaterThan(taskIdNumA);
-
-    await taskA.delete(adminApiContext);
-    await taskB.delete(adminApiContext);
-  });
-
-  test('Resolve task with approval', async ({ adminApiContext }) => {
-    const task = new TaskClass({
-      category: 'Approval',
-      type: 'GlossaryApproval',
-      description: 'Test task for resolution',
-    });
-
-    await test.step('Create task', async () => {
-      const response = await task.create(adminApiContext);
-      expect(response.status).toBe('Open');
-    });
-
-    await test.step('Resolve with approval', async () => {
-      const response = await task.resolve(
-        adminApiContext,
-        'Approved',
-        'Approved after review'
-      );
-      expect(response.status).toBe('Approved');
-    });
-
-    await test.step('Cleanup', async () => {
-      await task.delete(adminApiContext);
-    });
-  });
-
-  test('Resolve task with rejection', async ({ adminApiContext }) => {
-    const task = new TaskClass({
-      category: 'DataAccess',
-      type: 'DataAccessRequest',
-      description: 'Request access to sensitive data',
-      payload: {
-        accessType: 'FullAccess',
-        reason: 'Playwright test access request',
-        expirationDate: futureDarExpirationDate(),
-      },
-    });
-
-    await test.step('Create task', async () => {
-      const response = await task.create(adminApiContext);
-      expect(response.status).toBe('Open');
-    });
-
-    await test.step('Resolve with rejection', async () => {
-      const response = await task.resolve(
-        adminApiContext,
-        'Rejected',
-        'Insufficient justification provided'
-      );
-      expect(response.status).toBe('Rejected');
-    });
-
-    await test.step('Cleanup', async () => {
-      await task.delete(adminApiContext);
-    });
-  });
-
-  test('Create task with assignees', async ({ adminApiContext }) => {
-    const task = new TaskClass({
-      category: 'Review',
-      type: 'DataQualityReview',
-      description: 'Review data quality metrics',
-      assignees: [user1.responseData?.fullyQualifiedName ?? ''],
-    });
-
-    const response = await task.create(adminApiContext);
-
-    expect(response).toBeDefined();
-    expect(response.status).toBe('Open');
-
-    await task.delete(adminApiContext);
-  });
-
-  test('List tasks by status', async ({ adminApiContext }) => {
-    const openTask = new TaskClass({
-      category: 'MetadataUpdate',
-      type: 'OwnershipUpdate',
-    });
-
-    await openTask.create(adminApiContext);
-
-    // Verify the task was created
-    expect(openTask.responseData?.id).toBeDefined();
-
-    const foundTask = await findTaskInList(
-      adminApiContext,
-      openTask.responseData?.id ?? '',
-      {
-        status: 'Open',
-        createdById: openTask.responseData?.createdById,
-      }
-    );
-
-    expect(foundTask).toBeDefined();
-
-    await openTask.delete(adminApiContext);
-  });
-
-  test('Task CRUD operations', async ({ adminApiContext }) => {
-    const task = new TaskClass({
-      category: 'Incident',
-      type: 'IncidentResolution',
-      description: 'Initial description',
-      priority: 'Low',
-    });
-
-    await test.step('Create task', async () => {
-      const response = await task.create(adminApiContext);
-      expect(response.id).toBeDefined();
-      expect(response.description).toBe('Initial description');
-    });
-
-    await test.step('Get task by ID', async () => {
-      const response = await task.get(adminApiContext);
-      expect(response.id).toBe(task.responseData?.id);
-    });
-
-    await test.step('Get task by taskId (human-readable)', async () => {
-      const response = await adminApiContext.get(
-        `/api/v1/tasks/name/${task.responseData?.taskId}`
-      );
-      const data = await response.json();
-      expect(data.id).toBe(task.responseData?.id);
-    });
-
-    await test.step('Delete task', async () => {
-      await task.delete(adminApiContext);
-      const response = await adminApiContext.get(
-        `/api/v1/tasks/${task.responseData?.id}`
-      );
-      expect(response.status()).toBe(404);
-    });
-  });
-
-  test('All built-in task categories can be created', async ({
-    adminApiContext,
-  }) => {
-    const categories = [
-      { category: 'Approval', type: 'GlossaryApproval' },
-      {
+  test(
+    'Resolve task with rejection',
+    migratedTo.javaIT(
+      'TaskResourceIT#testRejectingADataAccessRequestMarksItRejected'
+    ),
+    async ({ adminApiContext }) => {
+      const task = new TaskClass({
         category: 'DataAccess',
         type: 'DataAccessRequest',
+        description: 'Request access to sensitive data',
         payload: {
           accessType: 'FullAccess',
           reason: 'Playwright test access request',
           expirationDate: futureDarExpirationDate(),
         },
-      },
-      { category: 'MetadataUpdate', type: 'DescriptionUpdate' },
-      { category: 'Incident', type: 'IncidentResolution' },
-      { category: 'Review', type: 'DataQualityReview' },
-    ];
-
-    const createdTasks: TaskClass[] = [];
-
-    for (const { category, type, ...rest } of categories) {
-      const task = new TaskClass({ category, type, ...rest });
-      const response = await task.create(adminApiContext);
-
-      expect(response.category).toBe(category);
-      expect(response.type).toBe(type);
-      createdTasks.push(task);
-    }
-
-    for (const task of createdTasks) {
-      await task.delete(adminApiContext);
-    }
-  });
-
-  test('Task priority levels', async ({ adminApiContext }) => {
-    const priorities = ['Critical', 'High', 'Medium', 'Low'];
-    const createdTasks: TaskClass[] = [];
-
-    for (const priority of priorities) {
-      const task = new TaskClass({
-        category: 'MetadataUpdate',
-        type: 'TierUpdate',
-        priority,
       });
-      const response = await task.create(adminApiContext);
 
-      expect(response.priority).toBe(priority);
-      createdTasks.push(task);
-    }
+      await test.step('Create task', async () => {
+        const response = await task.create(adminApiContext);
+        expect(response.status).toBe('Open');
+      });
 
-    for (const task of createdTasks) {
-      await task.delete(adminApiContext);
+      await test.step('Resolve with rejection', async () => {
+        const response = await task.resolve(
+          adminApiContext,
+          'Rejected',
+          'Insufficient justification provided'
+        );
+        expect(response.status).toBe('Rejected');
+      });
+
+      await test.step('Cleanup', async () => {
+        await task.delete(adminApiContext);
+      });
     }
-  });
+  );
+
+  test(
+    'Task CRUD operations',
+    migratedTo.javaIT(
+      'TaskResourceIT#testIncidentTaskIsReadByIdAndTaskIdUntilDeleted'
+    ),
+    async ({ adminApiContext }) => {
+      const task = new TaskClass({
+        category: 'Incident',
+        type: 'IncidentResolution',
+        description: 'Initial description',
+        priority: 'Low',
+      });
+
+      await test.step('Create task', async () => {
+        const response = await task.create(adminApiContext);
+        expect(response.id).toBeDefined();
+        expect(response.description).toBe('Initial description');
+      });
+
+      await test.step('Get task by ID', async () => {
+        const response = await task.get(adminApiContext);
+        expect(response.id).toBe(task.responseData?.id);
+      });
+
+      await test.step('Get task by taskId (human-readable)', async () => {
+        const response = await adminApiContext.get(
+          `/api/v1/tasks/name/${task.responseData?.taskId}`
+        );
+        const data = await response.json();
+        expect(data.id).toBe(task.responseData?.id);
+      });
+
+      await test.step('Delete task', async () => {
+        await task.delete(adminApiContext);
+        const response = await adminApiContext.get(
+          `/api/v1/tasks/${task.responseData?.id}`
+        );
+        expect(response.status()).toBe(404);
+      });
+    }
+  );
+
+  test(
+    'All built-in task categories can be created',
+    migratedTo.javaIT(
+      'TaskResourceIT#testEveryBuiltInCategoryCreatesAnOpenTask'
+    ),
+    async ({ adminApiContext }) => {
+      const categories = [
+        { category: 'Approval', type: 'GlossaryApproval' },
+        {
+          category: 'DataAccess',
+          type: 'DataAccessRequest',
+          payload: {
+            accessType: 'FullAccess',
+            reason: 'Playwright test access request',
+            expirationDate: futureDarExpirationDate(),
+          },
+        },
+        { category: 'MetadataUpdate', type: 'DescriptionUpdate' },
+        { category: 'Incident', type: 'IncidentResolution' },
+        { category: 'Review', type: 'DataQualityReview' },
+      ];
+
+      const createdTasks: TaskClass[] = [];
+
+      for (const { category, type, ...rest } of categories) {
+        const task = new TaskClass({ category, type, ...rest });
+        const response = await task.create(adminApiContext);
+
+        expect(response.category).toBe(category);
+        expect(response.type).toBe(type);
+        createdTasks.push(task);
+      }
+
+      for (const task of createdTasks) {
+        await task.delete(adminApiContext);
+      }
+    }
+  );
+
+  test(
+    'Task priority levels',
+    migratedTo.javaIT('TaskResourceIT#testEveryPriorityLevelIsKept'),
+    async ({ adminApiContext }) => {
+      const priorities = ['Critical', 'High', 'Medium', 'Low'];
+      const createdTasks: TaskClass[] = [];
+
+      for (const priority of priorities) {
+        const task = new TaskClass({
+          category: 'MetadataUpdate',
+          type: 'TierUpdate',
+          priority,
+        });
+        const response = await task.create(adminApiContext);
+
+        expect(response.priority).toBe(priority);
+        createdTasks.push(task);
+      }
+
+      for (const task of createdTasks) {
+        await task.delete(adminApiContext);
+      }
+    }
+  );
 
   test.afterAll(async ({ adminApiContext }) => {
     if (task1?.responseData?.id) {

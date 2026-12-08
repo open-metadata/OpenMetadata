@@ -14,16 +14,15 @@
 import { User01 } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { TERM_ADMIN } from '../../../constants/constants';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getUserRoleRefs } from '../../../utils/UserRoleUtils';
 import { UserRolesProps } from './UserPopOverCard.interface';
 
 export const UserRoles = React.memo(({ user }: UserRolesProps) => {
-  const roles = user?.roles;
-  const isAdmin = user?.isAdmin;
   const { t } = useTranslation();
+  const roles = getUserRoleRefs(user ?? {}, t('label.admin-superuser'));
 
-  return roles?.length ? (
+  return roles.length ? (
     <div className="m-t-xs">
       <p className="d-flex items-center">
         <User01 size={16} />
@@ -33,11 +32,6 @@ export const UserRoles = React.memo(({ user }: UserRolesProps) => {
       </p>
 
       <span className="d-flex flex-wrap m-t-xss">
-        {isAdmin && (
-          <span className="bg-grey rounded-4 p-x-xs text-xs m-b-xss">
-            {TERM_ADMIN}
-          </span>
-        )}
         {roles.map((role) => (
           <span
             className="bg-grey rounded-4 p-x-xs text-xs m-b-xss"

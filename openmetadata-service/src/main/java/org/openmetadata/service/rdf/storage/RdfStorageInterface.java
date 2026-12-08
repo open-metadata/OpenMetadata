@@ -3,6 +3,7 @@ package org.openmetadata.service.rdf.storage;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -20,6 +21,7 @@ import org.apache.jena.sparql.modify.request.UpdateDrop;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.service.rdf.RdfWriteMode;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Interface for remote RDF storage implementations.
@@ -185,6 +187,22 @@ public interface RdfStorageInterface extends AutoCloseable {
    * Delete an entity from the RDF store
    */
   void deleteEntity(String entityType, UUID entityId);
+
+  /**
+   * Execute a SPARQL query scoped by an explicit {@link AccessScope}. Backends enforcing Policy AST
+   * pushdown (such as {@link JenaFusekiStorage}) override this method; the default fails closed for
+   * non-admin user scopes so unsupported stores can never silently execute unfiltered user queries.
+   */
+  default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
+    if (scope.requiresUserPolicyPushdown()) {
+      throw new RdfStorageUnsupportedException(
+          "RDF storage backend "
+              + getClass().getSimpleName()
+              + " does not support Policy AST pushdown for non-admin SPARQL queries");
+    }
+    return executeSparqlQuery(sparqlQuery, format);
+  }
 
   /**
    * Execute a SPARQL query and return results in the specified format

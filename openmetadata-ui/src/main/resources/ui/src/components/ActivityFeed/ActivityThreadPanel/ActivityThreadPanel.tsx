@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 
 import classNames from 'classnames';
-import { FC, useEffect, useState } from 'react';
+import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   FEED_DRAWER_WIDTH,
@@ -33,12 +33,9 @@ const ActivityThreadPanel: FC<ActivityThreadPanelProp> = ({
   className,
   onCancel,
   open,
-  initialView = 'conversations',
 }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<PanelTab>(
-    initialView === 'conversations' ? PanelTab.CONVERSATIONS : PanelTab.TASKS
-  );
+  const [activeTab, setActiveTab] = useState<PanelTab>(PanelTab.CONVERSATIONS);
 
   // Keeps an unsent conversation or task draft when switching tabs.
   const visitedTabs = useVisitedTabs(activeTab);
@@ -46,12 +43,6 @@ const ActivityThreadPanel: FC<ActivityThreadPanelProp> = ({
   const onTabChange = (key: string) => {
     setActiveTab(key as PanelTab);
   };
-
-  useEffect(() => {
-    setActiveTab(
-      initialView === 'conversations' ? PanelTab.CONVERSATIONS : PanelTab.TASKS
-    );
-  }, [initialView]);
 
   // Popup portals belong to the drawer even though they render outside its DOM tree.
   return (

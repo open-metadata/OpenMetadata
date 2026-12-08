@@ -52,6 +52,8 @@ import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
@@ -322,7 +324,10 @@ public class ReindexingUtil {
             .withSortOrder("desc")
             .withIncludeSourceFields(new ArrayList<>());
     List<EntityReference> entities = new ArrayList<>();
-    Response response = Entity.getSearchRepository().search(searchRequest, null);
+    Response response =
+        Entity.getSearchRepository()
+            .getSearchGateway()
+            .search(searchRequest, AccessScope.system(SystemReason.SEARCH_REINDEXING));
     String json = (String) response.getEntity();
 
     for (Iterator<JsonNode> it =
@@ -383,5 +388,13 @@ public class ReindexingUtil {
 
   public static String escapeDoubleQuotes(String str) {
     return str.replace("\"", "\\\"");
+  }
+
+  /**
+   * Escapes a value for a double-quoted query_string phrase, where a backslash is itself an escape:
+   * a term named {@code o\'brien} must be searched as {@code o\\'brien} to match.
+   */
+  public static String escapeQueryStringPhrase(String str) {
+    return escapeDoubleQuotes(str.replace("\\", "\\\\"));
   }
 }

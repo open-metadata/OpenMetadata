@@ -17,6 +17,7 @@ import {
   ECustomizedGovernance,
   EntityTabs,
 } from '../../constant/customizeDetail';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test as base } from '../../support/fixtures/isolatedUser';
@@ -187,213 +188,548 @@ test.describe(
       await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
     });
 
-    test('should show all the customize options', async ({ adminPage }) => {
-      await expect(
-        adminPage.getByText('Navigation', { exact: true })
-      ).toBeVisible();
-      await expect(adminPage.getByText('Home Page')).toBeVisible();
-      await expect(adminPage.getByText('Governance')).toBeVisible();
-      await expect(adminPage.getByText('Data Assets')).toBeVisible();
-    });
-
-    test('should show all the data assets customize options', async ({
-      adminPage,
-    }) => {
-      await adminPage.getByText('Data Assets').click();
-
-      for (const type of Object.values(ECustomizedDataAssets)) {
+    test(
+      'should show all the customize options',
+      migratedTo.browser(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
         await expect(
-          adminPage
-            .getByTestId('customize-ui-options')
-            .getByText(type, { exact: true })
+          adminPage.getByText('Navigation', { exact: true })
         ).toBeVisible();
+        await expect(adminPage.getByText('Home Page')).toBeVisible();
+        await expect(adminPage.getByText('Governance')).toBeVisible();
+        await expect(adminPage.getByText('Data Assets')).toBeVisible();
       }
-    });
+    );
 
-    test('should show all the governance customize options', async ({
-      adminPage,
-    }) => {
-      await adminPage.getByText('Governance').click();
+    test(
+      'should show all the data assets customize options',
+      migratedTo.browser(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        await adminPage.getByText('Data Assets').click();
 
-      for (const type of Object.values(ECustomizedGovernance)) {
-        await expect(
-          adminPage
-            .getByTestId('customize-ui-options')
-            .getByText(type, { exact: true })
-        ).toBeVisible();
+        for (const type of Object.values(ECustomizedDataAssets)) {
+          await expect(
+            adminPage
+              .getByTestId('customize-ui-options')
+              .getByText(type, { exact: true })
+          ).toBeVisible();
+        }
       }
-    });
+    );
 
-    test('Navigation check default state', async ({ adminPage }) => {
-      await adminPage.getByText('Navigation', { exact: true }).click();
-      await checkDefaultStateForNavigationTree(adminPage);
-    });
+    test(
+      'should show all the governance customize options',
+      migratedTo.browser(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        await adminPage.getByText('Governance').click();
 
-    test('customize navigation should work', async ({
-      adminPage,
-      userPage,
-    }) => {
-      test.slow();
+        for (const type of Object.values(ECustomizedGovernance)) {
+          await expect(
+            adminPage
+              .getByTestId('customize-ui-options')
+              .getByText(type, { exact: true })
+          ).toBeVisible();
+        }
+      }
+    );
 
-      const personaListResponse =
-        adminPage.waitForResponse(`/api/v1/personas?*`);
-      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-      await personaListResponse;
-      await navigateToPersonaWithPagination(
-        adminPage,
-        navigationPersona.data.name,
-        true
-      );
-      await adminPage.getByText('Navigation', { exact: true }).click();
+    test(
+      'Navigation check default state',
+      migratedTo.browser(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        await adminPage.getByText('Navigation', { exact: true }).click();
+        await checkDefaultStateForNavigationTree(adminPage);
+      }
+    );
 
-      await test.step('hide navigation items and validate with persona', async () => {
-        // Hide Explore
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Explore', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
+    test(
+      'customize navigation should work',
+      migratedTo.split(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx',
+        'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+      ),
+      async ({ adminPage, userPage }) => {
+        test.slow();
 
-        await expect(
-          adminPage
+        const personaListResponse =
+          adminPage.waitForResponse(`/api/v1/personas?*`);
+        await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+        await personaListResponse;
+        await navigateToPersonaWithPagination(
+          adminPage,
+          navigationPersona.data.name,
+          true
+        );
+        await adminPage.getByText('Navigation', { exact: true }).click();
+
+        await test.step('hide navigation items and validate with persona', async () => {
+          // Hide Explore
+          await adminPage
             .getByTestId('page-layout-v1')
             .getByRole('row', { name: 'Explore', exact: true })
-            .getByRole('switch')
-        ).not.toBeChecked();
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
 
-        // Hide Metrics
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Metrics', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Explore', exact: true })
+              .getByRole('switch')
+          ).not.toBeChecked();
 
-        await expect(
-          adminPage
+          // Hide Metrics
+          await adminPage
             .getByTestId('page-layout-v1')
             .getByRole('row', { name: 'Metrics', exact: true })
-            .getByRole('switch')
-        ).not.toBeChecked();
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
 
-        await adminPage.getByTestId('save-button').click();
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Metrics', exact: true })
+              .getByRole('switch')
+          ).not.toBeChecked();
 
-        await toastNotification(
-          adminPage,
-          /^Page layout (created|updated) successfully\.$/
-        );
+          await adminPage.getByTestId('save-button').click();
 
-        // Select navigation persona
-        await userPage.getByTestId('dropdown-profile').click();
+          await toastNotification(
+            adminPage,
+            /^Page layout (created|updated) successfully\.$/
+          );
 
-        const personaMenuItem = userPage.getByRole('menuitem', {
-          name: navigationPersona.responseData.displayName,
+          // Select navigation persona
+          await userPage.getByTestId('dropdown-profile').click();
+
+          const personaMenuItem = userPage.getByRole('menuitem', {
+            name: navigationPersona.responseData.displayName,
+          });
+
+          await expect(personaMenuItem).toBeVisible();
+
+          const personaDocsStore = userPage.waitForResponse(
+            `/api/v1/docStore/name/persona.${getEncodedFqn(
+              navigationPersona.responseData.fullyQualifiedName ?? ''
+            )}*`
+          );
+          await personaMenuItem.click();
+          await personaDocsStore;
+          await waitForAllLoadersToDisappear(userPage);
+          await clickOutside(userPage);
+
+          // Validate changes in navigation tree
+          await validateLeftSidebarWithHiddenItems(userPage, [
+            SidebarItem.EXPLORE,
+            SidebarItem.METRICS,
+          ]);
         });
 
-        await expect(personaMenuItem).toBeVisible();
-
-        const personaDocsStore = userPage.waitForResponse(
-          `/api/v1/docStore/name/persona.${getEncodedFqn(
-            navigationPersona.responseData.fullyQualifiedName ?? ''
-          )}*`
-        );
-        await personaMenuItem.click();
-        await personaDocsStore;
-        await waitForAllLoadersToDisappear(userPage);
-        await clickOutside(userPage);
-
-        // Validate changes in navigation tree
-        await validateLeftSidebarWithHiddenItems(userPage, [
-          SidebarItem.EXPLORE,
-          SidebarItem.METRICS,
-        ]);
-      });
-
-      await test.step('show navigation items and validate with persona', async () => {
-        // Show Explore
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Explore', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
-
-        await expect(
-          adminPage
+        await test.step('show navigation items and validate with persona', async () => {
+          // Show Explore
+          await adminPage
             .getByTestId('page-layout-v1')
             .getByRole('row', { name: 'Explore', exact: true })
-            .getByRole('switch')
-        ).toBeChecked();
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
 
-        // Show Metrics
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Metrics', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Explore', exact: true })
+              .getByRole('switch')
+          ).toBeChecked();
 
-        await expect(
-          adminPage
+          // Show Metrics
+          await adminPage
             .getByTestId('page-layout-v1')
             .getByRole('row', { name: 'Metrics', exact: true })
-            .getByRole('switch')
-        ).toBeChecked();
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
 
-        // Hide Glossary
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Glossary', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Metrics', exact: true })
+              .getByRole('switch')
+          ).toBeChecked();
 
-        await expect(
-          adminPage
+          // Hide Glossary
+          await adminPage
             .getByTestId('page-layout-v1')
             .getByRole('row', { name: 'Glossary', exact: true })
-            .getByRole('switch')
-        ).not.toBeChecked();
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
 
-        // Hide Incident Manager
-        await adminPage
-          .getByTestId('page-layout-v1')
-          .getByRole('row', { name: 'Incident Manager', exact: true })
-          .locator('[data-testid^="navigation-switch-"]')
-          .click();
-        await adminPage.getByTestId('save-button').click();
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Glossary', exact: true })
+              .getByRole('switch')
+          ).not.toBeChecked();
 
-        await toastNotification(
-          adminPage,
-          /^Page layout (created|updated) successfully\.$/
-        );
+          // Hide Incident Manager
+          await adminPage
+            .getByTestId('page-layout-v1')
+            .getByRole('row', { name: 'Incident Manager', exact: true })
+            .locator('[data-testid^="navigation-switch-"]')
+            .click();
+          await adminPage.getByTestId('save-button').click();
 
-        // Select navigation persona
-        await redirectToHomePage(userPage);
-        await userPage.getByTestId('dropdown-profile').click();
+          await toastNotification(
+            adminPage,
+            /^Page layout (created|updated) successfully\.$/
+          );
 
-        const personaMenuItem = userPage.getByRole('menuitem', {
-          name: navigationPersona.responseData.displayName,
+          // Select navigation persona
+          await redirectToHomePage(userPage);
+          await userPage.getByTestId('dropdown-profile').click();
+
+          const personaMenuItem = userPage.getByRole('menuitem', {
+            name: navigationPersona.responseData.displayName,
+          });
+
+          await expect(personaMenuItem).toBeVisible();
+
+          await personaMenuItem.click();
+          await clickOutside(userPage);
+          await waitForAllLoadersToDisappear(userPage);
+
+          // Validate changes in navigation tree
+          await validateLeftSidebarWithHiddenItems(userPage, [
+            SidebarItem.GLOSSARY,
+            SidebarItem.INCIDENT_MANAGER,
+          ]);
         });
-
-        await expect(personaMenuItem).toBeVisible();
-
-        await personaMenuItem.click();
-        await clickOutside(userPage);
-        await waitForAllLoadersToDisappear(userPage);
-
-        // Validate changes in navigation tree
-        await validateLeftSidebarWithHiddenItems(userPage, [
-          SidebarItem.GLOSSARY,
-          SidebarItem.INCIDENT_MANAGER,
-        ]);
-      });
-    });
+      }
+    );
   }
 );
 
 test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
   Object.values(ECustomizedDataAssets).forEach(async (type) => {
-    test(`${type} - customization should work`, async ({
-      adminPage,
-      userPage,
-    }) => {
+    test(
+      `${type} - customization should work`,
+      migratedTo.split(
+        'src/test/browser/customize-page/CustomizeDetailPage.browser.test.tsx',
+        'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+      ),
+      async ({ adminPage, userPage }) => {
+        test.slow();
+
+        let entity:
+          | {
+              create: (context: APIRequestContext) => Promise<unknown>;
+              visitEntityPage: (page: Page) => Promise<unknown>;
+            }
+          | undefined = undefined;
+
+        await test.step('pre-requisite', async () => {
+          entity = getCustomizeDetailsEntity(type);
+          const { apiContext } = await getApiContext(adminPage);
+          // Ensure entity is created
+          await entity.create(apiContext);
+        });
+
+        await test.step(`should show all the tabs & widget as default when no customization is done`, async () => {
+          const personaListResponse = waitForResponseWithStatus(
+            adminPage,
+            (response) => response.url().includes('/api/v1/personas?'),
+            200
+          );
+          await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+          await personaListResponse;
+
+          // Need to find persona card and click as the list might get paginated
+          await navigateToPersonaWithPagination(
+            adminPage,
+            persona.data.name,
+            true
+          );
+
+          await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+          await adminPage.getByText('Data Assets').click();
+          await adminPage
+            .getByTestId('customize-ui-options')
+            .getByText(type, { exact: true })
+            .click();
+
+          await waitForAllLoadersToDisappear(adminPage);
+
+          const expectedTabs = getCustomizeDetailsDefaultTabs(type);
+
+          for (const tabName of expectedTabs) {
+            await expect(
+              adminPage
+                .getByTestId('customize-tab-card')
+                .getByTestId(`tab-${tabName}`)
+            ).toBeVisible();
+          }
+
+          const tabs = adminPage
+            .getByTestId('customize-tab-card')
+            .getByRole('button')
+            .filter({ hasNotText: 'Add Tab' });
+
+          // The tab card has rendered (asserted above), so this one-shot count
+          // reads the final state rather than a still-mounting card.
+          const knowledgeGraphTab = adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-${EntityTabs.KNOWLEDGE_GRAPH}`);
+          const hasKnowledgeGraphTab = (await knowledgeGraphTab.count()) > 0;
+          const expectedTabCount =
+            expectedTabs.length +
+            (hasKnowledgeGraphTab &&
+            !expectedTabs.includes(EntityTabs.KNOWLEDGE_GRAPH)
+              ? 1
+              : 0);
+
+          await expect(tabs).toHaveCount(expectedTabCount);
+        });
+
+        await test.step('apply customization', async () => {
+          await expect(
+            adminPage.locator('#KnowledgePanel\\.Description')
+          ).toBeVisible();
+
+          await adminPage
+            .locator('#KnowledgePanel\\.Description')
+            .getByTestId('remove-widget-button')
+            .click();
+
+          await adminPage.getByTestId('tab-custom_properties').click();
+          await adminPage.getByText('Hide', { exact: true }).click();
+
+          await adminPage.getByRole('button', { name: 'Add tab' }).click();
+
+          await expect(adminPage.getByRole('dialog')).toBeVisible();
+
+          const dialogTextbox = adminPage.getByTestId('add-tab-input');
+          await dialogTextbox.fill('Custom Tab');
+
+          const addButton = adminPage
+            .getByRole('dialog')
+            .getByRole('button', { name: 'Add' });
+
+          await expect(addButton).toBeEnabled();
+          await addButton.click();
+
+          await expect(adminPage.getByTestId('tab-Custom Tab')).toBeVisible();
+          await expect(
+            adminPage.getByText('Customize Custom Tab Widgets')
+          ).toBeVisible();
+
+          await openPlaceholderWidgetPicker(adminPage);
+
+          await adminPage
+            .getByTestId('add-widget-modal')
+            .getByTestId('Description-widget')
+            .click();
+          await adminPage
+            .getByTestId('add-widget-modal')
+            .getByTestId('add-widget-button')
+            .click();
+
+          await expect(adminPage.getByTestId('widget-info-tabs')).toBeHidden();
+          await adminPage.getByTestId('save-button').click();
+
+          await toastNotification(
+            adminPage,
+            /^Page layout (created|updated) successfully\.$/
+          );
+        });
+
+        await test.step('Validate customization', async () => {
+          await redirectToHomePage(userPage);
+
+          await entity?.visitEntityPage(userPage);
+          await waitForAllLoadersToDisappear(userPage);
+
+          await expect(
+            userPage.getByRole('tab', { name: 'Custom Tab' })
+          ).toBeVisible();
+
+          const customTab = userPage
+            .locator('main [role="tablist"]')
+            .last()
+            .getByRole('tab', { name: 'Custom Tab' });
+
+          await customTab.focus();
+          await userPage.keyboard.press('Enter');
+
+          await expect
+            .poll(async () =>
+              userPage.getByTestId(/KnowledgePanel.Description-/).count()
+            )
+            .toBeGreaterThan(0);
+
+          const visibleDescriptionWidget = userPage.locator(
+            '[data-testid^="KnowledgePanel.Description-"]:visible'
+          );
+          await expect(
+            visibleDescriptionWidget.filter({ visible: true })
+          ).not.toHaveCount(0);
+        });
+      }
+    );
+  });
+
+  Object.values(ECustomizedGovernance).forEach(async (type) => {
+    test(
+      `${type} - customization should work`,
+      migratedTo.split(
+        'src/test/browser/customize-page/CustomizeDetailPage.browser.test.tsx',
+        'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+      ),
+      async ({ adminPage, userPage }) => {
+        test.slow();
+
+        let entity:
+          | {
+              create: (context: APIRequestContext) => Promise<unknown>;
+              visitEntityPage: (page: Page) => Promise<unknown>;
+            }
+          | undefined = undefined;
+
+        await test.step('pre-requisite', async () => {
+          entity = getCustomizeDetailsEntity(type);
+          const { apiContext } = await getApiContext(adminPage);
+          // Ensure entity is created
+          await entity.create(apiContext);
+        });
+
+        await test.step(`should show all the tabs & widget as default when no customization is done`, async () => {
+          const personaListResponse =
+            adminPage.waitForResponse(`/api/v1/personas?*`);
+          await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+          await personaListResponse;
+
+          // Need to find persona card and click as the list might get paginated
+          await navigateToPersonaWithPagination(
+            adminPage,
+            persona.data.name,
+            true
+          );
+          await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+          await adminPage.getByText('Governance').click();
+          await adminPage
+            .getByTestId('customize-ui-options')
+            .getByText(type, { exact: true })
+            .click();
+
+          await waitForAllLoadersToDisappear(adminPage);
+
+          const expectedTabs = getCustomizeDetailsDefaultTabs(type);
+
+          for (const tabName of expectedTabs) {
+            await expect(
+              adminPage
+                .getByTestId('customize-tab-card')
+                .getByTestId(`tab-${tabName}`)
+            ).toBeVisible();
+          }
+        });
+
+        await test.step('apply customization', async () => {
+          await expect(
+            adminPage.locator('#KnowledgePanel\\.Description')
+          ).toBeVisible();
+
+          await adminPage
+            .locator('#KnowledgePanel\\.Description')
+            .getByTestId('remove-widget-button')
+            .click();
+
+          await adminPage.getByRole('button', { name: 'Add tab' }).click();
+
+          await expect(adminPage.getByRole('dialog')).toBeVisible();
+
+          const dialogTextbox = adminPage.getByTestId('add-tab-input');
+          await dialogTextbox.fill('Custom Tab');
+
+          const addButton = adminPage
+            .getByRole('dialog')
+            .getByRole('button', { name: 'Add' });
+
+          await expect(addButton).toBeEnabled();
+          await addButton.click();
+
+          await expect(adminPage.getByTestId('tab-Custom Tab')).toBeVisible();
+          await expect(
+            adminPage.getByText('Customize Custom Tab Widgets')
+          ).toBeVisible();
+
+          await openPlaceholderWidgetPicker(adminPage);
+
+          await adminPage
+            .getByTestId('add-widget-modal')
+            .getByTestId('Description-widget')
+            .click();
+          await adminPage
+            .getByTestId('add-widget-modal')
+            .getByTestId('add-widget-button')
+            .click();
+
+          await expect(adminPage.getByTestId('widget-info-tabs')).toBeHidden();
+
+          await adminPage.getByTestId('save-button').click();
+
+          await toastNotification(
+            adminPage,
+            /^Page layout (created|updated) successfully\.$/
+          );
+        });
+
+        await test.step('Validate customization', async () => {
+          await redirectToHomePage(userPage);
+
+          await entity?.visitEntityPage(userPage);
+          await waitForAllLoadersToDisappear(userPage);
+          await waitForAllLoadersToDisappear(userPage);
+
+          await expect(
+            userPage.getByRole('tab', { name: 'Custom Tab' })
+          ).toBeVisible();
+
+          const customTab = userPage
+            .locator('main [role="tablist"]')
+            .last()
+            .getByRole('tab', { name: 'Custom Tab' });
+
+          await customTab.focus();
+          await userPage.keyboard.press('Enter');
+
+          await expect
+            .poll(async () =>
+              userPage.getByTestId(/KnowledgePanel.Description-/).count()
+            )
+            .toBeGreaterThan(0);
+
+          const visibleDescriptionWidget = userPage.locator(
+            '[data-testid^="KnowledgePanel.Description-"]:visible'
+          );
+          await expect(
+            visibleDescriptionWidget.filter({ visible: true })
+          ).not.toHaveCount(0);
+        });
+      }
+    );
+  });
+
+  test(
+    'Validate Glossary Term details page after customization of tabs',
+    migratedTo.split(
+      'src/test/browser/customize-page/CustomizeDetailPage.browser.test.tsx',
+      'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+    ),
+    async ({ adminPage, glossaryTermUserPage }) => {
       test.slow();
 
       let entity:
@@ -404,112 +740,37 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         | undefined = undefined;
 
       await test.step('pre-requisite', async () => {
-        entity = getCustomizeDetailsEntity(type);
+        entity = getCustomizeDetailsEntity(ECustomizedGovernance.GLOSSARY_TERM);
         const { apiContext } = await getApiContext(adminPage);
         // Ensure entity is created
         await entity.create(apiContext);
       });
 
-      await test.step(`should show all the tabs & widget as default when no customization is done`, async () => {
-        const personaListResponse = waitForResponseWithStatus(
-          adminPage,
-          (response) => response.url().includes('/api/v1/personas?'),
-          200
-        );
+      await test.step('apply customization', async () => {
+        const personaListResponse =
+          adminPage.waitForResponse(`/api/v1/personas?*`);
         await settingClick(adminPage, GlobalSettingOptions.PERSONA);
         await personaListResponse;
 
         // Need to find persona card and click as the list might get paginated
         await navigateToPersonaWithPagination(
           adminPage,
-          persona.data.name,
+          glossaryTermPersona.data.name,
           true
         );
-
         await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-        await adminPage.getByText('Data Assets').click();
-        await adminPage
-          .getByTestId('customize-ui-options')
-          .getByText(type, { exact: true })
-          .click();
+        await adminPage.getByText('Governance').click();
+        await adminPage.getByText('Glossary Term', { exact: true }).click();
 
         await waitForAllLoadersToDisappear(adminPage);
 
-        const expectedTabs = getCustomizeDetailsDefaultTabs(type);
+        const dragElement = adminPage.getByTestId('tab-overview');
+        const dropTarget = adminPage.getByTestId('tab-custom_properties');
 
-        for (const tabName of expectedTabs) {
-          await expect(
-            adminPage
-              .getByTestId('customize-tab-card')
-              .getByTestId(`tab-${tabName}`)
-          ).toBeVisible();
-        }
+        await dragElement.dragTo(dropTarget);
 
-        const tabs = adminPage
-          .getByTestId('customize-tab-card')
-          .getByRole('button')
-          .filter({ hasNotText: 'Add Tab' });
+        await expect(adminPage.getByTestId('save-button')).toBeEnabled();
 
-        // The tab card has rendered (asserted above), so this one-shot count
-        // reads the final state rather than a still-mounting card.
-        const knowledgeGraphTab = adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-${EntityTabs.KNOWLEDGE_GRAPH}`);
-        const hasKnowledgeGraphTab = (await knowledgeGraphTab.count()) > 0;
-        const expectedTabCount =
-          expectedTabs.length +
-          (hasKnowledgeGraphTab &&
-          !expectedTabs.includes(EntityTabs.KNOWLEDGE_GRAPH)
-            ? 1
-            : 0);
-
-        await expect(tabs).toHaveCount(expectedTabCount);
-      });
-
-      await test.step('apply customization', async () => {
-        await expect(
-          adminPage.locator('#KnowledgePanel\\.Description')
-        ).toBeVisible();
-
-        await adminPage
-          .locator('#KnowledgePanel\\.Description')
-          .getByTestId('remove-widget-button')
-          .click();
-
-        await adminPage.getByTestId('tab-custom_properties').click();
-        await adminPage.getByText('Hide', { exact: true }).click();
-
-        await adminPage.getByRole('button', { name: 'Add tab' }).click();
-
-        await expect(adminPage.getByRole('dialog')).toBeVisible();
-
-        const dialogTextbox = adminPage.getByTestId('add-tab-input');
-        await dialogTextbox.fill('Custom Tab');
-
-        const addButton = adminPage
-          .getByRole('dialog')
-          .getByRole('button', { name: 'Add' });
-
-        await expect(addButton).toBeEnabled();
-        await addButton.click();
-
-        await expect(adminPage.getByTestId('tab-Custom Tab')).toBeVisible();
-        await expect(
-          adminPage.getByText('Customize Custom Tab Widgets')
-        ).toBeVisible();
-
-        await openPlaceholderWidgetPicker(adminPage);
-
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('Description-widget')
-          .click();
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('add-widget-button')
-          .click();
-
-        await expect(adminPage.getByTestId('widget-info-tabs')).toBeHidden();
         await adminPage.getByTestId('save-button').click();
 
         await toastNotification(
@@ -519,46 +780,51 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       });
 
       await test.step('Validate customization', async () => {
-        await redirectToHomePage(userPage);
+        await redirectToHomePage(glossaryTermUserPage);
 
-        await entity?.visitEntityPage(userPage);
-        await waitForAllLoadersToDisappear(userPage);
+        await entity?.visitEntityPage(glossaryTermUserPage);
+        await waitForAllLoadersToDisappear(glossaryTermUserPage);
 
         await expect(
-          userPage.getByRole('tab', { name: 'Custom Tab' })
+          glossaryTermUserPage.getByRole('tab', { name: 'Overview' })
+        ).toBeVisible();
+        await expect(
+          glossaryTermUserPage.getByRole('tab', { name: 'Glossary Terms' })
+        ).toBeVisible();
+        await expect(
+          glossaryTermUserPage.getByTestId(
+            'create-error-placeholder-Glossary Term'
+          )
         ).toBeVisible();
 
-        const customTab = userPage
-          .locator('main [role="tablist"]')
-          .last()
-          .getByRole('tab', { name: 'Custom Tab' });
+        await glossaryTermUserPage
+          .getByRole('tab', { name: 'Overview' })
+          .click();
 
-        await customTab.focus();
-        await userPage.keyboard.press('Enter');
-
-        await expect
-          .poll(async () =>
-            userPage.getByTestId(/KnowledgePanel.Description-/).count()
-          )
-          .toBeGreaterThan(0);
-
-        const visibleDescriptionWidget = userPage.locator(
-          '[data-testid^="KnowledgePanel.Description-"]:visible'
-        );
         await expect(
-          visibleDescriptionWidget.filter({ visible: true })
-        ).not.toHaveCount(0);
+          glossaryTermUserPage.getByTestId('asset-description-container')
+        ).toBeVisible();
+
+        await glossaryTermUserPage
+          .getByRole('tab', { name: 'Glossary Terms' })
+          .click();
+
+        await expect(
+          glossaryTermUserPage.getByTestId(
+            'create-error-placeholder-Glossary Term'
+          )
+        ).toBeVisible();
       });
-    });
-  });
+    }
+  );
 
-  Object.values(ECustomizedGovernance).forEach(async (type) => {
-    test(`${type} - customization should work`, async ({
-      adminPage,
-      userPage,
-    }) => {
-      test.slow();
-
+  test(
+    "customize tab label should only render if it's customize by user",
+    migratedTo.split(
+      'src/test/browser/customize-page/CustomizeDetailPage.browser.test.tsx',
+      'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+    ),
+    async ({ adminPage, userPage }) => {
       let entity:
         | {
             create: (context: APIRequestContext) => Promise<unknown>;
@@ -567,13 +833,13 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         | undefined = undefined;
 
       await test.step('pre-requisite', async () => {
-        entity = getCustomizeDetailsEntity(type);
         const { apiContext } = await getApiContext(adminPage);
         // Ensure entity is created
+        entity = getCustomizeDetailsEntity(ECustomizedDataAssets.TABLE);
         await entity.create(apiContext);
       });
 
-      await test.step(`should show all the tabs & widget as default when no customization is done`, async () => {
+      await test.step('apply tab label customization for Table', async () => {
         const personaListResponse =
           adminPage.waitForResponse(`/api/v1/personas?*`);
         await settingClick(adminPage, GlobalSettingOptions.PERSONA);
@@ -586,66 +852,52 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           true
         );
         await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-        await adminPage.getByText('Governance').click();
-        await adminPage
-          .getByTestId('customize-ui-options')
-          .getByText(type, { exact: true })
-          .click();
+        await adminPage.getByText('Data Assets').click();
+        await adminPage.getByTestId('Table').click();
 
         await waitForAllLoadersToDisappear(adminPage);
 
-        const expectedTabs = getCustomizeDetailsDefaultTabs(type);
-
-        for (const tabName of expectedTabs) {
-          await expect(
-            adminPage
-              .getByTestId('customize-tab-card')
-              .getByTestId(`tab-${tabName}`)
-          ).toBeVisible();
-        }
-      });
-
-      await test.step('apply customization', async () => {
         await expect(
-          adminPage.locator('#KnowledgePanel\\.Description')
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-sample_data`)
         ).toBeVisible();
 
         await adminPage
-          .locator('#KnowledgePanel\\.Description')
-          .getByTestId('remove-widget-button')
+          .getByTestId('customize-tab-card')
+          .getByTestId(`tab-sample_data`)
           .click();
 
-        await adminPage.getByRole('button', { name: 'Add tab' }).click();
+        await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
 
-        await expect(adminPage.getByRole('dialog')).toBeVisible();
+        await expect(
+          adminPage
+            .getByRole('dialog')
+            .filter({ hasNot: adminPage.getByRole('menu') })
+        ).toBeVisible();
 
-        const dialogTextbox = adminPage.getByTestId('add-tab-input');
-        await dialogTextbox.fill('Custom Tab');
-
-        const addButton = adminPage
+        await adminPage
           .getByRole('dialog')
-          .getByRole('button', { name: 'Add' });
+          .filter({ hasNot: adminPage.getByRole('menu') })
+          .getByRole('textbox')
+          .clear();
+        await adminPage
+          .getByRole('dialog')
+          .filter({ hasNot: adminPage.getByRole('menu') })
+          .getByRole('textbox')
+          .fill('Sample Data Updated');
 
-        await expect(addButton).toBeEnabled();
-        await addButton.click();
+        await adminPage
+          .getByRole('dialog')
+          .filter({ hasNot: adminPage.getByRole('menu') })
+          .getByRole('button', { name: 'Ok' })
+          .click();
 
-        await expect(adminPage.getByTestId('tab-Custom Tab')).toBeVisible();
         await expect(
-          adminPage.getByText('Customize Custom Tab Widgets')
-        ).toBeVisible();
-
-        await openPlaceholderWidgetPicker(adminPage);
-
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('Description-widget')
-          .click();
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('add-widget-button')
-          .click();
-
-        await expect(adminPage.getByTestId('widget-info-tabs')).toBeHidden();
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-sample_data`)
+        ).toHaveText('Sample Data Updated');
 
         await adminPage.getByTestId('save-button').click();
 
@@ -655,350 +907,153 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         );
       });
 
-      await test.step('Validate customization', async () => {
+      await test.step('validate applied label change and language support for page', async () => {
         await redirectToHomePage(userPage);
 
         await entity?.visitEntityPage(userPage);
         await waitForAllLoadersToDisappear(userPage);
+
+        // Change language to French
+        await userPage.getByRole('button', { name: 'EN', exact: true }).click();
+        await userPage.getByRole('menuitem', { name: 'Français - FR' }).click();
         await waitForAllLoadersToDisappear(userPage);
 
         await expect(
-          userPage.getByRole('tab', { name: 'Custom Tab' })
+          userPage.getByRole('tab', { name: 'Sample Data Updated' })
+        ).toBeVisible();
+        // Overview tab in French, only customized tab should be non-localized rest should be localized
+        await expect(
+          userPage.getByRole('tab', { name: 'Colonnes' })
         ).toBeVisible();
 
-        const customTab = userPage
-          .locator('main [role="tablist"]')
-          .last()
-          .getByRole('tab', { name: 'Custom Tab' });
-
-        await customTab.focus();
-        await userPage.keyboard.press('Enter');
-
-        await expect
-          .poll(async () =>
-            userPage.getByTestId(/KnowledgePanel.Description-/).count()
-          )
-          .toBeGreaterThan(0);
-
-        const visibleDescriptionWidget = userPage.locator(
-          '[data-testid^="KnowledgePanel.Description-"]:visible'
-        );
         await expect(
-          visibleDescriptionWidget.filter({ visible: true })
-        ).not.toHaveCount(0);
+          userPage.getByRole('tab', { name: "Flux d'Activité & Tâches" })
+        ).toBeVisible();
       });
-    });
-  });
+    }
+  );
 
-  test('Validate Glossary Term details page after customization of tabs', async ({
-    adminPage,
-    glossaryTermUserPage,
-  }) => {
-    test.slow();
+  test(
+    "Domain - customize tab label should only render if it's customized by user",
+    migratedTo.split(
+      'src/test/browser/customize-page/CustomizeDetailPage.browser.test.tsx',
+      'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+    ),
+    async ({ adminPage, userPage }) => {
+      let entity:
+        | {
+            create: (context: APIRequestContext) => Promise<unknown>;
+            visitEntityPage: (page: Page) => Promise<unknown>;
+          }
+        | undefined = undefined;
 
-    let entity:
-      | {
-          create: (context: APIRequestContext) => Promise<unknown>;
-          visitEntityPage: (page: Page) => Promise<unknown>;
-        }
-      | undefined = undefined;
+      await test.step('pre-requisite', async () => {
+        const { apiContext } = await getApiContext(adminPage);
+        // Ensure entity is created
+        entity = getCustomizeDetailsEntity(ECustomizedGovernance.DOMAIN);
+        await entity.create(apiContext);
+      });
 
-    await test.step('pre-requisite', async () => {
-      entity = getCustomizeDetailsEntity(ECustomizedGovernance.GLOSSARY_TERM);
-      const { apiContext } = await getApiContext(adminPage);
-      // Ensure entity is created
-      await entity.create(apiContext);
-    });
+      await test.step('apply tab label customization for Domain', async () => {
+        const personaListResponse =
+          adminPage.waitForResponse(`/api/v1/personas?*`);
+        await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+        await personaListResponse;
 
-    await test.step('apply customization', async () => {
-      const personaListResponse =
-        adminPage.waitForResponse(`/api/v1/personas?*`);
-      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-      await personaListResponse;
+        // Need to find persona card and click as the list might get paginated
+        await navigateToPersonaWithPagination(
+          adminPage,
+          persona.data.name,
+          true
+        );
 
-      // Need to find persona card and click as the list might get paginated
-      await navigateToPersonaWithPagination(
-        adminPage,
-        glossaryTermPersona.data.name,
-        true
-      );
-      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-      await adminPage.getByText('Governance').click();
-      await adminPage.getByText('Glossary Term', { exact: true }).click();
+        await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
 
-      await waitForAllLoadersToDisappear(adminPage);
+        await adminPage.getByText('Governance').click();
+        await adminPage.getByTestId('Domain').click();
 
-      const dragElement = adminPage.getByTestId('tab-overview');
-      const dropTarget = adminPage.getByTestId('tab-custom_properties');
+        await waitForAllLoadersToDisappear(adminPage);
 
-      await dragElement.dragTo(dropTarget);
+        await expect(
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-documentation`)
+        ).toBeVisible();
 
-      await expect(adminPage.getByTestId('save-button')).toBeEnabled();
-
-      await adminPage.getByTestId('save-button').click();
-
-      await toastNotification(
-        adminPage,
-        /^Page layout (created|updated) successfully\.$/
-      );
-    });
-
-    await test.step('Validate customization', async () => {
-      await redirectToHomePage(glossaryTermUserPage);
-
-      await entity?.visitEntityPage(glossaryTermUserPage);
-      await waitForAllLoadersToDisappear(glossaryTermUserPage);
-
-      await expect(
-        glossaryTermUserPage.getByRole('tab', { name: 'Overview' })
-      ).toBeVisible();
-      await expect(
-        glossaryTermUserPage.getByRole('tab', { name: 'Glossary Terms' })
-      ).toBeVisible();
-      await expect(
-        glossaryTermUserPage.getByTestId(
-          'create-error-placeholder-Glossary Term'
-        )
-      ).toBeVisible();
-
-      await glossaryTermUserPage.getByRole('tab', { name: 'Overview' }).click();
-
-      await expect(
-        glossaryTermUserPage.getByTestId('asset-description-container')
-      ).toBeVisible();
-
-      await glossaryTermUserPage
-        .getByRole('tab', { name: 'Glossary Terms' })
-        .click();
-
-      await expect(
-        glossaryTermUserPage.getByTestId(
-          'create-error-placeholder-Glossary Term'
-        )
-      ).toBeVisible();
-    });
-  });
-
-  test("customize tab label should only render if it's customize by user", async ({
-    adminPage,
-    userPage,
-  }) => {
-    let entity:
-      | {
-          create: (context: APIRequestContext) => Promise<unknown>;
-          visitEntityPage: (page: Page) => Promise<unknown>;
-        }
-      | undefined = undefined;
-
-    await test.step('pre-requisite', async () => {
-      const { apiContext } = await getApiContext(adminPage);
-      // Ensure entity is created
-      entity = getCustomizeDetailsEntity(ECustomizedDataAssets.TABLE);
-      await entity.create(apiContext);
-    });
-
-    await test.step('apply tab label customization for Table', async () => {
-      const personaListResponse =
-        adminPage.waitForResponse(`/api/v1/personas?*`);
-      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-      await personaListResponse;
-
-      // Need to find persona card and click as the list might get paginated
-      await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
-      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-      await adminPage.getByText('Data Assets').click();
-      await adminPage.getByTestId('Table').click();
-
-      await waitForAllLoadersToDisappear(adminPage);
-
-      await expect(
-        adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-sample_data`)
-      ).toBeVisible();
-
-      await adminPage
-        .getByTestId('customize-tab-card')
-        .getByTestId(`tab-sample_data`)
-        .click();
-
-      await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
-
-      await expect(
-        adminPage
-          .getByRole('dialog')
-          .filter({ hasNot: adminPage.getByRole('menu') })
-      ).toBeVisible();
-
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('textbox')
-        .clear();
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('textbox')
-        .fill('Sample Data Updated');
-
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('button', { name: 'Ok' })
-        .click();
-
-      await expect(
-        adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-sample_data`)
-      ).toHaveText('Sample Data Updated');
-
-      await adminPage.getByTestId('save-button').click();
-
-      await toastNotification(
-        adminPage,
-        /^Page layout (created|updated) successfully\.$/
-      );
-    });
-
-    await test.step('validate applied label change and language support for page', async () => {
-      await redirectToHomePage(userPage);
-
-      await entity?.visitEntityPage(userPage);
-      await waitForAllLoadersToDisappear(userPage);
-
-      // Change language to French
-      await userPage.getByRole('button', { name: 'EN', exact: true }).click();
-      await userPage.getByRole('menuitem', { name: 'Français - FR' }).click();
-      await waitForAllLoadersToDisappear(userPage);
-
-      await expect(
-        userPage.getByRole('tab', { name: 'Sample Data Updated' })
-      ).toBeVisible();
-      // Overview tab in French, only customized tab should be non-localized rest should be localized
-      await expect(
-        userPage.getByRole('tab', { name: 'Colonnes' })
-      ).toBeVisible();
-
-      await expect(
-        userPage.getByRole('tab', { name: "Flux d'Activité & Tâches" })
-      ).toBeVisible();
-    });
-  });
-
-  test("Domain - customize tab label should only render if it's customized by user", async ({
-    adminPage,
-    userPage,
-  }) => {
-    let entity:
-      | {
-          create: (context: APIRequestContext) => Promise<unknown>;
-          visitEntityPage: (page: Page) => Promise<unknown>;
-        }
-      | undefined = undefined;
-
-    await test.step('pre-requisite', async () => {
-      const { apiContext } = await getApiContext(adminPage);
-      // Ensure entity is created
-      entity = getCustomizeDetailsEntity(ECustomizedGovernance.DOMAIN);
-      await entity.create(apiContext);
-    });
-
-    await test.step('apply tab label customization for Domain', async () => {
-      const personaListResponse =
-        adminPage.waitForResponse(`/api/v1/personas?*`);
-      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-      await personaListResponse;
-
-      // Need to find persona card and click as the list might get paginated
-      await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
-
-      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-
-      await adminPage.getByText('Governance').click();
-      await adminPage.getByTestId('Domain').click();
-
-      await waitForAllLoadersToDisappear(adminPage);
-
-      await expect(
-        adminPage
+        await adminPage
           .getByTestId('customize-tab-card')
           .getByTestId(`tab-documentation`)
-      ).toBeVisible();
+          .click();
 
-      await adminPage
-        .getByTestId('customize-tab-card')
-        .getByTestId(`tab-documentation`)
-        .click();
+        await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
 
-      await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
+        await expect(
+          adminPage
+            .getByRole('dialog')
+            .filter({ hasNot: adminPage.getByRole('menu') })
+        ).toBeVisible();
 
-      await expect(
-        adminPage
+        await adminPage
           .getByRole('dialog')
           .filter({ hasNot: adminPage.getByRole('menu') })
-      ).toBeVisible();
+          .getByRole('textbox')
+          .clear();
+        await adminPage
+          .getByRole('dialog')
+          .filter({ hasNot: adminPage.getByRole('menu') })
+          .getByRole('textbox')
+          .fill('Access Policy');
 
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('textbox')
-        .clear();
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('textbox')
-        .fill('Access Policy');
+        await adminPage
+          .getByRole('dialog')
+          .filter({ hasNot: adminPage.getByRole('menu') })
+          .getByRole('button', { name: 'Ok' })
+          .click();
 
-      await adminPage
-        .getByRole('dialog')
-        .filter({ hasNot: adminPage.getByRole('menu') })
-        .getByRole('button', { name: 'Ok' })
-        .click();
+        await expect(
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-documentation`)
+        ).toHaveText('Access Policy');
 
-      await expect(
-        adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-documentation`)
-      ).toHaveText('Access Policy');
+        await adminPage.getByTestId('save-button').click();
 
-      await adminPage.getByTestId('save-button').click();
+        await toastNotification(
+          adminPage,
+          /^Page layout (created|updated) successfully\.$/
+        );
+      });
 
-      await toastNotification(
-        adminPage,
-        /^Page layout (created|updated) successfully\.$/
-      );
-    });
+      await test.step('validate applied label change for Domain Documentation tab', async () => {
+        await redirectToHomePage(userPage);
 
-    await test.step('validate applied label change for Domain Documentation tab', async () => {
-      await redirectToHomePage(userPage);
+        const domainResponse = waitForResponseWithStatus(
+          userPage,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/api/v1/domains/name/'),
+          200
+        );
+        await entity?.visitEntityPage(userPage);
+        await domainResponse;
 
-      const domainResponse = waitForResponseWithStatus(
-        userPage,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/api/v1/domains/name/'),
-        200
-      );
-      await entity?.visitEntityPage(userPage);
-      await domainResponse;
+        await waitForAllLoadersToDisappear(userPage);
+        await waitForAllLoadersToDisappear(userPage);
 
-      await waitForAllLoadersToDisappear(userPage);
-      await waitForAllLoadersToDisappear(userPage);
+        // Verify the custom tab name is displayed
+        await expect(
+          userPage.getByRole('tab', { name: 'Access Policy' })
+        ).toBeVisible();
 
-      // Verify the custom tab name is displayed
-      await expect(
-        userPage.getByRole('tab', { name: 'Access Policy' })
-      ).toBeVisible();
+        // Verify other tabs still show default names
+        await expect(
+          userPage.getByRole('tab', { name: 'Sub Domains' })
+        ).toBeVisible();
 
-      // Verify other tabs still show default names
-      await expect(
-        userPage.getByRole('tab', { name: 'Sub Domains' })
-      ).toBeVisible();
-
-      await expect(
-        userPage.getByRole('tab', { name: 'Data Products' })
-      ).toBeVisible();
-    });
-  });
+        await expect(
+          userPage.getByRole('tab', { name: 'Data Products' })
+        ).toBeVisible();
+      });
+    }
+  );
 });

@@ -212,6 +212,14 @@ describe('withDomainFilter', () => {
         '/activity/entity/table/7f8baaa6-6bf2-4b57-9a16-dcc0a38746b6',
         { days: 30 },
       ],
+      [
+        '/activity/about',
+        { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 },
+      ],
+      [
+        '/activity/mentions',
+        { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 },
+      ],
     ])("should leave an asset's own activity unscoped (%s)", (url, params) => {
       (getPathNameFromWindowLocation as jest.Mock).mockReturnValue(
         '/table/svc.db.sch.orders'
@@ -246,20 +254,23 @@ describe('withDomainFilter', () => {
       }
     );
 
-    it('should scope the activity feed, which is a list across assets', () => {
-      (getPathNameFromWindowLocation as jest.Mock).mockReturnValue('/');
-      mockGetState.mockReturnValue({ activeDomain: 'engineering' });
+    it.each(['/activity', '/activity/mentions'])(
+      'should scope the activity feed, which is a list across assets (%s)',
+      (url) => {
+        (getPathNameFromWindowLocation as jest.Mock).mockReturnValue('/');
+        mockGetState.mockReturnValue({ activeDomain: 'engineering' });
 
-      const result = withDomainFilter(
-        createMockConfig('get', '/activity', { days: 30, limit: 200 })
-      );
+        const result = withDomainFilter(
+          createMockConfig('get', url, { days: 30, limit: 200 })
+        );
 
-      expect(result.params).toEqual({
-        days: 30,
-        limit: 200,
-        domain: 'engineering',
-      });
-    });
+        expect(result.params).toEqual({
+          days: 30,
+          limit: 200,
+          domain: 'engineering',
+        });
+      }
+    );
 
     it.each([
       ['/tasks', { aboutEntity: 'svc.db.sch.orders' }],
@@ -441,6 +452,75 @@ describe('withDomainFilter', () => {
         { term: { fullyQualifiedName: 'engineering' } },
         { prefix: { fullyQualifiedName: 'engineering.' } },
       ]);
+    });
+
+    it('should scope a POST search body, keeping its own filter', () => {
+      (getPathNameFromWindowLocation as jest.Mock).mockReturnValueOnce(
+        '/metric/m1/assets'
+      );
+      mockGetState.mockReturnValue({ activeDomain: 'engineering' });
+
+      const ownFilter = { ids: { values: ['a', 'b'] } };
+      const config = {
+        ...createMockConfig('post', '/search/query'),
+        data: {
+          index: SearchIndex.ALL,
+          queryFilter: JSON.stringify({ query: ownFilter }),
+        },
+      } as InternalAxiosRequestConfig;
+      const result = withDomainFilter(config);
+      const filter = JSON.parse(result.data.queryFilter);
+
+      expect(result.data.index).toBe(SearchIndex.ALL);
+      expect(filter.query.bool.must).toEqual([
+        ownFilter,
+        {
+          bool: {
+            should: [
+              { term: { 'domains.fullyQualifiedName': 'engineering' } },
+              { prefix: { 'domains.fullyQualifiedName': 'engineering.' } },
+            ],
+          },
+        },
+      ]);
+    });
+
+    it('should scope a POST search body replayed as a string after a token refresh', () => {
+      (getPathNameFromWindowLocation as jest.Mock).mockReturnValueOnce(
+        '/metric/m1/assets'
+      );
+      mockGetState.mockReturnValue({ activeDomain: 'engineering' });
+
+      const ownFilter = { ids: { values: ['a'] } };
+      const config = {
+        ...createMockConfig('post', '/search/query'),
+        data: JSON.stringify({
+          index: SearchIndex.ALL,
+          from: 20,
+          queryFilter: JSON.stringify({ query: ownFilter }),
+        }),
+      } as InternalAxiosRequestConfig;
+      const result = withDomainFilter(config);
+
+      expect(result.data).toMatchObject({ index: SearchIndex.ALL, from: 20 });
+      expect(JSON.parse(result.data.queryFilter).query.bool.must[0]).toEqual(
+        ownFilter
+      );
+    });
+
+    it('should leave a POST search body unscoped when no domain is picked', () => {
+      (getPathNameFromWindowLocation as jest.Mock).mockReturnValueOnce(
+        '/metric/m1/assets'
+      );
+      mockGetState.mockReturnValue({ activeDomain: DEFAULT_DOMAIN_VALUE });
+
+      const data = { index: SearchIndex.ALL, queryFilter: '{"query":{}}' };
+      const config = {
+        ...createMockConfig('post', '/search/query'),
+        data,
+      } as InternalAxiosRequestConfig;
+
+      expect(withDomainFilter(config).data).toBe(data);
     });
 
     it('should preserve existing query_filter and add should filter', () => {
@@ -677,6 +757,85 @@ describe('withDomainFilter', () => {
         },
       });
       expect(parsed.query.bool.must).toHaveLength(3);
+    });
+  });
+
+  describe('natural-language search requests', () => {
+    const financeClause = {
+      bool: {
+        should: [
+          { term: { 'domains.fullyQualifiedName': 'Finance' } },
+          { prefix: { 'domains.fullyQualifiedName': 'Finance.' } },
+        ],
+      },
+    };
+
+    beforeEach(() => {
+      (getPathNameFromWindowLocation as jest.Mock).mockReturnValue('/explore');
+      mockGetState.mockReturnValue({ activeDomain: 'Finance' });
+    });
+
+    it('should scope a natural-language search with no filter of its own', () => {
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+        })
+      );
+
+      expect(result.params).not.toHaveProperty('domain');
+      expect(JSON.parse(result.params?.query_filter as string)).toEqual({
+        query: { bool: { must: [financeClause] } },
+      });
+    });
+
+    it('should scope a natural-language search while keeping its own filter', () => {
+      const ownFilter = { term: { 'tier.tagFQN': 'Tier.Tier1' } };
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+          query_filter: JSON.stringify({
+            query: { bool: { must: [ownFilter] } },
+          }),
+        })
+      );
+
+      expect(result.params).not.toHaveProperty('domain');
+      expect(JSON.parse(result.params?.query_filter as string)).toEqual({
+        query: { bool: { must: [ownFilter, financeClause] } },
+      });
+    });
+
+    it('should leave a natural-language search unscoped under All Domains', () => {
+      mockGetState.mockReturnValue({ activeDomain: DEFAULT_DOMAIN_VALUE });
+
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+        })
+      );
+
+      expect(result.params).toEqual({
+        q: 'tables with customer data',
+        index: SearchIndex.TABLE,
+      });
+    });
+
+    it('should keep passing the domain param to the natural-language aggregate', () => {
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search/aggregate', {
+          index: SearchIndex.TABLE,
+          field: 'owners.displayName.keyword',
+        })
+      );
+
+      expect(result.params).toEqual({
+        index: SearchIndex.TABLE,
+        field: 'owners.displayName.keyword',
+        domain: 'Finance',
+      });
     });
   });
 

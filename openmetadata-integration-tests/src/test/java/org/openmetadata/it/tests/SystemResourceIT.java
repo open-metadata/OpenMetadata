@@ -478,6 +478,101 @@ public class SystemResourceIT {
   }
 
   @Test
+  void test_putAppConfiguration_nonAdminForbidden() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      assertEquals(
+          403,
+          statusOf(
+              () ->
+                  SdkClients.user1Client()
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          appConfigurationWith(other),
+                          RequestOptions.builder().build())));
+      assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_putAppConfiguration_adminWritesTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      putAppConfiguration(appConfigurationWith(other));
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_patchAppConfiguration_persistsTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/defaultAppMode").put("value", other);
+    try {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+              patch);
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  private static String otherAppMode(String appConfigurationJson) throws Exception {
+    String current =
+        MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
+    return "classic".equals(current) ? "ai" : "classic";
+  }
+
+  private static String storedAppMode() throws Exception {
+    return MAPPER
+        .readTree(getAppConfigurationJson())
+        .path("config_value")
+        .path("defaultAppMode")
+        .asText();
+  }
+
+  private static void putAppConfiguration(String json) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", json, RequestOptions.builder().build());
+  }
+
+  private static String getAppConfigurationJson() {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static String appConfigurationWith(String defaultAppMode) throws Exception {
+    return MAPPER.writeValueAsString(
+        Map.of(
+            "config_type",
+            SettingsType.APP_CONFIGURATION.value(),
+            "config_value",
+            Map.of("defaultAppMode", defaultAppMode)));
+  }
+
+  @Test
   void testGlossaryTagPropagationPreference(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String settingsPath = "/v1/system/settings/" + SettingsType.GLOSSARY_SETTINGS.value();
@@ -688,6 +783,9 @@ public class SystemResourceIT {
   private static final String ALLOWED_DOMAIN = "open-metadata.org";
   private static final String OUT_OF_DOMAIN = "not-allowed.example";
   private static final String TEST_LOGIN_PATH = "/v1/system/security/test-login";
+  // pipelineServiceClient is left out: the test server runs without Airflow.
+  private static final List<String> STATUS_CHECKS_A_RUNNING_SERVER_PASSES =
+      List.of("database", "searchInstance", "jwks");
   private static final String ADMIN_EMAIL = "admin@open-metadata.org";
   // Mirrors TestLoginRoundTrip.MAX_CREDENTIAL_TESTS_PER_WINDOW, which is package-private.
   private static final int CREDENTIAL_TESTS_PER_WINDOW = 10;
@@ -773,6 +871,14 @@ public class SystemResourceIT {
     assertFalse(
         statusNode.has("LDAP"),
         "The status reports on an LDAP directory only when LDAP is the login provider");
+    STATUS_CHECKS_A_RUNNING_SERVER_PASSES.forEach(check -> assertStepPassed(statusNode, check));
+  }
+
+  private static void assertStepPassed(JsonNode statusNode, String step) {
+    JsonNode validation = statusNode.path(step);
+    assertTrue(
+        validation.path("passed").asBoolean(),
+        "The " + step + " check should pass: " + validation.path("message").asText());
   }
 
   @Test
@@ -1273,8 +1379,37 @@ public class SystemResourceIT {
   @Test
   void test_updateLoginConfiguration() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
+    LoginConfiguration original = getLoginConfiguration(client);
+    LoginConfiguration wanted =
+        new LoginConfiguration()
+            .withMaxLoginFailAttempts(original.getMaxLoginFailAttempts() + 2)
+            .withAccessBlockTime(original.getAccessBlockTime() + 300)
+            .withJwtTokenExpiryTime(original.getJwtTokenExpiryTime() + 3600);
 
-    String settingsJson =
+    try {
+      assertLoginConfiguration(wanted, putLoginConfiguration(client, wanted));
+      assertLoginConfiguration(wanted, getLoginConfiguration(client));
+      // The public endpoint the sign-in and login-configuration pages read.
+      assertLoginConfiguration(
+          wanted,
+          MAPPER.readValue(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/config/loginConfig",
+                      null,
+                      RequestOptions.builder().build()),
+              LoginConfiguration.class));
+    } finally {
+      putLoginConfiguration(client, original);
+      assertLoginConfiguration(original, getLoginConfiguration(client));
+    }
+  }
+
+  private static LoginConfiguration getLoginConfiguration(OpenMetadataClient client)
+      throws Exception {
+    String json =
         client
             .getHttpClient()
             .executeForString(
@@ -1282,56 +1417,31 @@ public class SystemResourceIT {
                 "/v1/system/settings/" + SettingsType.LOGIN_CONFIGURATION.value(),
                 null,
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    LoginConfiguration loginConfig =
-        MAPPER.convertValue(settings.getConfigValue(), LoginConfiguration.class);
-
-    int originalMaxAttempts = loginConfig.getMaxLoginFailAttempts();
-    int originalBlockTime = loginConfig.getAccessBlockTime();
-    int originalTokenExpiry = loginConfig.getJwtTokenExpiryTime();
-
-    loginConfig.setMaxLoginFailAttempts(5);
-    loginConfig.setAccessBlockTime(300);
-    loginConfig.setJwtTokenExpiryTime(7200);
-
-    Settings updatedSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String updateJson = MAPPER.writeValueAsString(updatedSettings);
-    String updatedJson =
+  private static LoginConfiguration putLoginConfiguration(
+      OpenMetadataClient client, LoginConfiguration config) throws Exception {
+    Settings settings =
+        new Settings().withConfigType(SettingsType.LOGIN_CONFIGURATION).withConfigValue(config);
+    String json =
         client
             .getHttpClient()
             .executeForString(
                 HttpMethod.PUT,
                 "/v1/system/settings",
-                updateJson,
+                MAPPER.writeValueAsString(settings),
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings updated = MAPPER.readValue(updatedJson, Settings.class);
-    LoginConfiguration updatedLoginConfig =
-        MAPPER.convertValue(updated.getConfigValue(), LoginConfiguration.class);
-
-    assertEquals(5, updatedLoginConfig.getMaxLoginFailAttempts());
-    assertEquals(300, updatedLoginConfig.getAccessBlockTime());
-    assertEquals(7200, updatedLoginConfig.getJwtTokenExpiryTime());
-
-    loginConfig.setMaxLoginFailAttempts(originalMaxAttempts);
-    loginConfig.setAccessBlockTime(originalBlockTime);
-    loginConfig.setJwtTokenExpiryTime(originalTokenExpiry);
-
-    Settings resetSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String resetJson = MAPPER.writeValueAsString(resetSettings);
-    client
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT, "/v1/system/settings", resetJson, RequestOptions.builder().build());
+  private static void assertLoginConfiguration(
+      LoginConfiguration expected, LoginConfiguration actual) {
+    assertEquals(expected.getMaxLoginFailAttempts(), actual.getMaxLoginFailAttempts());
+    assertEquals(expected.getAccessBlockTime(), actual.getAccessBlockTime());
+    assertEquals(expected.getJwtTokenExpiryTime(), actual.getJwtTokenExpiryTime());
   }
 
   @Test

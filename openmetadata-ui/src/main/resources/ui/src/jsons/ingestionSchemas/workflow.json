@@ -711,6 +711,12 @@
                   "type": "boolean",
                   "default": true
                 },
+                "includeDirectChartLineage": {
+                  "title": "Include Direct Chart Lineage",
+                  "description": "Optional configuration to toggle direct lineage from a chart's upstream sources to the chart, such as Looker Explore to Chart and Metabase Table to Chart. When disabled, the charts are not looked up for this lineage and no direct edges are written, while the lineage from those sources to the dashboard and the Dashboard to Chart lineage are still created.",
+                  "type": "boolean",
+                  "default": true
+                },
                 "overrideMetadata": {
                   "title": "Override Metadata",
                   "description": "Set the 'Override Metadata' toggle to control whether to override the existing metadata in the OpenMetadata server with the metadata fetched from the source. If the toggle is set to true, the metadata fetched from the source will override the existing metadata in the OpenMetadata server. If the toggle is set to false, the metadata fetched from the source will not override the existing metadata in the OpenMetadata server. This is applicable for fields like description, tags, owner and displayName",
@@ -2445,42 +2451,10 @@
                                   "description": "GCP Project ID to parse metadata from",
                                   "oneOf": [
                                     {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                     },
                                     {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
-                                    }
-                                  ],
-                                  "default": null
-                                }
-                              }
-                            },
-                            "gcpCredentialsPath": {
-                              "title": "GCP Credentials Path",
-                              "description": "Pass the path of file containing the GCP credentials info",
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "title": "Credentials Type",
-                                  "description": "Google Cloud Platform account type.",
-                                  "type": "string",
-                                  "default": "gcp_credential_path",
-                                  "const": "gcp_credential_path"
-                                },
-                                "path": {
-                                  "title": "Path",
-                                  "description": "Path of the file containing the GCP credentials info",
-                                  "type": "string"
-                                },
-                                "projectId": {
-                                  "title": "GCP Project ID",
-                                  "description": "GCP Project ID to parse metadata from",
-                                  "oneOf": [
-                                    {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
-                                    },
-                                    {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                     }
                                   ],
                                   "default": null
@@ -2542,10 +2516,10 @@
                                       "description": "Project ID",
                                       "oneOf": [
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                         },
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                         }
                                       ]
                                     },
@@ -2608,7 +2582,38 @@
                                   "additionalProperties": false
                                 },
                                 {
-                                  "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/definitions/gcpCredentialsPath"
+                                  "title": "GCP Credentials Path",
+                                  "description": "Pass the path of file containing the GCP credentials info",
+                                  "type": "object",
+                                  "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
+                                  "properties": {
+                                    "type": {
+                                      "title": "Credentials Type",
+                                      "description": "Google Cloud Platform account type.",
+                                      "type": "string",
+                                      "default": "gcp_credential_path",
+                                      "const": "gcp_credential_path"
+                                    },
+                                    "path": {
+                                      "title": "Path",
+                                      "description": "Path of the file containing the GCP credentials info",
+                                      "type": "string"
+                                    },
+                                    "projectId": {
+                                      "title": "GCP Project ID",
+                                      "description": "GCP Project ID to parse metadata from",
+                                      "oneOf": [
+                                        {
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                        },
+                                        {
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                        }
+                                      ],
+                                      "default": null
+                                    }
+                                  },
+                                  "additionalProperties": false
                                 },
                                 {
                                   "type": "object",
@@ -4712,6 +4717,13 @@
                           "default": 0,
                           "minimum": 0
                         },
+                        "activityStreamRetentionPeriod": {
+                          "title": "Activity Stream Retention Period (days)",
+                          "description": "Enter the retention period in days for activity stream events: the entity change entries shown in the activity feed. Events older than this are deleted, except those with comments, which stay until the Activity Comments retention removes their comments. Use 0 to retain them forever.",
+                          "type": "integer",
+                          "default": 90,
+                          "minimum": 0
+                        },
                         "testCaseResultsRetentionPeriod": {
                           "title": "Test Case Results Retention Period (days)",
                           "description": "Enter the retention period for Test Case Results in days (e.g., 30 for one month, 60 for two months).",
@@ -5113,7 +5125,7 @@
                                   },
                                   "description": {
                                     "description": "Description for the tag label.",
-                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/properties/service/properties/description"
+                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/definitions/operation/properties/parameters/oneOf/1/properties/addedOwners/items/properties/description"
                                   },
                                   "style": {
                                     "description": "UI Style is used to associate a color code and/or icon to entity to customize the look of that entity in UI.",
@@ -5176,7 +5188,7 @@
                                   },
                                   "href": {
                                     "description": "Link to the tag resource.",
-                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/properties/service/properties/href"
+                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/definitions/operation/properties/parameters/oneOf/1/properties/addedOwners/items/properties/href"
                                   },
                                   "reason": {
                                     "type": "string",
@@ -6118,33 +6130,6 @@
                             "PowerBI"
                           ],
                           "default": "PowerBI"
-                        },
-                        "localConfig": {
-                          "title": "Local Config",
-                          "description": "Local config source where no extra information needs to be sent.",
-                          "type": "object",
-                          "properties": {
-                            "pbitFileConfigType": {
-                              "description": "pbit File Configuration type",
-                              "type": "string",
-                              "enum": [
-                                "local"
-                              ],
-                              "default": "local"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Directory path for the pbit files",
-                              "type": "string"
-                            },
-                            "pbitFilesExtractDir": {
-                              "title": "pbit Files Extraction Directory",
-                              "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
-                              "type": "string",
-                              "default": "/tmp/pbitFiles"
-                            }
-                          },
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -6219,12 +6204,43 @@
                           "type": "boolean",
                           "default": false
                         },
+                        "includeHiddenFields": {
+                          "title": "Include Hidden Fields",
+                          "description": "Ingest tables, columns and measures that are marked as hidden in Power BI.",
+                          "type": "boolean",
+                          "default": true
+                        },
                         "pbitFilesSource": {
                           "title": "PowerBI .pbit Files Source",
                           "description": "Source to get the .pbit files to extract lineage information",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/2/definitions/localConfig"
+                              "title": "Local Config",
+                              "description": "Local config source where no extra information needs to be sent.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig",
+                              "properties": {
+                                "pbitFileConfigType": {
+                                  "description": "pbit File Configuration type",
+                                  "type": "string",
+                                  "enum": [
+                                    "local"
+                                  ],
+                                  "default": "local"
+                                },
+                                "path": {
+                                  "title": "Path",
+                                  "description": "Directory path for the pbit files",
+                                  "type": "string"
+                                },
+                                "pbitFilesExtractDir": {
+                                  "title": "pbit Files Extraction Directory",
+                                  "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
+                                  "type": "string",
+                                  "default": "/tmp/pbitFiles"
+                                }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "title": "AzureConfig",
@@ -6618,10 +6634,10 @@
                               ]
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18"
                             }
                           ]
                         },
@@ -7159,46 +7175,6 @@
                             "QlikSense"
                           ],
                           "default": "QlikSense"
-                        },
-                        "qlikCertificatePath": {
-                          "description": "Qlik Authentication Certificate File Path",
-                          "title": "Qlik Certificates By File Path",
-                          "type": "object",
-                          "properties": {
-                            "clientCertificate": {
-                              "title": "Client Certificate Path",
-                              "description": "Client Certificate",
-                              "type": "string"
-                            },
-                            "clientKeyCertificate": {
-                              "title": "Client Key Certificate",
-                              "description": "Client Key Certificate.",
-                              "type": "string"
-                            },
-                            "rootCertificate": {
-                              "title": "Root Certificate",
-                              "description": "Root Certificate.",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "clientCertificate",
-                            "clientKeyCertificate",
-                            "rootCertificate"
-                          ]
-                        },
-                        "qlikCertificateValues": {
-                          "description": "Qlik Authentication Certificate By Values",
-                          "title": "Qlik Certificates By Values",
-                          "type": "object",
-                          "properties": {
-                            "sslConfig": {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
-                            }
-                          },
-                          "required": [
-                            "sslConfig"
-                          ]
                         }
                       },
                       "properties": {
@@ -7225,10 +7201,46 @@
                         "certificates": {
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/11/definitions/qlikCertificateValues"
+                              "title": "Qlik Certificates By Values",
+                              "description": "Qlik Authentication Certificate By Values",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificateValues",
+                              "properties": {
+                                "sslConfig": {
+                                  "$ref": "#/definitions/source/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                                }
+                              },
+                              "required": [
+                                "sslConfig"
+                              ]
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/11/definitions/qlikCertificatePath"
+                              "title": "Qlik Certificates By File Path",
+                              "description": "Qlik Authentication Certificate File Path",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificatePath",
+                              "properties": {
+                                "clientCertificate": {
+                                  "title": "Client Certificate Path",
+                                  "description": "Client Certificate",
+                                  "type": "string"
+                                },
+                                "clientKeyCertificate": {
+                                  "title": "Client Key Certificate",
+                                  "description": "Client Key Certificate.",
+                                  "type": "string"
+                                },
+                                "rootCertificate": {
+                                  "title": "Root Certificate",
+                                  "description": "Root Certificate.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "clientCertificate",
+                                "clientKeyCertificate",
+                                "rootCertificate"
+                              ]
                             }
                           ]
                         },
@@ -7998,79 +8010,6 @@
                             "SapS4Hana"
                           ],
                           "default": "SapS4Hana"
-                        },
-                        "sapS4HanaBasicAuthType": {
-                          "title": "Basic Auth",
-                          "description": "Username and password credentials for SAP S/4HANA.",
-                          "type": "object",
-                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
-                          "properties": {
-                            "authType": {
-                              "title": "Auth Type",
-                              "description": "Authentication type identifier.",
-                              "type": "string",
-                              "enum": [
-                                "basic"
-                              ],
-                              "default": "basic"
-                            },
-                            "username": {
-                              "title": "Username",
-                              "description": "Username to authenticate with SAP S/4HANA.",
-                              "type": "string"
-                            },
-                            "password": {
-                              "title": "Password",
-                              "description": "Password to authenticate with SAP S/4HANA.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "username",
-                            "password"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "sapS4HanaOAuthType": {
-                          "title": "OAuth 2.0 Client Credentials",
-                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
-                          "type": "object",
-                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
-                          "properties": {
-                            "authType": {
-                              "title": "Auth Type",
-                              "description": "Authentication type identifier.",
-                              "type": "string",
-                              "enum": [
-                                "oauth2"
-                              ],
-                              "default": "oauth2"
-                            },
-                            "clientId": {
-                              "title": "Client ID",
-                              "description": "OAuth 2.0 client ID registered in SAP.",
-                              "type": "string"
-                            },
-                            "clientSecret": {
-                              "title": "Client Secret",
-                              "description": "OAuth 2.0 client secret.",
-                              "type": "string",
-                              "format": "password"
-                            },
-                            "tokenEndpoint": {
-                              "title": "Token Endpoint",
-                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
-                              "type": "string",
-                              "format": "uri"
-                            }
-                          },
-                          "required": [
-                            "clientId",
-                            "clientSecret",
-                            "tokenEndpoint"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -8092,10 +8031,77 @@
                           "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/21/definitions/sapS4HanaBasicAuthType"
+                              "title": "Basic Auth",
+                              "description": "Username and password credentials for SAP S/4HANA.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                              "properties": {
+                                "authType": {
+                                  "title": "Auth Type",
+                                  "description": "Authentication type identifier.",
+                                  "type": "string",
+                                  "enum": [
+                                    "basic"
+                                  ],
+                                  "default": "basic"
+                                },
+                                "username": {
+                                  "title": "Username",
+                                  "description": "Username to authenticate with SAP S/4HANA.",
+                                  "type": "string"
+                                },
+                                "password": {
+                                  "title": "Password",
+                                  "description": "Password to authenticate with SAP S/4HANA.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "username",
+                                "password"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/21/definitions/sapS4HanaOAuthType"
+                              "title": "OAuth 2.0 Client Credentials",
+                              "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                              "properties": {
+                                "authType": {
+                                  "title": "Auth Type",
+                                  "description": "Authentication type identifier.",
+                                  "type": "string",
+                                  "enum": [
+                                    "oauth2"
+                                  ],
+                                  "default": "oauth2"
+                                },
+                                "clientId": {
+                                  "title": "Client ID",
+                                  "description": "OAuth 2.0 client ID registered in SAP.",
+                                  "type": "string"
+                                },
+                                "clientSecret": {
+                                  "title": "Client Secret",
+                                  "description": "OAuth 2.0 client secret.",
+                                  "type": "string",
+                                  "format": "password"
+                                },
+                                "tokenEndpoint": {
+                                  "title": "Token Endpoint",
+                                  "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                                  "type": "string",
+                                  "format": "uri"
+                                }
+                              },
+                              "required": [
+                                "clientId",
+                                "clientSecret",
+                                "tokenEndpoint"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -9754,6 +9760,112 @@
                       ]
                     },
                     {
+                      "title": "DuckDBConnection",
+                      "description": "DuckDB Connection Config",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.database.DuckDBConnection",
+                      "definitions": {
+                        "duckDBType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "DuckDB"
+                          ],
+                          "default": "DuckDB"
+                        },
+                        "duckDBScheme": {
+                          "description": "SQLAlchemy driver scheme options.",
+                          "type": "string",
+                          "enum": [
+                            "duckdb"
+                          ],
+                          "default": "duckdb"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/duckDBType",
+                          "default": "DuckDB"
+                        },
+                        "scheme": {
+                          "title": "Connection Scheme",
+                          "description": "SQLAlchemy driver scheme options.",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/duckDBScheme",
+                          "default": "duckdb"
+                        },
+                        "databaseFilePath": {
+                          "title": "Database File Path",
+                          "description": "Path to the DuckDB database file, as seen from the machine running the ingestion. OpenMetadata opens the file in read-only mode.",
+                          "type": "string"
+                        },
+                        "databaseName": {
+                          "title": "Database Name",
+                          "description": "Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog name (the file name without its extension) is used.",
+                          "type": "string"
+                        },
+                        "databaseSchema": {
+                          "title": "Database Schema",
+                          "description": "Database Schema of the data source. This is optional parameter, if you would like to restrict the metadata reading to a single schema.",
+                          "type": "string"
+                        },
+                        "connectionOptions": {
+                          "title": "Connection Options",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionOptions"
+                        },
+                        "connectionArguments": {
+                          "title": "Connection Arguments",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionArguments"
+                        },
+                        "schemaFilterPattern": {
+                          "title": "Default Schema Filter Pattern",
+                          "description": "Regex to only include/exclude schemas that matches the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "tableFilterPattern": {
+                          "title": "Default Table Filter Pattern",
+                          "description": "Regex to only include/exclude tables that matches the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "databaseFilterPattern": {
+                          "title": "Default Database Filter Pattern",
+                          "description": "Regex to only include/exclude databases that matches the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        },
+                        "supportsDBTExtraction": {
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDBTExtraction"
+                        },
+                        "supportsProfiler": {
+                          "title": "Supports Profiler",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsQueryComment": {
+                          "title": "Supports Query Comment",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsQueryComment"
+                        },
+                        "supportsLineageExtraction": {
+                          "title": "Supports Lineage Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                        },
+                        "supportsViewLineageExtraction": {
+                          "title": "Supports View Lineage Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/8/properties/supportsViewLineageExtraction"
+                        },
+                        "supportsUsageExtraction": {
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "databaseFilePath"
+                      ]
+                    },
+                    {
                       "title": "GlueConnection",
                       "description": "Glue Connection Config",
                       "type": "object",
@@ -9772,7 +9884,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/glueType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/12/definitions/glueType",
                           "default": "Glue"
                         },
                         "awsConfig": {
@@ -9849,13 +9961,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/12/definitions/hiveType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/13/definitions/hiveType",
                           "default": "Hive"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/12/definitions/hiveScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/13/definitions/hiveScheme",
                           "default": "hive"
                         },
                         "username": {
@@ -9927,10 +10039,10 @@
                           "description": "Hive Metastore Connection Details",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18"
                             },
                             {
                               "title": "None",
@@ -10017,13 +10129,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/13/definitions/impalaType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/14/definitions/impalaType",
                           "default": "Impala"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/13/definitions/impalaScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/14/definitions/impalaScheme",
                           "default": "impala"
                         },
                         "username": {
@@ -10156,13 +10268,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/14/definitions/mariaDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15/definitions/mariaDBType",
                           "default": "MariaDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/14/definitions/mariaDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15/definitions/mariaDBScheme",
                           "default": "mysql+pymysql"
                         },
                         "username": {
@@ -10280,13 +10392,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15/definitions/mssqlType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16/definitions/mssqlType",
                           "default": "Mssql"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15/definitions/mssqlScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16/definitions/mssqlScheme",
                           "default": "mssql+pytds"
                         },
                         "username": {
@@ -10446,29 +10558,13 @@
                             "MicrosoftAccess"
                           ],
                           "default": "MicrosoftAccess"
-                        },
-                        "localFilePath": {
-                          "title": "Local File Path",
-                          "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
-                          "type": "object",
-                          "properties": {
-                            "localFilePath": {
-                              "type": "string",
-                              "title": "Local File Path",
-                              "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
-                            }
-                          },
-                          "required": [
-                            "localFilePath"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16/definitions/microsoftAccessType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/definitions/microsoftAccessType",
                           "default": "MicrosoftAccess"
                         },
                         "connection": {
@@ -10476,7 +10572,21 @@
                           "description": "Choose between local file system path (object) or S3 bucket location (object) for Access database files.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16/definitions/localFilePath"
+                              "title": "Local File Path",
+                              "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath",
+                              "properties": {
+                                "localFilePath": {
+                                  "type": "string",
+                                  "title": "Local File Path",
+                                  "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
+                                }
+                              },
+                              "required": [
+                                "localFilePath"
+                              ],
+                              "additionalProperties": false
                             },
                             {
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
@@ -10529,13 +10639,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/definitions/mySQLType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/definitions/mySQLType",
                           "default": "Mysql"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/definitions/mySQLScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/definitions/mySQLScheme",
                           "default": "mysql+pymysql"
                         },
                         "username": {
@@ -10730,13 +10840,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/definitions/SQLiteType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/SQLiteType",
                           "default": "SQLite"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/definitions/SQLiteScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/SQLiteScheme",
                           "default": "sqlite+pysqlite"
                         },
                         "username": {
@@ -10880,13 +10990,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/oracleType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/oracleType",
                           "default": "Oracle"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/oracleScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/oracleScheme",
                           "default": "oracle+oracledb"
                         },
                         "username": {
@@ -10911,13 +11021,13 @@
                           "description": "Connect with oracle by either passing service name or database schema name.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/OracleDatabaseSchema"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/OracleDatabaseSchema"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/OracleServiceName"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/OracleServiceName"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19/definitions/OracleTNSConnection"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/OracleTNSConnection"
                             }
                           ]
                         },
@@ -11047,13 +11157,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/postgresType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21/definitions/postgresType",
                           "default": "Postgres"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20/definitions/postgresScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21/definitions/postgresScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -11070,10 +11180,10 @@
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/5/properties/authType/oneOf/0"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/1"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/1"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/2"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/2"
                             }
                           ]
                         },
@@ -11220,13 +11330,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21/definitions/timescaleType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/22/definitions/timescaleType",
                           "default": "Timescale"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21/definitions/timescaleScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/22/definitions/timescaleScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -11243,10 +11353,10 @@
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/5/properties/authType/oneOf/0"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/1"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/1"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/2"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/2"
                             }
                           ]
                         },
@@ -11389,13 +11499,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/22/definitions/prestoType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/23/definitions/prestoType",
                           "default": "Presto"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/22/definitions/prestoScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/23/definitions/prestoScheme",
                           "default": "presto"
                         },
                         "username": {
@@ -11522,13 +11632,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/23/definitions/redshiftType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/24/definitions/redshiftType",
                           "default": "Redshift"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/23/definitions/redshiftScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/24/definitions/redshiftScheme",
                           "default": "redshift+psycopg2"
                         },
                         "username": {
@@ -11545,7 +11655,7 @@
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/5/properties/authType/oneOf/0"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/1"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/1"
                             }
                           ]
                         },
@@ -11691,7 +11801,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/24/definitions/salesforceType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/25/definitions/salesforceType",
                           "default": "Salesforce"
                         },
                         "username": {
@@ -11816,7 +11926,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/25/definitions/sapSuccessFactorsType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/26/definitions/sapSuccessFactorsType",
                           "default": "SapSuccessFactors"
                         },
                         "baseUrl": {
@@ -11833,7 +11943,7 @@
                         "authType": {
                           "title": "Authentication Type",
                           "description": "Choose how to authenticate with SAP SuccessFactors OData API.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/25/definitions/authType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/26/definitions/authType",
                           "default": "BasicAuth"
                         },
                         "username": {
@@ -11943,13 +12053,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/26/definitions/singleStoreType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/27/definitions/singleStoreType",
                           "default": "SingleStore"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/26/definitions/singleStoreScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/27/definitions/singleStoreScheme",
                           "default": "mysql+pymysql"
                         },
                         "username": {
@@ -12060,13 +12170,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/27/definitions/snowflakeType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/28/definitions/snowflakeType",
                           "default": "Snowflake"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/27/definitions/snowflakeScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/28/definitions/snowflakeScheme",
                           "default": "snowflake"
                         },
                         "username": {
@@ -12316,13 +12426,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/28/definitions/trinoType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/29/definitions/trinoType",
                           "default": "Trino"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/28/definitions/trinoScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/29/definitions/trinoScheme",
                           "default": "trino"
                         },
                         "username": {
@@ -12353,7 +12463,7 @@
                               "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/2"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/2"
                             },
                             {
                               "title": "No Config Authentication Types",
@@ -12501,13 +12611,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/29/definitions/verticaType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/30/definitions/verticaType",
                           "default": "Vertica"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/29/definitions/verticaScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/30/definitions/verticaScheme",
                           "default": "vertica+vertica_python"
                         },
                         "username": {
@@ -12615,13 +12725,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/30/definitions/pinotDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/31/definitions/pinotDBType",
                           "default": "PinotDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/30/definitions/pinotDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/31/definitions/pinotDBScheme",
                           "default": "pinot"
                         },
                         "username": {
@@ -12723,7 +12833,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/31/definitions/datalakeType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/32/definitions/datalakeType",
                           "default": "Datalake"
                         },
                         "configSource": {
@@ -12731,7 +12841,7 @@
                           "description": "Available sources to fetch files.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/31/definitions/localConfig"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/32/definitions/localConfig"
                             },
                             {
                               "title": "AzureConfig",
@@ -12790,6 +12900,13 @@
                           "title": "Database Name",
                           "description": "Optional name to give to the database in OpenMetadata. If left blank, we will use default as the database name.",
                           "type": "string"
+                        },
+                        "csvEscapeChar": {
+                          "title": "CSV Escape Character",
+                          "description": "Escape character for CSV and TSV files. Defaults to backslash. Set to an empty string for files that use doubled quotes and literal backslashes.",
+                          "type": "string",
+                          "maxLength": 1,
+                          "default": "\\"
                         },
                         "connectionOptions": {
                           "title": "Connection Options",
@@ -12853,7 +12970,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/32/definitions/domoDatabaseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/33/definitions/domoDatabaseType",
                           "default": "DomoDatabase"
                         },
                         "clientId": {
@@ -12939,7 +13056,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Custom database service type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/33/definitions/customDatabaseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/34/definitions/customDatabaseType",
                           "default": "CustomDatabase"
                         },
                         "sourcePythonClass": {
@@ -13003,13 +13120,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/34/definitions/sapHanaType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/35/definitions/sapHanaType",
                           "default": "SapHana"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/34/definitions/sapHanaScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/35/definitions/sapHanaScheme",
                           "default": "hana"
                         },
                         "connection": {
@@ -13159,13 +13276,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/35/definitions/mongoDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/36/definitions/mongoDBType",
                           "default": "MongoDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Mongo connection scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/35/definitions/mongoDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/36/definitions/mongoDBScheme",
                           "default": "mongodb"
                         },
                         "username": {
@@ -13260,7 +13377,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/36/definitions/cassandraType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/cassandraType",
                           "default": "Cassandra"
                         },
                         "username": {
@@ -13397,13 +13514,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/couchbaseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/couchbaseType",
                           "default": "Couchbase"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Couchbase driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/couchbaseScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/couchbaseScheme",
                           "default": "couchbase"
                         },
                         "bucket": {
@@ -13487,13 +13604,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/greenplumType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/greenplumType",
                           "default": "Greenplum"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/greenplumScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/greenplumScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -13509,7 +13626,7 @@
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/5/properties/authType/oneOf/0"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/properties/authType/oneOf/1"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18/properties/authType/oneOf/1"
                             }
                           ]
                         },
@@ -13633,13 +13750,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/dorisType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/dorisType",
                           "default": "Doris"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/dorisScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/dorisScheme",
                           "default": "doris"
                         },
                         "username": {
@@ -13708,6 +13825,10 @@
                           "title": "Supports Metadata Extraction",
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
                         },
+                        "supportsUsageExtraction": {
+                          "title": "Supports Usage Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                        },
                         "supportsDBTExtraction": {
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDBTExtraction"
                         },
@@ -13761,13 +13882,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/starrocksType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/starrocksType",
                           "default": "StarRocks"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/starrocksScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/starrocksScheme",
                           "default": "mysql+pymysql"
                         },
                         "username": {
@@ -13887,13 +14008,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/databricksType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/databricksType",
                           "default": "UnityCatalog"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/databricksScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/databricksScheme",
                           "default": "databricks"
                         },
                         "hostPort": {
@@ -14046,7 +14167,7 @@
                       "properties": {
                         "type": {
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/sasType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/sasType",
                           "default": "SAS"
                         },
                         "username": {
@@ -14180,13 +14301,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/teradataType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/teradataType",
                           "default": "Teradata"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/teradataScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/teradataScheme",
                           "default": "teradatasql"
                         },
                         "username": {
@@ -14349,7 +14470,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/sapErpType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/sapErpType",
                           "default": "SapErp"
                         },
                         "hostPort": {
@@ -14445,13 +14566,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/synapseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/synapseType",
                           "default": "Synapse"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/synapseScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/synapseScheme",
                           "default": "mssql+pyodbc"
                         },
                         "username": {
@@ -14639,13 +14760,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/exasolType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/exasolType",
                           "default": "Exasol"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/exasolScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/exasolScheme",
                           "default": "exa+websocket"
                         },
                         "username": {
@@ -14751,13 +14872,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/cockroachType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/cockroachType",
                           "default": "Cockroach"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/cockroachScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/cockroachScheme",
                           "default": "cockroachdb+psycopg2"
                         },
                         "username": {
@@ -14879,7 +15000,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/SSASType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/SSASType",
                           "default": "SSAS"
                         },
                         "httpConnection": {
@@ -14933,7 +15054,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/epicType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/50/definitions/epicType",
                           "default": "Epic"
                         },
                         "fhirServerUrl": {
@@ -14996,7 +15117,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/50/definitions/serviceNowType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/51/definitions/serviceNowType",
                           "default": "ServiceNow"
                         },
                         "hostPort": {
@@ -15076,7 +15197,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/51/definitions/dremioType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/52/definitions/dremioType",
                           "default": "Dremio"
                         },
                         "authType": {
@@ -15139,6 +15260,16 @@
                                   "description": "Password for the Dremio Software user account.",
                                   "type": "string",
                                   "format": "password"
+                                },
+                                "verifySSL": {
+                                  "title": "Verify SSL",
+                                  "description": "How the certificate of the Dremio server is checked when Host and Port is an https URL. 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check it (self-signed certificate), 'validate' checks it against the CA Certificate of the SSL Config.",
+                                  "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/verifySSL"
+                                },
+                                "sslConfig": {
+                                  "title": "SSL Config",
+                                  "description": "The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL is 'validate'.",
+                                  "$ref": "#/definitions/source/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
                                 }
                               },
                               "additionalProperties": false,
@@ -15217,13 +15348,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/52/definitions/microsoftFabricType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/53/definitions/microsoftFabricType",
                           "default": "MicrosoftFabric"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/52/definitions/microsoftFabricScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/53/definitions/microsoftFabricScheme",
                           "default": "mssql+pyodbc"
                         },
                         "hostPort": {
@@ -15407,7 +15538,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/53/definitions/burstIQType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/burstIQType",
                           "default": "BurstIQ"
                         },
                         "username": {
@@ -15495,13 +15626,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/informixType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/informixType",
                           "default": "Informix"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/informixScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/informixScheme",
                           "default": "informix"
                         },
                         "username": {
@@ -15647,7 +15778,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/iometeType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/iometeType",
                           "default": "Iomete"
                         },
                         "hostPort": {
@@ -15747,13 +15878,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/questDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/questDBType",
                           "default": "QuestDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/questDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/questDBScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -15823,7 +15954,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/data360Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/58/definitions/data360Type",
                           "default": "Data360"
                         },
                         "consumerKey": {
@@ -15888,7 +16019,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/58/definitions/sapBw4HanaType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/sapBw4HanaType",
                           "default": "SapBw4Hana"
                         },
                         "hostPort": {
@@ -15980,13 +16111,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/neo4jType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neo4jType",
                           "default": "Neo4j"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Neo4j driver URI scheme. Use `neo4j+s` for Neo4j Aura.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/neo4jScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neo4jScheme",
                           "default": "neo4j"
                         },
                         "hostPort": {
@@ -16525,63 +16656,6 @@
                             "Nats"
                           ],
                           "default": "Nats"
-                        },
-                        "basicAuth": {
-                          "title": "Username and Password",
-                          "description": "Username and password authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "username": {
-                              "title": "Username",
-                              "description": "Username for NATS authentication.",
-                              "type": "string"
-                            },
-                            "password": {
-                              "title": "Password",
-                              "description": "Password for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "username",
-                            "password"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tokenAuth": {
-                          "title": "Token",
-                          "description": "Token-based authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "token": {
-                              "title": "Token",
-                              "description": "Token for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "token"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "nkeyAuth": {
-                          "title": "NKey Seed",
-                          "description": "NKey seed authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "nkeySeed": {
-                              "title": "NKey Seed",
-                              "description": "NKey seed for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "nkeySeed"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -16601,13 +16675,64 @@
                           "description": "NATS authentication method. Leave empty for anonymous authentication.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/basicAuth"
+                              "title": "Username and Password",
+                              "description": "Username and password authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsBasicAuth",
+                              "properties": {
+                                "username": {
+                                  "title": "Username",
+                                  "description": "Username for NATS authentication.",
+                                  "type": "string"
+                                },
+                                "password": {
+                                  "title": "Password",
+                                  "description": "Password for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "username",
+                                "password"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/tokenAuth"
+                              "title": "Token",
+                              "description": "Token-based authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth",
+                              "properties": {
+                                "token": {
+                                  "title": "Token",
+                                  "description": "Token for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "token"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/nkeyAuth"
+                              "title": "NKey Seed",
+                              "description": "NKey seed authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsNkeyAuth",
+                              "properties": {
+                                "nkeySeed": {
+                                  "title": "NKey Seed",
+                                  "description": "NKey seed for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "nkeySeed"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -17134,10 +17259,10 @@
                           "description": "Choose between mysql and postgres connection for alation database",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21"
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18"
                             },
                             {
                               "title": "None",
@@ -17639,13 +17764,13 @@
                               "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/17"
-                            },
-                            {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/20"
-                            },
-                            {
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/18"
+                            },
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/21"
+                            },
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/19"
                             }
                           ]
                         },
@@ -17699,7 +17824,7 @@
                           "description": "Underlying database connection",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15"
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16"
                             }
                           ]
                         },
@@ -17743,7 +17868,7 @@
                         "databaseConnection": {
                           "title": "Metadata Database Connection",
                           "description": "Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only mode and run history is not extracted.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/15"
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16"
                         },
                         "packageConnection": {
                           "title": "SSIS Projects Location (Local Path, S3 Bucket or Azure Blob Container)",
@@ -18608,7 +18733,7 @@
                         },
                         "brokerConfig": {
                           "title": "Broker Configuration",
-                          "description": "Event broker configuration. Choose between Kafka and Kinesis.",
+                          "description": "Event broker configuration. Choose between Kafka, Kinesis and NATS.",
                           "oneOf": [
                             {
                               "title": "Kafka",
@@ -18776,6 +18901,155 @@
                               "required": [
                                 "streamName",
                                 "awsConfig"
+                              ]
+                            },
+                            {
+                              "title": "Nats",
+                              "description": "NATS JetStream configuration for OpenLineage events.",
+                              "javaType": "org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBrokerConfig",
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "natsServers": {
+                                  "title": "NATS Servers",
+                                  "description": "NATS server URLs as comma-separated values. Ex: nats://host1:4222,nats://host2:4222",
+                                  "type": "string"
+                                },
+                                "streamName": {
+                                  "title": "Stream Name",
+                                  "description": "JetStream stream holding the OpenLineage events.",
+                                  "type": "string"
+                                },
+                                "subject": {
+                                  "title": "Subject Filter",
+                                  "description": "Subject to consume from the stream. Defaults to all subjects of the stream.",
+                                  "type": "string"
+                                },
+                                "durableConsumerName": {
+                                  "title": "Durable Consumer Name",
+                                  "description": "Durable JetStream consumer name. Reusing it resumes where the previous run stopped.",
+                                  "type": "string",
+                                  "default": "openmetadata"
+                                },
+                                "consumerOffsets": {
+                                  "title": "Initial Consumer Offsets",
+                                  "description": "Where a new durable consumer starts reading.",
+                                  "default": "all",
+                                  "type": "string",
+                                  "enum": [
+                                    "all",
+                                    "new"
+                                  ],
+                                  "javaEnums": [
+                                    {
+                                      "name": "ALL"
+                                    },
+                                    {
+                                      "name": "NEW"
+                                    }
+                                  ]
+                                },
+                                "batchSize": {
+                                  "title": "Fetch Batch Size",
+                                  "description": "Number of events fetched per request.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 100
+                                },
+                                "poolTimeout": {
+                                  "title": "Single Fetch Call Timeout",
+                                  "description": "Max allowed wait time for a single fetch, in seconds. Must be positive: the run ends once it has waited out sessionTimeout, and a zero wait would never advance that.",
+                                  "type": "number",
+                                  "exclusiveMinimum": 0,
+                                  "default": 1
+                                },
+                                "sessionTimeout": {
+                                  "title": "Broker Inactive Session Timeout",
+                                  "description": "Max allowed inactivity time before the run ends, in seconds.",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "default": 30
+                                },
+                                "ackWait": {
+                                  "title": "Acknowledgement Wait",
+                                  "description": "How long JetStream waits for an acknowledgement before redelivering an event, in seconds.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 60
+                                },
+                                "maxDeliver": {
+                                  "title": "Max Delivery Attempts",
+                                  "description": "How many times JetStream redelivers an event that is never acknowledged, before it gives up. Keeps an event that ingestion cannot process from being retried on every run.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 5
+                                },
+                                "authType": {
+                                  "title": "Authentication Type",
+                                  "description": "NATS authentication method. Leave empty for anonymous authentication.",
+                                  "mask": true,
+                                  "oneOf": [
+                                    {
+                                      "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/0"
+                                    },
+                                    {
+                                      "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/1"
+                                    },
+                                    {
+                                      "$ref": "#/definitions/source/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/2"
+                                    },
+                                    {
+                                      "title": "Credentials File",
+                                      "description": "Decentralized authentication with the contents of a NATS .creds file (user JWT and NKey seed).",
+                                      "javaType": "org.openmetadata.schema.services.connections.pipeline.openlineage.nats.CredentialsAuth",
+                                      "type": "object",
+                                      "properties": {
+                                        "credentials": {
+                                          "title": "Credentials File Contents",
+                                          "description": "Contents of the .creds file, including the user JWT and the NKey seed.",
+                                          "type": "string",
+                                          "format": "password"
+                                        }
+                                      },
+                                      "required": [
+                                        "credentials"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "tlsConfig": {
+                                  "title": "TLS Configuration",
+                                  "description": "TLS/SSL configuration for secure NATS connections.",
+                                  "$ref": "#/definitions/source/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                                },
+                                "additionalConfig": {
+                                  "title": "Additional NATS Config",
+                                  "description": "Additional NATS client configuration options. See https://nats-io.github.io/nats.py/",
+                                  "type": "object",
+                                  "default": {},
+                                  "propertyNames": {
+                                    "not": {
+                                      "enum": [
+                                        "servers",
+                                        "user",
+                                        "password",
+                                        "token",
+                                        "nkeys_seed",
+                                        "nkeys_seed_str",
+                                        "tls",
+                                        "user_credentials",
+                                        "signature_cb",
+                                        "user_jwt_cb"
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": true
+                                }
+                              },
+                              "required": [
+                                "natsServers",
+                                "streamName"
                               ]
                             }
                           ]

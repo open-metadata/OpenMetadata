@@ -34,13 +34,18 @@ const isTaskListAboutAssets = (config: InternalAxiosRequestConfig) =>
     Boolean(config.url?.startsWith(`${TASKS_PATH}/`))) &&
   ABOUT_ASSET_TASK_PARAMS.some((param) => Boolean(config.params?.[param]));
 
-// An asset's own activity (its Activity tab) is not narrowed either; the activity feed is.
+// An asset's own activity (its Activity tab, in either mode) is not narrowed either; the activity feed is.
+const ACTIVITY_PATH = '/activity/';
 const ASSET_ACTIVITY_PATH = '/activity/entity/';
+
+const isActivityAboutOneAsset = (config: InternalAxiosRequestConfig) =>
+  Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)) ||
+  (Boolean(config.url?.startsWith(ACTIVITY_PATH)) &&
+    Boolean(config.params?.entityLink));
 
 const isAboutOneAsset = (config: InternalAxiosRequestConfig) =>
   config.method === 'get' &&
-  (isTaskListAboutAssets(config) ||
-    Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)));
+  (isTaskListAboutAssets(config) || isActivityAboutOneAsset(config));
 
 // A request about one asset never carries the pick, even when its caller passed one.
 const withoutDomain = (
@@ -174,22 +179,20 @@ const domainClause = (
     },
   } as QueryFieldInterface);
 
-const withDomainOnSearch = (
-  config: InternalAxiosRequestConfig,
+const scopeSearchFilter = (
+  index: string | string[] | undefined,
+  queryFilter: string | undefined,
   activeDomain: string
-): InternalAxiosRequestConfig => {
-  const index = config.params?.index;
+): string | undefined => {
   if (isUnscopedSearch(index)) {
-    return config;
+    return queryFilter;
   }
 
   const field =
     index === SearchIndex.DOMAIN
       ? 'fullyQualifiedName'
       : 'domains.fullyQualifiedName';
-  const filter = parseExistingFilter(
-    config.params?.query_filter as string | undefined
-  );
+  const filter = parseExistingFilter(queryFilter);
   filter.query = {
     bool: {
       ...filter.query?.bool,
@@ -199,7 +202,65 @@ const withDomainOnSearch = (
       ],
     },
   };
-  config.params = { ...config.params, query_filter: JSON.stringify(filter) };
+
+  return JSON.stringify(filter);
+};
+
+// Natural-language search reads the same index and query_filter as /search/query but ignores a
+// `domain` param, so it is scoped through the filter too. Its aggregate takes no query_filter.
+const NLQ_SEARCH_PATH = '/hybrid/nlq/search';
+
+const isSearchWithQueryFilter = (url?: string) =>
+  Boolean(url?.includes('/search/query') || url?.endsWith(NLQ_SEARCH_PATH));
+
+const withDomainOnSearch = (
+  config: InternalAxiosRequestConfig,
+  activeDomain: string
+): InternalAxiosRequestConfig => {
+  config.params = {
+    ...config.params,
+    query_filter: scopeSearchFilter(
+      config.params?.index,
+      config.params?.query_filter as string | undefined,
+      activeDomain
+    ),
+  };
+
+  return config;
+};
+
+// Searches whose filter is too large for a URL (e.g. a metric's linked asset ids) are POSTed
+// with the same inputs in the body; they follow the pick exactly as the GET does.
+const withDomainOnSearchBody = (
+  config: InternalAxiosRequestConfig,
+  activeDomain: string
+): InternalAxiosRequestConfig => {
+  // A request replayed after a token refresh carries the body axios already serialized.
+  const body = (
+    typeof config.data === 'string' ? JSON.parse(config.data) : config.data
+  ) as { index?: string | string[]; queryFilter?: string } | undefined;
+  config.data = {
+    ...body,
+    queryFilter: scopeSearchFilter(
+      body?.index,
+      body?.queryFilter,
+      activeDomain
+    ),
+  };
+
+  return config;
+};
+
+const withDomainOnPostBody = (
+  config: InternalAxiosRequestConfig,
+  activeDomain: string
+): InternalAxiosRequestConfig => {
+  if (config.url?.includes(DQ_REPORT_BATCH_PATH)) {
+    return withDomainOnReportBatch(config, activeDomain);
+  }
+  if (config.url?.includes('/search/query')) {
+    return withDomainOnSearchBody(config, activeDomain);
+  }
 
   return config;
 };
@@ -215,12 +276,8 @@ export const withDomainFilter = (
 
   const activeDomain = getRequestDomain();
 
-  if (
-    activeDomain &&
-    config.method === 'post' &&
-    config.url?.includes(DQ_REPORT_BATCH_PATH)
-  ) {
-    return withDomainOnReportBatch(config, activeDomain);
+  if (activeDomain && config.method === 'post') {
+    return withDomainOnPostBody(config, activeDomain);
   }
 
   if (isAboutOneAsset(config)) {
@@ -231,7 +288,7 @@ export const withDomainFilter = (
     return config;
   }
 
-  if (config.url?.includes('/search/query')) {
+  if (isSearchWithQueryFilter(config.url)) {
     return withDomainOnSearch(config, activeDomain);
   }
   config.params = { ...config.params, domain: activeDomain };

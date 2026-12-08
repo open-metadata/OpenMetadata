@@ -14,7 +14,7 @@
 import { SkeletonParagraph } from '@openmetadata/ui-core-components';
 import { GridDotsOuter } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { castArray, isEmpty, isUndefined, startCase } from 'lodash';
+import { isEmpty, isUndefined, startCase } from 'lodash';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CUSTOM_PROPERTIES_DOCS } from '../../../constants/docs.constants';
@@ -26,6 +26,7 @@ import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCusto
 import {
   getChangedEntityNewValue,
   getDiffByFieldName,
+  parseVersionDiffArray,
 } from '../../../utils/EntityDiffPureUtils';
 import { getUpdatedExtensionDiffFields } from '../../../utils/EntityDiffUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
@@ -132,9 +133,8 @@ export const CustomPropertyTable = <T extends ExtentionEntitiesKeys>({
 
       if (extensionDiff.added) {
         // The server lists each added property as its own one-key object.
-        const addedFields: Record<string, unknown>[] = castArray(
-          JSON.parse(newValues ?? '[]')
-        );
+        const addedFields =
+          parseVersionDiffArray<Record<string, unknown>>(newValues);
         if (!isEmpty(addedFields)) {
           return {
             extensionObject: entityDetails?.extension,

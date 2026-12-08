@@ -258,6 +258,7 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
   downloadContractAsODCSYaml: jest.fn(),
   downloadContractYamlFile: jest.fn(),
   getConstraintStatus: jest.fn(),
+  getDataContractStatusIcon: jest.fn().mockReturnValue(null),
 }));
 
 jest.mock('../../../utils/BlockEditorUtils', () => ({
@@ -1021,6 +1022,43 @@ describe('ContractDetail', () => {
     });
   });
 
+  describe('Latest run status', () => {
+    const renderWithStatus = (status: ContractExecutionStatus) =>
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            latestResult: { ...mockContract.latestResult, status },
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+    it('shows a Running badge while the latest run is running', async () => {
+      renderWithStatus(ContractExecutionStatus.Running);
+
+      expect(
+        await screen.findByTestId('contract-running-badge')
+      ).toHaveTextContent('label.entity-running');
+    });
+
+    it('shows no Running badge once the latest run has finished', async () => {
+      renderWithStatus(ContractExecutionStatus.Success);
+
+      await waitFor(() => {
+        expect(getContractResultByResultId).toHaveBeenCalled();
+      });
+
+      expect(
+        screen.queryByTestId('contract-running-badge')
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe('Contract Metadata', () => {
     it('should display contract owners', () => {
       render(
@@ -1036,6 +1074,28 @@ describe('ContractDetail', () => {
 
       // Owner component would be rendered
       expect(screen.getByText('Test Contract')).toBeInTheDocument();
+    });
+
+    it('should display contract reviewers in header', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            reviewers: [
+              { id: 'reviewer-1', name: 'Reviewer One', type: 'user' },
+              { id: 'reviewer-2', name: 'Reviewer Two', type: 'user' },
+            ],
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(screen.getByTestId('contract-reviewer-card')).toBeInTheDocument();
+      expect(screen.getByText('2 owner(s)')).toBeInTheDocument();
     });
 
     it('should display contract schema information', () => {

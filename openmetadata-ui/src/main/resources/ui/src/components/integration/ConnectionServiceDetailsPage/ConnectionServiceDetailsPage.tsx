@@ -27,6 +27,7 @@ import { toString } from 'lodash';
 import { PagingWithoutTotal } from 'Models';
 import React, {
   FC,
+  lazy,
   ReactNode,
   useCallback,
   useEffect,
@@ -49,13 +50,19 @@ import {
   EntityType,
   TabSpecificField,
 } from '../../../enums/entity.enum';
-import { ServiceCategory } from '../../../enums/service.enum';
+import {
+  ServiceAgentSubTabs,
+  ServiceCategory,
+} from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { EntityReference } from '../../../generated/entity/type';
 import { Include } from '../../../generated/type/include';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
+import { useAuth } from '../../../hooks/authHooks';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useTableFilters } from '../../../hooks/useTableFilters';
 import { ServicePageData } from '../../../interface/platform/service.interface';
 import { ConfigData, ServicesType } from '../../../interface/service.interface';
@@ -72,6 +79,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityImportPath } from '../../../utils/EntityPureUtils';
 import {
   ActionContribution,
+  AiAgentsWidgetContribution,
   EXTENSION_POINTS,
   PluginEntityDetailsContext,
   SlotContribution,
@@ -86,15 +94,19 @@ import {
   getResourceEntityFromServiceCategory,
   shouldTestConnection,
 } from '../../../utils/ServicePureUtils';
+import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../AppRouter/withSuspenseFallback';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import DeleteEntityModal from '../../common/DeleteWidget/DeleteEntityModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { HeaderVersionButton } from '../../common/HeaderVersionButton/HeaderVersionButton.component';
 import Loader from '../../common/Loader/Loader';
-import TestConnection from '../../common/TestConnection/TestConnection';
-import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable';
+import TestConnection from '../../common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
@@ -112,12 +124,9 @@ import {
 } from './connectionServiceChildren.utils';
 import DataAssetHeaderDetailsRow from './DataAssetHeaderDetailsRow/DataAssetHeaderDetailsRow';
 import DataAssetsTab from './DataAssetsTab';
-import {
-  ServiceFilesTab,
-  ServiceSpreadsheetsTab,
-} from './ServiceDriveAssetTabs';
+import ServiceAutoPilotButton from './ServiceAutoPilotButton';
 import { ServiceFollowButton } from './ServiceFollowButton';
-import { useActiveAnnouncements } from './useActiveAnnouncements';
+import { useServiceAgents } from './useServiceAgents';
 import {
   DATA_ASSETS_TAB_KEY,
   useServiceAssetCounts,
@@ -125,6 +134,40 @@ import {
 
 type StaticTabKey = typeof DATA_ASSETS_TAB_KEY | 'connection';
 type TabKey = StaticTabKey | string;
+
+// Tab bodies other than data assets load when opened. Services with data assets open on that
+// eager tab. Metadata services have no data assets and open on Agents, so they show the tab
+// loader for one chunk request; that is accepted because an eager Agents tab would put the
+// ingestion workflow schemas and the log viewer back on every service page. Security services
+// open on Connection, whose body is eager (only the test-connection button loads lazily). A
+// plugin tab that sorts first renders the plugin's own component, which this file does not load.
+const ServiceInsightsTab = withSuspenseFallback(
+  lazy(() => import('../../ServiceInsights/ServiceInsightsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceAgentsTab = withSuspenseFallback(
+  lazy(() => import('./ServiceAgentsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceFilesTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceFilesTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceSpreadsheetsTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceSpreadsheetsTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 interface DetailsTab {
   key: TabKey;
@@ -134,11 +177,21 @@ interface DetailsTab {
   badgeComponent?: FC<PluginEntityDetailsContext>;
 }
 
-// OSS built-in tabs. A plugin (e.g. Collate's summary/insights/agents) contributes the rest via
+// OSS built-in tabs. A plugin (e.g. Collate's summary) contributes the rest via
 // SERVICE_DETAILS_TABS with its own `order`; sorting the merged list ascending is what lets a
 // contribution land before or after these without either side knowing about the other.
-const DATA_ASSETS_TAB_ORDER = 40;
+const DATA_ASSETS_TAB_ORDER = 20;
+const INSIGHTS_TAB_ORDER = 30;
+const AGENTS_TAB_ORDER = 40;
 const CONNECTION_TAB_ORDER = 50;
+
+// This page renders the Insights and Agents tabs and the AutoPilot trigger itself, so a plugin
+// contribution still registered under the same key is dropped rather than shown twice.
+const BUILT_IN_TAB_KEYS = new Set<string>([
+  EntityTabs.INSIGHTS,
+  EntityTabs.AGENTS,
+]);
+const AUTO_PILOT_ACTION_KEY = 'trigger-auto-pilot';
 
 // A long service name ends in an ellipsis, with the full name on hover only when it is cut off.
 const TITLE_ELLIPSIS = { tooltip: true } as const;
@@ -192,6 +245,8 @@ const ConnectionServiceDetailsPage: React.FC = () => {
 
   const { getEntityPermissionByFqn, permissions } = usePermissionProvider();
   const { extensionRegistry } = useApplicationsProvider();
+  const { isAdminUser } = useAuth();
+  const { currentUser } = useApplicationStore();
 
   const [activeTab, setActiveTab] = useState<TabKey>(
     () => tab ?? DATA_ASSETS_TAB_KEY
@@ -211,6 +266,20 @@ const ConnectionServiceDetailsPage: React.FC = () => {
   const [serviceDetails, setServiceDetails] = useState<ServicesType>(
     {} as ServicesType
   );
+  const [isExtraInfoLoaded, setIsExtraInfoLoaded] = useState(false);
+
+  useEffect(() => {
+    serviceUtilClassBase
+      .getExtraInfo()
+      .finally(() => setIsExtraInfoLoaded(true));
+  }, []);
+
+  // Resolved only after getExtraInfo() has loaded what it reads (e.g. the service's ingestion runner).
+  const extraInfoData = useMemo(() => {
+    return isExtraInfoLoaded
+      ? serviceUtilClassBase.getServiceExtraInfo(serviceDetails)
+      : null;
+  }, [serviceDetails, isExtraInfoLoaded]);
   const [servicePermission, setServicePermission] =
     useState<OperationPermission>(DEFAULT_ENTITY_PERMISSION);
   const [isServicePermissionLoading, setIsServicePermissionLoading] =
@@ -359,10 +428,11 @@ const ConnectionServiceDetailsPage: React.FC = () => {
   // unconditional in the migrated source, and restore must keep working on a soft-deleted
   // service — the only path back from soft-delete lives behind the same menu. Mirrors
   // DataAssetsHeader's `ungatedFlags`.
-  const { canEditAll, canViewAll, canEditDisplayName, canDelete } = useMemo(
-    () => getDerivedPermissionFlags(servicePermission),
-    [servicePermission]
-  );
+  const { canCreate, canEditAll, canViewAll, canEditDisplayName, canDelete } =
+    useMemo(
+      () => getDerivedPermissionFlags(servicePermission),
+      [servicePermission]
+    );
 
   // The header's domain / owner / tier edits, by contrast, are gated on `deleted` and read their
   // own field permissions — as classic's DataAssetsHeader does.
@@ -544,9 +614,10 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     [serviceCategory]
   );
 
+  // Wait for the extra info, or a test started meanwhile goes out without the service's runner.
   const isTestingDisabled = useMemo(
-    () => !canEditAll || !connectionDetails,
-    [canEditAll, connectionDetails]
+    () => !isExtraInfoLoaded || !canEditAll || !connectionDetails,
+    [isExtraInfoLoaded, canEditAll, connectionDetails]
   );
 
   const goToEditConnection = useCallback(() => {
@@ -655,6 +726,27 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     serviceCategory as ServiceCategory
   );
 
+  const hasAiAgentsWidget =
+    extensionRegistry.getContributions<AiAgentsWidgetContribution>(
+      EXTENSION_POINTS.SERVICE_DETAILS_AI_AGENTS_WIDGET
+    ).length > 0;
+  const agentsState = useServiceAgents({
+    serviceCategory: serviceCategory as ServiceCategory,
+    serviceDetails,
+    fetchAiAgents: hasAiAgentsWidget,
+  });
+  // As classic: the agents are shown to the service's owners (or their teams) and admins, and
+  // never on a security service.
+  const ownerIds = serviceDetails.owners?.map((owner) => owner.id) ?? [];
+  const showAgentsTab =
+    serviceCategory !== ServiceCategory.SECURITY_SERVICES &&
+    (isAdminUser ||
+      ownerIds.includes(currentUser?.id ?? '') ||
+      Boolean(currentUser?.teams?.some((team) => ownerIds.includes(team.id))));
+  const totalAgentsCount =
+    agentsState.agentCounts[ServiceAgentSubTabs.METADATA] +
+    agentsState.agentCounts[ServiceAgentSubTabs.COLLATE_AI];
+
   useEffect(() => {
     const isListShown =
       hasDataAssetsTab &&
@@ -698,6 +790,7 @@ const ConnectionServiceDetailsPage: React.FC = () => {
 
     return extensionRegistry
       .getContributions<TabContribution>(EXTENSION_POINTS.SERVICE_DETAILS_TABS)
+      .filter((pluginTab) => !BUILT_IN_TAB_KEYS.has(pluginTab.key))
       .filter((pluginTab) =>
         pluginTab.condition
           ? pluginTab.condition(extensionContext)
@@ -720,6 +813,7 @@ const ConnectionServiceDetailsPage: React.FC = () => {
       .getContributions<ActionContribution>(
         EXTENSION_POINTS.SERVICE_DETAILS_ACTIONS
       )
+      .filter((action) => action.key !== AUTO_PILOT_ACTION_KEY)
       .filter((action) =>
         action.condition ? action.condition(extensionContext) : true
       )
@@ -738,12 +832,32 @@ const ConnectionServiceDetailsPage: React.FC = () => {
       EXTENSION_POINTS.SERVICE_DETAILS_FOOTER
     );
 
-  // Contributed tabs (e.g. Collate's summary/insights/agents, ordered 10/20/30) sort ahead of the
+  // Contributed tabs (e.g. Collate's summary, ordered 10) sort ahead of the
   // OSS built-ins by design — `order` is the only coupling between this page and what a plugin adds,
   // so either side can change independently. A contribution with no `order` sorts after every built
   // in tab but keeps its registration order relative to other order-less contributions.
   const tabs: DetailsTab[] = useMemo(() => {
     const builtIns: DetailsTab[] = [
+      // As classic: services without data assets get no insights either.
+      ...(hasDataAssetsTab
+        ? [
+            {
+              key: EntityTabs.INSIGHTS,
+              label: t('label.insight-plural'),
+              order: INSIGHTS_TAB_ORDER,
+            },
+          ]
+        : []),
+      ...(showAgentsTab
+        ? [
+            {
+              key: EntityTabs.AGENTS,
+              label: t('label.agent-plural'),
+              order: AGENTS_TAB_ORDER,
+              badge: totalAgentsCount || undefined,
+            },
+          ]
+        : []),
       ...(hasDataAssetsTab
         ? [
             {
@@ -797,6 +911,8 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     canEditAll,
     assetCounts,
     hasDataAssetsTab,
+    totalAgentsCount,
+    showAgentsTab,
   ]);
 
   const allTabKeys = useMemo(
@@ -867,6 +983,13 @@ const ConnectionServiceDetailsPage: React.FC = () => {
               <HeaderVersionButton
                 version={toString(serviceDetails.version)}
                 onClick={handleVersionClick}
+              />
+            )}
+            {isServiceDeleted ? null : (
+              <ServiceAutoPilotButton
+                autoPilotAction={agentsState.autoPilotAction}
+                serviceCategory={serviceCategory as ServiceCategory}
+                servicePermission={servicePermission}
               />
             )}
             {pluginActions.map((action) =>
@@ -1081,6 +1204,28 @@ const ConnectionServiceDetailsPage: React.FC = () => {
             />
           )}
 
+          {isOfferedTab(EntityTabs.INSIGHTS) && (
+            <ServiceInsightsTab
+              collateAIagentsList={agentsState.collateAgentsList}
+              ingestionPipelines={agentsState.ingestionPipelines}
+              isCollateAIagentsLoading={agentsState.isCollateAgentLoading}
+              isIngestionPipelineLoading={
+                agentsState.isIngestionPipelineLoading
+              }
+              serviceDetails={serviceDetails}
+              workflowStatesData={agentsState.workflowStatesData}
+            />
+          )}
+
+          {isOfferedTab(EntityTabs.AGENTS) && (
+            <ServiceAgentsTab
+              agentsState={agentsState}
+              serviceCategory={serviceCategory as ServiceCategory}
+              serviceDetails={serviceDetails}
+              showAddAgent={canCreate || canEditAll}
+            />
+          )}
+
           {isOfferedTab(EntityTabs.DATA_Model) && (
             <DataModelTable
               handleShowDeleted={handleShowDeletedChange}
@@ -1124,6 +1269,7 @@ const ConnectionServiceDetailsPage: React.FC = () => {
                     {allowTestConn && (
                       <TestConnection
                         connectionType={serviceDetails?.serviceType ?? ''}
+                        extraInfo={extraInfoData?.name}
                         getData={() => connectionDetails}
                         isTestingDisabled={isTestingDisabled}
                         serviceCategory={serviceCategory as ServiceCategory}

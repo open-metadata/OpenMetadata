@@ -1,0 +1,279 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.service.rdf.storage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mockStatic;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpHeaders;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.FusekiPolicyAstRenderer;
+import org.openmetadata.service.security.listaccess.ListAccess;
+import org.openmetadata.service.security.listaccess.PolicyPushdown;
+import org.openmetadata.service.security.listaccess.PushdownPlan;
+import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
+
+class FusekiPolicyAstClientTest {
+
+  private static final String EMPTY_SPARQL_JSON =
+      "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+
+  @Test
+  void capabilitiesNegotiatesPolicyAstHeader() {
+    HttpHeaders withPolicyAst =
+        HttpHeaders.of(
+            Map.of(
+                FusekiWriteCapabilities.DEADLINE, List.of("50000"),
+                FusekiWriteCapabilities.LIMIT, List.of("67108864"),
+                FusekiWriteCapabilities.QUERY, List.of("50000"),
+                FusekiWriteCapabilities.UPDATE, List.of("50000"),
+                FusekiWriteCapabilities.POLICY_AST, List.of("1")),
+            (a, b) -> true);
+    FusekiWriteCapabilities supported =
+        FusekiWriteCapabilities.negotiate(200, withPolicyAst, "http://fuseki:3030", "om");
+    assertTrue(supported.policyAstSupported());
+
+    HttpHeaders withoutPolicyAst =
+        HttpHeaders.of(
+            Map.of(
+                FusekiWriteCapabilities.DEADLINE, List.of("50000"),
+                FusekiWriteCapabilities.LIMIT, List.of("67108864"),
+                FusekiWriteCapabilities.QUERY, List.of("50000"),
+                FusekiWriteCapabilities.UPDATE, List.of("50000")),
+            (a, b) -> true);
+    FusekiWriteCapabilities legacy =
+        FusekiWriteCapabilities.negotiate(200, withoutPolicyAst, "http://fuseki:3030", "om");
+    assertFalse(legacy.policyAstSupported());
+  }
+
+  @Test
+  void defaultRdfStorageInterfaceFailsClosedForNonAdminUserScope() {
+    RdfStorageInterface stub =
+        (RdfStorageInterface)
+            java.lang.reflect.Proxy.newProxyInstance(
+                RdfStorageInterface.class.getClassLoader(),
+                new Class<?>[] {RdfStorageInterface.class},
+                (proxy, method, args) -> {
+                  if (method.isDefault()) {
+                    return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                  }
+                  return EMPTY_SPARQL_JSON;
+                });
+
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("reader").withIsAdmin(false), null);
+    assertThrows(
+        NullPointerException.class,
+        () -> stub.executeSparqlQuery("SELECT ?s WHERE { ?s ?p ?o }", "json", null));
+    assertThrows(
+        RdfStorageUnsupportedException.class,
+        () ->
+            stub.executeSparqlQuery(
+                "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin)));
+    assertEquals(
+        EMPTY_SPARQL_JSON,
+        stub.executeSparqlQuery(
+            "SELECT ?s WHERE { ?s ?p ?o }",
+            "json",
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST)));
+  }
+
+  @Test
+  void jenaFusekiStorageSendsPolicyAstHeaderAndFailsClosedWhenServerLacksCapability()
+      throws Exception {
+    AtomicBoolean advertisePolicyAst = new AtomicBoolean(true);
+    AtomicReference<String> receivedPolicyAstHeader = new AtomicReference<>();
+
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/om/data",
+        exchange -> {
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.DEADLINE, "50000");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.LIMIT, "67108864");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.QUERY, "50000");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.UPDATE, "50000");
+          if (advertisePolicyAst.get()) {
+            exchange.getResponseHeaders().add(FusekiWriteCapabilities.POLICY_AST, "1");
+          }
+          exchange.sendResponseHeaders(200, -1);
+          exchange.close();
+        });
+    com.sun.net.httpserver.HttpHandler sparqlHandler =
+        exchange -> {
+          receivedPolicyAstHeader.set(
+              exchange.getRequestHeaders().getFirst(FusekiWriteCapabilities.POLICY_AST));
+          byte[] body = EMPTY_SPARQL_JSON.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "application/sparql-results+json");
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        };
+    server.createContext("/om/sparql", sparqlHandler);
+    server.createContext("/om/query", sparqlHandler);
+    server.createContext("/om", sparqlHandler);
+    server.start();
+
+    try {
+      String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/om";
+      RdfConfiguration config =
+          new RdfConfiguration()
+              .withEnabled(true)
+              .withStorageType(RdfConfiguration.StorageType.FUSEKI)
+              .withRemoteEndpoint(URI.create(endpoint));
+
+      SubjectContext nonAdmin =
+          new SubjectContext(
+              new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
+      SubjectContext admin =
+          new SubjectContext(
+              new User().withId(UUID.randomUUID()).withName("admin").withIsAdmin(true), null);
+      String expectedAst = "{\"op\":\"ATTR\",\"family\":\"domainTree\",\"value\":\"Engineering\"}";
+
+      try (JenaFusekiStorage storage = new JenaFusekiStorage(config);
+          MockedStatic<ListAccess> listAccessMock = mockStatic(ListAccess.class)) {
+        listAccessMock
+            .when(() -> ListAccess.forFuseki(any(), any()))
+            .thenReturn(new PushdownPlan<>(expectedAst, true));
+
+        // 1. Non-admin user query sends X-OpenMetadata-Policy-Ast header
+        String userResult =
+            storage.executeSparqlQuery(
+                "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin));
+        assertNotNull(userResult);
+        assertEquals(expectedAst, receivedPolicyAstHeader.get());
+
+        // 2. Admin and system scopes omit X-OpenMetadata-Policy-Ast header
+        receivedPolicyAstHeader.set("sentinel");
+        storage.executeSparqlQuery(
+            "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(admin));
+        assertNull(receivedPolicyAstHeader.get());
+
+        receivedPolicyAstHeader.set("sentinel");
+        storage.executeSparqlQuery(
+            "SELECT ?s WHERE { ?s ?p ?o }",
+            "json",
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST));
+        assertNull(receivedPolicyAstHeader.get());
+      }
+
+      // 3. When Fuseki does not advertise X-OpenMetadata-Policy-Ast, non-admin queries fail closed
+      advertisePolicyAst.set(false);
+      try (JenaFusekiStorage legacyStorage = new JenaFusekiStorage(config)) {
+        assertThrows(
+            RdfStorageUnsupportedException.class,
+            () ->
+                legacyStorage.executeSparqlQuery(
+                    "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin)));
+      }
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void unicodePolicyValuesAreJsonEscapedToAsciiAndRoundTripOverHttp() throws Exception {
+    AtomicReference<String> receivedPolicyAstHeader = new AtomicReference<>();
+
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/om/data",
+        exchange -> {
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.DEADLINE, "50000");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.LIMIT, "67108864");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.QUERY, "50000");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.UPDATE, "50000");
+          exchange.getResponseHeaders().add(FusekiWriteCapabilities.POLICY_AST, "1");
+          exchange.sendResponseHeaders(200, -1);
+          exchange.close();
+        });
+    server.createContext(
+        "/om/sparql",
+        exchange -> {
+          receivedPolicyAstHeader.set(
+              exchange.getRequestHeaders().getFirst(FusekiWriteCapabilities.POLICY_AST));
+          byte[] body = EMPTY_SPARQL_JSON.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "application/sparql-results+json");
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    server.start();
+
+    try {
+      RowPredicate unicodePredicate =
+          RowPredicate.and(
+              List.of(
+                  new RowPredicate.InDomains(Set.of("工程")),
+                  RowPredicate.not(new RowPredicate.TaggedAny(Set.of("PII.Café")))));
+      PushdownPlan<String> rendered =
+          new FusekiPolicyAstRenderer().render(unicodePredicate, PolicyPushdown.Bound.LOWER_BOUND);
+
+      assertTrue(
+          rendered.query().chars().allMatch(ch -> ch <= 0x7F),
+          "Rendered Policy AST header must be 7-bit ASCII safe: " + rendered.query());
+
+      String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/om";
+      RdfConfiguration config =
+          new RdfConfiguration()
+              .withEnabled(true)
+              .withStorageType(RdfConfiguration.StorageType.FUSEKI)
+              .withRemoteEndpoint(URI.create(endpoint));
+      SubjectContext nonAdmin =
+          new SubjectContext(
+              new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
+
+      try (JenaFusekiStorage storage = new JenaFusekiStorage(config);
+          MockedStatic<ListAccess> listAccessMock = mockStatic(ListAccess.class)) {
+        listAccessMock.when(() -> ListAccess.forFuseki(any(), any())).thenReturn(rendered);
+
+        String result =
+            storage.executeSparqlQuery(
+                "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin));
+        assertNotNull(result);
+      }
+
+      String wireHeader = receivedPolicyAstHeader.get();
+      assertNotNull(wireHeader);
+      assertTrue(wireHeader.chars().allMatch(ch -> ch <= 0x7F), wireHeader);
+      JsonNode parsed = new ObjectMapper().readTree(wireHeader);
+      assertEquals("工程", parsed.at("/children/0/value").asText());
+      assertEquals("PII.Café", parsed.at("/children/1/child/value").asText());
+    } finally {
+      server.stop(0);
+    }
+  }
+}

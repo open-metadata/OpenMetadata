@@ -255,6 +255,29 @@ class ODCSQualityRuleImporterTest {
   }
 
   @Test
+  void aStaticTestCaseIsNotLinkedForADynamicRuleWithTheSameName() {
+    TestCase someoneElses = existingTest("id_range", "id", "columnValuesToBeBetween");
+    DataContract contract =
+        contract(
+            new ODCSQualityRule()
+                .withName("Id range")
+                .withColumn("id")
+                .withType(ODCSQualityRule.Type.CUSTOM)
+                .withEngine(ODCSRuleKind.OPENMETADATA_ENGINE)
+                .withImplementation(
+                    ODCSOpenMetadataRules.implementation(
+                        "id_range", "columnValuesToBeBetween", List.of(), true)));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of()));
+
+    assertInstanceOf(UnsupportedOutcome.class, outcomes.getFirst());
+    assertTrue(contract.getQualityExpectations().isEmpty());
+    assertFalse(
+        Boolean.TRUE.equals(
+            stored.get(someoneElses.getFullyQualifiedName()).getUseDynamicAssertion()));
+  }
+
+  @Test
   void aTestCaseTheContractAlreadyLinksIsUpdatedInPlace() {
     TestCase owned = existingTest("status_check", "status", "columnValuesToBeUnique");
     DataContract contract = contract(nullValues("Status check", "status").withId("status_check"));

@@ -73,12 +73,21 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
   }
 
   @Override
-  public JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules) {
-    return write(contract, nativeRules, null);
+  public JsonNode write(
+      DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
+    return write(contract, nativeRules, null, context);
   }
 
   JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules, String sourceObject) {
-    OdcsContract document = document(contract);
+    return write(contract, nativeRules, sourceObject, ODCSExportContext.EMPTY);
+  }
+
+  JsonNode write(
+      DataContract contract,
+      List<ODCSQualityRule> nativeRules,
+      String sourceObject,
+      ODCSExportContext context) {
+    OdcsContract document = document(contract, context);
     List<ODCSQualityRule> rules = new ArrayList<>(ODCSQualityRuleExporter.importedRules(contract));
     rules.addAll(listOrEmpty(nativeRules));
     List<RuleMetadata> metadata = new ArrayList<>();
@@ -110,7 +119,7 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
     return document;
   }
 
-  private static OdcsContract document(DataContract contract) {
+  private static OdcsContract document(DataContract contract, ODCSExportContext context) {
     OdcsContract document =
         new OdcsContract()
             .withKind(OdcsContract.Kind.fromValue("DataContract"))
@@ -124,15 +133,10 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
             .withStatus(status(contract.getEntityStatus()));
     if (contract.getDescription() != null)
       document.setDescription(new Description().withPurpose(contract.getDescription()));
-    if (contract.getEntity() != null) {
-      String name = contract.getEntity().getFullyQualifiedName();
-      document.setDataProduct(name);
-      if (name != null) {
-        String[] parts = FullyQualifiedName.split(name);
-        document.setDomain(parts.length >= 2 ? parts[0] + "." + parts[1] : parts[0]);
-      }
+    applyGovernanceMetadata(document, contract, context);
+    if (!nullOrEmpty(contract.getOwners()) || !nullOrEmpty(contract.getReviewers())) {
+      document.setTeam(team(contract.getOwners(), contract.getReviewers()));
     }
-    if (!nullOrEmpty(contract.getOwners())) document.setTeam(team(contract.getOwners()));
     if (contract.getSecurity() != null) document.setRoles(roles(contract));
     if (contract.getSla() != null) {
       document.setSlaProperties(
@@ -157,6 +161,16 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
       document.setCustomProperties(properties);
     }
     return document;
+  }
+
+  private static void applyGovernanceMetadata(
+      OdcsContract document, DataContract contract, ODCSExportContext context) {
+    if (!nullOrEmpty(context.dataProduct())) {
+      document.setDataProduct(context.dataProduct());
+    }
+    if (!nullOrEmpty(context.domain())) {
+      document.setDomain(context.domain());
+    }
   }
 
   private static String status(EntityStatus status) {
@@ -197,8 +211,12 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
                 column.getDataType() == null ? null : column.getDataType().toString());
     if (column.getConstraint() != null) {
       property.setPrimaryKey(column.getConstraint() == ColumnConstraint.PRIMARY_KEY);
-      property.setUnique(column.getConstraint() == ColumnConstraint.UNIQUE);
-      property.setRequired(column.getConstraint() == ColumnConstraint.NOT_NULL);
+      property.setUnique(
+          column.getConstraint() == ColumnConstraint.UNIQUE
+              || column.getConstraint() == ColumnConstraint.NOT_NULL_UNIQUE);
+      property.setRequired(
+          column.getConstraint() == ColumnConstraint.NOT_NULL
+              || column.getConstraint() == ColumnConstraint.NOT_NULL_UNIQUE);
     }
     if (property.getLogicalType() == SchemaProperty.LogicalType.STRING
         && column.getDataLength() != null
@@ -260,20 +278,18 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
     return null;
   }
 
-  private static Team team(List<EntityReference> owners) {
-    return new Team()
-        .withMembers(
-            owners.stream()
-                .map(
-                    owner ->
-                        new TeamMember()
-                            .withUsername(owner.getName())
-                            .withName(
-                                owner.getDisplayName() == null
-                                    ? owner.getName()
-                                    : owner.getDisplayName())
-                            .withRole("owner"))
-                .toList());
+  private static Team team(List<EntityReference> owners, List<EntityReference> reviewers) {
+    List<TeamMember> members = new ArrayList<>();
+    listOrEmpty(owners).forEach(owner -> members.add(teamMember(owner, "owner")));
+    listOrEmpty(reviewers).forEach(reviewer -> members.add(teamMember(reviewer, "reviewer")));
+    return new Team().withMembers(members);
+  }
+
+  private static TeamMember teamMember(EntityReference ref, String role) {
+    return new TeamMember()
+        .withUsername(ref.getName())
+        .withName(ref.getDisplayName() == null ? ref.getName() : ref.getDisplayName())
+        .withRole(role);
   }
 
   private static List<Role> roles(DataContract contract) {

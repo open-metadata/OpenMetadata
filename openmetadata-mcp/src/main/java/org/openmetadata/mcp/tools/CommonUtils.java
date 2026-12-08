@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -22,6 +23,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
@@ -31,6 +34,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 @Slf4j
 public class CommonUtils {
@@ -57,18 +61,43 @@ public class CommonUtils {
       String fields,
       Include include,
       SecurityContext securityContext) {
-    EntityInterface<?> entity =
+    return McpResponseUtils.maskSecrets(
+        readVisibleEntity(entityType, fqn, fields, include, securityContext));
+  }
+
+  /** Reads details using the same resource context that authorized the request. */
+  public static EntityInterface<?> readEntityDetailsForCaller(
+      final String entityType,
+      final String fqn,
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final ResourceContextInterface resourceContext) {
+    final EntityInterface<?> entity =
+        readVisibleEntity(entityType, fqn, "*", null, securityContext);
+    return McpResponseUtils.maskSecretsForCaller(
+        entity, authorizer, securityContext, resourceContext);
+  }
+
+  private static EntityInterface<?> readVisibleEntity(
+      final String entityType,
+      final String fqn,
+      final String fields,
+      final Include include,
+      final SecurityContext securityContext) {
+    final EntityInterface<?> entity =
         Entity.getEntityByName(
             entityType, fqn, ContextMemoryVisibility.guardFields(entityType, fields), include);
     ContextMemoryVisibility.enforceVisibility(entity, securityContext);
     AnnouncementVisibility.enforceVisibility(entity, securityContext);
-    return McpResponseUtils.maskSecrets(entity);
+    return entity;
   }
 
   /**
    * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); a metric's or metric group's relations keep only the entities
+   * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
+   * about tables the caller may view, as in every REST change set response ({@link
+   * OntologyChangeEvidenceView}); a metric's or metric group's relations keep only the entities
    * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
    * is. Applied where a tool answers with the entity, not on reads it only checks.
    */
@@ -79,6 +108,10 @@ public class CommonUtils {
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
       return copy;
+    }
+    if (entity instanceof OntologyChangeSet changeSet) {
+      return OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+          .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
     }
     return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
   }

@@ -37,7 +37,6 @@ public final class ODCSPreservedFields {
   private static final String PROPERTIES = "properties";
   private static final String LOGICAL_TYPE = "logicalType";
   private static final String OBJECT = "object";
-  private static final Set<String> GENERATED_FIELDS = Set.of("version", "contractCreatedTs");
   private static final Map<Section, String> IDENTITIES =
       Map.of(
           Section.SCHEMA_OBJECT,
@@ -147,7 +146,7 @@ public final class ODCSPreservedFields {
       ArrayNode unapplied) {
     String key = field.getKey();
     if (location.section() == Section.ROOT
-        && (SCHEMA.equals(key) || GENERATED_FIELDS.contains(key))) {
+        && (SCHEMA.equals(key) || ODCSFieldCoverage.EXPORT_OWNED_ROOT_FIELDS.contains(key))) {
       return;
     }
     Section nested = ODCSFieldCoverage.nestedSection(location.section(), key);
@@ -170,6 +169,7 @@ public final class ODCSPreservedFields {
     // mapped.
     return !ODCSFieldCoverage.isMapped(section, key)
         || key.equals(IDENTITIES.get(section))
+        || (section == Section.TEAM_MEMBER && "role".equals(key))
         || !applied.hasNonNull(key);
   }
 
@@ -226,14 +226,17 @@ public final class ODCSPreservedFields {
       Location location,
       Set<String> unapplied) {
     String key = field.getKey();
-    if (location.section() == Section.ROOT && GENERATED_FIELDS.contains(key)) {
-      return;
+    // Contracts imported before domain and dataProduct became export-owned still store them.
+    boolean exportOwned =
+        location.section() == Section.ROOT
+            && ODCSFieldCoverage.EXPORT_OWNED_ROOT_FIELDS.contains(key);
+    if (!exportOwned) {
+      Section nested =
+          SCHEMA.equals(key) && location.section() == Section.ROOT
+              ? Section.SCHEMA_OBJECT
+              : ODCSFieldCoverage.nestedSection(location.section(), key);
+      restoreValue(result, field, location.child(key, nested), location.section(), unapplied);
     }
-    Section nested =
-        SCHEMA.equals(key) && location.section() == Section.ROOT
-            ? Section.SCHEMA_OBJECT
-            : ODCSFieldCoverage.nestedSection(location.section(), key);
-    restoreValue(result, field, location.child(key, nested), location.section(), unapplied);
   }
 
   private static void restoreValue(
@@ -303,9 +306,7 @@ public final class ODCSPreservedFields {
   private static int find(JsonNode candidates, JsonNode item, Section section) {
     String identity = IDENTITIES.get(section);
     for (int index = 0; candidates.isArray() && index < candidates.size(); index++) {
-      if (identity != null
-          && item.hasNonNull(identity)
-          && item.path(identity).equals(candidates.get(index).path(identity))) {
+      if (matchesIdentity(candidates.get(index), item, section, identity)) {
         return index;
       }
     }
@@ -313,6 +314,17 @@ public final class ODCSPreservedFields {
     return section == Section.SCHEMA_OBJECT && candidates.isArray() && candidates.size() == 1
         ? 0
         : -1;
+  }
+
+  private static boolean matchesIdentity(
+      JsonNode candidate, JsonNode item, Section section, String identity) {
+    boolean sameKey =
+        identity != null
+            && item.hasNonNull(identity)
+            && item.path(identity).equals(candidate.path(identity));
+    return sameKey
+        && (section != Section.TEAM_MEMBER
+            || item.path("role").asText("").equalsIgnoreCase(candidate.path("role").asText("")));
   }
 
   public static JsonNode merge(JsonNode existing, JsonNode imported) {
