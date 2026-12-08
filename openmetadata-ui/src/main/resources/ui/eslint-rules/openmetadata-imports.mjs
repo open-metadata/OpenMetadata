@@ -29,7 +29,6 @@ const SOURCE_LAYERS = new Set([
 ]);
 const UI_PACKAGES = [
   '@openmetadata/ui-core-components',
-  'antd',
   'react',
   'react-dom',
 ];

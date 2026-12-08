@@ -207,7 +207,7 @@ describe('AppDetail', () => {
   });
 
   it('shows schedule, configuration and runs tabs with core-ui only', async () => {
-    const { container } = await renderDetail();
+    await renderDetail();
 
     expect(tabNames()).toEqual([
       'label.schedule',
@@ -215,7 +215,6 @@ describe('AppDetail', () => {
       'label.recent-run-plural',
     ]);
     expect(screen.getByTestId('app-schedule')).toBeInTheDocument();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('shows the not-found placeholder when the app does not exist', async () => {

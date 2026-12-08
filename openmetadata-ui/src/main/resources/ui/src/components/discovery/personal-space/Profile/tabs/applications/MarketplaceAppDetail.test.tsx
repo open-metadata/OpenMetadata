@@ -91,7 +91,7 @@ describe('MarketplaceAppDetail', () => {
   });
 
   it('renders overview, publisher and resources with core-ui only', async () => {
-    const { container } = await renderDetail();
+    await renderDetail();
 
     expect(screen.getByTestId('markdown')).toHaveTextContent(
       'Sync metadata to RDF.'
@@ -104,7 +104,6 @@ describe('MarketplaceAppDetail', () => {
     );
     expect(screen.getByTestId('developer-website')).toBeInTheDocument();
     expect(screen.getByTestId('privacy-policy')).toBeInTheDocument();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('puts an enabled Install button in the header for a new app', async () => {

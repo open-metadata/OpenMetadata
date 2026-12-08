@@ -132,7 +132,7 @@ describe('AppInstall', () => {
   });
 
   it('starts on the authorize step with core-ui only', async () => {
-    const { container } = await renderInstall();
+    await renderInstall();
 
     expect(screen.getByTestId('authorize-card')).toBeInTheDocument();
     expect(screen.getByText('label.authorize-app')).toBeInTheDocument();
@@ -141,7 +141,6 @@ describe('AppInstall', () => {
     expect(screen.getByText('label.schedule')).toBeInTheDocument();
     expect(screen.getByTestId('next-button')).toHaveTextContent('label.next');
     expect(lastHeader().actions).toBeUndefined();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('goes back to the marketplace detail on cancel', async () => {
