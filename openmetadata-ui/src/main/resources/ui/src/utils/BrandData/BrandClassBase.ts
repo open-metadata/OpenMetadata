@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import logoMonogramOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
-import logoOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-omd.svg';
 import {
   LogoMonogramOmd,
   LogoOmd,
 } from '@openmetadata/ui-core-components/icons';
+import logoMonogramOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
+import logoOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-omd.svg';
 import { createElement } from 'react';
 import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.svg';
 import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.svg';
