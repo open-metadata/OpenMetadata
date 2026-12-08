@@ -29,6 +29,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,7 +52,7 @@ import org.slf4j.LoggerFactory;
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @Tag("integration")
-@Tag("rdf")
+@Tag(TestTags.RDF)
 public class RdfRelationExclusionsIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(RdfRelationExclusionsIT.class);

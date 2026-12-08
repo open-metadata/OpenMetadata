@@ -34,6 +34,7 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -45,6 +46,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Database;
@@ -81,6 +83,7 @@ import org.slf4j.LoggerFactory;
  * with a Bearer token from {@link SdkClients#getAdminToken()} against {@link SdkClients#getServerUrl()}
  * — the same pattern used by {@link RdfRelationExclusionsIT}. The endpoint is admin-only.
  */
+@Tag(TestTags.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfGraphExploreIT {
