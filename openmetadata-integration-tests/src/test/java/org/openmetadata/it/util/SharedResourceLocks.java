@@ -26,9 +26,6 @@ public final class SharedResourceLocks {
   /** The static AWSSSMSecretsManager instance, which its LocalStack test resets for each method. */
   public static final String AWS_SSM_SECRETS_MANAGER = "awsSsmSecretsManager";
 
-  /** The vector embedding handler registered on the server's entity lifecycle dispatcher. */
-  public static final String VECTOR_LIFECYCLE_HANDLER = "vectorLifecycleHandler";
-
   /** An alert reconcile round repairs the job and trigger of every alert on the server. */
   public static final String ALERT_RECONCILER = "alertReconciler";
 

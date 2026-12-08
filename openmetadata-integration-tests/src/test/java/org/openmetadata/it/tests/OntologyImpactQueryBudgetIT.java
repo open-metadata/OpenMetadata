@@ -48,7 +48,7 @@ import org.openmetadata.service.Entity;
 /**
  * SQL statement budgets of the ontology delete authorization.
  *
- * <p>Runs alone: {@link SqlQueryCounter#forRequests} replaces the server's Jdbi SQL logger while it
+ * <p>Runs alone: {@link SqlQueryCounter#forRequests} joins the server's Jdbi SQL logger while it
  * is open and counts the matching statements of every request the server handles, not only this
  * test's. The budgets (every select of a denied delete, glossary subtree reads, containment reads)
  * would move with whatever another class runs at the same time.

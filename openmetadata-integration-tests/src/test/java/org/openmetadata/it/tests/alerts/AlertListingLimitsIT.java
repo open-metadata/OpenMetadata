@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 import static org.openmetadata.it.util.ApiAssertions.assertNotFound;
@@ -76,7 +77,7 @@ class AlertListingLimitsIT {
 
       String id = FixtureEvents.idOf(event);
       for (String path : diagnosticsOf(alert)) {
-        JsonNode answer = JsonUtils.readTree(get(path, "50"));
+        JsonNode answer = pageHolding(path, id);
         assertChangeEventsHaveNoEntity(withId(answer.get("totalUnprocessedEventsList"), id));
         assertChangeEventsHaveNoEntity(withId(answer.get("relevantUnprocessedEventsList"), id));
       }
@@ -163,13 +164,39 @@ class AlertListingLimitsIT {
   }
 
   private static String get(String path, String limit) throws Exception {
+    return get(path, limit, 0);
+  }
+
+  private static String get(String path, String limit, int offset) throws Exception {
     return SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
             HttpMethod.GET,
             path,
             null,
-            RequestOptions.builder().queryParam("limit", limit).build());
+            RequestOptions.builder()
+                .queryParam("limit", limit)
+                .queryParam("paginationOffset", String.valueOf(offset))
+                .build());
+  }
+
+  /**
+   * The diagnostics page that lists the event. Unread events are listed newest first, so events
+   * other tests write after this one push it to a later page: follow the pages until it appears.
+   */
+  private static JsonNode pageHolding(String path, String id) throws Exception {
+    JsonNode found = null;
+    int offset = 0;
+    boolean morePages = true;
+    while (found == null && morePages) {
+      JsonNode page = JsonUtils.readTree(get(path, "50", offset));
+      JsonNode events = page.get("totalUnprocessedEventsList");
+      found = withId(events, id).isEmpty() ? null : page;
+      offset += events.size();
+      morePages = !events.isEmpty();
+    }
+    assertNotNull(found, "no diagnostics page lists event " + id);
+    return found;
   }
 
   private static EventSubscription webhookAlert(

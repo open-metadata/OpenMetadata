@@ -12,6 +12,8 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 /** An alert of its own whose tick is running and held just before it sends. */
 final class HeldTick implements AutoCloseable {
   final EventSubscription alert;
+  // The stream position just before the first fixture event: events that land between the catch-up
+  // and the insert, such as the alert's own late creation events, sit before it.
   final long openedAt;
   final boolean reachedTheNamedConsumer;
   private final LatchedConsumer.Gate gate;
@@ -22,8 +24,8 @@ final class HeldTick implements AutoCloseable {
     QuietAlert.awaitScheduledTickIsOver(alert);
     // Past any gap other tests left, so the held tick reads an event and reaches the gate.
     DirectTick.catchUp(alert);
-    this.openedAt = AlertFixtures.offsetOf(alert.getId());
     this.gate = LatchedConsumer.arm(alert.getId());
+    this.openedAt = AlertFixtures.latestOffset();
     FixtureEvents.insert(FixtureEvents.tableEvents());
     this.tick = new Thread(() -> DirectTick.run(alert), "held-tick");
     tick.start();

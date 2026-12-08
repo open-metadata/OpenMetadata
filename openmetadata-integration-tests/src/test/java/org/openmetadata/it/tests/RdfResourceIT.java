@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.RdfQualityEvidenceFixtures.table;
@@ -30,6 +31,7 @@ import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -44,6 +46,7 @@ import org.openmetadata.schema.api.rdf.SparqlRdfTermType;
 import org.openmetadata.schema.api.rdf.SparqlResponse;
 import org.openmetadata.schema.api.rdf.SparqlTripleTerm;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.tests.TestCase;
@@ -51,9 +54,11 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
@@ -663,5 +668,37 @@ public class RdfResourceIT {
                 + "} }",
             OM_NS, escaped, constraintType);
     return RdfTestUtils.executeSparqlAsk(sparql);
+  }
+
+  /**
+   * The RDF route exports a glossary as an ontology for an administrator only. The export itself is
+   * covered through the glossary route by {@code GlossaryOntologyExportIT}.
+   */
+  @Test
+  void glossaryExportThroughTheRdfRouteIsForAdministratorsOnly(TestNamespace ns) throws Exception {
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    String path = "/v1/rdf/glossary/" + glossary.getId() + "/export?format=turtle";
+
+    HttpResponse<String> exported =
+        HTTP_CLIENT.send(
+            HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + path))
+                .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+                .header("Accept", "text/turtle")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+
+    assertEquals(200, exported.statusCode(), exported.body());
+    assertTrue(exported.body().contains("skos:ConceptScheme"), exported.body());
+    assertTrue(exported.body().contains(glossary.getName()), exported.body());
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.user2Client()
+                        .getHttpClient()
+                        .executeForString(HttpMethod.GET, path, null))
+            .getStatusCode());
   }
 }

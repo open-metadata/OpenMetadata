@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
 /**
  * SQL read budget of ontology release capture and structure reads.
  *
- * <p>Runs alone: {@link SqlQueryCounter#forRequests} replaces the server's Jdbi SQL logger while it
+ * <p>Runs alone: {@link SqlQueryCounter#forRequests} joins the server's Jdbi SQL logger while it
  * is open and counts every select of every request the server handles, not only this test's. Any
  * concurrent class would add its own reads to the budget.
  */
