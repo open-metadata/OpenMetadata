@@ -24,8 +24,32 @@ known creation time, as described in
 
 ## Source modification observations
 
-Metadata ingestion also reads the configured Account Usage `ACCESS_HISTORY` and
-`QUERY_HISTORY` views. It joins their write targets to current `TABLES.TABLE_ID`
+Source modification history is **off by default**. Set
+`source.serviceConnection.config.includeTableUpdateHistory` to `true` to enable
+it for Snowflake metadata ingestion. This workflow fragment omits the existing
+authentication and other connection fields:
+
+```yaml
+source:
+  serviceConnection:
+    config:
+      type: Snowflake
+      includeTableUpdateHistory: true
+```
+
+When the flag is omitted or `false`, lifecycle enrichment still reads
+`TABLES.CREATED` but performs no lifecycle `ACCESS_HISTORY`/`QUERY_HISTORY`
+queries, transaction descriptions or history-availability probes. It emits no
+new modification observation and preserves any previously stored lifecycle update
+through the existing server merge. A fresh catalog table can therefore have
+creation populated and modification absent.
+
+This setting is independent of the lineage settings `useAccessHistory` and
+`accessHistoryChunkSize`, and the profiler setting `systemMetricsBatchSize`.
+Separate lineage and profiler workflows retain their own history reads.
+
+When explicitly enabled, metadata ingestion reads the configured Account Usage
+`ACCESS_HISTORY` and `QUERY_HISTORY` views. It joins their write targets to current `TABLES.TABLE_ID`
 values and checks their creation time against live `INFORMATION_SCHEMA.TABLES`.
 A stale Account Usage row for a replaced table supplies no update observation.
 Events before the current table was created are also excluded.
@@ -57,7 +81,7 @@ event, materialized-view and other specialized table behavior is not established
 by that verification. COPY, TRUNCATE, column type/rename changes and other
 unsupported operations remain absent rather than borrowing a broader timestamp.
 
-History reads cover the last seven days and at most 10,000 candidate rows per
+Enabled history reads cover the last seven days and at most 10,000 candidate rows per
 schema. If the extra-row overflow check detects more, that schema supplies no
 updates and logs a warning. Transaction verification has a 500-description
 budget per schema and a local 512-entry cache that includes misses. Exhausting
@@ -81,17 +105,24 @@ Query History; grant only the access required for the selected views. Completed
 transaction visibility must also be verified for the ingestion role. The live
 checks used an administrative role, so they do not establish a minimum grant set.
 
-Access History can lag by three hours and Query History by 45 minutes. Missing
-or inaccessible history warns and leaves creation ingestion operational. Per
-schema, the reader performs one bounded history query and up to 500 transaction
-descriptions, in addition to the creation query. No credit-cost benchmark is
-claimed. See [Access History](https://docs.snowflake.com/en/sql-reference/account-usage/access_history),
+Access History can lag by three hours and Query History by 45 minutes. When the
+flag is enabled, missing or inaccessible history warns and leaves creation
+ingestion operational. For each schema with creation observations, the enabled
+reader performs one history query and up to 500 transaction descriptions, in
+addition to the creation query. The candidate limit bounds returned rows, not
+the underlying history scan/sort work, warehouse time or credit cost. The opt-in
+avoids adding this work to default metadata runs; it does not make enabled reads
+free. No credit-cost benchmark is claimed. See [Access History](https://docs.snowflake.com/en/sql-reference/account-usage/access_history),
 [Query History](https://docs.snowflake.com/en/sql-reference/account-usage/query_history)
 and [DESCRIBE TRANSACTION](https://docs.snowflake.com/en/sql-reference/sql/desc-transaction).
 
 ### Why these sources
 
 Live tests on December 2 and 8, 2026 established the following distinctions:
+
+The native investigations and ingestion/profiler comparisons recorded below
+preceded the configuration flag. Their modification observations describe the
+reader now enabled by `includeTableUpdateHistory: true`.
 
 | Source                           | Evidence and choice                                                                                                                                                   |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,6 +221,10 @@ connector ServiceSpec. Other connectors retain their existing available policies
 If an optional service specification cannot load, access/usage remain available
 while unverified mutation inference is suppressed with a warning.
 
+This mutation-inference policy remains in force when
+`includeTableUpdateHistory` is `false`; disabling verified history does not
+restore unverified SQL inference or introduce a `LAST_ALTERED` fallback.
+
 The existing server merge preserves previously stored later updates even if an
 older usage run inferred them incorrectly. This change prevents new unverified
 writes; it does not silently reset existing values.
@@ -199,22 +234,25 @@ writes; it does not silently reset existing values.
 1. Use an authorized test schema and an ingestion role with the view and transaction
    visibility described above. Keep credentials in the connection's supported
    secret/environment mechanism; do not put keys in committed YAML.
-2. Restrict database, schema and table filters to uniquely named owned fixtures.
+2. With `includeTableUpdateHistory` omitted or `false`, verify that lifecycle
+   enrichment collects available creation metadata without executing its history
+   queries. Existing modification observations must remain preserved.
+3. Enable `includeTableUpdateHistory` and restrict database, schema and table filters to uniquely named owned fixtures.
    Create separate tables for a committed UPDATE, a same-value UPDATE, a
    zero-row/rolled-back UPDATE and an unconditional column ADD. Record native
    creation, transaction completion and DDL end times independently.
-3. Run metadata ingestion before history becomes visible: unavailable aspects must
+4. Run metadata ingestion before history becomes visible: unavailable aspects must
    stay absent. After TABLES, Query History and Access History are available, run
    again, including under Asia/Kolkata, and compare catalog lifecycle values with
    native epoch milliseconds. The December 8 native run observed TABLES visibility
    after about 25 minutes; this is not a latency guarantee.
-4. Ingest into a fresh catalog identity after native visibility and repeat against
+5. Ingest into a fresh catalog identity after native visibility and repeat against
    that identity. Verify exact timestamps, stable entity identity, preserved
    omitted aspects and no requirement for table/column profiles.
-5. Run profiling and edit a catalog description independently. Check that neither
+6. Run profiling and edit a catalog description independently. Check that neither
    advances the source lifecycle. Compare system-profile operation times with
    statement history, keeping their meaning separate from commit time.
-6. Remove only the owned source fixtures and verify cleanup.
+7. Remove only the owned source fixtures and verify cleanup.
 
 The live runs used an administrative Snowflake role; minimum-role/cross-user
 verification and production credit benchmarking are not claimed. Additional

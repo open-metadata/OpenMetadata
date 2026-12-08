@@ -1362,7 +1362,7 @@ class SnowflakeSource(
 
     def _read_life_cycle_query(self, query: str) -> dict[str, LifeCycleQueryByTable]:
         observations = super()._read_life_cycle_query(query=query)
-        if observations:
+        if observations and self.service_connection.includeTableUpdateHistory:
             updates = read_updated_at(
                 engine=self.engine,
                 account_usage_schema=self.service_connection.accountUsageSchema,

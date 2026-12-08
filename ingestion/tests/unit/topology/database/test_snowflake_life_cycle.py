@@ -184,6 +184,9 @@ def test_database_and_schema_names_with_apostrophes(source_and_tables):
 @pytest.fixture
 def history_boundary(source_and_tables, monkeypatch):
     source, _ = source_and_tables
+    source.service_connection = SnowflakeConnection.model_validate(
+        source.service_connection.model_dump() | {"includeTableUpdateHistory": True}
+    )
     original_connect = source.engine.connect
     event_time = datetime(2026, 12, 1, 12, 0, 0, 123000, tzinfo=timezone.utc)
     event = {
@@ -208,6 +211,7 @@ def history_boundary(source_and_tables, monkeypatch):
         "events": [event],
         "history_error": None,
         "transaction": {"id": 123, "state": "committed", "ended_on": event_time},
+        "statements": [],
     }
 
     @contextmanager
@@ -217,6 +221,7 @@ def history_boundary(source_and_tables, monkeypatch):
 
             def execute(statement):
                 sql = str(statement)
+                state["statements"].append(sql)
                 if "ACCESS_HISTORY" in sql:
                     if state["history_error"] is not None:
                         raise state["history_error"]
@@ -236,8 +241,10 @@ def history_boundary(source_and_tables, monkeypatch):
     return source, state, event_time
 
 
-def test_metadata_stage_emits_verified_commit_time_without_profiling(history_boundary):
-    source, _, event_time = history_boundary
+@pytest.mark.parametrize("use_access_history", [False, True])
+def test_metadata_stage_emits_verified_commit_time_without_profiling(history_boundary, use_access_history):
+    source, state, event_time = history_boundary
+    source.service_connection.useAccessHistory = use_access_history
 
     records = list(source.yield_life_cycle_data(None))
 
@@ -246,6 +253,32 @@ def test_metadata_stage_emits_verified_commit_time_without_profiling(history_bou
     lifecycle = records[0].right.life_cycle
     assert lifecycle.created.timestamp.root == CREATED_MILLISECONDS
     assert lifecycle.updated.timestamp.root == int(event_time.timestamp() * 1000)
+    assert any("ACCESS_HISTORY" in statement for statement in state["statements"])
+    assert any(statement.startswith("DESCRIBE TRANSACTION") for statement in state["statements"])
+
+
+@pytest.mark.parametrize("include_table_update_history", [None, False], ids=["omitted", "disabled"])
+@pytest.mark.parametrize("use_access_history", [False, True], ids=["legacy-lineage", "access-history-lineage"])
+def test_table_update_history_opt_in_skips_all_history_when_off(
+    history_boundary, include_table_update_history, use_access_history
+):
+    source, state, _ = history_boundary
+    config = source.service_connection.model_dump(exclude={"includeTableUpdateHistory"})
+    config["useAccessHistory"] = use_access_history
+    if include_table_update_history is not None:
+        config["includeTableUpdateHistory"] = include_table_update_history
+    source.service_connection = SnowflakeConnection.model_validate(config)
+
+    first = list(source.yield_life_cycle_data(None))
+    repeated = list(source.yield_life_cycle_data(None))
+
+    assert source.service_connection.includeTableUpdateHistory is False
+    for records in (first, repeated):
+        assert len(records) == 1
+        assert records[0].left is None
+        assert records[0].right.life_cycle.created.timestamp.root == CREATED_MILLISECONDS
+        assert records[0].right.life_cycle.updated is None
+    assert state["statements"] == [source.get_life_cycle_query()]
 
 
 def test_metadata_stage_omits_rolled_back_history(history_boundary):
