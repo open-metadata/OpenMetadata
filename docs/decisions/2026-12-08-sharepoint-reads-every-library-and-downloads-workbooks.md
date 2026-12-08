@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-08 (initial)
 - **Deciders:** Akash Verma
 - **Guard:** Collate `ingestion-extension/tests/unit/topology/drive/sharepoint/test_sharepoint.py` (`test_every_definition_step_has_a_check`, `test_drive_id_limits_ingestion_to_that_library`, `test_oversized_workbook_is_not_downloaded`); merge-order review
-- **Related:** ADR:2026-11-02-ssis-package-storage-accepts-adls-and-oss-merges-before-collate
+- **Related:** [OpenMetadata #40101](https://github.com/open-metadata/OpenMetadata/pull/40101), [Collate #9438](https://github.com/open-metadata/openmetadata-collate/pull/9438), ADR:2026-11-02-ssis-package-storage-accepts-adls-and-oss-merges-before-collate
 
 ## Context
 
