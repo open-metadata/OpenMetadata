@@ -50,7 +50,11 @@ const mockUseActivityFeedProviderValue = {
 };
 const mockAddStatuses = jest.fn();
 
+import { useIncidentHistory } from '../../../../hooks/useIncidentHistory';
+
 jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  getIncidentStateId: jest.requireActual('../../../../hooks/useIncidentHistory')
+    .getIncidentStateId,
   useIncidentHistory: jest.fn().mockImplementation(() => ({
     statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
     addStatuses: mockAddStatuses,
@@ -296,6 +300,30 @@ describe('useTestCaseIncidentHeader', () => {
       path: '/task/9',
       label: '#9',
     });
+  });
+
+  it("shares the task view's history entry when the task carries its own stateId", async () => {
+    const task = {
+      ...MOCK_TASK_DATA[1],
+      payload: { testCaseResolutionStatusId: 'resolution-state-id' },
+    };
+    (getIncidentTaskByStateId as jest.Mock).mockResolvedValueOnce(task);
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.incidentTask).toEqual(task));
+
+    expect(useIncidentHistory).toHaveBeenLastCalledWith(
+      'resolution-state-id',
+      false
+    );
+
+    await act(async () => {
+      await result.current.handleSeverityUpdate(Severities.Severity1);
+    });
+
+    expect(
+      mockUseActivityFeedProviderValue.fetchUpdatedThread
+    ).toHaveBeenCalledWith(task.id, true);
   });
 
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
