@@ -23,6 +23,9 @@
     }
   ],
   "name": "HR Open Starter (OpenMetadata-authored)",
+  "namespaces": [
+    "https://open-metadata.org/library/hr-open/workforce/"
+  ],
   "publisher": "OpenMetadata",
   "sourceUrl": "https://www.hropenstandards.org/",
   "standard": "HR Open Standards",
