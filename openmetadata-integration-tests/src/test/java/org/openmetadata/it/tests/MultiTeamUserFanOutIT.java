@@ -18,13 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.departmentUnderDivision;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.userInGroups;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
@@ -44,7 +45,8 @@ import org.openmetadata.service.Entity;
  * in-flight request, so this class has to run alone — which is why the semantic tests live next
  * door rather than here, where they would serialize with it for no reason.
  */
-@Isolated("Decorates the application's SQL logger to count statements for one request")
+// Decorates the application's SQL logger to count statements for one request
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class MultiTeamUserFanOutIT {
 

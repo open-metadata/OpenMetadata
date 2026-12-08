@@ -29,9 +29,9 @@ import java.util.stream.IntStream;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -40,6 +40,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
@@ -108,7 +109,8 @@ import org.openmetadata.service.util.RequestEntityCache;
  * external manager for the duration of the test and restores the original afterwards. {@code
  * @Isolated} keeps any other test class from observing the swapped singleton.
  */
-@Isolated("swaps the process-wide secrets manager singleton")
+// swaps the process-wide secrets manager singleton
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SecretsManagerNullSecretIT {
 

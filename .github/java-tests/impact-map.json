@@ -20,8 +20,10 @@
         ]
       },
       "isolated": {
+        "sourceTags": [
+          "serial"
+        ],
         "pomProperties": [
-          "integrationTests.globalStateTests",
           "integrationTests.multiNodeTests",
           "integrationTests.retryQueueTests"
         ],

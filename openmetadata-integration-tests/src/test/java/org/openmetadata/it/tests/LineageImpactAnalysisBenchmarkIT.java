@@ -21,6 +21,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -39,7 +40,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Tag("benchmark")
+@Tag(TestTags.BENCHMARK)
 @Disabled("Manual benchmark - run explicitly against a local mysql+elasticsearch stack")
 class LineageImpactAnalysisBenchmarkIT {
 

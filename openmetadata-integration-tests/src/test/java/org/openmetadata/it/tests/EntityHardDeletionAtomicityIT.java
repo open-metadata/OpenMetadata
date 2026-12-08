@@ -17,9 +17,9 @@ import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -32,6 +32,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -49,7 +50,8 @@ import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.util.AsyncService;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Counts hard-delete commits and checks publication around an enclosing transaction")
+// Counts hard-delete commits and checks publication around an enclosing transaction
+@Tag(TestTags.SERIAL)
 class EntityHardDeletionAtomicityIT {
   private static final String EXTENSION = "delete.atomicity.probe";
 

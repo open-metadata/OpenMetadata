@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 import org.jdbi.v3.core.Jdbi;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -35,6 +36,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.type.OntologyConceptType;
@@ -44,6 +46,7 @@ import org.openmetadata.schema.type.OntologyConceptType;
  * one ontology must never be locked by the other's recursive hard delete. Runs in the global-state
  * lane because the deadlock counter is database-wide. MySQL only; PostgreSQL has no gap locks.
  */
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class OntologyConcurrentHardDeleteIT extends BaseOntologyApprovalIT {

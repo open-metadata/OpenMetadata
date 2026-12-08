@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.UUID;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -29,6 +30,7 @@ import org.openmetadata.it.tests.ActivityResourceIT.ActivityEventList;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ActivityEventType;
@@ -42,6 +44,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  * consumer drains them, so this end-to-end check runs in the global-state lane, where the consumer
  * keeps up; ActivityResourceIT covers the activity API with events it inserts directly.
  */
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ActivityFeedPipelineIT {
   private static final Duration CONSUMER_CATCH_UP = Duration.ofMinutes(3);

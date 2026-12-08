@@ -15,9 +15,9 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -25,6 +25,7 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -81,7 +82,8 @@ import org.openmetadata.service.resources.glossary.GlossaryTermMapper;
  * scripted, writing the term, its creation event and its evidence the way a provider must. The
  * event starts the glossary approval workflow, which opens the proposal's approval request.
  */
-@Isolated("Replaces the embedded server's AI provider and pauses its background worker")
+// Replaces the embedded server's AI provider and pauses its background worker
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryDerivationIT {
   private static final String FILES = "v1/contextCenter/drive/files";

@@ -20,13 +20,14 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.sso.config.SecurityConfigSwap;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -39,7 +40,7 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
  * configuration as an admin reads it, masked, and a secret is never restored for a new destination
  * (ADR:2026-11-03-security-config-writes-never-move-a-stored-secret).
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class SecurityConfigSecretsIT {
   private static final String PATH = "/v1/system/security/config";

@@ -20,10 +20,10 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
@@ -35,6 +35,7 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -72,7 +73,8 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** Executes both production visibility renderers on the real engine, including nested owner queries. */
-@Isolated("Temporarily wraps the shared search repository for the MCP query")
+// Temporarily wraps the shared search repository for the MCP query
+@Tag(TestTags.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class ContextMemorySearchMatrixIT extends McpTestBase {
   private static final int LIMIT = 200;

@@ -11,10 +11,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
@@ -26,6 +26,7 @@ import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
@@ -62,7 +63,8 @@ import org.openmetadata.sdk.network.RequestOptions;
  * <p>Isolated: the rules are server-wide, so nothing else may run while they are switched. Each
  * test restores the settings it found.
  */
-@Isolated("Switches every system Data Asset Rule on or off for the whole server")
+// Switches every system Data Asset Rule on or off for the whole server
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class DataAssetRulesIT {
 

@@ -34,10 +34,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -47,6 +47,7 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateMlModelService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -58,7 +59,8 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.migration.utils.v208.ConnectionSecretsEncryptionMigration;
 
-@Isolated("Runs the connection-secret migration over current and historical service rows")
+// Runs the connection-secret migration over current and historical service rows
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ConnectionSecretsMigrationIT {
   @TempDir Path migrationRoot;

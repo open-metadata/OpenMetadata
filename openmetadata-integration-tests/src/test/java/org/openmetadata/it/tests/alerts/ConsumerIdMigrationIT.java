@@ -5,12 +5,13 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.consumer.Consumers;
@@ -23,7 +24,7 @@ import org.openmetadata.service.migration.utils.v210.ConsumerIdMigration;
  * consumer's class names that consumer's id afterwards; one naming a consumer nothing answers to
  * is left as it is.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ConsumerIdMigrationIT {
   private static final String STORED_BEFORE_IDS =

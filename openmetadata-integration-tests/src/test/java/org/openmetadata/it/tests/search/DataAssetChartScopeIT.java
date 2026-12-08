@@ -29,9 +29,10 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResult;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
@@ -65,7 +66,8 @@ import org.testcontainers.containers.GenericContainer;
  * <p>The fixture mirrors that shape against a real OpenSearch node and drives the production
  * aggregators end to end through {@link OpenSearchClient#buildDIChart}.
  */
-@Isolated("replaces the static Entity search repository for the class")
+// replaces the static Entity search repository for the class
+@Tag(TestTags.SERIAL)
 class DataAssetChartScopeIT {
 
   private static final long TIMESTAMP = 1_700_000_000_000L;
