@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Database01, HomeLine, Plus } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { Avatar } from '../components/base/avatar/avatar';
 import { Badge } from '../components/base/badges/badges';

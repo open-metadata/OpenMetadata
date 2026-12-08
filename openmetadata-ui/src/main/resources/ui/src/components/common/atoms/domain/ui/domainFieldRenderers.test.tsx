@@ -361,7 +361,9 @@ describe('useDomainCardTemplates > renderDataProductCard', () => {
     );
 
     expect(screen.getByText('A short description.')).toBeInTheDocument();
-    expect(screen.queryByText('label.view-more')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('label.show-more-lowercase')
+    ).not.toBeInTheDocument();
   });
 
   it('shows "View more" when the description overflows 2 lines', () => {
@@ -392,7 +394,7 @@ describe('useDomainCardTemplates > renderDataProductCard', () => {
         </>
       );
 
-      const viewMore = screen.getByText('label.view-more');
+      const viewMore = screen.getByText('label.show-more-lowercase');
 
       expect(viewMore).toBeInTheDocument();
       expect(viewMore).toHaveClass('tw:text-brand-secondary');

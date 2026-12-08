@@ -73,6 +73,7 @@ import {
 } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
@@ -475,6 +476,7 @@ const ActivityFeedTabRightPanel = ({
 };
 
 const ClassicActivityFeedTab = ({
+  bordered = true,
   owners = [],
   columns,
   entityType,
@@ -546,7 +548,7 @@ const ClassicActivityFeedTab = ({
   );
 
   const entityTypeTask = useMemo(
-    () => (selectedTask?.about?.type as EntityType) ?? EntityType.TABLE,
+    () => (selectedTask && getTaskEntityType(selectedTask)) ?? EntityType.TABLE,
     [selectedTask]
   );
 
@@ -1100,6 +1102,7 @@ const ClassicActivityFeedTab = ({
   return (
     <div
       className={classNames('activity-feed-tab', {
+        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
         'two-panel-layout-container':
           layoutType === ActivityFeedLayoutType.TWO_PANEL,
       })}>

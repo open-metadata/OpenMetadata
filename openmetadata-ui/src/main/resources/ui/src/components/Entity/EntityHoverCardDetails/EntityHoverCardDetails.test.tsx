@@ -77,6 +77,91 @@ describe('EntityHoverCardDetails', () => {
     expect(tags).not.toHaveTextContent('Business.Customer');
   });
 
+  it('draws an endpoint method badge with its path, and a query preview', () => {
+    renderBody({
+      view: {
+        ...VIEW,
+        badges: [{ id: 'method', label: 'GET', color: 'success' }],
+        visualText: '/orders/{id}',
+        code: 'SELECT customer_id\nFROM orders',
+      },
+    });
+
+    expect(screen.getByTestId('context-card-visual')).toHaveTextContent(
+      'GET/orders/{id}'
+    );
+    expect(screen.getByTestId('context-card-code')).toHaveTextContent(
+      'SELECT customer_id FROM orders'
+    );
+  });
+
+  it('draws a visual tag as its chip, by FQN, in the visual slot', () => {
+    renderBody({
+      view: {
+        ...VIEW,
+        badges: [],
+        visualTags: [
+          {
+            tagFQN: 'PII.Sensitive',
+            name: 'Sensitive',
+            style: { color: '#f04438' },
+            source: TagSource.Classification,
+            labelType: LabelType.Manual,
+            state: State.Confirmed,
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByTestId('context-card-visual')).toHaveTextContent(
+      'PII.Sensitive'
+    );
+  });
+
+  it('draws a text row as its value and related metrics as metric chips', () => {
+    renderBody({
+      view: {
+        ...VIEW,
+        rows: [
+          {
+            kind: 'text',
+            id: 'ml-store',
+            label: 'ML store',
+            text: 's3://ml/churn',
+          },
+          {
+            kind: 'metrics',
+            id: 'related',
+            label: 'Related',
+            metrics: [
+              {
+                id: 'm1',
+                type: 'metric',
+                name: 'revenue',
+                displayName: 'Revenue',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText('ML store')).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-row-ml-store')).toHaveTextContent(
+      's3://ml/churn'
+    );
+    expect(screen.getByTestId('context-card-row-related')).toHaveTextContent(
+      'Revenue'
+    );
+  });
+
+  it('leaves out the code preview and the visual when the view has neither', () => {
+    renderBody({ view: { ...VIEW, badges: [] } });
+
+    expect(screen.queryByTestId('context-card-visual')).toBeNull();
+    expect(screen.queryByTestId('context-card-code')).toBeNull();
+  });
+
   it('shows the strip below the card', () => {
     renderBody({
       view: {

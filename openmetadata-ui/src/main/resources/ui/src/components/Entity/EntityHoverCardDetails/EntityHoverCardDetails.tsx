@@ -17,9 +17,12 @@ import {
   ContextCardRow,
   DomainTag,
   GlossaryTag,
+  MetricTag,
+  Typography,
 } from '@openmetadata/ui-core-components';
-import { ReactNode } from 'react';
-import { TagSource } from '../../../generated/type/tagLabel';
+import { Fragment, ReactNode } from 'react';
+import type { EntityReference } from '../../../generated/entity/type';
+import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import type {
   HoverCardRow,
   HoverCardView,
@@ -32,63 +35,93 @@ export interface EntityHoverCardDetailsProps {
   extraInfo?: ReactNode;
 }
 
-const toContextRow = (row: HoverCardRow): ContextCardRow => {
-  let contextRow: ContextCardRow;
+type RowOf<K extends HoverCardRow['kind']> = Extract<HoverCardRow, { kind: K }>;
 
-  switch (row.kind) {
-    case 'people':
-      contextRow = row;
+const tagChip = (tag: TagLabel) => {
+  const name = tag.displayName || tag.name || tag.tagFQN;
 
-      break;
-    case 'tags':
-      contextRow = {
-        kind: 'chips',
-        id: row.id,
-        label: row.label,
-        chips: row.tags.map((tag) => {
-          const name = tag.displayName || tag.name || tag.tagFQN;
-
-          return {
-            id: tag.tagFQN,
-            name,
-            node:
-              tag.source === TagSource.Glossary ? (
-                <GlossaryTag
-                  color={tag.style?.color}
-                  label={name}
-                  maxWidth={130}
-                  size="sm"
-                />
-              ) : (
-                <ClassificationTag
-                  color={tag.style?.color}
-                  label={tag.tagFQN}
-                  maxWidth={200}
-                  size="sm"
-                />
-              ),
-          };
-        }),
-      };
-
-      break;
-    default:
-      contextRow = {
-        kind: 'chips',
-        id: row.id,
-        label: row.label,
-        chips: row.domains.map((domain) => ({
-          id: domain.id,
-          name: getEntityName(domain),
-          node: (
-            <DomainTag label={getEntityName(domain)} maxWidth={130} size="sm" />
-          ),
-        })),
-      };
-  }
-
-  return contextRow;
+  return {
+    id: tag.tagFQN,
+    name,
+    node:
+      tag.source === TagSource.Glossary ? (
+        <GlossaryTag
+          color={tag.style?.color}
+          label={name}
+          maxWidth={130}
+          size="sm"
+        />
+      ) : (
+        <ClassificationTag
+          color={tag.style?.color}
+          label={tag.tagFQN}
+          maxWidth={200}
+          size="sm"
+        />
+      ),
+  };
 };
+
+const entityChip = (
+  entity: EntityReference,
+  Tag: typeof DomainTag | typeof MetricTag
+) => ({
+  id: entity.id,
+  name: getEntityName(entity),
+  node: <Tag label={getEntityName(entity)} maxWidth={130} size="sm" />,
+});
+
+// One builder per row kind; the card's own row kinds are people, chips and custom.
+const ROW_BUILDERS: {
+  [K in HoverCardRow['kind']]: (row: RowOf<K>) => ContextCardRow;
+} = {
+  people: (row) => row,
+  tags: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.tags.map(tagChip),
+  }),
+  domains: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.domains.map((domain) => entityChip(domain, DomainTag)),
+  }),
+  metrics: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.metrics.map((metric) => entityChip(metric, MetricTag)),
+  }),
+  refs: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.refs.map((ref) => ({
+      id: ref.id,
+      name: getEntityName(ref),
+      node: (
+        <Badge color="gray" size="sm" type="color">
+          {getEntityName(ref)}
+        </Badge>
+      ),
+    })),
+  }),
+  text: (row) => ({
+    kind: 'custom',
+    id: row.id,
+    label: row.label,
+    content: (
+      <Typography ellipsis={{ rows: 1 }} size="text-xs" weight="medium">
+        {row.text}
+      </Typography>
+    ),
+  }),
+};
+
+const toContextRow = (row: HoverCardRow): ContextCardRow =>
+  (ROW_BUILDERS[row.kind] as (row: HoverCardRow) => ContextCardRow)(row);
 
 /** The body of a readable entity's card: description, visuals, facts, rows and strip. */
 export const EntityHoverCardDetails = ({
@@ -97,7 +130,12 @@ export const EntityHoverCardDetails = ({
   extraInfo,
 }: EntityHoverCardDetailsProps) => {
   const badges = view.badges ?? [];
-  const hasVisual = badges.length > 0 || Boolean(extraInfo);
+  const visualTags = view.visualTags ?? [];
+  const hasVisual =
+    badges.length > 0 ||
+    visualTags.length > 0 ||
+    Boolean(view.visualText) ||
+    Boolean(extraInfo);
 
   return (
     <>
@@ -112,9 +150,18 @@ export const EntityHoverCardDetails = ({
               {badge.label}
             </Badge>
           ))}
+          {visualTags.map((tag) => (
+            <Fragment key={tag.tagFQN}>{tagChip(tag).node}</Fragment>
+          ))}
+          {view.visualText && (
+            <Typography size="text-sm" weight="medium">
+              {view.visualText}
+            </Typography>
+          )}
           {extraInfo}
         </ContextCard.Visual>
       )}
+      <ContextCard.Code>{view.code}</ContextCard.Code>
       <ContextCard.Pills pills={view.pills} />
       <ContextCard.Rows rows={view.rows.map(toContextRow)} />
       {view.strip && (

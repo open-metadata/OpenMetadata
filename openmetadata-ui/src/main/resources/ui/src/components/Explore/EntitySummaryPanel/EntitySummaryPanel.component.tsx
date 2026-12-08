@@ -227,6 +227,7 @@ export default function EntitySummaryPanel({
   afterEntityUpdate,
   ontologyExplorerRelationsSlot,
   sideDrawerOverviewOnly = false,
+  containerClassName,
 }: Readonly<EntitySummaryPanelProps>) {
   // Fallback when tests mock EntityUtils and omit DRAWER_NAVIGATION_OPTIONS
   const NAV_OPTIONS = DRAWER_NAVIGATION_OPTIONS || {
@@ -1215,9 +1216,14 @@ export default function EntitySummaryPanel({
       )}
       <div className="d-flex gap-2 w-full h-full">
         <div
-          className={classNames('summary-panel-container', panelSurfaceClass, {
-            'drawer-summary-panel-container': isSideDrawer,
-          })}>
+          className={classNames(
+            'summary-panel-container',
+            panelSurfaceClass,
+            containerClassName,
+            {
+              'drawer-summary-panel-container': isSideDrawer,
+            }
+          )}>
           <div
             className={classNames('tw:relative tw:flex tw:w-full', {
               'tw:max-h-[calc(100vh-70px)]': isSideDrawer,

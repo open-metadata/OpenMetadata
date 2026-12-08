@@ -20,6 +20,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ButtonSkeleton from '../../../components/common/Skeleton/CommonSkeletons/ControlElements/ControlElements.component';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import PolicyEnforcementSection from '../../../components/discovery/personal-space/Profile/tabs/access-control/PolicyEnforcementSection';
 import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import SettingItemCard from '../../../components/Settings/SettingItemCard/SettingItemCard.component';
@@ -246,6 +247,13 @@ const GlobalSettingCategoryPage = () => {
             ))}
           </Grid>
         </Grid.Item>
+
+        {settingCategory === GlobalSettingsMenuCategory.ACCESS &&
+          isAdminUser && (
+            <Grid.Item className="layout-column" span={24}>
+              <PolicyEnforcementSection className="tw:pt-2" />
+            </Grid.Item>
+          )}
       </Grid>
     </PageLayoutV1>
   );

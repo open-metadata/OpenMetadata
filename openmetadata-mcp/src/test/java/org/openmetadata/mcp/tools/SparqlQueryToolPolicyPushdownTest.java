@@ -57,6 +57,8 @@ import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
 import org.apache.jena.rdf.model.StmtIterator;
 import org.apache.jena.vocabulary.RDF;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -87,6 +89,8 @@ import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.ListAccess;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -98,6 +102,18 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  * execution filtered by {@code X-OpenMetadata-Policy-Ast}.
  */
 class SparqlQueryToolPolicyPushdownTest {
+  private AutoCloseable policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() throws Exception {
+    policyEnforcement.close();
+  }
+
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = "https://open-metadata.org/ontology/";
   private static final String WRITE_TIMEOUT_HEADER = "X-OpenMetadata-Write-Timeout-Ms";
