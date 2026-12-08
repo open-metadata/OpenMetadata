@@ -62,6 +62,7 @@ import { getTestSuiteDetailsPath } from '../../TestSuiteUtils';
 import type {
   HoverCardConfig,
   HoverCardRow,
+  HoverCardProgress,
   HoverCardStatus,
   HoverCardView,
 } from './hoverCard.types';
@@ -344,7 +345,7 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
 // ---------------------------------------------------------- test definition
 
 // The card names at most this many data types; the rest are a count.
-const MAX_DATA_TYPES = 3;
+const MAX_DATA_TYPES = 2;
 
 const formatDataTypes = (types: string[] = []) =>
   types.length > MAX_DATA_TYPES
@@ -483,35 +484,38 @@ const formatKpiValue = (value: number, metricType: KpiTargetType) =>
 
 /**
  * Met in green; past its end date and unmet in red; otherwise "Behind target"
- * in amber. Without a result yet there is no line.
+ * in amber. The bar takes the same tone.
  */
-const getKpiStatus = (
-  kpi: Kpi,
-  t: TFunction,
-  now = Date.now()
-): HoverCardStatus | undefined => {
-  const target = kpi.kpiResult?.targetResult?.[0];
-  let status: HoverCardStatus | undefined;
+type KpiTone = NonNullable<HoverCardProgress['tone']>;
 
-  if (target) {
-    const time = kpi.kpiResult?.timestamp;
-    if (target.targetMet) {
-      status = { status: 'success', label: t('label.target-met'), time };
-    } else if (kpi.endDate < now) {
-      status = { status: 'error', label: t('label.missed'), time };
-    } else {
-      status = { status: 'warning', label: t('label.behind-target'), time };
-    }
+const KPI_STATUS_LABEL: Record<KpiTone, string> = {
+  success: 'label.target-met',
+  error: 'label.missed',
+  warning: 'label.behind-target',
+};
+
+/** Without a result yet there is no tone: the card shows no status line. */
+const getKpiTone = (kpi: Kpi, now = Date.now()): KpiTone | undefined => {
+  const target = kpi.kpiResult?.targetResult?.[0];
+  let tone: KpiTone | undefined;
+
+  if (target?.targetMet) {
+    tone = 'success';
+  } else if (target) {
+    tone = kpi.endDate < now ? 'error' : 'warning';
   }
 
-  return status;
+  return tone;
 };
 
 /**
  * The latest value against the target: a percentage KPI fills its bar to the
  * value itself (62 of 100), a number KPI to its share of the target.
  */
-const getKpiProgress = (kpi: Kpi): HoverCardView['progress'] => {
+const getKpiProgress = (
+  kpi: Kpi,
+  tone?: KpiTone
+): HoverCardView['progress'] => {
   const current = Number(kpi.kpiResult?.targetResult?.[0]?.value);
   const isPercentage = kpi.metricType === KpiTargetType.Percentage;
 
@@ -521,6 +525,7 @@ const getKpiProgress = (kpi: Kpi): HoverCardView['progress'] => {
         value: current,
         max: isPercentage ? 100 : kpi.targetValue,
         valueText: formatKpiValue(current, kpi.metricType),
+        tone,
       }
     : undefined;
 };
@@ -528,10 +533,16 @@ const getKpiProgress = (kpi: Kpi): HoverCardView['progress'] => {
 export const KPI_HOVER_CARD_CONFIG: HoverCardConfig<Kpi> = {
   fields: 'kpiResult',
   fetch: (fqn, fields) => getKPIByName(fqn, { fields }),
-  toCard: (kpi, fqn, t) =>
-    getQualityHoverCardView(kpi, EntityType.KPI, fqn, t, {
-      status: getKpiStatus(kpi, t),
-      progress: getKpiProgress(kpi),
+  toCard: (kpi, fqn, t) => {
+    const tone = getKpiTone(kpi);
+
+    return getQualityHoverCardView(kpi, EntityType.KPI, fqn, t, {
+      status: tone && {
+        status: tone,
+        label: t(KPI_STATUS_LABEL[tone]),
+        time: kpi.kpiResult?.timestamp,
+      },
+      progress: getKpiProgress(kpi, tone),
       pills: [
         pill(
           'target',
@@ -542,7 +553,8 @@ export const KPI_HOVER_CARD_CONFIG: HoverCardConfig<Kpi> = {
         ),
         pill('ends', t('label.ends'), formatDate(kpi.endDate) || undefined),
       ],
-    }),
+    });
+  },
 };
 
 // -------------------------------------------------------------------- alert

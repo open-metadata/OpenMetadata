@@ -253,7 +253,7 @@ describe('quality hover cards', () => {
     await expectStatus('Enabled', 'success');
     await expectPills([
       'Dimension:Accuracy',
-      'Data Types:INT, BIGINT, DOUBLE +1',
+      'Data Types:INT, BIGINT +2',
       'Platforms:OpenMetadata, dbt',
     ]);
 
@@ -345,7 +345,7 @@ describe('quality hover cards', () => {
     expect(page.getByTestId('context-card-row-assignee').query()).toBeNull();
   });
 
-  test('a KPI behind target: amber, a 62% bar, Target and Ends', async () => {
+  test('a KPI behind target: amber, a 62% amber bar, Target and Ends', async () => {
     const requests = serve('/api/v1/kpi/name/:fqn', {
       id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0450',
       name: 'description-coverage',
@@ -375,6 +375,9 @@ describe('quality hover cards', () => {
 
     await expectPills(['Target:80%', 'Ends:Dec 31, 2099']);
 
+    expect(
+      page.getByRole('progressbar').element().firstElementChild
+    ).toHaveClass('tw:bg-fg-warning-secondary');
     expect(requests[0].get('fields')).toBe('kpiResult');
   });
 

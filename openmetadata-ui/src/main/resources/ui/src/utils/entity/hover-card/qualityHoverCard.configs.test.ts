@@ -366,7 +366,7 @@ describe('quality hover-card configs', () => {
       });
       expect(pillValues(view)).toEqual({
         dimension: 'Accuracy',
-        'data-types': 'INT, BIGINT, DOUBLE +1',
+        'data-types': 'INT, BIGINT +2',
         platforms: 'OpenMetadata, dbt',
       });
     });
@@ -514,6 +514,7 @@ describe('quality hover-card configs', () => {
         value: 62.4,
         max: 100,
         valueText: '62%',
+        tone: 'warning',
       });
       expect(pillValues(view)).toEqual({
         target: '80%',
@@ -553,9 +554,11 @@ describe('quality hover-card configs', () => {
       );
 
       expect(met.status?.label).toBe('label.target-met');
+      expect(met.progress?.tone).toBe('success');
       expect(missed.status).toEqual(
         expect.objectContaining({ status: 'error', label: 'label.missed' })
       );
+      expect(missed.progress?.tone).toBe('error');
       expect(count.progress).toEqual(
         expect.objectContaining({ value: 1200, max: 1500, valueText: '1,200' })
       );
