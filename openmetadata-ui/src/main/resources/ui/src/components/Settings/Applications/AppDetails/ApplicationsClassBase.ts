@@ -194,7 +194,10 @@ const withSearchEntityTypes = async (
 class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
-    const loader = applicationSchemaLoaders[key];
+    // `fqn` comes from the URL: only call a loader the glob actually produced.
+    const loader = Object.hasOwn(applicationSchemaLoaders, key)
+      ? applicationSchemaLoaders[key]
+      : undefined;
     if (!loader) {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
@@ -227,7 +230,9 @@ class ApplicationsClassBase {
   }
   public async importAppLogo(appName: string) {
     const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = appLogoLoaders[key];
+    const loader = Object.hasOwn(appLogoLoaders, key)
+      ? appLogoLoaders[key]
+      : undefined;
     if (!loader) {
       return { ReactComponent: LayoutGrid01 };
     }

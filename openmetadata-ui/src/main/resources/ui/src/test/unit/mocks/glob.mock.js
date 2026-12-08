@@ -66,6 +66,19 @@ const applicationSchemaLoaders = new Proxy(
         return false;
       }
     },
+    // `Object.hasOwn` (used to guard the URL-derived key) reads this trap.
+    getOwnPropertyDescriptor(target, prop) {
+      if (!this.has(target, prop)) {
+        return undefined;
+      }
+
+      return {
+        configurable: true,
+        enumerable: true,
+        value: this.get(target, prop),
+        writable: false,
+      };
+    },
   }
 );
 
