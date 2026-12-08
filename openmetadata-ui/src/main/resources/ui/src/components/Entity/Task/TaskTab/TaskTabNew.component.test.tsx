@@ -330,13 +330,18 @@ jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: jest.fn().mockResolvedValue({}),
-      updateTask: jest.fn(),
-      fetchUpdatedThread: mockFetchUpdatedThread,
-      isPostsLoading: false,
+      setActiveTask: jest.fn(),
     })),
   })
 );
+
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => ({
+    postFeed: jest.fn().mockResolvedValue({}),
+    updateTask: jest.fn(),
+    fetchUpdatedThread: mockFetchUpdatedThread,
+  })),
+}));
 
 const mockAddIncidentStatuses = jest.fn();
 jest.mock('../../../../hooks/useIncidentHistory', () => ({

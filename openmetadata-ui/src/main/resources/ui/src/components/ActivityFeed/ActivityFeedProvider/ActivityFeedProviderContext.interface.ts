@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Operation } from 'fast-json-patch';
+import { Dispatch, SetStateAction } from 'react';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
@@ -20,19 +21,30 @@ import {
 import { ReactionType } from '../../../generated/type/reaction';
 import { Task } from '../../../rest/tasksAPI';
 
+/** The classic feed's selection and drawer; replies and lists live in React Query. */
 export interface ActivityFeedProviderContextType {
-  isPostsLoading?: boolean;
   selectedActivity: ActivityEvent | undefined;
-  activityReplies: ConversationReply[];
   selectedThread: Conversation | undefined;
-  // For tasks - using Task type directly
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
+  // Bumped each time a conversation or activity is opened, so its replies are read afresh.
+  threadVersion: number;
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
-  updateTask: (task: Task) => void;
+  // Replace the selection without reading its replies again; for write actions.
+  updateSelectedThread: Dispatch<SetStateAction<Conversation | undefined>>;
+  updateSelectedTask: Dispatch<SetStateAction<Task | undefined>>;
+  updateSelectedActivity: Dispatch<SetStateAction<ActivityEvent | undefined>>;
   userId: string;
+  showDrawer: (thread: Conversation) => void;
+  showTaskDrawer: (task: Task) => void;
+  showActivityDrawer: (activity: ActivityEvent) => void;
+  hideDrawer: () => void;
+}
+
+export interface FeedActions {
+  updateTask: (task: Task) => void;
   deleteFeed: (
     threadId: string,
     postId: string,
@@ -49,11 +61,7 @@ export interface ActivityFeedProviderContextType {
     postId: string,
     isThread: boolean,
     data: Operation[]
-  ) => void;
-  showDrawer: (thread: Conversation) => void;
-  showTaskDrawer: (task: Task) => void;
-  showActivityDrawer: (activity: ActivityEvent) => void;
-  hideDrawer: () => void;
+  ) => Promise<void>;
   updateReactions: (
     post: Conversation | ConversationReply,
     feedId: string,

@@ -27,6 +27,7 @@ import {
 } from '../../../utils/FeedUtilsPure';
 import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/useFeedDeleteAccess';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../ActivityFeedProvider/useFeedActions';
 
 const ConfirmationModal = withSuspenseFallback(
   lazy(
@@ -98,7 +99,8 @@ const ActivityFeedActions = ({
   const { currentUser } = useApplicationStore();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const { deleteFeed, hideDrawer } = useActivityFeedProvider();
+  const { hideDrawer } = useActivityFeedProvider();
+  const { deleteFeed } = useFeedActions();
   const deleteAccess = useFeedDeleteAccess(canDelete === undefined);
   const author = isReply ? reply?.author : conversation?.createdBy;
 

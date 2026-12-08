@@ -37,16 +37,15 @@ import ActivityFeedCardNew from './ActivityFeedcardNew.component';
 
 const mockDeleteAccess = jest.fn();
 
-const mockProviderValue = {
-  activityReplies: [] as ConversationReply[],
-  isPostsLoading: false,
+const mockFeedActions = {
   postActivityComment: jest.fn(),
   postFeed: jest.fn(),
-  selectedThread: undefined,
   updateFeed: jest.fn(),
   deleteFeed: jest.fn(),
   updateReactions: jest.fn(),
 };
+
+const mockFeedReplies = { activityReplies: [] as ConversationReply[] };
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
   useApplicationStore: () => ({
@@ -65,8 +64,23 @@ jest.mock(
   })
 );
 
-jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: () => mockProviderValue,
+jest.mock('../ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: () => mockFeedActions,
+}));
+
+jest.mock('../ActivityFeedProvider/useFeedReplies', () => ({
+  useFeedReplies: ({
+    conversation,
+    activity,
+  }: {
+    conversation?: Conversation;
+    activity?: ActivityEvent;
+  }) => ({
+    replies: activity
+      ? mockFeedReplies.activityReplies
+      : conversation?.replies ?? [],
+    isLoading: false,
+  }),
 }));
 
 jest.mock('../ActivityFeedCard/FeedCardBody/FeedCardBodyNew', () =>
@@ -194,7 +208,7 @@ const activityReply: ConversationReply = {
 describe('ActivityFeedCardNew', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockProviderValue.activityReplies = [];
+    mockFeedReplies.activityReplies = [];
     mockDeleteAccess.mockReturnValue(Access.ConditionalAllow);
   });
 
@@ -392,7 +406,7 @@ describe('ActivityFeedCardNew', () => {
   });
 
   it('renders activity replies in the open side panel', () => {
-    mockProviderValue.activityReplies = [activityReply];
+    mockFeedReplies.activityReplies = [activityReply];
 
     render(
       <MemoryRouter>
@@ -409,7 +423,7 @@ describe('ActivityFeedCardNew', () => {
     // Drives the real CommentCard / ActivityFeedActions the user sees, and
     // asserts what the feed provider is asked to do as a result.
     const renderReply = () => {
-      mockProviderValue.activityReplies = [activityReply];
+      mockFeedReplies.activityReplies = [activityReply];
 
       render(
         <MemoryRouter>
@@ -451,7 +465,7 @@ describe('ActivityFeedCardNew', () => {
       fireEvent.click(within(editor).getByTestId('reply-editor-save'));
 
       await waitFor(() => {
-        expect(mockProviderValue.updateFeed).toHaveBeenCalledWith(
+        expect(mockFeedActions.updateFeed).toHaveBeenCalledWith(
           activity.id,
           activityReply.id,
           false,
@@ -467,7 +481,7 @@ describe('ActivityFeedCardNew', () => {
       fireEvent.click(await screen.findByTestId('confirm-delete'));
 
       await waitFor(() => {
-        expect(mockProviderValue.deleteFeed).toHaveBeenCalledWith(
+        expect(mockFeedActions.deleteFeed).toHaveBeenCalledWith(
           activity.id,
           activityReply.id,
           false
@@ -481,7 +495,7 @@ describe('ActivityFeedCardNew', () => {
       fireEvent.click(reply.getByTestId('reply-reactions'));
 
       await waitFor(() => {
-        expect(mockProviderValue.updateReactions).toHaveBeenCalledWith(
+        expect(mockFeedActions.updateReactions).toHaveBeenCalledWith(
           activityReply,
           activity.id,
           false,
@@ -643,10 +657,10 @@ describe('ActivityFeedCardNew', () => {
 
     expect(editor).toHaveAttribute('data-focused', 'true');
 
-    mockProviderValue.postFeed.mockResolvedValueOnce(undefined);
+    mockFeedActions.postFeed.mockResolvedValueOnce(undefined);
     fireEvent.click(within(editor).getByTestId('reply-editor-save'));
 
-    expect(mockProviderValue.postFeed).toHaveBeenCalledTimes(1);
+    expect(mockFeedActions.postFeed).toHaveBeenCalledTimes(1);
     expect(
       await screen.findByTestId('comments-input-field')
     ).toBeInTheDocument();

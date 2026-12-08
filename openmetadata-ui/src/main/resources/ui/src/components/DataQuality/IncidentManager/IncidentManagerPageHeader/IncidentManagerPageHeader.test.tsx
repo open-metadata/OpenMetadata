@@ -43,8 +43,7 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
+const mockFeedActions = {
   fetchUpdatedThread: jest.fn(),
 };
 const mockAddStatuses = jest.fn();
@@ -115,16 +114,9 @@ jest.mock('../../../../rest/incidentManagerAPI', () => ({
     .mockImplementation(() => Promise.resolve()),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 jest.mock('react-router-dom', () => ({
   Link: jest

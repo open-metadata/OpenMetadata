@@ -23,7 +23,6 @@ import {
   Modal,
   ModalOverlay,
   Owner,
-  SkeletonParagraph,
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -168,6 +167,7 @@ import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.component';
 import ActivityFeedEditorNew from '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
 import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
@@ -372,13 +372,8 @@ export const TaskTabNew = ({
   const { t } = useTranslation();
   const [editablePayload, setEditablePayload] = useState<TaskPayload>();
   const { isAdminUser } = useAuth();
-  const {
-    postFeed,
-    updateTask,
-    setActiveTask,
-    fetchUpdatedThread,
-    isPostsLoading,
-  } = useActivityFeedProvider();
+  const { setActiveTask } = useActivityFeedProvider();
+  const { postFeed, updateTask, fetchUpdatedThread } = useFeedActions();
   const incidentStateId = getIncidentStateId(task);
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId);
@@ -1794,16 +1789,6 @@ export const TaskTabNew = ({
   );
 
   const comments = useMemo(() => {
-    if (isPostsLoading) {
-      return (
-        <Box className="m-y-md" direction="col" gap={4}>
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-        </Box>
-      );
-    }
-
     const sortedComments = orderBy(
       task.comments ?? [],
       ['createdAt'],
@@ -1855,7 +1840,7 @@ export const TaskTabNew = ({
         })}
       </div>
     );
-  }, [task, closeFeedEditor, isPostsLoading, currentUser, fetchUpdatedThread]);
+  }, [task, closeFeedEditor, currentUser, fetchUpdatedThread]);
 
   useEffect(() => {
     closeFeedEditor();

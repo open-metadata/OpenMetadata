@@ -51,7 +51,7 @@ import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
 import { getTaskDisplayId } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../../utils/useRequiredParams';
-import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
 
 export interface UseTestCaseIncidentHeaderProps {
   fetchTaskCount: () => void;
@@ -137,7 +137,7 @@ export const useTestCaseIncidentHeader = ({
     fqn: string;
     dimensionKey?: string;
   }>();
-  const { fetchUpdatedThread } = useActivityFeedProvider();
+  const { fetchUpdatedThread } = useFeedActions();
   const incidentTaskId = incidentTask?.id;
   const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
   // Read only: the incident tab's task view loads the history.

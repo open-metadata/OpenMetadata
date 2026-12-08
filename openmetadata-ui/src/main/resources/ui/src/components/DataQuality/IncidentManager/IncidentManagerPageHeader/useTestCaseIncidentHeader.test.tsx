@@ -44,8 +44,7 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
+const mockFeedActions = {
   fetchUpdatedThread: jest.fn(),
 };
 const mockAddStatuses = jest.fn();
@@ -99,16 +98,9 @@ jest.mock('../../../../rest/testAPI', () => ({
     ),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 let mockParams: Record<string, string | undefined> = { fqn: 'fqn' };
 
@@ -321,9 +313,10 @@ describe('useTestCaseIncidentHeader', () => {
       await result.current.handleSeverityUpdate(Severities.Severity1);
     });
 
-    expect(
-      mockUseActivityFeedProviderValue.fetchUpdatedThread
-    ).toHaveBeenCalledWith(task.id, true);
+    expect(mockFeedActions.fetchUpdatedThread).toHaveBeenCalledWith(
+      task.id,
+      true
+    );
   });
 
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {

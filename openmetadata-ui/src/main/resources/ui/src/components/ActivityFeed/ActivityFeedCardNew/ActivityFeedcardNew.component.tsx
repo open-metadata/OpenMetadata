@@ -28,10 +28,7 @@ import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFall
 import { EntityType } from '../../../enums/entity.enum';
 import { OwnerType } from '../../../enums/user.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
-import {
-  Conversation,
-  ConversationReply,
-} from '../../../generated/entity/feed/conversation';
+import { Conversation } from '../../../generated/entity/feed/conversation';
 import { EntityReference } from '../../../generated/entity/type';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useUserProfile } from '../../../hooks/user-profile/useUserProfile';
@@ -59,7 +56,11 @@ import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/us
 import FeedCardBodyNew from '../ActivityFeedCard/FeedCardBody/FeedCardBodyNew';
 import ActivityEventFooter from '../ActivityFeedCardV2/FeedCardFooter/ActivityEventFooter';
 import FeedCardFooterNew from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../ActivityFeedProvider/useFeedActions';
+import {
+  FeedReplies,
+  useFeedReplies,
+} from '../ActivityFeedProvider/useFeedReplies';
 import '../ActivityFeedTab/activity-feed-tab.less';
 import ActivityFeedActions from '../Shared/ActivityFeedActions';
 import FeedFieldPath from '../Shared/FeedFieldPath/FeedFieldPath';
@@ -98,6 +99,11 @@ interface ActivityFeedCardNewProps {
   /** Replaces the footer reply's default of opening the thread drawer. */
   onReplyPress?: () => void;
   onActivityClick?: (activity: ActivityEvent) => void;
+}
+
+interface FeedCardProps extends ActivityFeedCardNewProps {
+  // The open thread's replies; list cards have none.
+  thread?: FeedReplies;
 }
 
 const getFeedCardWrapperClassName = (
@@ -184,22 +190,13 @@ const isSidePanelLayout = (
 const computeFeedId = (feed?: Conversation, activity?: ActivityEvent): string =>
   feed?.id ?? activity?.id ?? '';
 
-const computeHasNoReplies = (
-  isActivityEvent: boolean,
-  activityReplies: ConversationReply[],
-  feed?: Conversation
-): boolean =>
-  isActivityEvent
-    ? activityReplies.length === 0
-    : (feed?.replies?.length ?? 0) === 0;
-
 const computeShouldAddBottomMargin = (
   showActivityFeedEditor: boolean | undefined,
   hasNoReplies: boolean,
   isOpenInDrawer: boolean
 ): boolean => (showActivityFeedEditor && hasNoReplies) || isOpenInDrawer;
 
-const ActivityFeedCardNew = ({
+const FeedCard = ({
   feed,
   activity,
   showActivityFeedEditor,
@@ -210,7 +207,8 @@ const ActivityFeedCardNew = ({
   isThreadPanel,
   onReplyPress,
   onActivityClick,
-}: ActivityFeedCardNewProps) => {
+  thread,
+}: FeedCardProps) => {
   const isActivityEvent = !isUndefined(activity);
   const isPanelLayout = isSidePanelLayout(showThread, isOpenInDrawer);
   const timeFormat = useActiveTimeFormat();
@@ -253,15 +251,12 @@ const ActivityFeedCardNew = ({
   const { currentUser } = useApplicationStore();
   const deleteAccess = useFeedDeleteAccess(true);
   const {
-    selectedThread,
     postFeed,
     updateFeed,
     deleteFeed,
     updateReactions,
-    isPostsLoading,
     postActivityComment,
-    activityReplies,
-  } = useActivityFeedProvider();
+  } = useFeedActions();
   const [showFeedEditor, setShowFeedEditor] = useState<boolean>(false);
   const [isEditPost, setIsEditPost] = useState<boolean>(false);
   const [, , user] = useUserProfile({
@@ -279,7 +274,7 @@ const ActivityFeedCardNew = ({
         // ignore since error is displayed in toast in the parent promise.
       });
     } else {
-      postFeed(message, selectedThread?.id ?? '').catch(() => {
+      postFeed(message, feed?.id ?? '').catch(() => {
         // ignore since error is displayed in toast in the parent promise.
         // Added block for sonar code smell
       });
@@ -451,7 +446,7 @@ const ActivityFeedCardNew = ({
     if (!showThread && !isOpenInDrawer) {
       return null;
     }
-    if (isPostsLoading) {
+    if (thread?.isLoading) {
       return (
         <Box className="m-y-md" direction="col" gap={4}>
           {POST_SKELETON_KEYS.map((key) => (
@@ -461,8 +456,7 @@ const ActivityFeedCardNew = ({
       );
     }
 
-    const replies = isActivityEvent ? activityReplies : feed?.replies ?? [];
-    const orderedPosts = orderBy(replies, ['createdAt'], ['desc']);
+    const orderedPosts = orderBy(thread?.replies, ['createdAt'], ['desc']);
 
     if (orderedPosts.length === 0) {
       return null;
@@ -522,9 +516,7 @@ const ActivityFeedCardNew = ({
     showThread,
     isOpenInDrawer,
     closeFeedEditor,
-    isPostsLoading,
-    isActivityEvent,
-    activityReplies,
+    thread,
     activity?.id,
     currentUser,
     deleteFeed,
@@ -566,10 +558,18 @@ const ActivityFeedCardNew = ({
     [isPanelLayout, renderEntityLink, isThreadPanel, t]
   );
 
-  const hasNoReplies = computeHasNoReplies(
-    isActivityEvent,
-    activityReplies,
-    feed
+  const hasNoReplies = !thread?.replies.length;
+  // An open conversation's footer counts the replies read for it.
+  const footerConversation = useMemo(
+    () =>
+      feed && thread
+        ? {
+            ...feed,
+            replies: thread.replies,
+            replyCount: thread.replies.length,
+          }
+        : feed,
+    [feed, thread]
   );
   const shouldAddBottomMargin = computeShouldAddBottomMargin(
     showActivityFeedEditor,
@@ -719,7 +719,7 @@ const ActivityFeedCardNew = ({
                   isThreadPanel,
                   isPanelLayout
                 )}
-                conversation={feed}
+                conversation={footerConversation}
                 conversationId={feed.id}
                 showReplyCount={isThreadPanel}
                 onReplyPress={onReplyPress}
@@ -745,5 +745,22 @@ const ActivityFeedCardNew = ({
 
   return renderFullCard();
 };
+
+const OpenFeedCard = (props: ActivityFeedCardNewProps) => {
+  const thread = useFeedReplies({
+    conversation: props.feed,
+    activity: props.activity,
+  });
+
+  return <FeedCard {...props} thread={thread} />;
+};
+
+// Only an open thread reads its replies, so list cards fetch nothing.
+const ActivityFeedCardNew = (props: ActivityFeedCardNewProps) =>
+  isSidePanelLayout(props.showThread, props.isOpenInDrawer) ? (
+    <OpenFeedCard {...props} />
+  ) : (
+    <FeedCard {...props} />
+  );
 
 export default ActivityFeedCardNew;

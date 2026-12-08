@@ -38,8 +38,13 @@ jest.mock(
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => ({
-    deleteFeed: mockDeleteFeed,
     hideDrawer: mockHideDrawer,
+  }),
+}));
+
+jest.mock('../ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: () => ({
+    deleteFeed: mockDeleteFeed,
   }),
 }));
 
