@@ -43,6 +43,7 @@ import org.openmetadata.it.util.RdfInferenceRuns;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanation;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanationRequest;
@@ -52,7 +53,7 @@ import org.openmetadata.schema.type.RdfObjectKind;
 import org.openmetadata.schema.type.RdfStatement;
 import org.openmetadata.sdk.services.ontology.InferenceRuleService;
 
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")

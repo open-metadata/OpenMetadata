@@ -23,6 +23,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -32,6 +33,7 @@ import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.rdf.RdfReindexFailuresResponse;
 import org.openmetadata.service.Entity;
 
@@ -43,6 +45,7 @@ import org.openmetadata.service.Entity;
  */
 // The envelope test compares the failure count with the page it reads, while other tests here and
 // reindex runs elsewhere insert failure rows, so this class runs alone and one test at a time.
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

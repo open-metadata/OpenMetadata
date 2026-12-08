@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +34,7 @@ import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.rdf.AgentSparqlBinding;
@@ -82,6 +84,7 @@ import org.slf4j.LoggerFactory;
  * image unions named graphs into the default graph for reads, so default-graph writes would be
  * unreadable.
  */
+@Tag(TestTags.RDF)
 @Isolated
 public class AgentSparqlResourceIT {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";

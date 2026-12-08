@@ -32,6 +32,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
@@ -55,7 +56,7 @@ import org.openmetadata.service.rdf.OntologyReleaseProjection;
  * into the serving dataset. A {@code PACK_ACTIVATION} JSON line records the member count, capture
  * and activation times and the size of the projection written to the triple store.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

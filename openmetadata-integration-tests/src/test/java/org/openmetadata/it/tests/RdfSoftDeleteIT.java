@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -43,6 +44,8 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -51,7 +54,6 @@ import org.openmetadata.schema.api.data.CreateDashboard;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.classification.Classification;
-import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -74,6 +76,7 @@ import org.openmetadata.service.rdf.RdfUtils;
  * The graph projects the live catalog only (#36277): a soft-deleted entity leaves it with every
  * edge that touches it, and a restore rebuilds the entity and its edges from the database.
  */
+@Tag(TestTags.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfSoftDeleteIT {
   private static final Map<String, String> RECURSIVE = Map.of("recursive", "true");
@@ -267,7 +270,7 @@ public class RdfSoftDeleteIT {
   @Test
   void restoringAClassificationBringsBackItsTagsOnTheirAssets(final TestNamespace namespace) {
     final Classification classification = classification(namespace);
-    final Tag tag = tag(namespace, classification);
+    final var tag = tag(namespace, classification);
     final Table table = table(namespace, schema(namespace), "tagged");
     label(table, tag.getFullyQualifiedName(), TagLabel.TagSource.CLASSIFICATION);
     final String labelled = iri("table", table) + " " + om("hasTag") + " " + iri("tag", tag);
@@ -304,7 +307,7 @@ public class RdfSoftDeleteIT {
   @Test
   void restoringATagDeletedOnItsOwnMatchesTheDatabaseWhichDroppedItsLabels(
       final TestNamespace namespace) {
-    final Tag tag = tag(namespace, classification(namespace));
+    final var tag = tag(namespace, classification(namespace));
     final Table table = table(namespace, schema(namespace), "unlabelled");
     label(table, tag.getFullyQualifiedName(), TagLabel.TagSource.CLASSIFICATION);
     final String labelled = iri("table", table) + " " + om("hasTag") + " " + iri("tag", tag);
@@ -392,7 +395,8 @@ public class RdfSoftDeleteIT {
                 .withDescription("RDF soft-delete fixture"));
   }
 
-  private Tag tag(final TestNamespace namespace, final Classification classification) {
+  private EntityInterface<?> tag(
+      final TestNamespace namespace, final Classification classification) {
     return client
         .tags()
         .create(

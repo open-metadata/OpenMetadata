@@ -32,14 +32,11 @@
          a merge; the isolated fork runs only the serial ones. The multi-node and retry-queue
          lanes name their classes in it.test and clear the isolated filter
          (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
-    <integrationTests.parallelExcludedGroups>serial,multi-node,scale,benchmark,load</integrationTests.parallelExcludedGroups>
+    <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,scale,benchmark,load</integrationTests.parallelExcludedGroups>
+    <integrationTests.parallelGroups></integrationTests.parallelGroups>
     <integrationTests.isolatedGroups>serial</integrationTests.isolatedGroups>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
-    <!-- Tests that need the RDF store. The rdf lane runs them against the published
-         openmetadata/fuseki image pinned in FusekiTestImage (override with -DrdfContainerImage);
-         every other run leaves RDF off and they skip. -->
-    <integrationTests.rdfTests>Rdf*IT,LodResourceIT,AgentSparqlResourceIT</integrationTests.rdfTests>
     <integrationTests.enableRdf>false</integrationTests.enableRdf>
     <!-- Tags excluded from the ui-it profile. Override on the CLI to include them, e.g.
          -Dui.it.excludedGroups= to run every UIIT including @Tag("sso-bootstrap"). -->
@@ -453,7 +450,10 @@
         <integrationTests.skipIsolated>true</integrationTests.skipIsolated>
         <integrationTests.skipParallel>false</integrationTests.skipParallel>
         <integrationTests.enableRdf>true</integrationTests.enableRdf>
-        <it.test>${integrationTests.rdfTests}</it.test>
+        <!-- The classes tagged rdf (TestTags.RDF), which start Fuseki-backed RDF on the server. -->
+        <it.test>*IT</it.test>
+        <integrationTests.parallelGroups>rdf</integrationTests.parallelGroups>
+        <integrationTests.parallelExcludedGroups>serial,multi-node,scale,benchmark,load</integrationTests.parallelExcludedGroups>
       </properties>
     </profile>
     <!-- MySQL + Elasticsearch (default) -->
@@ -533,6 +533,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -636,6 +637,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -741,6 +743,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -845,6 +848,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -948,6 +952,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -1051,6 +1056,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -1172,6 +1178,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
@@ -1283,6 +1290,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
+                  <groups>${integrationTests.parallelGroups}</groups>
                   <excludedGroups>${integrationTests.parallelExcludedGroups}</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>

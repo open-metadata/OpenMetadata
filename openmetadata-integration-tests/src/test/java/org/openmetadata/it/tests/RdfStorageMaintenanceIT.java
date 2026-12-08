@@ -43,6 +43,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
@@ -65,7 +66,7 @@ import org.testcontainers.containers.GenericContainer;
  * writes to the serving dataset, queued writes wait without using a delivery attempt or reading as
  * degraded, and they are all applied once the pause ends.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Execution(ExecutionMode.SAME_THREAD)
 public class RdfStorageMaintenanceIT {

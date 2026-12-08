@@ -43,6 +43,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,6 +57,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.app.AppRunRecord;
@@ -97,6 +99,7 @@ import org.slf4j.LoggerFactory;
  * lineage API and a real reindex to show the synthetic data matches real output; it runs last
  * because a reindex clears the shared dataset.
  */
+@Tag(TestTags.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)

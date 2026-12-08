@@ -25,6 +25,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CreateOntologyAxiom;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
@@ -52,7 +53,7 @@ import org.openmetadata.service.rdf.storage.RdfStorageInterface;
  * Activates releases whose served graph is larger than one graph-replace chunk (the suite lowers
  * the chunk to 64 KiB), so delivery stages the graph in chunks and moves it into place.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,6 +48,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.entity.data.Table;
@@ -64,6 +66,7 @@ import org.openmetadata.service.rdf.RdfUpdater;
  * latest values only, follow the PII rule and leave with their entities
  * (ADR:2026-11-18-the-rdf-graph-carries-the-latest-quality-evidence).
  */
+@Tag(TestTags.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfQualityEvidenceIT {
   private static final Map<String, String> HARD_DELETE =

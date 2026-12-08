@@ -19,12 +19,14 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.rdf.AgentSparqlQuery;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.app.AppExtension;
@@ -56,6 +58,7 @@ import org.openmetadata.service.rdf.RdfRepository;
  * hide the defect. The seeded policy is global server state, so the class is {@code @Isolated} and
  * the rule is put back in {@code finally}.
  */
+@Tag(TestTags.RDF)
 @Isolated
 public class RdfPolicyRevocationIT extends McpTestBase {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";

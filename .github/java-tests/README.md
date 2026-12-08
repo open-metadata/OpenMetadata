@@ -102,7 +102,7 @@ rdf lane, so those steps, unit steps and suites such as search-it still run loca
 Each selected IT runs in the failsafe execution CI uses for it, read from
 `openmetadata-integration-tests/pom.xml`. Classes tagged `@Tag(TestTags.SERIAL)`, read from
 their sources (`sourceTags`), and the classes in `multiNodeTests` and `retryQueueTests` run in the
-isolated fork. `rdfTests` run in the rdf lane, which starts Fuseki. `tests/search/*IT` run under `-Psearch-it`. Everything else runs in the
+isolated fork. Classes tagged `@Tag(TestTags.RDF)` run in the rdf lane, which starts Fuseki. `tests/search/*IT` run under `-Psearch-it`. Everything else runs in the
 parallel lane. Every command names its engine profile (`-Pmysql-elasticsearch` by default),
 because a lane run without one executes zero tests and still prints `BUILD SUCCESS`.
 

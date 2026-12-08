@@ -45,6 +45,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.entity.data.Table;
@@ -75,7 +76,7 @@ import org.testcontainers.containers.GenericContainer;
  * applying differences to one dataset and replacing the projection whole in the other, and both
  * must hold the same graph. Fuseki's own request statistics prove what reached the store.
  */
-@Tag("rdf")
+@Tag(TestTags.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Execution(ExecutionMode.SAME_THREAD)
 public class RdfEntityDiffWriteIT {

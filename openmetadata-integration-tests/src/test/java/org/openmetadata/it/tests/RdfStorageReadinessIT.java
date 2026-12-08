@@ -23,8 +23,10 @@ import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
@@ -41,6 +43,7 @@ import org.testcontainers.images.builder.Transferable;
  * the credentials or writes, does not run the extension, or its default graph hides the named
  * graphs indexing writes into.
  */
+@Tag(TestTags.RDF)
 class RdfStorageReadinessIT {
   private static final String BASE = "https://open-metadata.org/";
   private static final String NAME = BASE + "ontology/name";
