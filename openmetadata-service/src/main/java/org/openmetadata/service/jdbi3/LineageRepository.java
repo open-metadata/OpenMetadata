@@ -1097,7 +1097,9 @@ public class LineageRepository {
         "pipelineOwners",
         "pipelineDomain",
         "pipelineServiceName",
-        "pipelineServiceType"
+        "pipelineServiceType",
+        "fromEntityDisplayName",
+        "toEntityDisplayName"
       };
       csvWriter.writeNext(headers);
 
@@ -1132,12 +1134,14 @@ public class LineageRepository {
       baseRow.put("fromServiceType", getText(fromEntity, "serviceType"));
       baseRow.put("fromOwners", getOwners(fromEntity.path(FIELD_OWNERS)));
       baseRow.put("fromDomain", getDomainFQN(fromEntity.path(FIELD_DOMAINS)));
+      baseRow.put("fromEntityDisplayName", getText(fromEntity, FIELD_DISPLAY_NAME));
 
       baseRow.put("toEntityFQN", getText(toEntity, FIELD_FULLY_QUALIFIED_NAME));
       baseRow.put("toServiceName", getText(toEntity.path(FIELD_SERVICE), FIELD_NAME));
       baseRow.put("toServiceType", getText(toEntity, "serviceType"));
       baseRow.put("toOwners", getOwners(toEntity.path(FIELD_OWNERS)));
       baseRow.put("toDomain", getDomainFQN(toEntity.path(FIELD_DOMAINS)));
+      baseRow.put("toEntityDisplayName", getText(toEntity, FIELD_DISPLAY_NAME));
 
       JsonNode columns = edge.path("columns");
       JsonNode pipeline = edge.path("pipeline");
@@ -1232,7 +1236,9 @@ public class LineageRepository {
       pipelineOwners,
       pipelineDomain,
       pipelineServiceName,
-      pipelineServiceType
+      pipelineServiceType,
+      baseRow.getOrDefault("fromEntityDisplayName", ""),
+      baseRow.getOrDefault("toEntityDisplayName", "")
     };
     // Cells are user-controlled, so formula triggers are escaped (e.g. a =HYPERLINK description).
     csvWriter.writeNext(Arrays.stream(row).map(CsvUtil::neutralizeFormula).toArray(String[]::new));
@@ -2210,7 +2216,9 @@ public class LineageRepository {
         "pipelineOwners",
         "pipelineDomain",
         "pipelineServiceName",
-        "pipelineServiceType"
+        "pipelineServiceType",
+        "fromEntityDisplayName",
+        "toEntityDisplayName"
       };
       csvWriter.writeNext(headers);
 
