@@ -61,6 +61,8 @@ class PineconeSampler(DatalakeSampler):
         super().__init__(*args, **kwargs)
         self.client: PineconeClient = self.get_client()  # type: ignore[assignment]
         self._namespace_stats: NamespaceStats | None = None
+        # Set once Pinecone was asked, so a namespace it no longer has is not asked about again.
+        self._namespace_described = False
 
     @property
     def namespace_table(self) -> Table:
@@ -73,9 +75,10 @@ class PineconeSampler(DatalakeSampler):
 
     def namespace_stats(self) -> NamespaceStats | None:
         """The namespace's record count and size, as Pinecone reports them."""
-        if self._namespace_stats is None:
+        if not self._namespace_described:
             index, namespace = self.locate()
             self._namespace_stats = self.client.describe_namespace(index, namespace)
+            self._namespace_described = True
         return self._namespace_stats
 
     def _get_asset_row_count(self) -> int:

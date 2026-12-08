@@ -962,6 +962,14 @@ class TestSampler:
         assert list(frame["id"]) == ["expenses#0", "expenses#1"]
         assert scope_of(sampler).is_partitioned
 
+    def test_a_namespace_that_is_gone_is_looked_up_once(self, client, pinecone):
+        sampler = make_sampler(client, "gone")
+        assert sampler.namespace_stats() is None
+        assert sampler._get_asset_row_count() == 0  # pylint: disable=protected-access
+        sampler.profile_limit()
+        assert sampler.namespace_stats() is None
+        assert len(pinecone.calls_to("GET", "/namespaces/gone")) == 1
+
     def test_the_row_count_is_the_namespace_record_count(self, client):
         sampler = make_sampler(client)
         sampler.sample_config = static_sampling(ProfileSampleType.ROWS, 1)
@@ -1595,6 +1603,22 @@ class TestStaleLineage:
         edges = edges_by_namespace(source, stale_catalog, index="legacy-pods")
         assert stale_catalog.deleted == []
         assert set(edges["large"]) == {f"{BUCKET}/clinical"}
+
+    def test_another_index_listed_before_a_pod_namespace_is_read_keeps_its_edges(self, client, stale_catalog, pinecone):
+        # With threads, a worker can list one index while another reads the namespaces it listed.
+        records = {f"r{i:04d}": {"source_uri": f"{BUCKET}/clinical/doc-{i}.pdf"} for i in range(1500)}
+        records["z9999"] = {"source_uri": f"{BUCKET}/hr/retired.pdf"}
+        pinecone.records[POD_HOST]["large"] = records
+        stale_catalog.earlier_edge("large", f"{BUCKET}/hr/retired.pdf", index="legacy-pods")
+        source = build_source(client, sourceUriField="source_uri", lineageRecordLimit=2000)
+        source.get_schema_name_list()
+        source.context.get().upsert("database_schema", "legacy-pods")
+        pod_tables = list(source.get_tables_name_and_type() or [])
+        source.query_table_names_and_types("om-test-dense")
+        for table in pod_tables:
+            list(source.yield_table(table))
+        list(source.yield_external_table_lineage())
+        assert stale_catalog.deleted == []
 
     def test_a_file_whose_search_fails_does_not_fall_back_to_its_folder(self, client, pinecone, monkeypatch):
         leave = f"{BUCKET}/hr/policies/leave-policy.pdf"

@@ -144,8 +144,9 @@ class PineconeSource(CommonNoSQLSource):
         self._namespace_sources: dict[tuple[str, str, str], NamespaceSources] = {}
         # Earlier edges the records no longer support, removed once every namespace has been read.
         self._stale_edges: list[EntitiesEdge] = []
-        # Record counts of the namespaces of the index being processed, as listed.
-        self._record_counts: dict[str, int] = {}
+        # Listed record counts by (index, namespace), held from the listing until lineage reads the namespace.
+        # Keyed by index, since with threads another index can be listed in between.
+        self._record_counts: dict[tuple[str, str], int] = {}
         # Indexes whose namespaces could not be listed, which fail the run once it is done.
         self._unlisted_indexes: list[str] = []
 
@@ -188,7 +189,10 @@ class PineconeSource(CommonNoSQLSource):
         except Exception as exc:
             self._report_unlisted_index(schema_name, exc)
             return []
-        self._record_counts = {namespace.name: namespace.record_count for namespace in namespaces}
+        if self._resolver is not None:
+            self._record_counts.update(
+                {(schema_name, namespace.name): namespace.record_count for namespace in namespaces}
+            )
         return [TableNameAndType(name=namespace.name) for namespace in namespaces]
 
     def _report_unlisted_index(self, schema_name: str, error: Exception) -> None:
@@ -268,7 +272,8 @@ class PineconeSource(CommonNoSQLSource):
             )
         database_name = self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
         # Absence proves nothing unless every record was read; a short read means the listing ran out.
-        read_all = self._record_counts.get(table_name, 0) <= len(records) < self.records_to_read
+        listed = self._record_counts.pop((schema_name, table_name), None)
+        read_all = listed is not None and listed <= len(records) < self.records_to_read
         if read_all:
             self._stale_edges.extend(self._stale_edges_of(database_name, schema_name, table_name, sources))
         else:
