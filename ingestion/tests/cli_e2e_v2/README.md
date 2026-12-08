@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -18,6 +18,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `powerbi` | one workspace per test in the shared tenant, filled by importing the reviewed fixture reports; one check-only tile dashboard | `cli_e2e/test_cli_powerbi.py` |
 | `tableau` | shared Tableau site: a checked, read-only template workbook for catalog and lineage, plus a fresh project of published copies per test for mutations and filters | `cli_e2e/test_cli_tableau.py` |
 | `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
+| `dbt_cloud` | owned dbt Cloud project per session, owned jobs per test building into a fresh Redshift schema | none (new coverage) |
 | `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
 
 ## Run
@@ -86,6 +87,7 @@ cli_e2e_v2/
   powerbi/             owned workspace per test copied from a reviewed fixture, metabase/ layout
   tableau/             checked shared template, owned project of copies per test, Redshift lineage
   dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
+  dbt_cloud/           owned dbt Cloud project and jobs building dbt_redshift's project into an owned schema
   hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
@@ -935,16 +937,73 @@ SQL, turn a real run into templates), `config.py` (the dbt workflow invocation) 
 (data model, descriptions, tags, owners, test cases and dbt lineage). Another warehouse needs
 its own project, templates and owned-source fixture; the compiled SQL is adapter-specific. The
 S3, GCS, Azure and HTTP config sources read the same files, so a suite for one of them uploads
-the rendered files and passes its own `dbtConfigSource`, which `dbt_invocation` would take
-instead of `artifacts.local_config()`. dbt Cloud (#8873) fetches the artifacts from the dbt Cloud
-API, so it cannot use the renderer at all, but its persisted state is the same and the
-invocation's options and every check in `checks.py` apply unchanged.
+the rendered files and passes its own `dbtConfigSource` to `dbt_invocation` as `config_source`.
+dbt Cloud fetches real artifacts from the dbt Cloud API instead of rendering any; see [dbt Cloud](#dbt-cloud).
 
 **Wired into CI.** `dbt_redshift` is in `ci-nightly.yml`'s default connector list and runs in its
 own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the same three
 `E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
 `E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
 its configs and those three secrets only after this suite has passed for the agreed stability window.
+
+## dbt Cloud
+
+There is no v1 dbt Cloud suite, so `dbt_cloud/` is new coverage. It runs the `dbt_redshift`
+project in dbt Cloud and checks that the dbt workflow, reading the dbt Cloud API, stores exactly
+what `dbt_redshift`'s expectations say. The raw tables, users, classification and expected
+values are that suite's, imported unchanged.
+
+```bash
+export E2E_DBT_CLOUD_URL=... E2E_DBT_CLOUD_ACCOUNT_ID=... E2E_DBT_CLOUD_TOKEN=...
+export E2E_DBT_CLOUD_GITHUB_INSTALLATION_ID=...
+export E2E_REDSHIFT_HOST_PORT=... E2E_REDSHIFT_USERNAME=... E2E_REDSHIFT_PASSWORD=...
+export E2E_REDSHIFT_DB=dev
+python -m pytest ingestion/tests/cli_e2e_v2/dbt_cloud --e2e-contract-check -n 4 -v
+```
+
+**What it owns.** The account is shared, so each pytest session creates its own `cli-e2e-v2-<id>`
+project with its own Redshift connection, credentials, deployment environment and repository
+link, and each test creates its own jobs; every one is deleted by id, and each delete is
+registered as soon as its object exists. Each test also owns an `e2e_rs_<uuid>` schema with the
+raw tables. The token is an account service token; the runs build with the Redshift v2 identity.
+Every ingestion names the owned project and job ids (`dbtCloudProjectId`, `dbtCloudJobId`):
+without them the workflow would read the account's latest run, which can be anyone's.
+
+**Where the dbt project comes from.** dbt Cloud clones a git repository; it cannot read this
+one, because the dbt Cloud GitHub app is not installed on it and a plain HTTPS URL is refused.
+The project is a copy of `dbt_redshift/project/` on the `cli-e2e-v2` branch of
+`open-metadata/dbt-redshift` (folder `cli-e2e-v2/e2e_shop`), which the app can reach. It differs
+only in reading the owned schema and the owners from the environment variables
+`DBT_E2E_SCHEMA`, `DBT_E2E_MODEL_OWNER` and `DBT_E2E_FALLBACK_OWNER`, which each job sets. They
+are environment variables, not `--vars`, so dbt Cloud's docs generation, which takes no
+arguments, sees them too. Change both projects together
+(ADR:2026-12-08-dbt-cloud-e2e-builds-a-project-kept-on-a-dbt-redshift-branch).
+
+**The job.** `dbt run`, `dbt test`, then dbt Cloud's "generate docs". The failing
+`accepted_values` test fails the `dbt test` step, and dbt Cloud skips any step after a failed
+one, but still generates docs. That keeps the last manifest compiled for every model, and the
+catalog. Its run_results list every test as compiled only; the dbt workflow reads each step's
+file and must keep the `dbt test` step's result. One run takes about 75 seconds; the account
+runs at most five at once, hence four workers.
+
+**Owners.** In a real run the catalog names the shared Redshift login as every relation's owner,
+and no test can own that user. So the project gives every model and source a project-level
+`meta.openmetadata.owner` and the marts override it; `dbt.owners` checks that the override wins.
+`dbt_redshift` covers the catalog owner fallback.
+
+**dbt version.** The environment runs dbt Cloud's `latest` track, which is what dbt Cloud users
+get; the collate-dbt-artifacts-parser in the lock reads its manifest v12. A new manifest version
+fails this suite the night dbt Cloud ships it, which is the signal it is for.
+
+| Contract | What it checks |
+|---|---|
+| `dbt.data-model`, `dbt.descriptions`, `dbt.descriptions.override`, `dbt.tags`, `dbt.owners`, `dbt.tests`, `dbt.lineage` | as in [dbt on Redshift](#dbt-on-redshift), from one job's latest run |
+| `dbt.cloud.multi-job` | two jobs of one environment, one building and generating docs, one only testing and run last: every model's SQL and columns come from the first, every test result from the second |
+
+**Wired into CI.** `dbt_cloud` is in `ci-nightly.yml`'s default connector list and runs in its own
+`Run dbt Cloud CLI E2E v2 tests` step with four workers. It receives the four `E2E_DBT_CLOUD_*`
+secrets and the same three `E2E_REDSHIFT_*` secrets as the Redshift v2 step, with
+`E2E_REDSHIFT_DB: dev`.
 
 ## Hive
 

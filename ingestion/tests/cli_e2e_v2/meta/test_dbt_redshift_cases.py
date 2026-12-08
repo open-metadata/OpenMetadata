@@ -132,7 +132,7 @@ def test_dbt_invocation_reads_local_files_under_the_ingested_service(artifacts, 
     monkeypatch.setenv("OM_JWT_TOKEN", "synthetic-token")
     invocation = dbt_invocation(
         service_name="e2e_service",
-        artifacts=artifacts,
+        config_source=artifacts.local_config(),
         server=ServerConfig("http://127.0.0.1:1/api", "synthetic-token", "env"),
         options={"dbtUpdateDescriptions": True},
     )
@@ -146,7 +146,7 @@ def test_dbt_invocation_reads_local_files_under_the_ingested_service(artifacts, 
     with pytest.raises(ValueError, match="dbtConfigSource"):
         dbt_invocation(
             service_name="e2e_service",
-            artifacts=artifacts,
+            config_source=artifacts.local_config(),
             server=ServerConfig("http://127.0.0.1:1/api", "synthetic-token", "env"),
             options={"dbtConfigSource": {}},
         )
