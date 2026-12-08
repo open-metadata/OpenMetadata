@@ -161,6 +161,7 @@ public class CsvImportExportJobHandler implements JobHandler {
 
   private CsvImportProgressCallback importProgressCallback(BackgroundJob job) {
     String jobId = String.valueOf(job.getId());
+    ThrottledCheckpoint cancelCheck = new ThrottledCheckpoint(() -> jobManager.checkpoint(jobId));
     return new CsvImportProgressCallback() {
       @Override
       public void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message) {
@@ -173,7 +174,7 @@ public class CsvImportExportJobHandler implements JobHandler {
 
       @Override
       public void checkpoint() {
-        jobManager.checkpoint(jobId);
+        cancelCheck.run();
       }
     };
   }
@@ -203,6 +204,7 @@ public class CsvImportExportJobHandler implements JobHandler {
 
   private CsvExportProgressCallback exportProgressCallback(BackgroundJob job) {
     String jobId = String.valueOf(job.getId());
+    ThrottledCheckpoint cancelCheck = new ThrottledCheckpoint(() -> jobManager.checkpoint(jobId));
     return new CsvExportProgressCallback() {
       @Override
       public void onProgress(int exported, int total, String message) {
@@ -214,7 +216,7 @@ public class CsvImportExportJobHandler implements JobHandler {
 
       @Override
       public void checkpoint() {
-        jobManager.checkpoint(jobId);
+        cancelCheck.run();
       }
     };
   }
