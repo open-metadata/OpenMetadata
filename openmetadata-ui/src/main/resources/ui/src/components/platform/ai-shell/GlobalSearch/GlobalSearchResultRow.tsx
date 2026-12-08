@@ -11,10 +11,10 @@
  *  limitations under the License.
  */
 import {
-  Badge,
-  Box,
-  ButtonUtility,
-  Typography,
+    Badge,
+    Box,
+    ButtonUtility,
+    Typography
 } from '@openmetadata/ui-core-components';
 import { XClose } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { KEY_HINT } from './GlobalSearch.constants';
 import { GlobalSearchRow } from './GlobalSearch.types';
 import { splitHighlight } from './GlobalSearch.utils';
+import GlobalSearchKeyHint from './GlobalSearchKeyHint';
 
 export interface GlobalSearchResultRowProps {
   id: string;
@@ -112,9 +113,7 @@ const GlobalSearchResultRow = ({
         </Typography>
       ) : null}
       {isActive && !onRemove && !isPreviewed ? (
-        <Badge color="gray" size="sm" type="modern">
-          {KEY_HINT.enter}
-        </Badge>
+        <GlobalSearchKeyHint keys={[KEY_HINT.enter]} />
       ) : null}
       {onRemove ? (
         <ButtonUtility

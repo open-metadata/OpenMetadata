@@ -71,7 +71,9 @@ describe('GlobalSearchResultRow', () => {
   it('shows the enter hint only when active', () => {
     const { rerender } = renderRow();
 
-    expect(screen.queryByText('↵')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('global-search-key-hint')
+    ).not.toBeInTheDocument();
 
     rerender(
       <GlobalSearchResultRow
@@ -84,7 +86,7 @@ describe('GlobalSearchResultRow', () => {
       />
     );
 
-    expect(screen.getByText('↵')).toBeInTheDocument();
+    expect(screen.getByTestId('global-search-key-hint')).toBeInTheDocument();
     expect(screen.getByTestId('global-search-row-r1')).toHaveAttribute(
       'aria-selected',
       'true'
@@ -95,7 +97,9 @@ describe('GlobalSearchResultRow', () => {
     const onRemove = jest.fn();
     renderRow({ isActive: true, onRemove });
 
-    expect(screen.queryByText('↵')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('global-search-key-hint')
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('global-search-remove-recent'));
 

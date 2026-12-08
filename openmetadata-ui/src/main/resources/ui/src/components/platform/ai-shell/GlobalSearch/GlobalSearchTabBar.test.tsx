@@ -12,7 +12,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import GlobalSearchTabBar, {
-  GlobalSearchTabBarProps,
+    GlobalSearchTabBarProps
 } from './GlobalSearchTabBar';
 
 jest.mock(
@@ -38,6 +38,7 @@ const renderTabs = (props: Partial<GlobalSearchTabBarProps> = {}) =>
         tasks: { count: 2, rows: [] },
         domain: { count: 4, rows: [] },
       }}
+      showTabHint={false}
       shown={['assets', 'tasks']}
       totalCount={13}
       onChange={onChange}
@@ -185,5 +186,18 @@ describe('GlobalSearchTabBar', () => {
       'aria-selected',
       'false'
     );
+  });
+
+  it('hides the Tab switch hint by default', () => {
+    renderTabs();
+
+    expect(screen.queryByText('label.switch')).not.toBeInTheDocument();
+  });
+
+  it('shows the Tab switch hint when asked', () => {
+    renderTabs({ showTabHint: true });
+
+    expect(screen.getByText('label.switch')).toBeInTheDocument();
+    expect(screen.getByTestId('global-search-key-hint')).toBeInTheDocument();
   });
 });

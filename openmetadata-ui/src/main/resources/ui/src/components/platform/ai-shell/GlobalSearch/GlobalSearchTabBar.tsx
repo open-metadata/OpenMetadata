@@ -11,21 +11,23 @@
  *  limitations under the License.
  */
 import {
-  Box,
-  Button,
-  Skeleton,
-  Tabs,
-  Typography,
+    Box,
+    Button,
+    Skeleton,
+    Tabs,
+    Typography
 } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DomainFilterChip } from '../../../common/DomainFilterChip/DomainFilterChip.component';
+import { KEY_HINT } from './GlobalSearch.constants';
 import {
-  GlobalSearchCategory,
-  GlobalSearchFilter,
-  GlobalSearchResults,
+    GlobalSearchCategory,
+    GlobalSearchFilter,
+    GlobalSearchResults
 } from './GlobalSearch.types';
+import GlobalSearchKeyHint from './GlobalSearchKeyHint';
 import GlobalSearchMoreTabs from './GlobalSearchMoreTabs';
 
 export interface GlobalSearchTabBarProps {
@@ -38,6 +40,8 @@ export interface GlobalSearchTabBarProps {
   /** Opened scoped to one source: only that type, plus a way out to everything. */
   scopedCategory?: GlobalSearchCategory;
   hideCounts: boolean;
+  /** Tab moves between the type tabs, so say so beside them. */
+  showTabHint: boolean;
   /** The query's first results are loading: tabs are not known yet. */
   isLoading?: boolean;
   labelFor: (key: GlobalSearchCategory) => string;
@@ -56,6 +60,7 @@ const GlobalSearchTabBar = ({
   totalCount,
   scopedCategory,
   hideCounts,
+  showTabHint,
   isLoading = false,
   labelFor,
   onChange,
@@ -92,6 +97,10 @@ const GlobalSearchTabBar = ({
   const slot =
     more.find((key) => key === filter) ??
     more.find((key) => key === pickedMore);
+
+  const tabHint = showTabHint ? (
+    <GlobalSearchKeyHint keys={[KEY_HINT.tab]} label={t('label.switch')} />
+  ) : null;
 
   const renderTab = (id: string, label: string, count: number) => (
     <Tabs.Item
@@ -155,17 +164,22 @@ const GlobalSearchTabBar = ({
         }}
       />
       {scopedCategory ? (
-        <Button
-          color="tertiary"
-          data-testid="global-search-everything"
-          iconTrailing={ArrowRight}
-          size="sm"
-          onClick={onSearchEverything}>
-          {t('label.search-everything')}
-        </Button>
+        <>
+          <Button
+            color="tertiary"
+            data-testid="global-search-everything"
+            iconTrailing={ArrowRight}
+            size="sm"
+            onClick={onSearchEverything}>
+            {t('label.search-everything')}
+          </Button>
+          <Box className="tw:flex-1" />
+          {tabHint}
+        </>
       ) : (
         <>
           <Box className="tw:flex-1" />
+          {tabHint}
           <DomainFilterChip />
         </>
       )}

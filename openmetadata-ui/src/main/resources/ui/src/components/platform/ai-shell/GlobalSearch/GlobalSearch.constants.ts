@@ -11,9 +11,14 @@
  *  limitations under the License.
  */
 import {
-  KeyboardCommand,
-  KeyboardControl,
-  KeyboardK,
+    KeyboardArrowDown,
+    KeyboardArrowUp,
+    KeyboardCommand,
+    KeyboardControl,
+    KeyboardEnter,
+    KeyboardEsc,
+    KeyboardK,
+    KeyboardTab
 } from '@openmetadata/ui-core-components/icons';
 import { isAppleDevice } from '@react-aria/utils';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
@@ -54,12 +59,14 @@ export const TASK_TYPE_OPTIONS = Object.values(TaskType);
 
 const IS_APPLE = isAppleDevice();
 
-/** Key glyphs shown in shortcut hints; symbols, not translatable copy. */
+/** Key icons shown in shortcut hints. */
 export const KEY_HINT = {
-  mod: IS_APPLE ? '⌘' : 'Ctrl',
-  enter: '↵',
-  tab: 'Tab',
-  esc: 'esc',
+  mod: IS_APPLE ? KeyboardCommand : KeyboardControl,
+  enter: KeyboardEnter,
+  tab: KeyboardTab,
+  esc: KeyboardEsc,
+  up: KeyboardArrowUp,
+  down: KeyboardArrowDown,
 } as const;
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
