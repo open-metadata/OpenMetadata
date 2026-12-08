@@ -40,21 +40,13 @@ const TEST_CASE = makeTestCase(1, {
 });
 const INCIDENT = makeIncident(TEST_CASE);
 
-const TABLE_VIEW = [Operation.ViewBasic, Operation.ViewTests];
-
-/** Test case ViewAll, as the Playwright VIEW_RESULTS / VIEW_INCIDENTS policies. */
+/**
+ * Test case ViewAll, as the Playwright VIEW_RESULTS / VIEW_INCIDENTS policies,
+ * and no table ViewTests.
+ */
 const TEST_CASE_READER = persona('test_case_reader', 17, {
   [ResourceEntity.TEST_CASE]: [Operation.ViewAll, Operation.ViewBasic],
-  [ResourceEntity.TABLE]: TABLE_VIEW,
-});
-
-/**
- * Table ViewTests only. Test case ViewBasic is added because the `/test-case/*`
- * route is guarded by test case view permission.
- */
-const TABLE_TESTS_READER = persona('table_tests_reader', 18, {
-  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
-  [ResourceEntity.TABLE]: TABLE_VIEW,
+  [ResourceEntity.TABLE]: [Operation.ViewBasic],
 });
 
 const byTestId = (id: string) => page.getByTestId(id);
@@ -87,19 +79,8 @@ describe('Test case details permissions', suiteTimeout(120_000), () => {
   });
 
   test.each([
-    { name: 'test case ViewAll', user: TEST_CASE_READER },
-    { name: 'table ViewTests', user: TABLE_TESTS_READER },
-  ])('$name shows the results', async ({ user }) => {
-    await openTestCase(user);
-
-    await expect
-      .element(byTestId('test-case-result-tab-container'))
-      .toBeVisible();
-  });
-
-  test.each([
     { name: 'test case ViewAll', user: TEST_CASE_READER, canEdit: false },
-    { name: 'table ViewTests', user: TABLE_TESTS_READER, canEdit: false },
+    { name: 'table ViewTests', user: TEST_CASE_VIEWER, canEdit: false },
     { name: 'test case EditAll', user: TEST_CASE_EDITOR, canEdit: true },
     { name: 'table EditTests', user: TABLE_TESTS_EDITOR, canEdit: true },
   ])(

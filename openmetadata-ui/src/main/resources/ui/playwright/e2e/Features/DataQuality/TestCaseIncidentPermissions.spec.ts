@@ -420,7 +420,7 @@ test.describe(
         'Consumer-like user cannot see edit icon and cannot create/edit incidents',
         migratedTo.split(
           'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx',
-          'TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotCreateIncidentStatus_403'
+          'TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotCreateIncidentStatus_403, TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotPatchIncidentStatus_403'
         ),
         async ({ consumerLikePage }) => {
           await visitTestCaseIncidentPage(consumerLikePage);
