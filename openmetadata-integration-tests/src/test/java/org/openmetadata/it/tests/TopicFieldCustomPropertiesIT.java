@@ -11,11 +11,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,10 +34,17 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTopic;
 import org.openmetadata.schema.api.data.UpdateColumn;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.CustomPropertyConfig;
@@ -42,11 +52,15 @@ import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.SchemaType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ReferenceRow;
 
 /**
  * Custom properties on topic schema fields (the {@code topicField} type): written through the
@@ -71,12 +85,48 @@ public class TopicFieldCustomPropertiesIT {
 
   private static Type stringType;
   private static Type entityReferenceType;
+  private final Deque<Runnable> fixtureCleanups = new ArrayDeque<>();
 
   @BeforeAll
   static void setupTypes() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     stringType = getTypeByName(client, "string");
     entityReferenceType = getTypeByName(client, "entityReference");
+  }
+
+  @AfterEach
+  void removeFixtures() {
+    while (!fixtureCleanups.isEmpty()) {
+      try {
+        fixtureCleanups.pop().run();
+      } catch (Exception ignored) {
+        // Best-effort teardown: a cleanup failure must not mask the assertion result.
+      }
+    }
+  }
+
+  /** The UI offers the value editor to users with EditCustomFields; the column API must agree. */
+  @Test
+  void test_topicField_valueWrite_needsEditCustomFields(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String propName = ns.prefix("grade");
+    addProperty(admin, propName, stringType, null);
+    try {
+      Topic topic = TopicTestFactory.createSimple(ns);
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      // DataConsumer, every user's default role, allows EditDescription but not EditCustomFields.
+      OpenMetadataClient consumer = userClient(ns, "consumer", List.of());
+      OpenMetadataClient editor = userClient(ns, "editor", List.of(topicRoleAllowing(ns).getId()));
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> updateField(consumer, fieldFqn, Map.of(propName, "gold")));
+      updateField(editor, fieldFqn, Map.of(propName, "gold"));
+
+      assertEquals("gold", valueOf(getField(admin, fieldFqn), propName));
+    } finally {
+      removeProperty(admin, propName);
+    }
   }
 
   @Test
@@ -242,6 +292,57 @@ public class TopicFieldCustomPropertiesIT {
     } finally {
       removeProperty(client, refProp);
       removeProperty(client, textProp);
+    }
+  }
+
+  /**
+   * A field whose only value is a reference holds no inline extension, so a later write must apply
+   * to a baseline that includes the stored reference.
+   */
+  @Test
+  void test_topicField_referenceOnlyField_replacesItsReference(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String propName = ns.prefix("custodian");
+    addProperty(client, propName, entityReferenceType, teamConfig());
+    try {
+      Team first = createTeam(client, ns, "first");
+      Team second = createTeam(client, ns, "second");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      updateField(client, fieldFqn, Map.of(propName, teamRef(first)));
+      assertEquals(1, referenceRowsTo(first.getId()).size());
+
+      updateField(client, fieldFqn, Map.of(propName, teamRef(second)));
+
+      assertEquals(
+          second.getId().toString(),
+          referenceIdOf(fieldNamed(topicWith(client, topic), "default"), propName));
+      assertTrue(referenceRowsTo(first.getId()).isEmpty());
+      assertEquals(1, referenceRowsTo(second.getId()).size());
+    } finally {
+      removeProperty(client, propName);
+    }
+  }
+
+  @Test
+  void test_topicField_referenceOnlyField_clearsItsReference(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String propName = ns.prefix("custodian");
+    addProperty(client, propName, entityReferenceType, teamConfig());
+    try {
+      Team team = createTeam(client, ns, "cleared");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      updateField(client, fieldFqn, Map.of(propName, teamRef(team)));
+      assertEquals(1, referenceRowsTo(team.getId()).size());
+
+      // The UI sends an empty extension when the last value is removed.
+      updateField(client, fieldFqn, Map.of());
+
+      assertNull(referenceIdOf(fieldNamed(topicWith(client, topic), "default"), propName));
+      assertTrue(referenceRowsTo(team.getId()).isEmpty());
+    } finally {
+      removeProperty(client, propName);
     }
   }
 
@@ -535,6 +636,47 @@ public class TopicFieldCustomPropertiesIT {
         "type", TEAM,
         "name", team.getName(),
         "fullyQualifiedName", team.getFullyQualifiedName());
+  }
+
+  private Role topicRoleAllowing(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String name = ns.shortPrefix() + "editCustomFields";
+    Rule allow =
+        new Rule()
+            .withName(name + "Allow")
+            .withResources(List.of(Entity.TOPIC))
+            .withOperations(List.of(MetadataOperation.EDIT_CUSTOM_FIELDS))
+            .withEffect(Rule.Effect.ALLOW);
+    Policy policy =
+        admin
+            .policies()
+            .create(new CreatePolicy().withName(name + "_pol").withRules(List.of(allow)));
+    fixtureCleanups.push(() -> admin.policies().delete(policy.getId()));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    fixtureCleanups.push(() -> admin.roles().delete(role.getId()));
+    return role;
+  }
+
+  private OpenMetadataClient userClient(TestNamespace ns, String label, List<UUID> roleIds) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String name = ns.shortPrefix() + label;
+    String email = name + "@test.openmetadata.org";
+    User user =
+        admin.users().create(new CreateUser().withName(name).withEmail(email).withRoles(roleIds));
+    fixtureCleanups.push(() -> admin.users().delete(user.getId()));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  private static List<ReferenceRow> referenceRowsTo(UUID target) {
+    return Entity.getCollectionDAO()
+        .customPropertyReferenceDAO()
+        .findByTargets(List.of(target.toString()));
   }
 
   private static String encode(String value) {

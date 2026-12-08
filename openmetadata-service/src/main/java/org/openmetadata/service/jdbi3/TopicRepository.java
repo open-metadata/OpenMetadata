@@ -72,13 +72,11 @@ public class TopicRepository extends EntityRepository<Topic> {
   private static final Set<String> CHANGE_SUMMARY_FIELDS =
       Set.of("messageSchema.schemaFields.description");
   public static final String TOPIC_SAMPLE_DATA_EXTENSION = "topic.sampleData";
-  // A PUT loads the stored topic with these fields, and the bulk loader reads schema field tags
-  // only with messageSchema. Without it, a re-run that sends no field tags indexes the fields bare.
-  private static final String UPDATE_FIELDS = "messageSchema";
-  // A PATCH loads the stored topic with these fields so schema field custom-property values,
-  // references included, are in place before the patch applies; without them a second write to a
-  // field drops the references it holds.
-  private static final String PATCH_FIELDS = "messageSchema";
+  // PUT and PATCH both load the stored topic with messageSchema. On PUT the bulk loader reads
+  // schema field tags only with it; without it a re-run that sends no field tags indexes the
+  // fields bare. On PATCH it puts schema field custom-property values, references included, in
+  // place before the patch applies; without it a second write to a field drops the references it
+  // holds.
   private static final String MESSAGE_SCHEMA_FIELD = "messageSchema";
   private final TableMetadataLoader schemaFieldExtensions;
 
@@ -88,8 +86,8 @@ public class TopicRepository extends EntityRepository<Topic> {
         Entity.TOPIC,
         Topic.class,
         Entity.getCollectionDAO().topicDAO(),
-        PATCH_FIELDS,
-        UPDATE_FIELDS,
+        MESSAGE_SCHEMA_FIELD,
+        MESSAGE_SCHEMA_FIELD,
         CHANGE_SUMMARY_FIELDS);
     supportsSearch = true;
     // Covered by the parent service delete cascade: search docs by service.id
