@@ -79,5 +79,9 @@ table it only updates takes the column rows as one PATCH after the update, as de
 The batch writes its queued entities before its table PATCHes, and a PATCH applies to the stored
 table, so both changes land. A table updated with column rows costs that one more write; a column
 row equal to the stored column costs none, because a PATCH that changes nothing is not sent (a
-blank cell leaves an absent value absent, and a row that names a column's stored tags keeps their
-labels). That matters to an import that does not skip unchanged rows, such as a non-admin's.
+blank cell leaves an absent value absent, and a row that names a column's own stored tags keeps
+their labels; derived tags, which the export does not write, are not compared). That matters to an
+import that does not skip unchanged rows, such as a non-admin's. Such rows are still authorized:
+EDIT_ALL on the table, as any row that changes nothing needs
+(ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write), so a non-admin cannot test
+guesses against a column they may not edit.

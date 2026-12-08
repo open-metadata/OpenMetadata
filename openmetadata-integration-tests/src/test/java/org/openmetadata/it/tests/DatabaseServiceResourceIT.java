@@ -1580,14 +1580,16 @@ public class DatabaseServiceResourceIT
     assertThrows(OpenMetadataException.class, () -> admin.tables().getByName(tableFqn));
   }
 
-  // An unchanged row fails too: a row the import does not write still names a column, and passing
-  // it would tell the caller which guesses match a table they cannot edit.
+  // The rows edit a column's display name: the caller, with the default DataConsumer role, may edit
+  // any description, as over REST, but not a display name. An unchanged row fails too: it names a
+  // column, and passing it would tell the caller which guesses match a table they cannot edit.
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions(
       boolean rewritten, TestNamespace ns) throws IOException, InterruptedException {
     OpenMetadataClient admin = SdkClients.adminClient();
-    String userName = ns.shortPrefix("csvColOwner");
+    String run = rewritten ? "rewritten" : "unchanged";
+    String userName = ns.shortPrefix("csvColOwner" + run);
     User owner =
         admin
             .users()
@@ -1598,10 +1600,10 @@ public class DatabaseServiceResourceIT
     DatabaseService ownedService =
         createEntity(
             createMinimalRequest(ns)
-                .withName(ns.prefix("col_owned_svc"))
+                .withName(ns.prefix("col_owned_svc_" + run))
                 .withOwners(List.of(owner.getEntityReference())));
     DatabaseService otherService =
-        createEntity(createMinimalRequest(ns).withName(ns.prefix("col_other_svc")));
+        createEntity(createMinimalRequest(ns).withName(ns.prefix("col_other_svc_" + run)));
     Database database =
         admin
             .databases()
@@ -1631,30 +1633,32 @@ public class DatabaseServiceResourceIT
                                 .withDescription("Original column description"))));
 
     // Only the column rows of the foreign table, so the table-level check does not run
-    String description = rewritten ? "Rewritten column" : "Original column description";
+    String exported = exportCsvRecursive(otherService.getFullyQualifiedName());
     List<String> lines =
-        exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column description", description)
+        (rewritten
+                ? exported.replace(
+                    "id,,Original column description",
+                    "id,Rewritten column,Original column description")
+                : exported)
             .lines()
             .toList();
     String columnRows =
         lines.getFirst()
             + "\n"
             + String.join(
-                "\n", lines.stream().skip(1).filter(line -> line.contains(description)).toList());
+                "\n",
+                lines.stream()
+                    .skip(1)
+                    .filter(line -> line.contains("Original column description"))
+                    .toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
       assertTrue(result.getNumberOfRowsFailed() > 0, result.getImportResultsCsv());
     }
-    assertEquals(
-        "Original column description",
-        admin
-            .tables()
-            .get(table.getId().toString(), "columns")
-            .getColumns()
-            .getFirst()
-            .getDescription());
+    Column id = admin.tables().get(table.getId().toString(), "columns").getColumns().getFirst();
+    assertEquals("Original column description", id.getDescription());
+    assertNull(id.getDisplayName());
   }
 
   @Test
