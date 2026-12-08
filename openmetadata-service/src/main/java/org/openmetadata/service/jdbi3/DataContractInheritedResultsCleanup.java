@@ -19,8 +19,9 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 /**
  * Removes the contracts validation stored on assets to hold their results once the parent contract
  * they inherited (a schema's or a Data Product's) is deleted or no longer Approved. Such a contract
- * holds nothing of its own, so without a parent it is an empty contract with stale results. One a
- * user gave rules, terms or a status of their own is kept.
+ * holds nothing of its own, so without a parent it is an empty contract with stale results.
+ * Validation creates it with a name, the asset and Draft only; one a user gave rules, terms, a
+ * status, a description, a display name, owners or reviewers is kept.
  */
 @Slf4j
 public final class DataContractInheritedResultsCleanup {
@@ -28,6 +29,7 @@ public final class DataContractInheritedResultsCleanup {
   private static final String SYSTEM_USER = "system";
   private static final String DATABASE_SCHEMA_PARAM = "databaseSchema";
   private static final String ASSET_FIELDS = "dataProducts";
+  private static final String PEOPLE_FIELDS = "owners,reviewers";
 
   private DataContractInheritedResultsCleanup() {}
 
@@ -51,7 +53,8 @@ public final class DataContractInheritedResultsCleanup {
     DataContractRepository repository = contractRepository();
     boolean isOrphaned =
         DataContractRepository.holdsOnlyResults(stored)
-            && repository.findInheritableContract(asset).isEmpty();
+            && repository.findInheritableContract(asset).isEmpty()
+            && holdsNothingAUserSet(stored);
     if (isOrphaned) {
       repository.delete(SYSTEM_USER, stored.getId(), false, true);
       LOG.info(
@@ -60,6 +63,18 @@ public final class DataContractInheritedResultsCleanup {
           asset.getFullyQualifiedName());
     }
     return isOrphaned;
+  }
+
+  // Owners and reviewers are relationships, not part of the stored JSON, so they are read here;
+  // only
+  // for the few contracts that already passed the checks above.
+  private static boolean holdsNothingAUserSet(DataContract stored) {
+    DataContract withPeople =
+        Entity.getEntity(Entity.DATA_CONTRACT, stored.getId(), PEOPLE_FIELDS, Include.ALL);
+    return nullOrEmpty(withPeople.getDescription())
+        && nullOrEmpty(withPeople.getDisplayName())
+        && nullOrEmpty(withPeople.getOwners())
+        && nullOrEmpty(withPeople.getReviewers());
   }
 
   private static boolean isParentType(String entityType) {

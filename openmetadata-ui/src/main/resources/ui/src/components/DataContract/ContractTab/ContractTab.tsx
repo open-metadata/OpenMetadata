@@ -187,8 +187,10 @@ export const ContractTab = () => {
     if (contract?.id && !isInheritedContract) {
       const requestedEntityId = id;
       try {
+        // The fields the edit form shows: a field it does not load would be diffed as empty.
         const stored = await getContractById(contract.id, [
           TabSpecificField.OWNERS,
+          TabSpecificField.REVIEWERS,
         ]);
         // Drop a response that lands after the user moved to another asset.
         if (entityIdRef.current === requestedEntityId) {

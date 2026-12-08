@@ -5,6 +5,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -36,9 +39,14 @@ public final class SchemaContractTableValidator {
   private static final String DATABASE_SCHEMA_PARAM = "databaseSchema";
   private static final String TABLE_FIELDS = "dataProducts";
 
+  // Schema contracts whose tables a Run now job is validating on this server. An entry lives only
+  // while its job is queued or running, so the set never holds more than the jobs in flight.
+  private static final Set<UUID> SCHEMA_CONTRACTS_IN_FLIGHT = ConcurrentHashMap.newKeySet();
+
   private final DataContractRepository contractRepository;
   private final TableRepository tableRepository;
   private final CollectionDAO.EntityRelationshipDAO relationshipDAO;
+  private final ResultsContractFreshness freshness = new ResultsContractFreshness();
 
   /** What one page, or a whole run, validated. */
   public record Outcome(int processed, List<EntityError> failures) {
@@ -48,12 +56,13 @@ public final class SchemaContractTableValidator {
   }
 
   /**
-   * Which tables to validate. The validation app has already validated every stored contract, so it
-   * takes only the tables without one; Run now on the schema contract takes them all.
+   * Which tables to validate. The validation app has already checked every stored contract, so it
+   * takes only the tables without one. Run now on the schema contract takes the tables without one,
+   * and those whose results-only contract is stale by {@link ResultsContractFreshness}.
    */
   public enum Scope {
     TABLES_WITHOUT_CONTRACT,
-    ALL_TABLES
+    CHANGED_TABLES
   }
 
   public SchemaContractTableValidator(
@@ -73,31 +82,56 @@ public final class SchemaContractTableValidator {
 
   /**
    * Run now on a schema contract: validates the tables it governs off the request thread, since a
-   * schema can hold thousands of tables. Each table's result lands on its own contract tab.
+   * schema can hold thousands of tables. Each table's result lands on its own contract tab. While a
+   * job for this contract is queued or running, another click does not queue a second one.
+   *
+   * @return whether a job was queued
    */
-  public static void validateTablesInBackground(DataContract schemaContract, String user) {
+  public static boolean validateTablesInBackground(DataContract schemaContract, String user) {
+    UUID contractId = schemaContract.getId();
+    boolean isQueued = SCHEMA_CONTRACTS_IN_FLIGHT.add(contractId);
+    if (isQueued) {
+      submitValidation(schemaContract, user)
+          .whenComplete((outcome, error) -> SCHEMA_CONTRACTS_IN_FLIGHT.remove(contractId));
+    } else {
+      LOG.info(
+          "Tables of schema contract {} are already being validated; not queuing another run",
+          schemaContract.getFullyQualifiedName());
+    }
+    return isQueued;
+  }
+
+  // A rejected task completes the future as cancelled, so the in-flight entry is always released.
+  private static CompletableFuture<Outcome> submitValidation(
+      DataContract schemaContract, String user) {
     SchemaContractTableValidator validator =
         new SchemaContractTableValidator(
             (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT),
             (TableRepository) Entity.getEntityRepository(Entity.TABLE),
             Entity.getCollectionDAO().relationshipDAO());
-    AsyncService.getInstance()
-        .executeDatabaseTask(
-            DatabaseOperation.DATA_CONTRACT_VALIDATION,
-            schemaContract.getFullyQualifiedName(),
-            () ->
-                logOutcome(
-                    schemaContract,
-                    validator.validateTablesOf(
-                        schemaContract, Scope.ALL_TABLES, user, page -> {})));
+    try {
+      return AsyncService.getInstance()
+          .submitDatabaseTask(
+              DatabaseOperation.DATA_CONTRACT_VALIDATION,
+              schemaContract.getFullyQualifiedName(),
+              () ->
+                  logOutcome(
+                      schemaContract,
+                      validator.validateTablesOf(
+                          schemaContract, Scope.CHANGED_TABLES, user, page -> {})));
+    } catch (RuntimeException e) {
+      SCHEMA_CONTRACTS_IN_FLIGHT.remove(schemaContract.getId());
+      throw e;
+    }
   }
 
-  private static void logOutcome(DataContract schemaContract, Outcome outcome) {
+  private static Outcome logOutcome(DataContract schemaContract, Outcome outcome) {
     LOG.info(
         "Validated {} table(s) governed by schema contract {}, {} failed",
         outcome.processed(),
         schemaContract.getFullyQualifiedName(),
         outcome.failures().size());
+    return outcome;
   }
 
   public Outcome validateTablesOf(
@@ -114,7 +148,8 @@ public final class SchemaContractTableValidator {
       // square of their number.
       ResultList<Table> page =
           tableRepository.listAfterKeyset(filter, PAGE_SIZE, after, 0, false, fields);
-      Outcome pageOutcome = validatePage(schemaContract, tablesIn(page.getData(), scope), user);
+      Outcome pageOutcome =
+          validatePage(schemaContract, tablesIn(page.getData(), scope), user, scope);
       onPage.accept(pageOutcome);
       processed += pageOutcome.processed();
       failures.addAll(pageOutcome.failures());
@@ -148,12 +183,13 @@ public final class SchemaContractTableValidator {
         .collect(Collectors.toSet());
   }
 
-  private Outcome validatePage(DataContract schemaContract, List<Table> tables, String user) {
+  private Outcome validatePage(
+      DataContract schemaContract, List<Table> tables, String user, Scope scope) {
     int processed = 0;
     List<EntityError> failures = new ArrayList<>();
     for (Table table : tables) {
       try {
-        processed += validateIfGoverned(schemaContract, table, user) ? 1 : 0;
+        processed += validateIfNeeded(schemaContract, table, user, scope) ? 1 : 0;
       } catch (RuntimeException e) {
         failures.add(failureOf(table, schemaContract, e));
       }
@@ -161,12 +197,24 @@ public final class SchemaContractTableValidator {
     return new Outcome(processed, failures);
   }
 
-  private boolean validateIfGoverned(DataContract schemaContract, Table table, String user) {
-    boolean isGoverned = contractRepository.isGovernedBy(table, schemaContract);
-    if (isGoverned) {
+  private boolean validateIfNeeded(
+      DataContract schemaContract, Table table, String user, Scope scope) {
+    boolean isNeeded =
+        contractRepository.isGovernedBy(table, schemaContract)
+            && (scope != Scope.CHANGED_TABLES || hasChangedSinceItsResult(table, schemaContract));
+    if (isNeeded) {
       contractRepository.validateEntityContract(table, user);
     }
-    return isGoverned;
+    return isNeeded;
+  }
+
+  // A table without a stored contract, or with rules of its own, is always validated; one whose
+  // contract only holds its results is skipped while nothing it depends on changed.
+  private boolean hasChangedSinceItsResult(Table table, DataContract schemaContract) {
+    DataContract stored = contractRepository.getEntityDataContractSafely(table);
+    return stored == null
+        || !DataContractRepository.holdsOnlyResults(stored)
+        || freshness.needsValidation(stored, table, schemaContract, System.currentTimeMillis());
   }
 
   private static EntityError failureOf(

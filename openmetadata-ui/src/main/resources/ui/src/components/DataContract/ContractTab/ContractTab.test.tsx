@@ -297,7 +297,10 @@ describe('ContractTab', () => {
         fireEvent.click(screen.getByTestId('edit-contract'));
       });
 
-      expect(getContractById).toHaveBeenCalledWith('contract-1', ['owners']);
+      expect(getContractById).toHaveBeenCalledWith('contract-1', [
+        'owners',
+        'reviewers',
+      ]);
       expect(screen.getByText('Contract: Stored Contract')).toBeInTheDocument();
     });
 

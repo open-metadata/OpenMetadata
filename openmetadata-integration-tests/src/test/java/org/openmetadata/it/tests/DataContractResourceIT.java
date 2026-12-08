@@ -514,6 +514,65 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     }
   }
 
+  @Test
+  void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(table.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}"))));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    String firstResult = awaitLatestResultOf(table, null);
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    // A table validates in a second or two here, so a re-run would show inside this window.
+    Awaitility.await("no new result for the unchanged table")
+        .during(Duration.ofSeconds(10))
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> firstResult.equals(latestResultIdOf(table)));
+
+    SdkClients.adminClient()
+        .tables()
+        .update(
+            table.getId().toString(),
+            SdkClients.adminClient()
+                .tables()
+                .get(table.getId().toString())
+                .withDescription("Changed after the last run"));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    awaitLatestResultOf(table, firstResult);
+  }
+
+  /** Waits for the table's stored contract to hold a result other than {@code previous}. */
+  private static String awaitLatestResultOf(Table table, String previous) {
+    return Awaitility.await("a new result on table " + table.getName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> latestResultIdOf(table), id -> id != null && !id.equals(previous));
+  }
+
+  private static String latestResultIdOf(Table table) {
+    DataContract stored =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    return SdkClients.adminClient()
+        .dataContracts()
+        .getLatestResult(stored.getId())
+        .getId()
+        .toString();
+  }
+
   private static Table siblingTable(Table table, String suffix) {
     CreateTable request =
         new CreateTable()

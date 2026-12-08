@@ -323,6 +323,30 @@ public class DataContractValidationAppIT {
   }
 
   @Test
+  void aResultsContractGivenADescriptionIsKeptWhenTheSchemaContractGoes(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    DataContract parent = schemaContract(ns, table, EntityStatus.APPROVED);
+    runApp();
+    DataContract stored = storedContractOf(table);
+    SdkClients.adminClient()
+        .dataContracts()
+        .update(
+            stored.getId().toString(),
+            SdkClients.adminClient()
+                .dataContracts()
+                .get(stored.getId().toString())
+                .withDescription("Written by the table's owner"));
+
+    SdkClients.adminClient()
+        .dataContracts()
+        .delete(parent.getId().toString(), Map.of("hardDelete", "true"));
+    runApp();
+
+    assertEquals(stored.getId(), storedContractOf(table).getId());
+  }
+
+  @Test
   void anAssetRemovedFromItsDataProductLosesItsResultsContractOnTheNextRun(TestNamespace ns) {
     assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
     Table asset = assetOfDataProductWithContract(ns, EntityStatus.APPROVED);
