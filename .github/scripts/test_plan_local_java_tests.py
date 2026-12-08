@@ -320,7 +320,7 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
 
     assert REPO.lanes["global-state"]
     assert "TestCaseBulkAddAllIT" in REPO.lanes["global-state"]
-    assert "WorkflowDefinitionResourceIT" in REPO.lanes["global-state"]  # fully qualified @Tag
+    assert "TagRecognizerFeedbackIT" in REPO.lanes["global-state"]  # fully qualified @Tag
     assert "KpiResourceIT" not in REPO.lanes["global-state"]
     checked = []
     for profile in root.findall("m:profiles/m:profile", ns):

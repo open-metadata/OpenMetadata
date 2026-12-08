@@ -14,10 +14,13 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
+import static org.openmetadata.it.util.SearchDocs.tagFqns;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URLEncoder;
@@ -43,6 +46,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.util.BulkApi;
@@ -50,6 +55,9 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -57,12 +65,14 @@ import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -83,6 +93,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.classification.TagService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.RestUtil;
@@ -92,7 +103,7 @@ import org.openmetadata.service.util.RestUtil;
     value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
     mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
-class ChangeRequestImportAndBulkIT {
+class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
   private static final String TERM_DESCRIPTION = "published term description";
   private static final String PENDING_DETAIL = "Pending approval";
 
@@ -134,8 +145,22 @@ class ChangeRequestImportAndBulkIT {
     return JsonUtils.readValue(result, CsvImportResult.class);
   }
 
-  @Test
-  void csvImportOfGatedFieldIsStagedNotPublished(TestNamespace ns) {
+  /**
+   * A CSV import that edits a gated field reports the held rows as pending approval and publishes
+   * none of them: one row per import.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"glossary term in a glossary CSV", "table column in a table CSV"})
+  void csvImportOfGatedFieldIsStagedNotPublished(String row, TestNamespace ns) throws Exception {
+    CsvImportResult result =
+        "glossary term in a glossary CSV".equals(row)
+            ? glossaryTermCsvImportIsHeld(ns)
+            : tableColumnCsvImportIsHeld(ns);
+    assertTrue(result.getImportResultsCsv().contains(PENDING_DETAIL), result.getImportResultsCsv());
+  }
+
+  private CsvImportResult glossaryTermCsvImportIsHeld(TestNamespace ns) {
+
     Glossary glossary = plainGlossary(ns);
     GlossaryTerm term = gatedTerm(ns, glossary);
     CsvImportResult result = importEdited(glossary, false);
@@ -147,6 +172,88 @@ class ChangeRequestImportAndBulkIT {
     GlossaryTerm after = SdkClients.adminClient().glossaryTerms().get(term.getId().toString(), "");
     assertEquals(TERM_DESCRIPTION, after.getDescription());
     assertEquals("admin", onlyPendingRequest(term.getId()).getRequestedBy());
+    return result;
+  }
+
+  // USER2 edits one column description in the table's column CSV; the dry run reports the same.
+  private CsvImportResult tableColumnCsvImportIsHeld(TestNamespace ns) throws Exception {
+
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    DatabaseService service =
+        admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix("csvgate_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName("csvgate_db")
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName("csvgate_schema")
+                    .withDatabase(database.getFullyQualifiedName()));
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName("csvgate_table")
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                    .withColumns(
+                        List.of(
+                            new Column().withName("id").withDataType(ColumnDataType.INT),
+                            new Column().withName("name").withDataType(ColumnDataType.STRING))));
+    deployEntityGate(admin, "table", table.getFullyQualifiedName(), List.of());
+
+    String[] lines =
+        SdkClients.user2Client().tables().exportCsv(table.getFullyQualifiedName()).split("\n");
+    String[] firstColumn = lines[1].split(",", -1);
+    firstColumn[2] = "held column description";
+    lines[1] = String.join(",", firstColumn);
+    String edited = String.join("\n", lines) + "\n";
+
+    CsvImportResult dryRun =
+        JsonUtils.readValue(
+            SdkClients.user2Client()
+                .tables()
+                .importCsv(table.getFullyQualifiedName(), edited, true),
+            CsvImportResult.class);
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            SdkClients.user2Client()
+                .tables()
+                .importCsv(table.getFullyQualifiedName(), edited, false),
+            CsvImportResult.class);
+    assertEquals(2, result.getNumberOfRowsPendingApproval(), result.getImportResultsCsv());
+    assertEquals(0, result.getNumberOfRowsFailed());
+    assertTrue(
+        result.getImportResultsCsv().contains("Pending approval: change request"),
+        result.getImportResultsCsv());
+    assertEquals(2, dryRun.getNumberOfRowsPendingApproval(), dryRun.getImportResultsCsv());
+
+    Table published = admin.tables().get(table.getId().toString(), "columns");
+    assertNull(published.getColumns().get(0).getDescription(), "the column edit is held");
+    JsonNode requests =
+        MAPPER
+            .readTree(
+                admin
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/changeRequests?entityId=" + table.getId(),
+                        null,
+                        RequestOptions.builder().build()))
+            .get("data");
+    assertEquals(1, requests.size());
+    assertEquals("Pending", requests.get(0).get("status").asText());
+    assertTrue(result.getImportResultsCsv().contains(requests.get(0).get("id").asText()));
+    return result;
   }
 
   @Test
@@ -447,8 +554,22 @@ class ChangeRequestImportAndBulkIT {
     assertTrue(requestsFor(term.getId()).isEmpty());
   }
 
-  @Test
-  void bulkDomainAssignmentOfGatedAssetIsHeld(TestNamespace ns) {
+  /**
+   * A bulk asset assignment that changes a gated field holds that asset as a change request and
+   * leaves it unchanged: one row per assignment.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"domain assignment of a glossary", "glossary term assignment of a table"})
+  void bulkDomainAssignmentOfGatedAssetIsHeld(String row, TestNamespace ns) throws Exception {
+    BulkOperationResult result =
+        "domain assignment of a glossary".equals(row)
+            ? domainAssignmentOfAGlossaryIsHeld(ns)
+            : glossaryTermAssignmentOfATableIsHeld(ns);
+    assertEquals(1, result.getNumberOfRowsPendingApproval());
+  }
+
+  private BulkOperationResult domainAssignmentOfAGlossaryIsHeld(TestNamespace ns) {
+
     Glossary glossary = gatedGlossary(ns, "dn");
     deployHookWorkflow(ns, "\"domains\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     Domain domain =
@@ -484,6 +605,51 @@ class ChangeRequestImportAndBulkIT {
             .getDomains()
             .isEmpty(),
         "the domain assignment is held");
+    return result;
+  }
+
+  private BulkOperationResult glossaryTermAssignmentOfATableIsHeld(TestNamespace ns)
+      throws Exception {
+
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = gatedTable(admin, ns, "bulkterm");
+    Glossary glossary =
+        admin
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("bulk_gate_glossary"))
+                    .withDescription("Glossary for bulk asset holds"));
+    GlossaryTerm term =
+        admin
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("bulk_gate_term")
+                    .withDescription("Term for bulk asset holds")
+                    .withGlossary(glossary.getFullyQualifiedName()));
+
+    BulkOperationResult result =
+        bulkAssets(
+            admin,
+            "/v1/glossaryTerms/%s/assets/add".formatted(term.getId()),
+            new AddGlossaryToAssetsRequest()
+                .withAssets(List.of(table.getEntityReference()))
+                .withDryRun(false));
+    assertEquals(1, result.getNumberOfRowsPendingApproval());
+    assertEquals(0, result.getNumberOfRowsFailed());
+    JsonNode requests = changeRequestsOn(table);
+    assertEquals(1, requests.size());
+    assertTrue(
+        result
+            .getSuccessRequest()
+            .get(0)
+            .getMessage()
+            .endsWith(requests.get(0).get("id").asText()));
+    assertTrue(
+        listOrEmpty(admin.tables().get(table.getId().toString(), "tags").getTags()).isEmpty(),
+        "the glossary term assignment is held");
+    return result;
   }
 
   @Test
