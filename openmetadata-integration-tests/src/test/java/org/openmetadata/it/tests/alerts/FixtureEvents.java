@@ -33,6 +33,14 @@ final class FixtureEvents {
     return events;
   }
 
+  /**
+   * The fixture events with ids of their own, each named {@code tableFqn}: an alert filtered to
+   * that table still reads the topic event, and only the alert's source drops it.
+   */
+  static List<String> ownTableEvents(String tableFqn) {
+    return tableEvents().stream().map(event -> ownEvent(event, tableFqn)).toList();
+  }
+
   /** Stores the events, and returns an offset at or past the last of them. */
   static long insert(List<String> events) {
     events.forEach(event -> Entity.getCollectionDAO().changeEventDAO().insert(event));
