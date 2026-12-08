@@ -50,6 +50,8 @@ const mockUseActivityFeedProviderValue = {
 const mockAddStatuses = jest.fn();
 
 jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  getIncidentStateId: jest.requireActual('../../../../hooks/useIncidentHistory')
+    .getIncidentStateId,
   useIncidentHistory: jest.fn().mockImplementation(() => ({
     statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
     addStatuses: mockAddStatuses,

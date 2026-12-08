@@ -26,7 +26,10 @@ import {
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
 import { useEntityRules } from '../../../../hooks/useEntityRules';
-import { useIncidentHistory } from '../../../../hooks/useIncidentHistory';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
 import { useTestCaseStore } from '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store';
 import {
   getIncidentTaskByStateId,
@@ -135,9 +138,8 @@ export const useTestCaseIncidentHeader = ({
     dimensionKey?: string;
   }>();
   const { fetchUpdatedThread } = useActivityFeedProvider();
-  // In task-first mode, stateId equals the task UUID (see
-  // IncidentTcrsSyncHandler).
-  const incidentStateId = incidentTask?.id;
+  const incidentTaskId = incidentTask?.id;
+  const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
   // Read only: the incident tab's task view loads the history.
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId, false);
@@ -145,11 +147,11 @@ export const useTestCaseIncidentHeader = ({
   const publishIncidentStatus = useCallback(
     (status: TestCaseResolutionStatus) => {
       addStatuses([status]);
-      if (incidentStateId) {
-        void fetchUpdatedThread(incidentStateId, true);
+      if (incidentTaskId) {
+        void fetchUpdatedThread(incidentTaskId, true);
       }
     },
-    [addStatuses, fetchUpdatedThread, incidentStateId]
+    [addStatuses, fetchUpdatedThread, incidentTaskId]
   );
 
   const { ownerDisplayName, ownerRef } = useMemo(() => {
