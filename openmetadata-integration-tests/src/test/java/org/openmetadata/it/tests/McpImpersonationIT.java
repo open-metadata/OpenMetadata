@@ -23,7 +23,6 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -33,7 +32,6 @@ import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.teams.User;
@@ -43,10 +41,7 @@ import org.openmetadata.service.Entity;
  * {@code X-Impersonate-User} on {@code /mcp} follows REST's rules, and a write an approval workflow
  * holds answers as held.
  */
-// The held-write test deploys an Enforce workflow, which receives the signals of every glossary
-// event, so the class runs alone, as ChangeRequestAdmissionIT does.
 @Execution(ExecutionMode.SAME_THREAD)
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class McpImpersonationIT extends McpTestBase {
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
