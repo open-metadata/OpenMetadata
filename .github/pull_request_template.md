@@ -68,14 +68,24 @@ List the user-visible scenarios this PR exercises. Example:
 - [ ] I added unit tests for the new/changed logic.
 - Files added/updated:
 - Coverage on changed classes (run `mvn jacoco:report` for backend, `yarn test:coverage` for UI,
-  `make unit_ingestion` for ingestion). Target is 90% line coverage on changed classes.
+  `make unit_ingestion` for ingestion). For Java, coverage finds gaps; it is not a target (E9).
 - Coverage %: <e.g., 92% on EntityRepository.java>
 -->
+
+#### Test plan
+
+<!-- Written by the test-plan skill. One row per behaviour the PR adds or changes. -->
+
+| Behaviour | Existing test | New test | Kind | Package | Why this kind | What it adds | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+
+Tests deleted because a new test makes them redundant:
 
 #### Backend integration tests
 <!--
 - [ ] I added integration tests in `openmetadata-integration-tests/` for new/changed API endpoints.
 - [ ] Not applicable (no backend API changes).
+- [ ] New or changed ITs own their data and run concurrently: no new `@Isolated`, serial tag or GLOBAL lock, or the class Javadoc and this PR name the server-wide state it tests.
 - Files added/updated:
 
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /

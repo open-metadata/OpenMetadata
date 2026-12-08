@@ -92,8 +92,8 @@ logic, non-obvious algorithms/workarounds, public-API JavaDoc, or `TODO/FIXME` w
 
 **One return per method, at the end (Java).** Compute the result through `if`/`else`, a ternary or a `switch` expression and return it once as the last statement; a `void` method has no `return` and puts its work inside the condition that allows it. No guard-clause or early returns; throwing a specific validation exception is allowed, and conditions nested past three levels move into a named helper. Details and examples in `.claude/rules/java.md`; rationale in ADR:2026-11-20-a-method-returns-once.
 
-**Testing philosophy.** Test real behavior, not mock wiring — if a test mocks 3+ of your own classes to verify a method call, it tests the wrong thing. Prefer integration tests
-over heavily-mocked unit tests (this project has real ITs: `OpenMetadataApplicationTest`, Docker, real OpenSearch). Mocks are for boundaries (HTTP clients, third-party APIs), not
+**Testing philosophy.** Test real behavior, not mock wiring: if a test mocks 3+ of your own classes to verify a method call, it tests the wrong thing. Test at the lowest level that can see the behaviour; ITs go through the API.
+The rules are in `.claude/rules/java-tests.md` and `.claude/rules/java-it.md`; run the `test-plan` skill before writing any test. Mocks are for boundaries (HTTP clients, third-party APIs), not
 internals. Ask "what breaks if this test passes but the code is wrong?" — if the answer is "nothing", rewrite it. Assert on observable outcomes (API responses, DB state), not
 internal `verify()` calls.
 
@@ -117,6 +117,8 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | Rule file | Reach for it when you are editing… |
 |---|---|
 | `java.md` / `java-impact-map.md` | any `**/*.java` — style, spotless, no-wildcard, Kafka-grade method/class rules, ITs; own new code and ITs in `.github/java-tests/impact-map.json` before the PR |
+| `java-tests.md` | `**/src/test/java/**`: the kinds of test and where each runs; unit rules; when a test earns its place (E1 to E11) |
+| `java-it.md` | `openmetadata-integration-tests/**`: what an IT is, the golden rules (R1 to R9) and how to meet them on today's shared server (I1 to I10), one home per context |
 | `frontend-react.md` | UI `*.{ts,tsx}` — components, hooks, state, types, and the CI lint code-rules |
 | `frontend-styling.md` | UI `*.{ts,tsx,less,css}` — `tw:` prefix, design tokens, ring→border, token-audit |
 | `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components` (Ant Design is removed) |
@@ -157,7 +159,7 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `planning` | starting any non-trivial, multi-file feature or refactor |
 | `tdd` | implementing a feature or bug fix (RED→GREEN→REFACTOR) |
 | `systematic-debugging` | a failing test/build/runtime issue whose cause isn't obvious |
-| `test-enforcement` | before a PR — 90% changed-class coverage, ITs for new endpoints, browser tests for UI page behaviour, Playwright for cross-feature journeys |
+| `test-enforcement` | before a PR: Java coverage gaps (E9, not a target), ITs for new endpoints, browser tests for UI page behaviour, Playwright for cross-feature journeys |
 | `java-affected-tests` | before a PR touching Java/schemas/migrations — runs the impacted unit tests + ITs (PR CI runs no ITs) |
 | `verification` | before claiming "done" — run real commands, show evidence |
 | `code-review` | reviewing a local diff before it is a PR — `REVIEW.md` as the bar, spec compliance then code quality |

@@ -522,15 +522,44 @@ These go red on the PR. Update them in the same change:
 
 ## Tests
 
+### Tests in this PR
+
+Read the PR's Test plan first. Then fill this table in the review summary, one row per test the PR
+adds, changes or deletes:
+
+| Test | Kind | Package | Behaviour it proves | Verdict |
+
+Verdict is one of: keep; wrong kind (E2, `.claude/rules/java-tests.md`); wrong package (R8, I9,
+`.claude/rules/java-it.md`); duplicate of <test> (E5); cannot fail (E4); drop (name the rule); a
+changed behaviour with no test (E11).
+
+Severity:
+- 🔴 A changed behaviour with no test; a test that cannot fail; a test whose only assertion is a
+  mock call (E4).
+- 🔴 Production code changed only so a test can reach it (U5): a member widened to protected or
+  public, `@VisibleForTesting` on anything but a package-private member, or a member, parameter,
+  flag or branch that only tests use.
+- 🔴 An IT that changes or asserts on state it did not create (R3, R4; I1, I2), or a new serial
+  class whose subject is not server-wide or whose Javadoc does not say why (I5).
+- 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
+  a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
+- 🔴 A new test that matches a playbook pattern P1 to P17, unless an interim rule allows its shape
+  (E3's `BaseEntityIT`; an I5 serial class or a migration IT, `.claude/rules/java-it.md`): it needs no server; it reaches server internals (`Entity` statics, repositories,
+  DAOs, the global SQL logger) or swaps a process-wide provider; it drives a scheduler or consumer
+  directly; it changes shared state or asserts on global totals; it holds a global lock; it is a
+  benchmark; it sleeps or polls privately.
+- 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
+- 🟡 Logic in a test or an unclear failure message (E8); large data without a reason (E10).
+
 ### Which change needs which test
 
 | Change | The test that must exist |
 |---|---|
-| A new or changed endpoint, query param or payload | An IT in `openmetadata-integration-tests/` asserting the exact status and body, including the 403 path and paging |
+| A new or changed endpoint, query param or payload | An IT for each behaviour the change adds or alters, asserting the exact status and body. Create, get, patch, delete, list, paging, fields and 403 come from the conformance check (E3); until it exists, from `BaseEntityIT` |
 | A governance, authorization or write-path fix | A regression IT that fails before the fix (null PATCH, omitted PUT field, bulk, inherited fields) |
 | A security bypass, or a new read path that must mask | A REST and MCP regression for a reader who can view the entity but not the PII |
 | A workflow node or trigger change | An IT that runs the real Flowable process; unit tests cannot prove the call-activity output mapping |
-| A SQL migration, collation or index change | Testcontainers on MySQL **and** Postgres, with legacy rows, version snapshots and a no-op second run |
+| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: a serial IT in `platform.migration` on both profiles, with legacy rows and a no-op second run |
 | A search field, mapping or refresh change | An IT on a real engine, including documents written in the old shape |
 | A switch or mapping that gains a value | A case in the existing table-driven test |
 | A page's behaviour, or a fix to the classic page and its AI-mode twin | A browser test (`*.browser.test.tsx`) for each surface, asserting what the user sees and the request the page sent |
@@ -576,8 +605,9 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - Comparing counts against totals that other workers change.
   - Changing, or asserting on, state the test did not create. An IT creates its own data under its
     `TestNamespace` and filters every list, search, count and event check to that data. A new
-    `@Isolated` or GLOBAL `@ResourceLock` makes the whole suite wait. It is a 🔴 finding unless the
-    PR names the server-wide state it tests and why it cannot be scoped. A resource that a few
+    `@Isolated`, GLOBAL `@ResourceLock` or `@Tag(TestTags.SERIAL)` makes the whole suite wait. It is
+    a 🔴 finding unless the class's subject is server-wide (`.claude/rules/java-it.md`, I5) and its
+    Javadoc names the shared state and why it cannot be scoped. A resource that a few
     known classes share takes a named `@ResourceLock` from `SharedResourceLocks`, on every class
     that writes it (READ_WRITE) or reads it (READ). `@Execution(SAME_THREAD)` serializes only
     within the class.
