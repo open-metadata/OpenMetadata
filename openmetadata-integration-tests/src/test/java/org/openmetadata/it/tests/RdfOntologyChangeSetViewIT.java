@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.callerWithout;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.creates;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.draft;
@@ -31,6 +32,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
+import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -58,6 +60,7 @@ class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {
   @Test
   void noCallerReadsAChangeSetAsRdfOrFindsItsOperationsInTheGraph(final TestNamespace ns)
       throws InterruptedException {
+    assumeTrue(RdfTestUtils.isRdfEnabled(), "Requires the RDF integration-test profile");
     final Ontology ontology = createOntology(ns);
     try (var editor = new RdfAccessFixtures("rdfEditor" + ns.shortPrefix());
         var viewer = new RdfAccessFixtures("rdfViewer" + ns.shortPrefix())) {

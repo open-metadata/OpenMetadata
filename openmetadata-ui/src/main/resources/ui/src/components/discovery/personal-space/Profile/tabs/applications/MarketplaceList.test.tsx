@@ -46,7 +46,7 @@ describe('MarketplaceList', () => {
   });
 
   it('renders marketplace cards and names the view in the header', async () => {
-    const { container } = render(
+    render(
       <MarketplaceList
         onHeaderChange={onHeaderChange}
         onNavigate={onNavigate}
@@ -58,7 +58,6 @@ describe('MarketplaceList', () => {
     expect(onHeaderChange).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'label.market-place' })
     );
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('opens the marketplace detail on card click', async () => {

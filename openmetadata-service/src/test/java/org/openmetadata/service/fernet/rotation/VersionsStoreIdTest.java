@@ -1,5 +1,5 @@
 /*
- *  Copyright 2022 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -11,11 +11,23 @@
  *  limitations under the License.
  */
 
-@import (reference) '../variables.less';
+package org.openmetadata.service.fernet.rotation;
 
-// New Radio Group Styling
-.new-radio-group {
-  border-radius: @size-xs;
-  border: 1px solid @grey-300;
-  overflow: hidden;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.math.BigInteger;
+import org.junit.jupiter.api.Test;
+
+class VersionsStoreIdTest {
+
+  @Test
+  void anUnsignedBigintIdIsReadBackAsALongTheNextBatchCanBind() {
+    assertEquals(2915L, VersionsStore.bindableId(BigInteger.valueOf(2915)));
+  }
+
+  @Test
+  void otherIdsAreBoundAsRead() {
+    assertEquals("4f1c", VersionsStore.bindableId("4f1c"));
+    assertEquals(7L, VersionsStore.bindableId(7L));
+  }
 }
