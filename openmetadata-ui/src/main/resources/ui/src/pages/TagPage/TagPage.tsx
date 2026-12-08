@@ -77,7 +77,6 @@ import {
   TIER_CATEGORY,
 } from '../../constants/constants';
 import { CustomizeEntityType } from '../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { COMMON_RESIZABLE_PANEL_CONFIG } from '../../constants/ResizablePanel.constants';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
@@ -92,9 +91,9 @@ import { PageType } from '../../generated/system/ui/page';
 import { Style } from '../../generated/type/tagLabel';
 import { useIsAiMode } from '../../hooks/useAppMode';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   tagQueryFn,
   tagQueryKey,
@@ -107,11 +106,6 @@ import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponent
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { revokeEditPermissions } from '../../utils/PermissionsUtils';
 import {
   getClassificationDetailsPath,
@@ -122,6 +116,7 @@ import {
   getExcludedIndexesBasedOnEntityTypeEditTagPermission,
   getQueryFilterToExcludeTermsAndEntities,
   getTagAssetsQueryFilter,
+  getTagRenameRules,
 } from '../../utils/TagsPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
@@ -179,9 +174,6 @@ const TagPage = () => {
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const tagCacheKey = useMemo(
     () => tagQueryKey(tagFqn, TAG_DEFAULT_FIELDS),
@@ -290,9 +282,8 @@ const TagPage = () => {
     []
   );
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.TAG, tagItem?.fullyQualifiedName);
 
   const { editTagsPermission, disabledAwarePermissions } = useMemo(() => {
     if (tagItem) {
@@ -381,12 +372,13 @@ const TagPage = () => {
           const response = await patchTag(tagItem.id ?? '', jsonPatch);
 
           setTagItem(response);
+          void getEntityFeedCount();
         } catch (error) {
           showErrorToast(error as AxiosError);
         }
       }
     },
-    [tagItem, setTagItem]
+    [tagItem, setTagItem, getEntityFeedCount]
   );
 
   const onNameSave = async (obj: Tag) => {
@@ -489,32 +481,6 @@ const TagPage = () => {
       setAssetCount(0);
     }
   }, [tagFqn, t]);
-
-  const fetchFeedCount = async () => {
-    if (tagItem?.fullyQualifiedName) {
-      await getFeedCounts(
-        EntityType.TAG,
-        tagItem.fullyQualifiedName,
-        handleFeedCount
-      );
-    }
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (tagItem?.fullyQualifiedName) {
-      fetchEntityTaskCountsInto(tagItem.fullyQualifiedName, setFeedCount);
-    }
-  }, [tagItem?.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (tagItem?.fullyQualifiedName) {
-      fetchEntityActivityCountInto(
-        EntityType.TAG,
-        tagItem.fullyQualifiedName,
-        setFeedCount
-      );
-    }
-  }, [tagItem?.fullyQualifiedName]);
 
   const handleAssetSave = useCallback(() => {
     fetchClassificationTagAssets();
@@ -706,14 +672,12 @@ const TagPage = () => {
         key: EntityTabs.ACTIVITY_FEED,
         children: (
           <ActivityFeedTab
-            refetchFeed
-            entityFeedTotalCount={feedCount.totalCount}
             entityType={EntityType.TAG}
             feedCount={feedCount}
             layoutType={ActivityFeedLayoutType.THREE_PANEL}
             owners={tagItem.owners}
             subTab={ActivityFeedTabs.ALL}
-            onFeedUpdate={fetchFeedCount}
+            onFeedUpdate={getEntityFeedCount}
             onUpdateEntityDetails={refetchTagItem}
             onUpdateFeedCount={handleFeedCount}
           />
@@ -732,7 +696,6 @@ const TagPage = () => {
           <div className="tag-page-dq-tab-pane">
             <LazyDataQualityDashboard
               isGovernanceView
-              className="data-quality-governance-tab-wrapper"
               hiddenFilters={
                 dqFilterKey === 'tags' ? ['tags'] : ['tags', dqFilterKey]
               }
@@ -763,6 +726,7 @@ const TagPage = () => {
     haveAssetEditPermission,
     handleAssetSave,
     handleAssetClick,
+    getEntityFeedCount,
     handleFeedCount,
     refetchTagItem,
     assetTabRef,
@@ -849,13 +813,6 @@ const TagPage = () => {
   useEffect(() => {
     fetchClassificationTagAssets();
   }, [fetchClassificationTagAssets]);
-
-  useEffect(() => {
-    if (tagItem) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [tagItem, fetchTaskCounts, fetchActivityCount]);
 
   if (tagLoading || isCustomPageLoading) {
     return <Loader />;
@@ -983,17 +940,7 @@ const TagPage = () => {
       <EntityNameModal
         allowRename
         entity={tagItem}
-        nameValidationRules={[
-          {
-            min: 1,
-            max: 128,
-            message: t('message.entity-size-in-between', {
-              entity: t('label.name'),
-              min: 1,
-              max: 128,
-            }),
-          },
-        ]}
+        nameValidationRules={getTagRenameRules(t)}
         title={t('label.edit-entity', {
           entity: t('label.name'),
         })}

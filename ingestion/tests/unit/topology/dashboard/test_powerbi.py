@@ -1159,10 +1159,31 @@ class PowerBIUnitTest(TestCase):
                 self.assertEqual(result, expected)
 
     @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_multiline_layout(self, *_):
+        expression = (
+            "let\n    Source =\n        Value.NativeQuery(\n            Snowflake.Databases(\n"
+            '                "org" & P_SNOWFLAKE & "east1.snowflakecomputing.com", "WH"\n'
+            '            ){[Name="SALES_DB"]}[Data],\n            "select * from " & DBSchema & "ORDERS_WEEKLY"  , null\n'
+            "        )\nin\n    Source"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
     def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
         sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
         result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
-        self.assertEqual(result, [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}])
+        assert result == [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_skips_commented_out_step(self, *_):
+        old_step = _snowflake_native_query("select * from SALES_DB.REPORTING.ORDERS_OLD")
+        expression = (
+            f"/* {old_step} */\n// {old_step.splitlines()[1]}\n"
+            f"{_snowflake_native_query('select * from SALES_DB.REPORTING.ORDERS_WEEKLY')}"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @pytest.mark.order(12)
     def test_create_dataset_upstream_dataset_column_lineage(self):
@@ -2167,6 +2188,54 @@ class PowerBIUnitTest(TestCase):
         assert result[0]["tables"][0]["table"] == "DimChannels"
         assert result[0]["tables"][0]["schema"] == "dbo"
 
+    @pytest.mark.order(45)
+    def test_parse_dataflow_m_document_snowflake_native_query(self):
+        """
+        Snowflake Value.NativeQuery entities of a dataflow resolve `" & PARAM & "` from the
+        dataflow's own parameter queries, whatever the layout of the NativeQuery call.
+        """
+        source = (
+            'Value.NativeQuery(Snowflake.Databases("acme"&P_Account&".snowflakecomputing.com",'
+            "P_Warehouse){[Name=P_DB]}[Data], "
+        )
+        doc = (
+            "section Section1;\r\n"
+            f'shared Orders = let\n  Source = {source}"SELECT * // all columns#(lf)FROM " & P_DB_Schema & ".ORDERS", null, '
+            "[EnableFolding=true])\nin\n  Source;\r\n"
+            "shared Customers = let\n  Source =\n    Value.NativeQuery(\n      Snowflake.Databases(\n"
+            '        "acme" & P_Account & ".snowflakecomputing.com",\n        P_Warehouse\n'
+            '      ){[Name=P_DB]}[Data],\n      "select *\n from " & P_DB_Schema & ".CUSTOMERS"  , null,\n'
+            "      [EnableFolding=true]\n    )\nin\n  Source;\r\n"
+            "shared Invoices = // replaced the old source\n"
+            f'/* let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_V1", null) */\n'
+            f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
+            f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
+            f'shared Refunds = let\n  Source = {source}"SELECT * FROM REPORTING.REFUNDS", null)\nin\n  Source;\r\n'
+            'shared Users = let\n  Source = Sql.Database("dwsql", "dw", [Query="SELECT a FROM dbo.Users '
+            "WHERE u LIKE '% //%'\"])\nin\n  Source;\r\n"
+            'shared P_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
+            'shared P_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
+        )
+        entities = ["Orders", "Customers", "Invoices", "Refunds", "Users"]
+        export = DataflowExportResponse(
+            name="TestDataflow",
+            entities=[],
+            **{
+                "pbi:mashup": DataflowMashup(
+                    document=doc,
+                    queriesMetadata={name: {"queryName": name, "loadEnabled": True} for name in entities},
+                )
+            },
+        )
+        result = {entry["entity_name"]: entry["tables"] for entry in self.powerbi._parse_dataflow_m_document(export)}
+        assert result == {
+            "Orders": [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}],
+            "Customers": [{"database": "SALES_DB", "schema": "REPORTING", "table": "CUSTOMERS"}],
+            "Invoices": [{"database": "SALES_DB", "schema": "REPORTING", "table": "INVOICES"}],
+            "Refunds": [{"database": "SALES_DB", "schema": "REPORTING", "table": "REFUNDS"}],
+            "Users": [{"database": "dw", "schema": "dbo", "table": "Users"}],
+        }
+
     @pytest.mark.order(46)
     def test_parse_sql_source_multiple_databases(self):
         """
@@ -2724,6 +2793,54 @@ class PowerBIUnitTest(TestCase):
 
         with patch.object(self.powerbi.service_connection, "includeHiddenFields", False):
             assert self._lineage_columns(helper) == []
+
+    @pytest.mark.order(62)
+    def test_column_lineage_stays_on_the_table_it_loads(self):
+        """
+        Two tables of one dataset share a column name; each warehouse column links to the
+        column of the data model table it loads, not to the first same-named column
+        """
+        orders = PowerBiTable(
+            name="orders",
+            source=[],
+            columns=[PowerBiColumns(name="order_id"), PowerBiColumns(name="customer_id")],
+        )
+        warehouse_orders = Table(
+            id=uuid.uuid4(),
+            name="orders",
+            fullyQualifiedName="warehouse.db.schema.orders",
+            columns=[
+                Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"warehouse.db.schema.orders.{name}")
+                for name in ["order_id", "customer_id"]
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="shared_column_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name=table,
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"model.{table}.{name}")
+                        for name in names
+                    ],
+                )
+                for table, names in [("customers", ["customer_id", "name"]), ("orders", ["order_id", "customer_id"])]
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_orders):
+            (result,) = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=orders, datamodel_entity=datamodel
+                )
+            )
+        lineage = result.right.edge.lineageDetails.columnsLineage
+        assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
+            ("warehouse.db.schema.orders.order_id", "model.orders.order_id"),
+            ("warehouse.db.schema.orders.customer_id", "model.orders.customer_id"),
+        ]
 
     @pytest.mark.order(62)
     def test_hidden_column_lineage_skipped_when_include_hidden_fields_disabled(self):

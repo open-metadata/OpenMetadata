@@ -12,6 +12,7 @@
  */
 
 import { expect, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import {
@@ -39,79 +40,79 @@ test.describe(
   'Profile Preferences',
   { tag: ['@Platform', '@Features'] },
   () => {
-    test('theme: an explicit choice applies at once and survives a reload', async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme: 'light' });
-      await openPreferences(page);
-      await expect(root(page)).not.toHaveClass(/dark-mode/);
+    test(
+      'theme: an explicit choice applies at once and survives a reload',
+      migratedTo.browser(
+        'src/test/browser/landing-page/ProfilePreferences.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.emulateMedia({ colorScheme: 'light' });
+        await openPreferences(page);
+        await expect(root(page)).not.toHaveClass(/dark-mode/);
 
-      await page.getByTestId('theme-preference-dark').click();
-      await expect(root(page)).toHaveClass(/dark-mode/);
+        await page.getByTestId('theme-preference-dark').click();
+        await expect(root(page)).toHaveClass(/dark-mode/);
 
-      await page.reload();
-      await expect(root(page)).toHaveClass(/dark-mode/);
+        await page.reload();
+        await expect(root(page)).toHaveClass(/dark-mode/);
 
-      // The settings modal lives in the URL hash, so the reload reopens it on
-      // Preferences; the user-menu trigger is behind its overlay.
-      await expect(page.getByTestId('preferences-panel')).toBeVisible();
-      await page.getByTestId('theme-preference-light').click();
-      await expect(root(page)).not.toHaveClass(/dark-mode/);
-    });
+        // The settings modal lives in the URL hash, so the reload reopens it on
+        // Preferences; the user-menu trigger is behind its overlay.
+        await expect(page.getByTestId('preferences-panel')).toBeVisible();
+        await page.getByTestId('theme-preference-light').click();
+        await expect(root(page)).not.toHaveClass(/dark-mode/);
+      }
+    );
 
-    test('theme: System follows the operating system, including live changes', async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await openPreferences(page);
-      // Light stays the default until the user chooses System.
-      await expect(root(page)).not.toHaveClass(/dark-mode/);
+    test(
+      'theme: System follows the operating system, including live changes',
+      migratedTo.browser(
+        'src/test/browser/landing-page/ProfilePreferences.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await openPreferences(page);
+        // Light stays the default until the user chooses System.
+        await expect(root(page)).not.toHaveClass(/dark-mode/);
 
-      await page.getByTestId('theme-preference-system').click();
-      await expect(root(page)).toHaveClass(/dark-mode/);
+        await page.getByTestId('theme-preference-system').click();
+        await expect(root(page)).toHaveClass(/dark-mode/);
 
-      await page.emulateMedia({ colorScheme: 'light' });
-      await expect(root(page)).not.toHaveClass(/dark-mode/);
+        await page.emulateMedia({ colorScheme: 'light' });
+        await expect(root(page)).not.toHaveClass(/dark-mode/);
 
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await page.reload();
-      await expect(root(page)).toHaveClass(/dark-mode/);
-    });
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await page.reload();
+        await expect(root(page)).toHaveClass(/dark-mode/);
+      }
+    );
 
-    test('theme: classic mode is always light and keeps the stored dark choice for AI mode', async ({
-      page,
-    }) => {
-      await disableAiAppMode(page);
-      await page.addInitScript(() => localStorage.setItem('ui-theme', 'dark'));
-      await redirectToHomePage(page, false);
-      await expect(root(page)).not.toHaveClass(/dark-mode/);
+    test(
+      'theme: classic mode is always light and keeps the stored dark choice for AI mode',
+      migratedTo.browser(
+        'src/test/browser/landing-page/ProfilePreferences.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await disableAiAppMode(page);
+        await page.addInitScript(() =>
+          localStorage.setItem('ui-theme', 'dark')
+        );
+        await redirectToHomePage(page, false);
+        await expect(root(page)).not.toHaveClass(/dark-mode/);
 
-      await page.getByTestId('dropdown-profile').click();
-      await expect(page.getByRole('switch', { name: 'Dark mode' })).toHaveCount(
-        0
-      );
-      await page.keyboard.press('Escape');
+        await page.getByTestId('dropdown-profile').click();
+        await expect(
+          page.getByRole('switch', { name: 'Dark mode' })
+        ).toHaveCount(0);
+        await page.keyboard.press('Escape');
 
-      await switchToAiModeViaSidebarSwitcher(page);
-      await expect(root(page)).toHaveClass(/dark-mode/);
-      expect(await page.evaluate(() => localStorage.getItem('ui-theme'))).toBe(
-        'dark'
-      );
-    });
-
-    test('compact sidebar: the toggle collapses the open sidebar to the icon rail', async ({
-      page,
-    }) => {
-      await openPreferences(page);
-      const sidebar = page.getByTestId('ask-sidebar');
-      await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
-
-      await page.getByTestId('compact-sidebar-toggle').click();
-      await expect(sidebar).toHaveClass(/ask-sidebar--collapsed/);
-
-      await page.getByTestId('compact-sidebar-toggle').click();
-      await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
-    });
+        await switchToAiModeViaSidebarSwitcher(page);
+        await expect(root(page)).toHaveClass(/dark-mode/);
+        expect(
+          await page.evaluate(() => localStorage.getItem('ui-theme'))
+        ).toBe('dark');
+      }
+    );
 
     test('language: choosing a language reloads the app in it', async ({
       page,

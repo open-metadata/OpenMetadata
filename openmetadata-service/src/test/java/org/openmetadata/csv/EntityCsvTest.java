@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.csv.CsvErrorType;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.events.ChangeEvents;
@@ -491,6 +492,109 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  private static MockedStatic<TypeRegistry> mockDocsHyperlinkAndRegionString() {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+    Mockito.when(registry.getSchema(Entity.TABLE, "region"))
+        .thenReturn(JsonUtils.getJsonSchema("{\"type\":\"string\"}"));
+    MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class);
+    typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "docs"))
+        .thenReturn("hyperlink-cp");
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "region"))
+        .thenReturn("string");
+    return typeRegistry;
+  }
+
+  private static TestCsv processingCsv() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+    expectedByCell.put("docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+    expectedByCell.put(
+        "docs:https://example.com/docs|Payments documentation",
+        Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+    expectedByCell.put(
+        "docs:https://example.com/a?b=1|Runbook | on-call",
+        Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+    expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = processingCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyParsesAlongsideOtherProperties() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      TestCsv testCsv = processingCsv();
+      Map<String, Object> extension =
+          testCsv.parseExtension(
+              singleRecord(testCsv, "", "region:eu-west-1;docs:https://example.com/docs|Docs", ""),
+              1);
+
+      assertTrue(testCsv.isProcessRecord());
+      assertEquals("eu-west-1", extension.get("region"));
+      assertEquals(
+          Map.of("url", "https://example.com/docs", "displayText", "Docs"), extension.get("docs"));
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyRejectsANonHttpOrMissingUrl() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv testCsv = processingCsv();
+        testCsv.parseExtension(singleRecord(testCsv, "", invalid, ""), 1);
+        assertFalse(testCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyExportImportsBackUnchanged() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original, "region", "eu-west-1"));
+        TestCsv testCsv = processingCsv();
+        // Written as the export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            testCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> imported = testCsv.parseExtension(exportedRecord, 1);
+
+        assertTrue(testCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, imported.get("docs"));
+        assertEquals("eu-west-1", imported.get("region"));
+      }
+    }
+  }
+
   @Test
   void test_parseRecursivePadsAndTrimsRows() {
     TestCsv testCsv = new TestCsv();
@@ -633,6 +737,87 @@ public class EntityCsvTest {
             "100:bad");
     assertNull(invalidInterval);
     assertFalse(invalidIntervalCsv.isProcessRecord());
+  }
+
+  @Test
+  void test_numberCustomPropertyAcceptsDecimalsAndIntegersThroughJsonSchema() throws IOException {
+    Schema numberSchema = JsonUtils.getJsonSchema("{\"type\":\"number\"}");
+    Schema integerSchema = JsonUtils.getJsonSchema("{\"type\":\"integer\"}");
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "score")).thenReturn(numberSchema);
+    Mockito.when(registry.getSchema(Entity.TABLE, "count")).thenReturn(integerSchema);
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "score"))
+          .thenReturn("number");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "score"))
+          .thenReturn(null);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "count"))
+          .thenReturn("integer");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "count"))
+          .thenReturn(null);
+
+      Map<String, Number> expectedByInput = new LinkedHashMap<>();
+      expectedByInput.put("4.5", 4.5);
+      expectedByInput.put("0.1", 0.1);
+      expectedByInput.put("-3.14", -3.14);
+      expectedByInput.put("1.5e2", 150.0);
+      expectedByInput.put("42", 42);
+      expectedByInput.put("0", 0);
+      expectedByInput.put("3000000000", 3000000000L);
+      expectedByInput.put("99999999999999999999", 1.0e20);
+
+      for (Map.Entry<String, Number> entry : expectedByInput.entrySet()) {
+        TestCsv testCsv = new TestCsv();
+        testCsv.enableProcessing();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", "score:" + entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept number value: " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("score"));
+      }
+
+      // Exported decimal and integral number extensions round-trip back through CSV parsing.
+      for (Number original : List.<Number>of(4.5, 42)) {
+        List<String> exportedRecord = new ArrayList<>();
+        CsvUtil.addExtension(exportedRecord, Map.of("score", original));
+        TestCsv roundTripCsv = new TestCsv();
+        roundTripCsv.enableProcessing();
+        Map<String, Object> roundTripped =
+            roundTripCsv.parseExtension(
+                singleRecord(roundTripCsv, "", exportedRecord.getFirst(), ""), 1);
+        assertTrue(roundTripCsv.isProcessRecord());
+        assertEquals(original, roundTripped.get("score"));
+      }
+
+      // Reject non-JSON numeric strings (NaN, Infinity, Java suffixes, overflow, whitespace).
+      for (String invalidValue :
+          List.of(
+              "abc", "NaN", "Infinity", "-Infinity", "1.5d", "1.5f", "0x1.0p0", "1e400", " 4.5 ")) {
+        TestCsv invalidCsv = new TestCsv();
+        invalidCsv.enableProcessing();
+        invalidCsv.parseExtension(singleRecord(invalidCsv, "", "score:" + invalidValue, ""), 1);
+        assertFalse(invalidCsv.isProcessRecord(), "Should reject invalid number: " + invalidValue);
+      }
+
+      // Integer custom properties still reject decimals while accepting whole numbers.
+      TestCsv decimalForIntegerCsv = new TestCsv();
+      decimalForIntegerCsv.enableProcessing();
+      decimalForIntegerCsv.parseExtension(
+          singleRecord(decimalForIntegerCsv, "", "count:4.5", ""), 1);
+      assertFalse(decimalForIntegerCsv.isProcessRecord());
+
+      TestCsv validIntegerCsv = new TestCsv();
+      validIntegerCsv.enableProcessing();
+      Map<String, Object> intExtension =
+          validIntegerCsv.parseExtension(singleRecord(validIntegerCsv, "", "count:42", ""), 1);
+      assertTrue(validIntegerCsv.isProcessRecord());
+      assertEquals(42L, intExtension.get("count"));
+    }
   }
 
   @Test

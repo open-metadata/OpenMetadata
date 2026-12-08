@@ -27,6 +27,7 @@ import {
   ProviderType,
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { PipelineServiceClientResponse } from '../generated/entity/services/ingestionPipelines/pipelineServiceClientResponse';
+import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { IngestionPipelineLogByIdInterface } from '../interface/IngestionPipelineLogs.interface';
@@ -65,6 +66,7 @@ export const getIngestionPipelines = async (data: {
   serviceType?: string;
   limit?: number;
   applicationType?: PipelineType;
+  include?: Include;
   // Order by the effective display name (`displayName` falling back to `name`) — the value the
   // Name column renders — instead of the endpoint's default `name` order.
   sortField?: 'displayName';

@@ -40,7 +40,9 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -69,7 +71,7 @@ public final class ApprovalGate {
   // any other field, so moving a held asset to another stage waits for approval.
   private static final Set<String> STRUCTURAL_FIELDS =
       Set.of(Entity.FIELD_NAME, Entity.FIELD_FULLY_QUALIFIED_NAME, Entity.FIELD_DELETED);
-  private static final Set<String> BOOKKEEPING_FIELDS =
+  public static final Set<String> BOOKKEEPING_FIELDS =
       Set.of(
           "version",
           "updatedAt",
@@ -93,6 +95,7 @@ public final class ApprovalGate {
           Entity.ONTOLOGY_CONCEPT,
           Entity.ONTOLOGY_PROPERTY,
           Entity.ONTOLOGY_AXIOM,
+          Entity.ONTOLOGY_SHAPE,
           Entity.ONTOLOGY_RELEASE);
 
   private ApprovalGate() {}
@@ -220,11 +223,50 @@ public final class ApprovalGate {
   }
 
   /**
+   * What a CSV import row changed on {@code original}, as an entity update records it. The import
+   * stores its version without field changes, so an approval cycle reads them from here. The plan
+   * runs on a copy because planning fills an omitted status from the stored one.
+   */
+  public static ChangeDescription importChangeDescription(
+      EntityInterface original, EntityInterface updated) {
+    EntityInterface imported = JsonUtils.deepCopy(updated, updated.getClass());
+    ChangeDescription planned =
+        MutationOps.toChangeDescription(
+            previewOps(original, imported, Edit.importRow()), original.getVersion());
+    return planned
+        .withFieldsAdded(asRecorded(planned.getFieldsAdded()))
+        .withFieldsDeleted(asRecorded(planned.getFieldsDeleted()))
+        .withFieldsUpdated(asRecorded(planned.getFieldsUpdated()));
+  }
+
+  // An entity update stores a list or object change as its JSON text, which the version history
+  // and the change event consumers parse; a scalar is stored as it is.
+  private static List<FieldChange> asRecorded(List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .map(
+            change ->
+                new FieldChange()
+                    .withName(change.getName())
+                    .withOldValue(recordedValue(change.getOldValue()))
+                    .withNewValue(recordedValue(change.getNewValue())))
+        .toList();
+  }
+
+  private static Object recordedValue(Object value) {
+    return value == null
+            || value instanceof String
+            || value instanceof Number
+            || value instanceof Boolean
+        ? value
+        : JsonUtils.pojoToJson(value);
+  }
+
+  /**
    * The entity without its DERIVED tag labels, the ones it inherits or a glossary term implies. A
    * save ignores them, and preparing a patch drops them, so planning with them would report a removal
    * the save never makes.
    */
-  private static JsonNode withoutDerivedTags(JsonNode entity) {
+  public static JsonNode withoutDerivedTags(JsonNode entity) {
     JsonNode copy = entity.deepCopy();
     dropDerivedTags(copy);
     return copy;

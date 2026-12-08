@@ -347,6 +347,7 @@
         "*HardDelete*IT",
         "*Benchmark*IT",
         "*OptimisticLock*IT",
+        "StoredParentReference*IT",
         "org/openmetadata/it/tests/repositories/**",
         "LifeCycle*IT"
       ]
@@ -598,6 +599,8 @@
       "tests": [
         "*Permission*IT",
         "*Polic*IT",
+        "RowFilter*IT",
+        "SearchAccess*IT",
         "*Role*IT",
         "*Bot*IT",
         "*Auth*IT",

@@ -46,6 +46,7 @@ from metadata.sampler.entity_adapters import (
     adapter_for_pipeline,
 )
 from metadata.sampler.models import SampleData, SamplerResponse
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.dependency_injector.dependency_injector import (
     DependencyNotFoundError,
     Inject,
@@ -164,8 +165,10 @@ class SamplerProcessor(Processor):
             sampler_interface: SamplerInterface = self.sampler_class.create(
                 **self._with_shared_connection(sampler_kwargs, shared_key)
             )
+            with stage(AutoClassificationStage.SAMPLE_FETCH):
+                data = sampler_interface.generate_sample_data(self._sample_data_config)
             sample_data = SampleData(
-                data=sampler_interface.generate_sample_data(self._sample_data_config),
+                data=data,
                 store=bool(
                     self.source_config.storeSampleData  # pyright: ignore[reportAttributeAccessIssue]
                     and (self._sample_data_config is None or self._sample_data_config.storeSampleData)

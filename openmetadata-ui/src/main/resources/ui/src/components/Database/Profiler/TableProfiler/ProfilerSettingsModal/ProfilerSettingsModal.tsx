@@ -64,7 +64,6 @@ import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
 import SomethingWentWrongPlaceholder from '../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
 import SliderWithInput from '../../../../common/SliderWithInput/SliderWithInput';
-import '../table-profiler.less';
 import { ProfilerSettingsModalProps } from '../TableProfiler.interface';
 import { ProfilerColumnSelect } from './ProfilerColumnSelect';
 import { ProfilerMetricSelect } from './ProfilerMetricSelect';
@@ -358,7 +357,7 @@ const ProfilerSettingsModal = ({
   const formContent = (
     <HookForm
       autoComplete="off"
-      className="profiler-settings-drawer-content"
+      className="tw:flex-1 tw:overflow-y-auto tw:p-0"
       form={form}
       id="profiler-setting-form"
       validationBehavior="aria"
@@ -366,7 +365,6 @@ const ProfilerSettingsModal = ({
       <Grid colGap="4" rowGap="4">
         <Grid.Item data-testid="profile-sample-container" span={24}>
           <Box
-            className="profiler-settings-form"
             data-testid="configure-ingestion-container"
             direction="col"
             gap={6}>
@@ -714,7 +712,7 @@ const ProfilerSettingsModal = ({
       return (
         <Box
           align="center"
-          className="profiler-settings-loader"
+          className="tw:min-h-[calc(100vh-200px)]"
           justify="center">
           <Loader />
         </Box>
@@ -749,7 +747,7 @@ const ProfilerSettingsModal = ({
   return (
     <SlideoutMenu
       aria-label={t('label.setting-plural')}
-      className="profiler-settings-drawer tw:min-w-96 tw:z-50"
+      className="tw:min-w-96 tw:z-50"
       data-testid="profiler-settings-modal"
       dialogClassName="tw:gap-0"
       isDismissable={false}
@@ -763,7 +761,7 @@ const ProfilerSettingsModal = ({
       </SlideoutMenu.Header>
       <SlideoutMenu.Content className="tw:py-6">{content}</SlideoutMenu.Content>
       <SlideoutMenu.Footer>
-        <Box className="drawer-footer-actions" gap={4}>
+        <Box className="tw:w-full" gap={4} justify="end">
           <Button color="secondary" onPress={handleCancel}>
             {t('label.cancel')}
           </Button>

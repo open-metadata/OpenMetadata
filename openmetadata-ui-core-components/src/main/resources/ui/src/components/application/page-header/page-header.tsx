@@ -123,6 +123,19 @@ const renderSubtitle = (subtitle: PageHeaderProps['subtitle']) =>
  *
  * Use it standalone, inside `PageLayout.Header`, or via the `PageLayout.PageHeader`
  * convenience compound.
+ *
+ * **What it is:** the page title block: breadcrumb, icon, title, subtitle, badge, actions, and a
+ * footer (usually tabs).
+ *
+ * **Use for** the one title of a page — it renders the only 20px heading. **Don't** build a title row
+ * with `Typography` instead.
+ *
+ * **In AI mode:** `variant="gradient"` (classic uses `flat`), `density="comfortable"`,
+ * breadcrumb inside the header, search `Input md autoComplete="off"` + `Button md primary` as
+ * actions, `footer` tabs. The `search` prop renders an `sm` search that already sets
+ * `autoComplete="off"` (ADR:2026-11-05-browser-autocomplete-only-on-form-fields).
+ *
+ * **Typography:** title 20/600, subtitle 14/400 secondary.
  */
 export const PageHeader = ({
   icon,

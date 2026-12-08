@@ -1,0 +1,18 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyFindStatementRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyFindStatementRequest",
+  "description": "Asks for the statement that lists records of a class: the key, the display name and the bound columns of its identity table, at most 25 rows.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyFindStatementRequest",
+  "properties": {
+    "version": {
+      "$ref": "ontologyStatementPlan.json#/definitions/version"
+    },
+    "matchText": {
+      "description": "Text to look for in the display name. Empty text matches every record. Text with no uppercase letter matches without regard to case. Text with an uppercase letter is compared as the engine compares the column. It takes at most 256 characters and no control character. A class that binds no display name column on its identity table takes no match text.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

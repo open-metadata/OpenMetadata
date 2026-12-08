@@ -16,6 +16,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ACTION_TIMEOUT } from '../../../constant/common';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -356,18 +357,22 @@ test.describe(
      * @description Test Case Description:
      * Verify that Data Consumer can successfully export test cases.
      */
-    test('Data Consumer can successfully export test cases', async ({
-      dataConsumerPage,
-    }) => {
-      await redirectToHomePage(dataConsumerPage);
+    test(
+      'Data Consumer can successfully export test cases',
+      migratedTo.javaIT(
+        'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
 
-      // Navigate to Data Quality tab
-      await visitDataQualityTab(dataConsumerPage, table);
+        // Navigate to Data Quality tab
+        await visitDataQualityTab(dataConsumerPage, table);
 
-      await clickManageButton(dataConsumerPage, 'table');
-      const download = await performTestCaseExport(dataConsumerPage);
-      expect(download.suggestedFilename()).toContain('.csv');
-    });
+        await clickManageButton(dataConsumerPage, 'table');
+        const download = await performTestCaseExport(dataConsumerPage);
+        expect(download.suggestedFilename()).toContain('.csv');
+      }
+    );
 
     /**
      * @description Test Case Description:
@@ -435,18 +440,22 @@ test.describe(
      * @description Test Case Description:
      * Verify that Data Steward can successfully export test cases.
      */
-    test('Data Steward can successfully export test cases', async ({
-      dataStewardPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
+    test(
+      'Data Steward can successfully export test cases',
+      migratedTo.javaIT(
+        'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
+      ),
+      async ({ dataStewardPage }) => {
+        await redirectToHomePage(dataStewardPage);
 
-      // Navigate to Data Quality tab
-      await visitDataQualityTab(dataStewardPage, table);
+        // Navigate to Data Quality tab
+        await visitDataQualityTab(dataStewardPage, table);
 
-      await clickManageButton(dataStewardPage, 'table');
-      const download = await performTestCaseExport(dataStewardPage);
-      expect(download.suggestedFilename()).toContain('.csv');
-    });
+        await clickManageButton(dataStewardPage, 'table');
+        const download = await performTestCaseExport(dataStewardPage);
+        expect(download.suggestedFilename()).toContain('.csv');
+      }
+    );
 
     /**
      * @description Test Case Description:
@@ -514,18 +523,22 @@ test.describe(
      * @description Test Case Description:
      * Verify that a User with ViewAll on TEST_CASE resource can successfully export test cases.
      */
-    test('User with ViewAll on TEST_CASE resource can successfully export test cases', async ({
-      testCaseEditPage,
-    }) => {
-      await redirectToHomePage(testCaseEditPage);
+    test(
+      'User with ViewAll on TEST_CASE resource can successfully export test cases',
+      migratedTo.javaIT(
+        'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
+      ),
+      async ({ testCaseEditPage }) => {
+        await redirectToHomePage(testCaseEditPage);
 
-      // Navigate to Data Quality tab
-      await visitDataQualityTab(testCaseEditPage, table);
+        // Navigate to Data Quality tab
+        await visitDataQualityTab(testCaseEditPage, table);
 
-      await clickManageButton(testCaseEditPage, 'table');
-      const download = await performTestCaseExport(testCaseEditPage);
-      expect(download.suggestedFilename()).toContain('.csv');
-    });
+        await clickManageButton(testCaseEditPage, 'table');
+        const download = await performTestCaseExport(testCaseEditPage);
+        expect(download.suggestedFilename()).toContain('.csv');
+      }
+    );
 
     /**
      * @description Test Case Description:

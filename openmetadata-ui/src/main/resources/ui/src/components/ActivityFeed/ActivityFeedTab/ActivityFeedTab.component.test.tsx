@@ -192,7 +192,6 @@ jest.mock('../../common/Loader/Loader', () =>
   jest.fn().mockReturnValue(<div data-testid="loader" />)
 );
 
-jest.mock('../../MyData/Widgets/FeedsWidget/feeds-widget.less', () => ({}));
 jest.mock('./activity-feed-tab.less', () => ({}));
 
 const defaultProps = {

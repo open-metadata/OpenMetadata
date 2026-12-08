@@ -12,6 +12,7 @@
  */
 
 import { type Locator, type Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { performAdminLogin } from '../../../utils/admin';
 import { redirectToHomePage } from '../../../utils/common';
@@ -88,59 +89,77 @@ async function openSchemaBasedNodeSidebar(
 }
 
 test.describe('Seeded RecognizerFeedbackReviewWorkflow — schema-based node lock', () => {
-  test('edit-workflow-button is visible (seeding surfaces a non-NoOp flow with no seeded/API filter)', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await navigateToSeededWorkflowDetailPage(page);
+  test(
+    'edit-workflow-button is visible (seeding surfaces a non-NoOp flow with no seeded/API filter)',
+    migratedTo.browser(
+      'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await navigateToSeededWorkflowDetailPage(page);
 
-    await expect(page.getByTestId('edit-workflow-button')).toBeVisible();
-  });
+      await expect(page.getByTestId('edit-workflow-button')).toBeVisible();
+    }
+  );
 
   for (const displayName of SCHEMA_BASED_NODE_DISPLAY_NAMES) {
-    test(`Edit mode: ${displayName} node name and description inputs are disabled with no Save button`, async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await navigateToSeededWorkflowDetailPage(page);
-      await enterEditMode(page);
+    test(
+      `Edit mode: ${displayName} node name and description inputs are disabled with no Save button`,
+      migratedTo.browser(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await navigateToSeededWorkflowDetailPage(page);
+        await enterEditMode(page);
 
-      const sidebar = await openSchemaBasedNodeSidebar(page, displayName);
+        const sidebar = await openSchemaBasedNodeSidebar(page, displayName);
 
-      await expect(sidebar.getByTestId('metadata-form-section')).toBeVisible();
-      // G1 — the fix: both inputs disabled in Edit mode (isFormDisabled=false).
-      await expect(
-        sidebar.getByTestId('workflow-name-input').locator('input')
-      ).toBeDisabled();
-      await expect(
-        sidebar.getByTestId('workflow-description-input').locator('textarea')
-      ).toBeDisabled();
-      // G5 — no Save on this display-only form, only Close.
-      await expect(
-        sidebar.getByTestId('save-node-configuration-button')
-      ).not.toBeVisible();
-      await expect(sidebar.getByTestId('delete-node-button')).not.toBeVisible();
-    });
+        await expect(
+          sidebar.getByTestId('metadata-form-section')
+        ).toBeVisible();
+        // G1 — the fix: both inputs disabled in Edit mode (isFormDisabled=false).
+        await expect(
+          sidebar.getByTestId('workflow-name-input').locator('input')
+        ).toBeDisabled();
+        await expect(
+          sidebar.getByTestId('workflow-description-input').locator('textarea')
+        ).toBeDisabled();
+        // G5 — no Save on this display-only form, only Close.
+        await expect(
+          sidebar.getByTestId('save-node-configuration-button')
+        ).not.toBeVisible();
+        await expect(
+          sidebar.getByTestId('delete-node-button')
+        ).not.toBeVisible();
+      }
+    );
 
-    test(`View mode: ${displayName} node name and description inputs are disabled`, async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await navigateToSeededWorkflowDetailPage(page);
+    test(
+      `View mode: ${displayName} node name and description inputs are disabled`,
+      migratedTo.browser(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await navigateToSeededWorkflowDetailPage(page);
 
-      const sidebar = await openSchemaBasedNodeSidebar(page, displayName);
+        const sidebar = await openSchemaBasedNodeSidebar(page, displayName);
 
-      await expect(sidebar.getByTestId('metadata-form-section')).toBeVisible();
-      // G2 — both inputs disabled in View mode too.
-      await expect(
-        sidebar.getByTestId('workflow-name-input').locator('input')
-      ).toBeDisabled();
-      await expect(
-        sidebar.getByTestId('workflow-description-input').locator('textarea')
-      ).toBeDisabled();
-      await expect(
-        sidebar.getByTestId('save-node-configuration-button')
-      ).not.toBeVisible();
-    });
+        await expect(
+          sidebar.getByTestId('metadata-form-section')
+        ).toBeVisible();
+        // G2 — both inputs disabled in View mode too.
+        await expect(
+          sidebar.getByTestId('workflow-name-input').locator('input')
+        ).toBeDisabled();
+        await expect(
+          sidebar.getByTestId('workflow-description-input').locator('textarea')
+        ).toBeDisabled();
+        await expect(
+          sidebar.getByTestId('save-node-configuration-button')
+        ).not.toBeVisible();
+      }
+    );
   }
 });

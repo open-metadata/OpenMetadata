@@ -29,6 +29,7 @@ import org.apache.jena.update.UpdateException;
 import org.apache.jena.update.UpdateFactory;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Coordinates guarded SPARQL reads and validated SPARQL updates. */
 public final class RdfSparqlService {
@@ -46,13 +47,23 @@ public final class RdfSparqlService {
   }
 
   public QueryResult query(ReadQuery query, String requestedFormat, String inferenceLevel) {
+    return query(
+        query,
+        requestedFormat,
+        inferenceLevel,
+        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  public QueryResult query(
+      ReadQuery query, String requestedFormat, String inferenceLevel, AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
     federationGuard.enforce(query.sparql());
     ResultFormat format = ResultFormat.parse(requestedFormat, query.parsed());
     InferenceLevel inference = InferenceLevel.parse(inferenceLevel);
 
     return inference == InferenceLevel.NONE
-        ? directQuery(query.sparql(), format)
-        : inferredQuery(query.sparql(), format, inference.externalName);
+        ? directQuery(query.sparql(), format, scope)
+        : inferredQuery(query.sparql(), format, inference.externalName, scope);
   }
 
   /**
@@ -60,8 +71,18 @@ public final class RdfSparqlService {
    * that materialized inference rules derived.
    */
   public String selectJsonWithoutInference(final String sparql) {
-    return SparqlQueryLimits.requireBoundedOutput(
-        repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType));
+    return selectJsonWithoutInference(
+        sparql, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  /** Scope-enforced variant pushing {@link AccessScope} down to Fuseki via Policy AST. */
+  public String selectJsonWithoutInference(final String sparql, final AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
+    String raw =
+        scope.requiresUserPolicyPushdown()
+            ? repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope)
+            : repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType);
+    return SparqlQueryLimits.requireBoundedOutput(raw);
   }
 
   public void update(final String sparql) {
@@ -98,9 +119,14 @@ public final class RdfSparqlService {
     return update instanceof UpdateModify || update instanceof UpdateDeleteWhere;
   }
 
-  private QueryResult inferredQuery(String sparql, ResultFormat format, String inferenceLevel) {
+  private QueryResult inferredQuery(
+      String sparql, ResultFormat format, String inferenceLevel, AccessScope scope) {
     RdfRepository.InferenceQueryResult result =
-        repository.executeSparqlQueryWithInferenceResult(sparql, format.mediaType, inferenceLevel);
+        scope.requiresUserPolicyPushdown()
+            ? repository.executeSparqlQueryWithInferenceResult(
+                sparql, format.mediaType, inferenceLevel, scope)
+            : repository.executeSparqlQueryWithInferenceResult(
+                sparql, format.mediaType, inferenceLevel);
     return new QueryResult(
         SparqlQueryLimits.requireBoundedOutput(result.results()),
         format.externalName,
@@ -108,13 +134,13 @@ public final class RdfSparqlService {
         result.warning());
   }
 
-  private QueryResult directQuery(String sparql, ResultFormat format) {
+  private QueryResult directQuery(String sparql, ResultFormat format, AccessScope scope) {
+    String raw =
+        scope.requiresUserPolicyPushdown()
+            ? repository.executeAssertedSparqlQuery(sparql, format.mediaType, scope)
+            : repository.executeAssertedSparqlQuery(sparql, format.mediaType);
     return new QueryResult(
-        SparqlQueryLimits.requireBoundedOutput(
-            repository.executeAssertedSparqlQuery(sparql, format.mediaType)),
-        format.externalName,
-        format.mediaType,
-        null);
+        SparqlQueryLimits.requireBoundedOutput(raw), format.externalName, format.mediaType, null);
   }
 
   private static Query parseReadOnlyQuery(String sparql) {
