@@ -10,23 +10,29 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-@import (reference) '../../../../styles/variables.less';
-
-.test-summary-point:focus-visible {
-  stroke: var(--om-color-focus-ring);
-  stroke-width: var(--om-space-2);
+import * as React from 'react';
+import type { SVGProps, FC } from 'react';
+interface Props extends SVGProps<SVGSVGElement> {
+  color?: string;
+  size?: number;
 }
 
-.test-summary-tooltip-container {
-  max-height: 180px;
-  overflow: auto;
-  padding-right: @size-md;
-
-  .tooltip-incident-link {
-    color: @primary-7;
-
-    &:hover {
-      color: @primary-8;
-    }
-  }
-}
+export const KeyboardSlash: FC<Props> = ({
+  size = 20,
+  color = 'currentColor',
+  ...props
+}) => (
+  <svg
+    aria-hidden="true"
+    color={color}
+    fill="none"
+    height={size}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    viewBox="0 0 20 20"
+    width={size}
+    {...props}>
+    <path d="m12 6-4 8" stroke="currentColor" strokeWidth={1.3} />
+  </svg>
+);
+KeyboardSlash.displayName = 'KeyboardSlash';

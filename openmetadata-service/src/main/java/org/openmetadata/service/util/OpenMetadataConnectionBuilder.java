@@ -85,7 +85,8 @@ public class OpenMetadataConnectionBuilder {
     }
   }
 
-  private String getBotFromPipeline(IngestionPipeline ingestionPipeline) {
+  /** The bot a pipeline of this type runs as, before the fallback to the ingestion bot. */
+  public static String getBotFromPipeline(IngestionPipeline ingestionPipeline) {
     String botName;
     switch (ingestionPipeline.getPipelineType()) {
       case METADATA, DBT, POLICY_AGENT, REVERSE_METADATA -> botName = Entity.INGESTION_BOT_NAME;
