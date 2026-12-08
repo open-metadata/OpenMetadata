@@ -68,6 +68,7 @@ from metadata.ingestion.source.database.common_nosql_source import CommonNoSQLSo
 from metadata.ingestion.source.database.pinecone import lineage as pinecone_lineage
 from metadata.ingestion.source.database.pinecone.client import (
     API_VERSION,
+    DEFAULT_TIMEOUT_SECONDS,
     FETCH_BATCH_SIZE,
     LIST_PAGE_LIMIT,
     NAMESPACE_PAGE_LIMIT,
@@ -205,6 +206,7 @@ class FakePinecone(BaseAdapter):
         self.headers: list[dict] = []
         # What requests was told to verify the server's certificate against, per call.
         self.verified: list = []
+        self.timeouts: list = []
 
     def session(self) -> requests.Session:
         session = requests.Session()
@@ -230,6 +232,7 @@ class FakePinecone(BaseAdapter):
         self.calls.append((request.method, url.path, query, body))
         self.headers.append(dict(request.headers))
         self.verified.append(kwargs.get("verify"))
+        self.timeouts.append(kwargs.get("timeout"))
         failure = self.failures.get((request.method, url.path))
         if failure:
             return self._response(request, failure, {"error": {"code": failure}})
@@ -394,6 +397,19 @@ def run(check: Callable[[], Evidence | None]) -> Evidence:
 
 
 class TestClient:
+    def test_every_call_times_out_and_throttled_reads_are_retried(self, client, pinecone):
+        client.list_indexes()
+        client.list_namespaces(client.describe_index("om-test-dense"))
+        assert set(pinecone.timeouts) == {DEFAULT_TIMEOUT_SECONDS}
+        own_session = PineconeClient(api_key="pcsk_test", api_url="https://api.pinecone.io")
+        retry = own_session._session.get_adapter("https://api.pinecone.io").max_retries  # pylint: disable=protected-access
+        assert (retry.total, retry.backoff_factor, set(retry.status_forcelist), retry.allowed_methods) == (
+            3,
+            1,
+            {429, 500, 502, 503, 504},
+            None,
+        )
+
     def test_every_call_sends_the_api_key_and_pinned_version(self, client, pinecone):
         client.list_indexes()
         (headers,) = pinecone.headers

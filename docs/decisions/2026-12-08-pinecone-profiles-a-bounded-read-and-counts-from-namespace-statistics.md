@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-08 (initial)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `ingestion/tests/unit/topology/database/test_pinecone.py` (`TestSampler`, `TestProfiler`,
-  `TestDataQuality`)
+  `TestDataQuality`, `test_every_call_times_out_and_throttled_reads_are_retried`)
 - **Related:** #40072
 
 ## Context
@@ -34,6 +34,9 @@ what was read.
 - Only numeric columns are type-cast, to floats as Pinecone stores them. Casting a column with
   missing values to `str` or `bool` turns the gaps into `"nan"` or `True`, and Pinecone records
   often omit fields.
+- Every Pinecone call is a read, so GETs and POSTs alike are retried up to 3 times with
+  exponential backoff (factor 1) on 429, 500, 502, 503 and 504, and each attempt times out after
+  30 seconds. A throttled read can therefore cost up to four times its read units.
 
 ## Consequences
 
