@@ -24,8 +24,10 @@ import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
+  addContextFileRelatedEntities,
   extractFileMemories,
   getContextFileById,
+  removeContextFileRelatedEntities,
   updateContextFile,
 } from '../../../rest/assetAPI';
 import { getExtractionAvailability } from '../../../rest/contextMemoryAPI';
@@ -40,13 +42,16 @@ import DocumentPreviewPanel from './DocumentPreviewPanel.component';
 
 jest.mock('../../../rest/assetAPI', () => ({
   ...jest.requireActual('../../../rest/assetAPI'),
+  addContextFileRelatedEntities: jest.fn(),
   extractFileMemories: jest.fn(),
   getContextFileById: jest.fn(),
+  removeContextFileRelatedEntities: jest.fn(),
   updateContextFile: jest.fn(),
 }));
 
 let mockOwnerUpdateResult: Promise<unknown> | undefined;
 let mockRelatedAssetsResult: Promise<unknown> | undefined;
+let mockNextRelatedAssets = [{ id: 'table-1', type: 'table' }];
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
@@ -177,9 +182,9 @@ jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
         data-query-filter={JSON.stringify(queryFilter)}
         data-testid="related-data-assets"
         onClick={() => {
-          mockRelatedAssetsResult = onRelatedDataAssetsUpdate([
-            { id: 'table-1', type: 'table' },
-          ]);
+          mockRelatedAssetsResult = onRelatedDataAssetsUpdate(
+            mockNextRelatedAssets
+          );
         }}>
         data assets
       </button>
@@ -870,13 +875,14 @@ describe('DocumentPreviewPanel — governance', () => {
     expect(screen.getByTestId('edit-owners')).toBeInTheDocument();
   });
 
-  it('links data assets to the document through a patch and settles cleanly on failure', async () => {
+  it('links an added data asset by id and settles cleanly on failure', async () => {
     mockPermissions(true);
+    mockNextRelatedAssets = [{ id: 'table-1', type: 'table' }];
     const updated = {
       ...governedFile,
       relatedEntities: [{ id: 'table-1', type: 'table' }],
     };
-    (updateContextFile as jest.Mock).mockResolvedValueOnce(updated);
+    (addContextFileRelatedEntities as jest.Mock).mockResolvedValueOnce(updated);
     const onFileUpdated = renderGoverned();
 
     expect(screen.getByTestId('related-data-assets')).toHaveAttribute(
@@ -895,20 +901,51 @@ describe('DocumentPreviewPanel — governance', () => {
 
     await waitFor(() => expect(onFileUpdated).toHaveBeenCalledWith(updated));
 
-    expect(updateContextFile).toHaveBeenCalledWith('file-1', [
-      {
-        op: 'add',
-        path: '/relatedEntities',
-        value: [{ id: 'table-1', type: 'table' }],
-      },
+    expect(addContextFileRelatedEntities).toHaveBeenCalledWith('file-1', [
+      { id: 'table-1', type: 'table' },
     ]);
+    expect(removeContextFileRelatedEntities).not.toHaveBeenCalled();
+    expect(updateContextFile).not.toHaveBeenCalled();
 
-    (updateContextFile as jest.Mock).mockRejectedValueOnce(
+    (addContextFileRelatedEntities as jest.Mock).mockRejectedValueOnce(
       new AxiosError('denied')
     );
     fireEvent.click(screen.getByTestId('related-data-assets'));
 
     await expect(mockRelatedAssetsResult).resolves.toBeUndefined();
+
+    expect(showErrorToast).toHaveBeenCalled();
+  });
+
+  it('unlinks only the removed data asset by id, whatever order the panel holds', async () => {
+    mockPermissions(true);
+    const orders = { id: 'table-orders', type: 'table', name: 'orders' };
+    const invoices = { id: 'table-invoices', type: 'table', name: 'invoices' };
+    mockNextRelatedAssets = [invoices];
+    const updated = { ...governedFile, relatedEntities: [invoices] };
+    (removeContextFileRelatedEntities as jest.Mock).mockResolvedValueOnce(
+      updated
+    );
+    const onFileUpdated = jest.fn();
+    renderWithQueryClient(
+      <DocumentPreviewPanel
+        file={{ ...governedFile, relatedEntities: [orders, invoices] }}
+        url="http://x"
+        onClose={jest.fn()}
+        onFileUpdated={onFileUpdated}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('related-data-assets'));
+
+    await waitFor(() => expect(onFileUpdated).toHaveBeenCalledWith(updated));
+
+    expect(removeContextFileRelatedEntities).toHaveBeenCalledWith('file-1', [
+      orders,
+    ]);
+    expect(addContextFileRelatedEntities).not.toHaveBeenCalled();
+    expect(updateContextFile).not.toHaveBeenCalled();
+    expect(showSuccessToast).toHaveBeenCalled();
   });
 
   it('keeps governance read-only and hides linked assets until the full document is read', () => {

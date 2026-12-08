@@ -14,6 +14,7 @@
 import { Box, Card, Owner, Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
+import { differenceBy } from 'lodash';
 import { FC, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DOCUMENT_LINKABLE_ASSET_QUERY_FILTER } from '../../../constants/ContextCenter.constants';
@@ -24,7 +25,12 @@ import { EntityReference } from '../../../generated/entity/type';
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
-import { getContextFileById, updateContextFile } from '../../../rest/assetAPI';
+import {
+  addContextFileRelatedEntities,
+  getContextFileById,
+  removeContextFileRelatedEntities,
+  updateContextFile,
+} from '../../../rest/assetAPI';
 import { getTierTags } from '../../../utils/TablePureUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import DataProductsSection from '../../common/DataProductsSection/DataProductsSection';
@@ -65,7 +71,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   const tier = useMemo(() => getTierTags(file.tags ?? []), [file.tags]);
 
   const patchFile = useCallback(
-    async <K extends 'owners' | 'tags' | 'relatedEntities'>(
+    async <K extends 'owners' | 'tags'>(
       field: K,
       value: ContextFile[K],
       entityLabel: string
@@ -116,16 +122,35 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     [patchFile, t]
   );
 
-  // RelatedDataAssets shows its own toast on a rethrow; patchFile has already shown the error.
+  // Link and unlink by id, not by list index: the panel's list can be stale (e.g. another user
+  // linked an asset since it loaded). Run in turn so the last response carries both changes; no
+  // rethrow, as RelatedDataAssets would toast the error again.
   const handleRelatedEntitiesUpdate = useCallback(
-    async (relatedEntities?: EntityReference[]) => {
-      await patchFile(
-        'relatedEntities',
-        relatedEntities ?? [],
-        t('label.data-asset-plural')
-      ).catch(() => undefined);
+    async (relatedEntities: EntityReference[] = []) => {
+      const current = file.relatedEntities ?? [];
+      const removed = differenceBy(current, relatedEntities, 'id');
+      const added = differenceBy(relatedEntities, current, 'id');
+      try {
+        let updated: ContextFile | undefined;
+        if (removed.length > 0) {
+          updated = await removeContextFileRelatedEntities(file.id, removed);
+        }
+        if (added.length > 0) {
+          updated = await addContextFileRelatedEntities(file.id, added);
+        }
+        if (updated) {
+          onFileUpdated?.(updated);
+          showSuccessToast(
+            t('server.update-entity-success', {
+              entity: t('label.data-asset-plural'),
+            })
+          );
+        }
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      }
     },
-    [patchFile, t]
+    [file.id, file.relatedEntities, onFileUpdated, t]
   );
 
   // TierSection, DomainsSection and DataProductsSection save on their own and hand up only the
