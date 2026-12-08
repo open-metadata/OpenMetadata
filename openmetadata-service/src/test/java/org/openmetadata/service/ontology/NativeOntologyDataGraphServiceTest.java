@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.ServiceUnavailableException;
 import java.net.URI;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
@@ -19,6 +21,7 @@ import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
+import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyRestrictionKind;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.LiveAsset;
@@ -32,6 +35,7 @@ class NativeOntologyDataGraphServiceTest {
   private static final URI OWNS = URI.create("http://example.org/model/owns");
   private static final URI CUSTOMER = URI.create("http://example.org/model#Customer");
   private static final URI ORDER = URI.create("http://example.org/model#Order");
+  private static final URI PLACED_BY = URI.create("http://example.org/model#orderPlacedBy");
   private static final URI INVOICE = URI.create("http://example.org/model#Invoice");
 
   @Test
@@ -162,6 +166,79 @@ class NativeOntologyDataGraphServiceTest {
     }
     assertEquals(0, summary.assetCount());
     assertEquals(List.of(), summary.preview());
+  }
+
+  private static final String STRING = "http://www.w3.org/2001/XMLSchema#string";
+
+  @Test
+  void anObjectPropertyJoinsItsDomainClassToItsRangeClass() {
+    final var customer = UUID.randomUUID();
+    final var order = UUID.randomUUID();
+    final var links =
+        OntologyPropertyLinks.derive(
+            List.of(property(PLACED_BY, List.of(ORDER), List.of(CUSTOMER))),
+            Map.of(CUSTOMER.toString(), customer, ORDER.toString(), order),
+            property -> true);
+    assertEquals(Set.of(new Link(order, customer, PLACED_BY)), links);
+  }
+
+  @Test
+  void aPropertyWhoseRangeIsADatatypeOrWhoseClassIsNotInTheGraphGivesNoLink() {
+    final var ids =
+        Map.of(CUSTOMER.toString(), UUID.randomUUID(), ORDER.toString(), UUID.randomUUID());
+    final var datatype = property(RELATES_TO, List.of(ORDER), List.of(URI.create(STRING)));
+    final var outside = property(OWNS, List.of(ORDER), List.of(INVOICE));
+    assertEquals(
+        Set.of(), OntologyPropertyLinks.derive(List.of(datatype, outside), ids, p -> true));
+  }
+
+  @Test
+  void aPropertyTheReaderCannotViewGivesNoLink() {
+    final var ids =
+        Map.of(CUSTOMER.toString(), UUID.randomUUID(), ORDER.toString(), UUID.randomUUID());
+    final var hidden = property(PLACED_BY, List.of(ORDER), List.of(CUSTOMER));
+    assertEquals(Set.of(), OntologyPropertyLinks.derive(List.of(hidden), ids, p -> false));
+  }
+
+  @Test
+  void aSubPropertyAndAnInverseWithoutTheirOwnSidesTakeThemFromRelatedProperties() {
+    final var customer = UUID.randomUUID();
+    final var order = UUID.randomUUID();
+    final var ids = Map.of(CUSTOMER.toString(), customer, ORDER.toString(), order);
+    final var base = property(PLACED_BY, List.of(ORDER), List.of(CUSTOMER));
+    final var sub = property(OWNS, List.of(), List.of()).withSuperProperties(List.of(PLACED_BY));
+    final var inverse = property(RELATES_TO, List.of(), List.of()).withInverse(PLACED_BY);
+    base.withInverse(RELATES_TO);
+    assertEquals(
+        Set.of(
+            new Link(order, customer, PLACED_BY),
+            new Link(order, customer, OWNS),
+            new Link(customer, order, RELATES_TO)),
+        OntologyPropertyLinks.derive(List.of(base, sub, inverse), ids, p -> true));
+  }
+
+  @Test
+  void aRestrictionAndADomainRangePropertyForTheSamePairAreOneLink() {
+    final var customer = UUID.randomUUID();
+    final var order = UUID.randomUUID();
+    final var ids = Map.of(CUSTOMER.toString(), customer, ORDER.toString(), order);
+    final Set<Link> links = new LinkedHashSet<>();
+    links.add(new Link(order, customer, PLACED_BY));
+    links.addAll(
+        OntologyPropertyLinks.derive(
+            List.of(property(PLACED_BY, List.of(ORDER), List.of(CUSTOMER))), ids, p -> true));
+    assertEquals(1, links.size());
+  }
+
+  private static OntologyProperty property(
+      final URI iri, final List<URI> domain, final List<URI> range) {
+    return new OntologyProperty()
+        .withId(UUID.randomUUID())
+        .withName(iri.getFragment() == null ? "p" : iri.getFragment())
+        .withIri(iri)
+        .withKind(OntologyPropertyKind.OBJECT)
+        .withDomain(domain)
+        .withRange(range);
   }
 
   private static BindingRow binding(final UUID conceptId, final long assetId) {

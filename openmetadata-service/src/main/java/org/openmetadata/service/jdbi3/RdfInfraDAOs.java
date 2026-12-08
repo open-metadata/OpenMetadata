@@ -205,6 +205,17 @@ public interface RdfInfraDAOs {
         connectionType = POSTGRES)
     String findByIri(@BindUUID("ontologyId") UUID ontologyId, @Bind("iri") String iri);
 
+    /** The live object properties of an ontology after the given name and id, in that order. */
+    @SqlQuery(
+        "SELECT json FROM ontology_property_entity WHERE ontologyId = :ontologyId "
+            + "AND deleted = FALSE AND kind = 'OBJECT' AND (name > :afterName "
+            + "OR (name = :afterName AND id > :afterId)) ORDER BY name, id LIMIT :limit")
+    List<String> listObjectProperties(
+        @BindUUID("ontologyId") UUID ontologyId,
+        @Bind("afterName") String afterName,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     @Override
     default String getTableName() {
       return "ontology_property_entity";

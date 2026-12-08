@@ -385,6 +385,7 @@ public final class NativeOntologyDataGraphService {
       final int edgeLimit) {
     final var hashes = conceptsByIri.keySet().stream().map(DigestUtils::sha256Hex).toList();
     final Set<Link> links = new LinkedHashSet<>();
+    propertyLinks(access, ontologyId, conceptsByIri).stream().limit(edgeLimit).forEach(links::add);
     AxiomPosition after = AxiomPosition.FIRST;
     do {
       final var candidates =
@@ -394,6 +395,42 @@ public final class NativeOntologyDataGraphService {
       after = candidates.size() == AXIOM_SCAN_PAGE_SIZE ? candidates.getLast().position() : null;
     } while (after != null && links.size() < edgeLimit);
     return links;
+  }
+
+  /**
+   * One link for each domain and range class of every object property the caller may view, in the
+   * order of the properties. A property without a domain or range of its own takes those of the
+   * properties it specializes, or the opposite side of its inverse.
+   */
+  Set<Link> propertyLinks(
+      final Access access, final UUID ontologyId, final Map<String, UUID> conceptsByIri) {
+    final var properties = objectProperties(ontologyId);
+    final var viewable =
+        viewableIds(access, properties.stream().map(OntologyProperty::getEntityReference).toList());
+    return OntologyPropertyLinks.derive(
+        properties, conceptsByIri, property -> viewable.contains(property.getId()));
+  }
+
+  private List<OntologyProperty> objectProperties(final UUID ontologyId) {
+    final List<OntologyProperty> properties = new ArrayList<>();
+    OntologyProperty last = null;
+    List<OntologyProperty> page;
+    do {
+      page =
+          dao
+              .ontologyPropertyDAO()
+              .listObjectProperties(
+                  ontologyId,
+                  last == null ? "" : last.getName(),
+                  last == null ? "" : last.getId().toString(),
+                  AXIOM_SCAN_PAGE_SIZE)
+              .stream()
+              .map(json -> JsonUtils.readValue(json, OntologyProperty.class))
+              .toList();
+      properties.addAll(page);
+      last = page.isEmpty() ? null : page.getLast();
+    } while (page.size() == AXIOM_SCAN_PAGE_SIZE);
+    return properties;
   }
 
   private void addViewableLinks(

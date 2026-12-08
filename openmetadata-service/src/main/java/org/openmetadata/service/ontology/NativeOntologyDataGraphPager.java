@@ -217,14 +217,15 @@ public final class NativeOntologyDataGraphPager {
 
   private NativeOntologyTopologyPage topology(
       final Scope scope, final Map<UUID, OntologyConcept> concepts, final Cursor cursor) {
-    final var semantic = semantic(scope, conceptsByIri(concepts), cursor);
+    final var byIri = conceptsByIri(concepts);
+    final var semantic = semantic(scope, byIri, cursor);
     final var lineage = lineage(scope, cursor);
-    final var properties =
-        graph.viewableProperties(scope.access(), scope.ontologyId(), semantic.links());
+    final var links = pageLinks(scope, byIri, cursor, semantic);
+    final var properties = graph.viewableProperties(scope.access(), scope.ontologyId(), links);
     return new NativeOntologyTopologyPage()
         .withContextDigest(cursor.contextDigest())
         .withEdges(
-            semantic.links().stream()
+            links.stream()
                 .map(link -> link.edge(properties.get(link.propertyIri().toString())))
                 .toList())
         .withLineageEdges(lineage.edges())
@@ -232,6 +233,28 @@ public final class NativeOntologyDataGraphPager {
             semantic.done() && lineage.done()
                 ? null
                 : codec.encode(cursor.next(semantic, lineage)));
+  }
+
+  /**
+   * The links the properties' domains and ranges give lead the first page, at most one page of
+   * them. Every page leaves out an axiom's link that those links already state, so a relation is
+   * returned once however many pages the axioms take.
+   */
+  private Set<Link> pageLinks(
+      final Scope scope,
+      final Map<String, UUID> byIri,
+      final Cursor cursor,
+      final SemanticPage semantic) {
+    final Set<Link> declared =
+        graph.propertyLinks(scope.access(), scope.ontologyId(), byIri).stream()
+            .limit(CANDIDATE_LIMIT)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    final Set<Link> links = new LinkedHashSet<>();
+    if (!cursor.semanticAfter().hasAfter() && cursor.targetOffset() == 0) {
+      links.addAll(declared);
+    }
+    semantic.links().stream().filter(link -> !declared.contains(link)).forEach(links::add);
+    return links;
   }
 
   private LineagePage lineage(final Scope scope, final Cursor cursor) {
