@@ -20,8 +20,8 @@ import static org.openmetadata.schema.type.Include.NON_DELETED;
 import com.google.common.base.Ticker;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,7 +59,9 @@ public class SubjectCache {
 
   private static final AtomicLong POLICY_LOAD_REVISION = new AtomicLong();
 
-  // Open only inside withOwnerTeamPoliciesShared.
+  // Open only inside withOwnerTeamPoliciesShared. An entry is an owning team plus the teams already
+  // walked before it, so a team can take more than one; an evicted entry is simply loaded again.
+  private static final int MAX_SHARED_OWNER_TEAMS = 1_000;
   private static final ThreadLocal<Map<OwnerTeamKey, OwnerTeamPolicies>> SHARED_OWNER_TEAMS =
       new ThreadLocal<>();
 
@@ -507,23 +509,25 @@ public class SubjectCache {
   public static List<PolicyContext> getTeamPoliciesForResource(
       UUID teamId, List<UUID> teamsVisited) {
     Map<OwnerTeamKey, OwnerTeamPolicies> shared = SHARED_OWNER_TEAMS.get();
-    List<PolicyContext> policies;
-    if (shared == null) {
-      policies = loadOwnerTeamPolicies(teamId, teamsVisited);
-    } else {
-      OwnerTeamPolicies loaded =
-          shared.computeIfAbsent(
-              new OwnerTeamKey(teamId, Set.copyOf(teamsVisited)),
-              key -> {
-                List<UUID> walked = new ArrayList<>(teamsVisited);
-                return new OwnerTeamPolicies(loadOwnerTeamPolicies(teamId, walked), walked);
-              });
-      // The walk marks the teams it visits; replay that so a later owner skips them as before.
-      teamsVisited.clear();
-      teamsVisited.addAll(loaded.visited());
-      policies = loaded.policies();
-    }
-    return policies;
+    return shared == null
+        ? loadOwnerTeamPolicies(teamId, teamsVisited)
+        : sharedOwnerTeamPolicies(teamId, teamsVisited, shared);
+  }
+
+  private static List<PolicyContext> sharedOwnerTeamPolicies(
+      UUID teamId, List<UUID> teamsVisited, Map<OwnerTeamKey, OwnerTeamPolicies> shared) {
+    OwnerTeamPolicies loaded =
+        shared.computeIfAbsent(
+            new OwnerTeamKey(teamId, Set.copyOf(teamsVisited)),
+            key -> {
+              List<UUID> walked = new ArrayList<>(teamsVisited);
+              List<PolicyContext> policies = loadOwnerTeamPolicies(teamId, walked);
+              return new OwnerTeamPolicies(List.copyOf(policies), List.copyOf(walked));
+            });
+    // The walk marks the teams it visits; replay that so a later owner skips them as before.
+    teamsVisited.clear();
+    teamsVisited.addAll(loaded.visited());
+    return loaded.policies();
   }
 
   /**
@@ -534,15 +538,26 @@ public class SubjectCache {
   public static <T> T withOwnerTeamPoliciesShared(Supplier<T> work) {
     boolean outermost = SHARED_OWNER_TEAMS.get() == null;
     if (outermost) {
-      SHARED_OWNER_TEAMS.set(new HashMap<>());
+      SHARED_OWNER_TEAMS.set(newSharedOwnerTeams());
     }
+    T result;
     try {
-      return work.get();
+      result = work.get();
     } finally {
       if (outermost) {
         SHARED_OWNER_TEAMS.remove();
       }
     }
+    return result;
+  }
+
+  private static Map<OwnerTeamKey, OwnerTeamPolicies> newSharedOwnerTeams() {
+    return new LinkedHashMap<>(16, 0.75f, true) {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<OwnerTeamKey, OwnerTeamPolicies> eldest) {
+        return size() > MAX_SHARED_OWNER_TEAMS;
+      }
+    };
   }
 
   private static List<PolicyContext> loadOwnerTeamPolicies(UUID teamId, List<UUID> teamsVisited) {

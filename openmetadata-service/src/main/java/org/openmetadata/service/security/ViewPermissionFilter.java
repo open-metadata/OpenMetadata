@@ -106,9 +106,9 @@ public class ViewPermissionFilter {
     }
     AccessCheck check = requestCheck(securityContext, operations.toArray(MetadataOperation[]::new));
     BulkFieldHydrator hydrator = tagHydrator(repository, rows);
-    List<T> permitted = new ArrayList<>(rows.size());
-    SubjectCache.withOwnerTeamPoliciesShared(
+    return SubjectCache.withOwnerTeamPoliciesShared(
         () -> {
+          List<T> permitted = new ArrayList<>(rows.size());
           for (T row : rows) {
             ResourceContext<T> context =
                 new ResourceContext<>(entityType, row, repository, hydrator);
@@ -119,7 +119,6 @@ public class ViewPermissionFilter {
           }
           return permitted;
         });
-    return permitted;
   }
 
   /**
@@ -139,14 +138,13 @@ public class ViewPermissionFilter {
   }
 
   private Set<UUID> viewableIds(AccessCheck check, List<EntityReference> references) {
-    Set<UUID> viewable = new HashSet<>();
-    SubjectCache.withOwnerTeamPoliciesShared(
+    return SubjectCache.withOwnerTeamPoliciesShared(
         () -> {
+          Set<UUID> viewable = new HashSet<>();
           bucketByType(references)
               .forEach((type, refs) -> addViewableFromBucket(check, type, refs, viewable));
           return viewable;
         });
-    return viewable;
   }
 
   // OperationContext is stateful - it drops operations as they are satisfied - so each decision
