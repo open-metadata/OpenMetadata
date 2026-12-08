@@ -11,12 +11,15 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   Box,
+  Button,
+  Card,
+  Dot,
   ProgressBarBase,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
@@ -37,51 +40,70 @@ const ProposalEvidence = ({
   const confidence = getConfidencePercent(derivation);
 
   return (
-    <div
-      className="tw:rounded-lg tw:border tw:border-utility-purple-100 tw:bg-utility-purple-50 tw:px-3 tw:py-2.5"
-      data-testid="proposal-evidence">
-      <Box direction="col" gap={2}>
-        {!compact && confidence !== undefined && (
-          <Box align="center" gap={2} wrap="wrap">
-            <Typography
-              className="tw:shrink-0"
-              color="secondary"
-              size="text-xs">
-              {t('label.confidence')}
+    <Card data-testid="proposal-evidence" size="sm" variant="muted">
+      <Card.Content>
+        <Box direction="col" gap={2}>
+          {!compact && confidence !== undefined && (
+            <Box align="center" gap={2} wrap="wrap">
+              <Typography
+                className="tw:shrink-0"
+                color="secondary"
+                size="text-xs">
+                {t('label.confidence')}
+              </Typography>
+              <ProgressBarBase
+                aria-label={t('label.confidence')}
+                className="tw:min-w-8 tw:flex-1"
+                color="var(--tw-color-utility-purple-500)"
+                value={confidence}
+              />
+              <Badge color="purple" size="sm" type="pill-color">
+                {`${confidence}%`}
+              </Badge>
+            </Box>
+          )}
+          {!compact && (
+            <Typography color="secondary" size="text-xs" weight="semibold">
+              {t('message.why-the-agent-suggested-this')}
             </Typography>
-            <ProgressBarBase
-              aria-label={t('label.confidence')}
-              className="tw:min-w-8 tw:flex-1"
-              color="var(--tw-color-utility-purple-500)"
-              value={confidence}
-            />
-            <span className="tw:text-xs tw:font-semibold tw:text-utility-purple-700">
-              {`${confidence}%`}
-            </span>
+          )}
+          <Box direction="col" gap={1} role="list">
+            {(derivation.evidence?.reasons ?? []).map((reason) => (
+              <Box align="start" gap={2} key={reason} role="listitem">
+                <Dot
+                  className="tw:mt-1.5 tw:shrink-0 tw:text-utility-purple-500"
+                  size="sm"
+                />
+                <Typography
+                  className="tw:break-words"
+                  color="secondary"
+                  size="text-xs">
+                  {reason}
+                </Typography>
+              </Box>
+            ))}
+            <Box align="center" gap={2} role="listitem" wrap="wrap">
+              <Dot
+                className="tw:shrink-0 tw:text-utility-purple-500"
+                size="sm"
+              />
+              <Typography color="secondary" size="text-xs">
+                {t('message.derived-from-memory')}
+              </Typography>
+              <Button
+                color="link-color"
+                data-testid="proposal-source-memory"
+                href={`${contextCenterClassBase.getMemoriesListPath()}?memory=${encodeURIComponent(
+                  derivation.memory.name ?? ''
+                )}`}
+                size="xs">
+                {getEntityName(derivation.memory)}
+              </Button>
+            </Box>
           </Box>
-        )}
-        {!compact && (
-          <Typography color="secondary" size="text-xs" weight="semibold">
-            {t('message.why-the-agent-suggested-this')}
-          </Typography>
-        )}
-        <ul className="tw:m-0 tw:list-disc tw:pl-4 tw:text-xs tw:break-words tw:text-secondary tw:marker:text-utility-purple-500">
-          {(derivation.evidence?.reasons ?? []).map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-          <li>
-            {t('message.derived-from-memory')}{' '}
-            <Link
-              data-testid="proposal-source-memory"
-              to={`${contextCenterClassBase.getMemoriesListPath()}?memory=${encodeURIComponent(
-                derivation.memory.name ?? ''
-              )}`}>
-              {getEntityName(derivation.memory)}
-            </Link>
-          </li>
-        </ul>
-      </Box>
-    </div>
+        </Box>
+      </Card.Content>
+    </Card>
   );
 };
 

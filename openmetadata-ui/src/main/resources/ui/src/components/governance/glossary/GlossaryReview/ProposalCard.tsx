@@ -11,9 +11,12 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   Box,
   Button,
+  Card,
   TextArea,
+  Typography,
   UserBadge,
 } from '@openmetadata/ui-core-components';
 import {
@@ -22,7 +25,6 @@ import {
   ChevronUp,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityStatus } from '../../../../generated/entity/data/glossaryTerm';
@@ -73,15 +75,20 @@ const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
         variant={isAi ? 'agent' : 'person'}
       />
       {confidence !== undefined && (
-        <span
-          className="tw:text-xs tw:font-medium tw:whitespace-nowrap tw:text-utility-purple-700"
-          data-testid="proposal-confidence">
+        <Badge
+          color="purple"
+          data-testid="proposal-confidence"
+          size="sm"
+          type="pill-color">
           {t('label.percent-confidence', { percent: confidence })}
-        </span>
+        </Badge>
       )}
-      <span className="tw:text-xs tw:whitespace-nowrap tw:text-tertiary">
+      <Typography
+        className="tw:whitespace-nowrap"
+        color="secondary"
+        size="text-xs">
         {getShortRelativeTime(proposal.term.updatedAt)}
-      </span>
+      </Typography>
     </Box>
   );
 };
@@ -169,17 +176,13 @@ const DecidersNote = ({ proposal }: { proposal: GlossaryProposal }) => {
   const deciders = getDeciders(proposal);
 
   return (
-    <div className="tw:rounded-lg tw:bg-secondary tw:px-2.5 tw:py-2">
-      <span className="tw:text-xs tw:text-tertiary">
-        {deciders.length > 0
-          ? t('message.waiting-on-deciders', {
-              names: deciders
-                .map((decider) => getEntityName(decider))
-                .join(', '),
-            })
-          : t('message.waiting-for-approval-request')}
-      </span>
-    </div>
+    <Typography color="secondary" size="text-xs">
+      {deciders.length > 0
+        ? t('message.waiting-on-deciders', {
+            names: deciders.map((decider) => getEntityName(decider)).join(', '),
+          })
+        : t('message.waiting-for-approval-request')}
+    </Typography>
   );
 };
 
@@ -189,51 +192,52 @@ const ProposalCard = ({ proposal, canDecide, onDecide }: ProposalCardProps) => {
   const isAi = proposal.source === 'ai';
   const { derivation } = proposal;
   const rule = (
-    <span className="tw:text-xs tw:text-tertiary">
+    <Typography color="secondary" size="text-xs">
       {isAi ? t('message.ai-proposal-rule') : t('message.person-proposal-rule')}
-    </span>
+    </Typography>
   );
 
   return (
-    <section
+    <Card
       aria-label={getEntityName(proposal.term)}
-      className={classNames(
-        'tw:rounded-xl tw:border tw:bg-surface tw:px-3 tw:py-2 tw:shadow-xs',
-        isAi ? 'tw:border-utility-purple-400' : 'tw:border-utility-warning-400'
-      )}
-      data-testid="proposal-card-expanded">
-      <Box direction="col" gap={2}>
-        <Box align="center" gap={3} justify="between" wrap="wrap">
-          <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
-            <ProposedBy proposal={proposal} />
-            {isAi && derivation && (
-              <Button
-                aria-expanded={isEvidenceOpen}
-                color="link-color"
-                data-testid="toggle-proposal-evidence"
-                iconTrailing={isEvidenceOpen ? ChevronUp : ChevronDown}
-                size="sm"
-                onPress={() => setIsEvidenceOpen((isOpen) => !isOpen)}>
-                {t('message.why-the-agent-suggested-this')}
-              </Button>
+      color={isAi ? 'brandOutlined' : 'warning'}
+      data-testid="proposal-card-expanded"
+      role="region"
+      size="sm">
+      <Card.Content>
+        <Box direction="col" gap={2}>
+          <Box align="center" gap={3} justify="between" wrap="wrap">
+            <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
+              <ProposedBy proposal={proposal} />
+              {isAi && derivation && (
+                <Button
+                  aria-expanded={isEvidenceOpen}
+                  color="link-color"
+                  data-testid="toggle-proposal-evidence"
+                  iconTrailing={isEvidenceOpen ? ChevronUp : ChevronDown}
+                  size="sm"
+                  onPress={() => setIsEvidenceOpen((isOpen) => !isOpen)}>
+                  {t('message.why-the-agent-suggested-this')}
+                </Button>
+              )}
+            </Box>
+            {canDecide ? (
+              <ProposalActions onDecide={onDecide} />
+            ) : (
+              <DecidersNote proposal={proposal} />
             )}
           </Box>
-          {canDecide ? (
-            <ProposalActions onDecide={onDecide} />
-          ) : (
-            <DecidersNote proposal={proposal} />
-          )}
+          {isAi && derivation
+            ? isEvidenceOpen && (
+                <>
+                  <ProposalEvidence compact derivation={derivation} />
+                  {rule}
+                </>
+              )
+            : rule}
         </Box>
-        {isAi && derivation
-          ? isEvidenceOpen && (
-              <>
-                <ProposalEvidence compact derivation={derivation} />
-                {rule}
-              </>
-            )
-          : rule}
-      </Box>
-    </section>
+      </Card.Content>
+    </Card>
   );
 };
 

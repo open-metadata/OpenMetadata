@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Box } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { GlossaryTerm } from '../../../../generated/entity/data/glossaryTerm';
 import {
@@ -46,7 +47,10 @@ const GlossaryTermAiDraftNotice = ({
   }
 
   return (
-    <div className="tw:mb-3" data-testid="ai-generated-term-card">
+    <Box
+      className="tw:mb-3"
+      data-testid="ai-generated-term-card"
+      direction="col">
       <ProposalCard
         canDecide={!term.deleted && canDecideProposal(proposal, currentUser)}
         proposal={proposal}
@@ -58,7 +62,7 @@ const GlossaryTermAiDraftNotice = ({
           }
         }}
       />
-    </div>
+    </Box>
   );
 };
 
