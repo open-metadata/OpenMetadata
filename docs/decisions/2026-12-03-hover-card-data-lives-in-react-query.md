@@ -105,8 +105,9 @@ read, plus one live fact:
 - **An incident** has no entity of its own: it is the records of one `stateId`. The card reads
   `testCaseIncidentStatus/stateId/{stateId}` (the incident page's request) and shows the newest
   record's status, severity and assignee, timed from the oldest record (when it opened).
-- **A test suite's schedule** is a live fact: its first pipeline, read by FQN, and that pipeline's
-  `scheduleInterval` described in words. A suite with no pipeline sends no request and shows no
+- **A test suite's schedule** is a live fact: when the suite has exactly one pipeline, that
+  pipeline is read by FQN and its `scheduleInterval` described in words. The server lists
+  pipelines in no fixed order, so a suite with none or several sends no request and shows no
   Schedule pill. Its pass rate comes from `summary` in `fields`.
 - **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
 - **A Data Insights chart** such as "Owner coverage by team" is a custom chart
@@ -116,8 +117,6 @@ read, plus one live fact:
   `SystemChartType`, the KPI charts in `DataInsightChart`, and two live charts) is badged
   "Data Insights" and titled in words; any other is badged "Custom" and keeps its name. The legacy
   `dataInsightChart` type keeps the minimal card in the quality family.
-- **A suite's schedule** is shown only for a suite with exactly one pipeline: the server lists
-  pipelines in no fixed order, so with several no one schedule is the suite's.
 
 A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
 enabled green. Other families keep their colour whatever their status.
