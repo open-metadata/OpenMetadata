@@ -771,14 +771,16 @@ class PowerBiApiClient:
         """
         if clean_uri(self.config.apiURL or PUBLIC_POWERBI_API_URL) != PUBLIC_POWERBI_API_URL:
             logger.warning(
-                f"Skipping the definition of Dataflow Gen2 {dataflow_id}: it is read through the Fabric API,"
-                f" which is supported only with the public cloud API URL {PUBLIC_POWERBI_API_URL},"
-                f" not {self.config.apiURL}"
+                "Skipping the definition of Dataflow Gen2 %s: it is read through the Fabric API,"
+                " which is supported only with the public cloud API URL %s, not %s",
+                dataflow_id,
+                PUBLIC_POWERBI_API_URL,
+                self.config.apiURL,
             )
             return None
         path = f"/workspaces/{workspace_id}/dataflows/{dataflow_id}/getDefinition"
         try:
-            logger.debug(f"Calling the Fabric API({FABRIC_API_URL}/v1{path}) to get the dataflow definition")
+            logger.debug("Calling the Fabric API(%s/v1%s) to get the dataflow definition", FABRIC_API_URL, path)
             # raw: a 202 hands out the operation to poll in its headers, which the decoded body drops
             response = cast(
                 "requests.Response",
@@ -792,9 +794,11 @@ class PowerBiApiClient:
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning(
-                f"Could not read the definition of Dataflow Gen2 {dataflow_id} from the Fabric API: {exc}."
+                "Could not read the definition of Dataflow Gen2 %s from the Fabric API: %s."
                 " Its table lineage needs the service principal to be allowed to call Fabric public APIs"
-                " and to have the Contributor role on the workspace."
+                " and to have the Contributor role on the workspace.",
+                dataflow_id,
+                exc,
             )
         return None
 
