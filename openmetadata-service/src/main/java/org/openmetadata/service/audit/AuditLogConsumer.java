@@ -19,6 +19,7 @@ import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.consumer.ChangeEventGapClock;
 import org.openmetadata.service.events.consumer.schedule.AuditLogSchedule;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventRecord;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -168,8 +169,14 @@ public class AuditLogConsumer implements Job {
     int contiguousCount = countContiguousPrefix(currentOffset, records);
     int advanced = writeContiguousRecords(auditLogRepository, records, contiguousCount);
     long now = System.currentTimeMillis();
-    OffsetUpdate update = planAdvance(stored, records, contiguousCount, advanced, now);
-    logGapSkipIfNeeded(currentOffset, advanced, update, now - stored.pendingGapSince());
+    ChangeEventGapClock.observe(currentOffset, records, now);
+    AuditLogOffset planned =
+        new AuditLogOffset(
+            stored.timestamp(),
+            currentOffset,
+            ChangeEventGapClock.waitSince(currentOffset, stored.pendingGapSince()));
+    OffsetUpdate update = planAdvance(planned, records, contiguousCount, advanced, now);
+    logGapSkipIfNeeded(currentOffset, advanced, update, now - planned.pendingGapSince());
     persistIfChanged(collectionDAO, stored, update);
     return advanced;
   }
