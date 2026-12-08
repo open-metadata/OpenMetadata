@@ -173,7 +173,6 @@ class OpenSearchBulkSinkSimpleTest {
     }
   }
 
-  @SuppressWarnings("unchecked")
   /**
    * A flush returns as the last in-flight bulk finishes, not at the waiter's next polling tick. A
    * CSV import flushes after every batch; 100 ms ticks cost it about 200 ms a batch. The median
@@ -221,6 +220,7 @@ class OpenSearchBulkSinkSimpleTest {
     }
   }
 
+  @SuppressWarnings("unchecked")
   private static <T> T getField(Object target, String name, Class<T> type) throws Exception {
     Class<?> cls = target.getClass();
     while (cls != null) {

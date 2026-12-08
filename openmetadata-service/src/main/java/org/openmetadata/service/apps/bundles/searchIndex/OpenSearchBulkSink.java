@@ -35,6 +35,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import lombok.extern.slf4j.Slf4j;
@@ -1210,7 +1211,10 @@ public class OpenSearchBulkSink implements BulkSink {
     // Notified when the last in-flight bulk finishes, so a flush waits as long as its bulks take
     // rather than until the next polling tick (a CSV import flushes once per batch).
     // ADR:2026-12-08-a-csv-job-starts-when-queued-and-waits-only-on-its-own-work
-    private final Object bulksDrained = new Object();
+    // A lock, not a monitor: the distributed reindex flushes from virtual threads, which a monitor
+    // wait pins to their carrier on JDK 21.
+    private final ReentrantLock drainLock = new ReentrantLock();
+    private final Condition bulksDrained = drainLock.newCondition();
     // The longest a waiter sleeps without a notification; only a missed one would need it.
     private static final long MAX_DRAIN_WAIT_MILLIS = 1000;
     private final AtomicLong executionIdCounter = new AtomicLong(0);
@@ -1346,12 +1350,15 @@ public class OpenSearchBulkSink implements BulkSink {
 
     /** Waits until no bulk is in flight or the deadline passes, woken as the last one finishes. */
     private boolean awaitActiveBulks(long deadlineMillis) throws InterruptedException {
-      synchronized (bulksDrained) {
+      drainLock.lock();
+      try {
         long remaining = deadlineMillis - System.currentTimeMillis();
         while (activeBulkRequests.get() > 0 && remaining > 0) {
-          bulksDrained.wait(Math.min(remaining, MAX_DRAIN_WAIT_MILLIS));
+          bulksDrained.await(Math.min(remaining, MAX_DRAIN_WAIT_MILLIS), TimeUnit.MILLISECONDS);
           remaining = deadlineMillis - System.currentTimeMillis();
         }
+      } finally {
+        drainLock.unlock();
       }
       boolean drained = activeBulkRequests.get() == 0;
       if (!drained) {
@@ -1568,8 +1575,11 @@ public class OpenSearchBulkSink implements BulkSink {
 
     private void finishBulk() {
       if (activeBulkRequests.decrementAndGet() == 0) {
-        synchronized (bulksDrained) {
-          bulksDrained.notifyAll();
+        drainLock.lock();
+        try {
+          bulksDrained.signalAll();
+        } finally {
+          drainLock.unlock();
         }
       }
       sendPermits.releaseSlot();
