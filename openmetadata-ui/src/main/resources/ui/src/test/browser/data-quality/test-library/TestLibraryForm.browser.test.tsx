@@ -107,6 +107,18 @@ const pickFromMultiSelect = async (testId: string, option: string) => {
     .toBeVisible();
 };
 
+/** Each `root/<field>` input is in the form, and disabled. */
+const expectDisabled = async (ids: string[]) => {
+  const form = formBody().element();
+  for (const id of ids) {
+    const input = form.querySelector<HTMLElement>(`[id="${id}"]`);
+
+    expect(input, `no [id="${id}"] in the form`).not.toBeNull();
+
+    await expect.element(input as HTMLElement).toBeDisabled();
+  }
+};
+
 const selectEntityType = async (label: string) => {
   await userEvent.click(field('entity-type').getByRole('button'));
   await pickOption(label);
@@ -204,6 +216,55 @@ describe('Test Library form', suiteTimeout(120_000), () => {
     await expect.element(page.getByTestId('pw_new_rule')).toBeVisible();
   });
 
+  test('creates an external definition: dbt instead of OpenMetadata, with a parameter', async () => {
+    const server = await mount();
+    await openCreate();
+
+    await userEvent.fill(
+      field('test-definition-name').getByRole('textbox'),
+      'pw_external_rule'
+    );
+    await userEvent.fill(
+      field('display-name').getByRole('textbox'),
+      'External rule'
+    );
+    await userEvent.fill(
+      field('description').getByRole('textbox'),
+      'Runs in dbt'
+    );
+    await selectEntityType('TABLE');
+
+    const platforms = field('test-platforms');
+    // OpenMetadata is selected by default; without it the definition is external.
+    await userEvent.click(
+      platforms.getByRole('button', { name: 'Remove OpenMetadata' })
+    );
+
+    await expect
+      .element(platforms.getByText('OpenMetadata', { exact: true }))
+      .not.toBeInTheDocument();
+
+    await pickFromMultiSelect('test-platforms', TestPlatform.Dbt);
+    await userEvent.click(page.getByTestId('add-parameter-button'));
+    await userEvent.fill(
+      field('parameter-name-0').getByRole('textbox'),
+      'threshold'
+    );
+    await save();
+
+    await expect.poll(() => server.created.length).toBe(1);
+    expect(server.created[0]).toMatchObject({
+      name: 'pw_external_rule',
+      displayName: 'External rule',
+      entityType: EntityType.Table,
+      testPlatforms: [TestPlatform.Dbt],
+      parameterDefinition: [{ name: 'threshold' }],
+    });
+    await expect.element(page.getByText(/created successfully/i)).toBeVisible();
+    await expect.element(formBody()).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('pw_external_rule')).toBeVisible();
+  });
+
   test('edits a user definition: the name is fixed, other fields send a PATCH', async () => {
     const server = await mount();
     await openEdit(USER_DEFINITION.name);
@@ -283,18 +344,12 @@ describe('Test Library form', suiteTimeout(120_000), () => {
 
       await openEdit(SYSTEM_DEFINITION.name);
 
-      for (const id of [
+      await expectDisabled([
         'root/entityType',
         'root/testPlatforms',
         'root/supportedServices',
         'root/supportedDataTypes',
-      ]) {
-        await expect
-          .element(
-            formBody().element().querySelector(`[id="${id}"]`) as HTMLElement
-          )
-          .toBeDisabled();
-      }
+      ]);
 
       await expect
         .element(field('data-quality-dimension').getByRole('button'))
@@ -321,17 +376,12 @@ describe('Test Library form', suiteTimeout(120_000), () => {
     const server = await mount();
     await openEdit(EXTERNAL_DEFINITION.name);
 
-    for (const id of [
+    await expectDisabled([
       'root/entityType',
       'root/testPlatforms',
+      'root/supportedServices',
       'root/supportedDataTypes',
-    ]) {
-      await expect
-        .element(
-          formBody().element().querySelector(`[id="${id}"]`) as HTMLElement
-        )
-        .toBeDisabled();
-    }
+    ]);
 
     await expect
       .element(field('parameter-name-0').getByRole('textbox'))
