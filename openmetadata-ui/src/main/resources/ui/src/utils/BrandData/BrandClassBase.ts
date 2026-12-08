@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import logoMonogramOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
+import logoOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-omd.svg';
 import {
   LogoMonogramOmd,
   LogoOmd,
 } from '@openmetadata/ui-core-components/icons';
-import { getIconDataUrl } from '@openmetadata/ui-core-components/utils';
 import { createElement } from 'react';
 import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.svg';
 import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.svg';
@@ -33,28 +34,27 @@ export interface WelcomeTheme {
   buttonHover: string;
 }
 
-// The component defaults to the mark's own width/height (callers such as the
-// sidebar render it without size props and let CSS scale it by height); `src`
-// is a getter so the image URL is only rendered when a caller reads it.
-const brandMark = (Mark: typeof LogoOmd, width: number, height: number) => {
+// The component defaults to the mark's own width/height: callers such as the
+// sidebar render it without size props and let CSS scale it by height.
+const brandMark = (
+  Mark: typeof LogoOmd,
+  src: string,
+  width: number,
+  height: number
+) => {
   const svg: typeof LogoOmd = (props) =>
     createElement(Mark, { width, height, ...props });
 
-  return {
-    get src() {
-      return getIconDataUrl(Mark, 'currentColor', height, { width, height });
-    },
-    svg,
-  };
+  return { src, svg };
 };
 
 class BrandClassBase {
   public getMonogram() {
-    return brandMark(LogoMonogramOmd, 40, 49);
+    return brandMark(LogoMonogramOmd, logoMonogramOmdSrc, 40, 49);
   }
 
   public getLogo() {
-    return brandMark(LogoOmd, 99, 40);
+    return brandMark(LogoOmd, logoOmdSrc, 99, 40);
   }
 
   /**

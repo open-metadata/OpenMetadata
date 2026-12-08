@@ -11,27 +11,20 @@
  *  limitations under the License.
  */
 
-import {
-  BookOutline,
-  ContextCenter,
-  Database,
-  DataProduct,
-  LineChartUp01,
-  Metric,
-  QuickLink,
-  Schema03,
-  Tag01,
-} from '@openmetadata/ui-core-components/icons';
-import {
-  getIconDataUrl,
-  type IconComponent,
-} from '@openmetadata/ui-core-components/utils';
+import bookOutlineLogo from '@openmetadata/ui-core-components/svg/icons/book-outline.svg';
+import contextCenterLogo from '@openmetadata/ui-core-components/svg/icons/context-center.svg';
+import dataProductLogo from '@openmetadata/ui-core-components/svg/icons/data-product.svg';
+import databaseLogo from '@openmetadata/ui-core-components/svg/icons/database.svg';
+import lineChartLogo from '@openmetadata/ui-core-components/svg/icons/line-chart-up-01.svg';
+import metricLogo from '@openmetadata/ui-core-components/svg/icons/metric.svg';
+import quickLinkLogo from '@openmetadata/ui-core-components/svg/icons/QuickLink.svg';
+import schemaLogo from '@openmetadata/ui-core-components/svg/icons/schema-03.svg';
+import tagLogo from '@openmetadata/ui-core-components/svg/icons/tag01.svg';
 import { ObjectFieldTemplatePropertyType, RJSFSchema } from '@rjsf/utils';
 import { get, isEmpty } from 'lodash';
 import { ServiceTypes } from 'Models';
 import type { ComponentType } from 'react';
 import { ManageMenuItem } from '../components/common/EntityPageInfos/ManageButton/ManageMenu';
-import { DE_ACTIVE_COLOR } from '../constants/constants';
 import { EntityType } from '../enums/entity.enum';
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import {
@@ -79,11 +72,6 @@ import {
   getTestConnectionName,
 } from './ServicePureUtils';
 import { customServiceComparator } from './StringUtils';
-
-// Entity-type fallbacks for assets with no service logo. Consumers draw these as
-// <img> and on graph canvases, so they are rendered to image URLs on lookup.
-const getEntityLogoUrl = (Icon: IconComponent) =>
-  getIconDataUrl(Icon, DE_ACTIVE_COLOR);
 
 type ServiceLogoStyle = {
   iconURL?: string;
@@ -354,7 +342,7 @@ class ServiceUtilClassBase {
         (searchSource as KnowledgePageSearchSource)?.pageType ===
         PageType.QUICK_LINK;
 
-      return getEntityLogoUrl(isQuickLink ? QuickLink : ContextCenter);
+      return isQuickLink ? quickLinkLogo : contextCenterLogo;
     }
 
     const ownIcon = searchSource?.style?.iconURL;
@@ -373,7 +361,7 @@ class ServiceUtilClassBase {
     }
 
     if (entityType === EntityType.CHART) {
-      return getEntityLogoUrl(LineChartUp01);
+      return lineChartLogo;
     }
 
     return this.getServiceLogo(type);
@@ -382,17 +370,17 @@ class ServiceUtilClassBase {
   private getEntitySpecificLogo(entityType: string): string {
     switch (entityType) {
       case EntityType.TAG:
-        return getEntityLogoUrl(Tag01);
+        return tagLogo;
       case EntityType.GLOSSARY_TERM:
-        return getEntityLogoUrl(BookOutline);
+        return bookOutlineLogo;
       case EntityType.DATABASE:
-        return getEntityLogoUrl(Database);
+        return databaseLogo;
       case EntityType.DATABASE_SCHEMA:
-        return getEntityLogoUrl(Schema03);
+        return schemaLogo;
       case EntityType.METRIC:
-        return getEntityLogoUrl(Metric);
+        return metricLogo;
       case EntityType.DATA_PRODUCT:
-        return getEntityLogoUrl(DataProduct);
+        return dataProductLogo;
       default:
         return this.getServiceLogo('');
     }

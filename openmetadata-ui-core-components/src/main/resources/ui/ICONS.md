@@ -30,6 +30,15 @@ no generation step.
 import { Memories, AddAlert, Domain } from '@openmetadata/ui-core-components/icons';
 ```
 
+**Image URLs** — where a URL is needed instead of a component (`<img src>`, PDF export,
+canvas nodes, APIs that take a logo string), import the source SVG file. The bundler turns it
+into a URL. Its colours are the ones in the file, so `color` does not apply:
+
+```ts
+import teradataLogo from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
+import dashboardLogo from '@openmetadata/ui-core-components/svg/icons/dashboard.svg';
+```
+
 **Props** — same shape as `@untitledui/icons`:
 
 | Prop | Type | Default | Description |

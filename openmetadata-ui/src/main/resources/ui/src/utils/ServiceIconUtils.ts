@@ -11,31 +11,25 @@
  *  limitations under the License.
  */
 
-import {
-  CustomDatabase as databasedefault,
-  CustomDrive as customdrivedefault,
-  CustomModel as mlmodeldefault,
-  CustomSearch as searchdefault,
-  CustomStorage as storagedefault,
-  Dashboard,
-  DefaultServiceIcon as defaultservice,
-  Elasticsearch as elasticsearch,
-  LogoMonogramOmd as openMetadataLogo,
-  OpenSearch as opensearch,
-  PipelineFilled,
-  ServiceIconGoogleDrive as googledrive,
-  ServiceIconMlflow as mlflow,
-  ServiceIconPubsub as pubsub,
-  ServiceIconRill as rill,
-  ServiceIconSftp as sftp,
-  ServiceRestApi as restservice,
-  Teradata as teradata,
-  Topic,
-} from '@openmetadata/ui-core-components/icons';
-import {
-  getIconDataUrl,
-  type IconComponent,
-} from '@openmetadata/ui-core-components/utils';
+import customdrivedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-drive.svg';
+import dashboarddefault from '@openmetadata/ui-core-components/svg/icons/dashboard.svg';
+import databasedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-database.svg';
+import defaultservice from '@openmetadata/ui-core-components/svg/icons-custom/default-service-icon.svg';
+import elasticsearch from '@openmetadata/ui-core-components/svg/icons-custom/elasticsearch.svg';
+import googledrive from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-google-drive.svg';
+import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-mlflow.svg';
+import mlmodeldefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-model.svg';
+import openMetadataLogo from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
+import opensearch from '@openmetadata/ui-core-components/svg/icons-custom/open-search.svg';
+import pipelinedefault from '@openmetadata/ui-core-components/svg/icons/pipeline-filled.svg';
+import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
+import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
+import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
+import searchdefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-search.svg';
+import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
+import storagedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-storage.svg';
+import teradata from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
+import topicdefault from '@openmetadata/ui-core-components/svg/icons/topic.svg';
 import athena from '../assets/img/service-icon-athena.webp';
 import azuresql from '../assets/img/service-icon-azuresql.webp';
 import bigtable from '../assets/img/service-icon-bigtable.webp';
@@ -146,14 +140,7 @@ import securitydefault from '../assets/img/service-icon-security-default.svg';
 import synapse from '../assets/img/service-icon-synapse.webp';
 import brandClassBase from './BrandData/BrandClassBase';
 
-// Same blue as the remaining legacy default-service logos.
-const DEFAULT_SERVICE_ICON_COLOR = '#0968DA'; // style-guard-allow: an image URL cannot read theme tokens
-const dashboarddefault = Dashboard;
-const pipelinedefault = PipelineFilled;
-const topicdefault = Topic;
-
-// Values are image URLs, or core icons rendered to one on lookup.
-const SERVICE_ICON_LOADERS: Record<string, string | IconComponent> = {
+const SERVICE_ICON_LOADERS: Record<string, string> = {
   // Database services
   mysql: mysql,
   sqlite: sqlite,
@@ -308,17 +295,14 @@ const SERVICE_ICON_LOADERS: Record<string, string | IconComponent> = {
   securityservice: securitydefault,
   restservice: restservice,
   // Dynamic logo based on build
-  logo: brandClassBase.getMonogram().svg,
+  logo: brandClassBase.getMonogram().src,
   synapse: synapse,
 };
 
 export const getServiceIcon = (iconKey: string): string => {
   const normalizedKey = iconKey.toLowerCase().replaceAll(/[_-]/g, '');
-  const icon = SERVICE_ICON_LOADERS[normalizedKey];
 
-  return typeof icon === 'function'
-    ? getIconDataUrl(icon, DEFAULT_SERVICE_ICON_COLOR)
-    : icon;
+  return SERVICE_ICON_LOADERS[normalizedKey];
 };
 
 // No connector logo needs a dark-mode invert any more: Kafka and Power BI, the only monochrome
