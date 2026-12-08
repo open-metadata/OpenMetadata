@@ -315,6 +315,7 @@ the gate explicitly allows a draft with its remaining work stated:
 - Integration tests "covered by CI": PR CI no longer runs them; the merge queue is their first run
 - New UI page behaviour without a browser test, or a changed cross-feature journey without a Playwright spec
 - Bug fix without a regression test that fails before the fix
+- A new `@Isolated`, `@Tag(TestTags.SERIAL)` or GLOBAL lock without a server-wide subject named in the class Javadoc and the PR body (`.claude/rules/java-it.md`, I5): remove it and scope the test instead
 - Large refactor with `N/A` in the design section — push back and ask for the design
 - Coverage % copied from unrelated evidence — reuse applicable evidence or run the affected check
 - A default, limit, contract or ordering explained only in the PR description — the squash-merge drops the description, so the rule belongs in a `docs/decisions/` record

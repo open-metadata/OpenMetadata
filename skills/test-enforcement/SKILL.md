@@ -1,13 +1,17 @@
 ---
 name: test-enforcement
-description: Use after implementing any feature or fix to ensure comprehensive test coverage. Enforces 90% line coverage in openmetadata-service, integration tests for all API endpoints in openmetadata-integration-tests, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
+description: Use after implementing any feature or fix to ensure comprehensive test coverage. Finds untested changed lines in openmetadata-service (coverage finds gaps; it is not a target), checks integration tests for changed API endpoints in openmetadata-integration-tests, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
 user-invocable: true
 argument-hint: "[PR number, branch name, or file paths]"
 ---
 
 # Test Enforcement for OpenMetadata
 
-Ensure every code change has comprehensive tests — 90% line coverage for service code, integration tests for APIs, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
+Before writing tests, run the `test-plan` skill. It applies `.claude/rules/java-tests.md` and
+`java-it.md`; this skill keeps the commands for finding gaps and running the planned tests. For
+Java, coverage finds gaps and is not a target (E9): each changed line or branch no test runs gets a
+test that meets E1 to E8, or the plan says why it needs none. UI page behaviour needs browser tests,
+and cross-feature journeys need Playwright E2E.
 
 ## When to Use
 
@@ -44,7 +48,7 @@ Classify each changed file:
 
 | File path pattern | Layer | Required tests |
 |---|---|---|
-| `openmetadata-service/src/main/` | Java backend | Unit tests (90% coverage) + integration tests |
+| `openmetadata-service/src/main/` | Java backend | The tests the `test-plan` skill lists, at the lowest kind (E2); no untested changed line without a reason (E9) |
 | `openmetadata-spec/src/main/resources/json/schema/` | Schema | Regeneration verification + downstream tests |
 | `openmetadata-integration-tests/` | Integration tests | Self — verify they pass |
 | `ingestion/src/metadata/` | Python ingestion | pytest unit tests (90% coverage) |
@@ -73,7 +77,7 @@ mvn test -pl openmetadata-service -P static-code-analysis -Dtest=<TestClass>
 # Coverage report: openmetadata-service/target/site/jacoco/index.html
 ```
 
-#### 2c. Verify 90% line coverage for changed code
+#### 2c. Find changed lines no test runs
 
 After running tests, check the JaCoCo report for the specific classes you changed:
 
@@ -84,11 +88,11 @@ REPORT="openmetadata-service/target/site/jacoco/jacoco.xml"
 grep -A5 "name=\"YourClassName\"" "$REPORT"
 ```
 
-**Target: 90% line coverage on all changed/new classes.**
+**Coverage finds gaps; it is not a target (E9).** List each changed line or branch no test runs.
 
 #### 2d. Generate missing tests
 
-If coverage is below 90%, create tests following these patterns:
+For each gap, add a test that meets E1 to E8, or state in the test plan why it needs none:
 
 **Unit tests** (`openmetadata-service/src/test/`):
 - Test public methods with meaningful inputs
@@ -97,7 +101,7 @@ If coverage is below 90%, create tests following these patterns:
 - Use descriptive test names: `testCreateEntityWithValidInput`, `testDeleteEntityNotFound`
 
 **Do NOT:**
-- Mock internal OpenMetadata classes — write integration tests instead
+- Mock internal OpenMetadata classes: use a fake (U1, E4) and choose the kind with E2
 - Test obvious getters/setters
 - Write tests that only verify mock wiring
 
@@ -156,6 +160,7 @@ class MyEntityIT extends BaseEntityIT<MyEntity, CreateMyEntity> {
 
 **Key patterns:**
 - Use `TestNamespace` for test isolation (not `TestInfo`)
+- Never add `@Isolated` or a GLOBAL `@ResourceLock`. Own your data, scope every assertion to it, and use a named `@ResourceLock` for a resource a few classes share (`.claude/rules/java-it.md`)
 - Use `OpenMetadataClient` SDK for API calls
 - Use typed exceptions, not raw HTTP status codes
 - Create entities via API, assert on API responses
@@ -281,10 +286,10 @@ Produce a summary for the PR:
 ## Test Coverage Report
 
 ### Java Service (openmetadata-service)
-| Class | Lines | Branches | Status |
+| Class | Changed lines or branches no test runs | Reason, if left untested | Status |
 |-------|-------|----------|--------|
-| NewFeature.java | 92% | 85% | PASS |
-| ModifiedClass.java | 88% | 80% | NEEDS WORK |
+| NewFeature.java | 0 | | PASS |
+| ModifiedClass.java | 2 (L41, L57) | none given | NEEDS WORK |
 
 ### Integration Tests (openmetadata-integration-tests)
 | Endpoint | Create | Get | List | Update | Delete | Custom |
@@ -313,7 +318,7 @@ Produce a summary for the PR:
 
 | Layer | Metric | Target | How to measure |
 |-------|--------|--------|----------------|
-| openmetadata-service | Line coverage | 90% | JaCoCo with `-P static-code-analysis` |
+| openmetadata-service | Changed lines no test runs | each one tested or explained (E9) | JaCoCo with `-P static-code-analysis` |
 | openmetadata-integration-tests | API endpoint coverage | 100% of changed endpoints | Manual check against resource classes |
 | Browser tests (UI page behaviour) | Page behaviour coverage | New/changed page behaviour | `yarn test:ui:coverage` |
 | Playwright | Feature coverage | New/changed cross-feature UI journeys | Spec file existence + test pass |

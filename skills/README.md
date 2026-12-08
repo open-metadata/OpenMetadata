@@ -62,7 +62,8 @@ The `openmetadata-workflow` meta-skill is loaded at session start and directs Cl
 | [OpenMetadata Workflow](openmetadata-workflow/SKILL.md) | *(auto-loaded)* | Meta-skill: routes tasks to the right workflow |
 | [Planning](planning/SKILL.md) | `/planning` | Brainstorm approaches, get approval, create step-by-step plan |
 | [TDD](tdd/SKILL.md) | `/tdd` | RED-GREEN-REFACTOR for Java, Python, and TypeScript |
-| [Test Enforcement](test-enforcement/SKILL.md) | `/test-enforcement` | Enforce 90% line coverage, integration tests, browser tests for page behaviour, Playwright for journeys |
+| [Test Plan](test-plan/SKILL.md) | `/test-plan` | Before writing any Java test: list the behaviours, find existing tests, pick the lowest kind and package, write the PR Test plan |
+| [Test Enforcement](test-enforcement/SKILL.md) | `/test-enforcement` | Find changed Java lines no test runs (E9), integration tests, browser tests for page behaviour, Playwright for journeys |
 | [Writing Browser Tests](writing-browser-tests/SKILL.md) | `/writing-browser-tests` | Write or move a Vitest browser test: mount, fixtures, mocked `/api`, waits, migration tags |
 | [Systematic Debugging](systematic-debugging/SKILL.md) | `/systematic-debugging` | 4-phase root cause analysis |
 | [Code Review](code-review/SKILL.md) | `/code-review` | Two-stage review: spec compliance then code quality |

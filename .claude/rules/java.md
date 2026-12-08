@@ -177,13 +177,13 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
 - Assert typed fields and observable state — not map keys, static singleton wiring, or internal call
   choreography.
 - Production-ready code, not tutorial code. **Never `Thread.sleep()` in tests** — use condition-based
-  waiting / `Awaitility`. Bug fixes include a test that fails without the fix. **90% line coverage on
-  changed classes** — see the `test-enforcement` skill.
-- **All backend API integration tests go in
-  `openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/`.** Name them `*IT.java`;
+  waiting / `Awaitility`. Bug fixes include a test that fails without the fix. Coverage finds gaps; it
+  is not a target (`java-tests.md` E9).
+- **All backend API integration tests go in `openmetadata-integration-tests`,** in their context
+  package from the impact map (`java-it.md` I9). Name them `*IT.java`;
   extend `BaseEntityIT<T, K>` for entity CRUD; run concurrently (`@Execution(ExecutionMode.CONCURRENT)`);
   use `TestNamespace` for isolation and `SdkClients` for API calls
-  (`SdkClients.adminClient().tables().create(...)`).
+  (`SdkClients.adminClient().tables().create(...)`); never add `@Isolated` (`java-it.md`).
 
 ## Commands
 
