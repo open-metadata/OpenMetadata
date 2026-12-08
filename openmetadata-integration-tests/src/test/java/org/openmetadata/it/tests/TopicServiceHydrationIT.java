@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.IntFunction;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
@@ -19,7 +18,6 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
@@ -30,9 +28,10 @@ import org.openmetadata.service.jdbi3.TopicRepository;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FreshReadScope;
 
-/** Bulk topic hydration resolves every messaging service in one batch and rejects missing ones. */
-// Counts the embedded server's SQL statements while hydrating topics
-@Tag(TestTags.SERIAL)
+/**
+ * Bulk topic hydration resolves every messaging service in one batch and rejects missing ones. The
+ * hydration runs on the test thread, which is the counter's scope.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class TopicServiceHydrationIT {
   @Test

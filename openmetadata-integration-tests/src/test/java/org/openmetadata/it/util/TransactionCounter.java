@@ -1,11 +1,7 @@
 package org.openmetadata.it.util;
 
-import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
-import org.jdbi.v3.core.transaction.DelegatingTransactionHandler;
-import org.jdbi.v3.core.transaction.TransactionHandler;
 
 /**
  * Counts the commits and rollbacks issued on the calling thread, so a test can assert that a write
@@ -13,39 +9,33 @@ import org.jdbi.v3.core.transaction.TransactionHandler;
  *
  * <p>Counting commits is the only way to catch a write path that produces the right rows through
  * two autocommits: the final state is identical, but a failure between them leaves it torn.
+ *
+ * <p>It joins {@link JdbiDecoratorStack}, so counters of concurrent tests never drop one another,
+ * and the calling-thread scope keeps their transactions out of the count.
  */
-public final class TransactionCounter extends DelegatingTransactionHandler
-    implements AutoCloseable {
-  private final Jdbi jdbi;
+public final class TransactionCounter
+    implements JdbiDecoratorStack.TransactionListener, AutoCloseable {
   private final Thread owner = Thread.currentThread();
   private final AtomicInteger commits = new AtomicInteger();
   private final AtomicInteger rollbacks = new AtomicInteger();
+  private final JdbiDecoratorStack.Registration registration;
 
   public TransactionCounter(final Jdbi jdbi) {
-    super(jdbi.getTransactionHandler());
-    this.jdbi = jdbi;
-    jdbi.setTransactionHandler(this);
+    this.registration = JdbiDecoratorStack.addTransactionListener(jdbi, this);
   }
 
   @Override
-  public TransactionHandler specialize(final Handle handle) throws SQLException {
-    return new DelegatingTransactionHandler(getDelegate().specialize(handle)) {
-      @Override
-      public void commit(final Handle committed) {
-        super.commit(committed);
-        recordCommit();
-      }
+  public void committed() {
+    recordCommit();
+  }
 
-      @Override
-      public void rollback(final Handle rolledBack) {
-        super.rollback(rolledBack);
-        recordRollback();
-      }
-    };
+  @Override
+  public void rolledBack() {
+    recordRollback();
   }
 
   /**
-   * Counts a commit if it happened on the installing thread. Separated from {@link #specialize} so
+   * Counts a commit if it happened on the installing thread. Separated from {@link #committed} so
    * the thread scoping can be exercised without a database connection.
    */
   void recordCommit() {
@@ -71,6 +61,6 @@ public final class TransactionCounter extends DelegatingTransactionHandler
 
   @Override
   public void close() {
-    jdbi.setTransactionHandler(getDelegate());
+    registration.close();
   }
 }

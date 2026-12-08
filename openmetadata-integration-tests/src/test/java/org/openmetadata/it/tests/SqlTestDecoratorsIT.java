@@ -2,21 +2,15 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.jdbi.v3.core.Jdbi;
-import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
-import org.jdbi.v3.core.transaction.TransactionHandler;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.SqlQueryCounter;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.service.Entity;
 
@@ -24,11 +18,10 @@ import org.openmetadata.service.Entity;
  * Self-test for the JDBI decorators the atomicity and SQL-count tests are built on (#33358).
  *
  * <p>These three classes are the measuring instruments: if the counter miscounts or the probe fires
- * twice, every assertion made with them is quietly wrong. Each decorator installs itself into the
- * application's live Jdbi, so this class is {@code @Isolated} and every use is try-with-resources.
+ * twice, every assertion made with them is quietly wrong. Each decorator joins the stack on the
+ * application's live Jdbi and counts only this thread's statements, so other classes may decorate
+ * the same Jdbi while this one runs.
  */
-// Temporarily decorates the application's SQL logger and transaction handler
-@Tag(TestTags.SERIAL)
 class SqlTestDecoratorsIT {
 
   /** Distinctive enough that no application statement matches it. */
@@ -54,18 +47,27 @@ class SqlTestDecoratorsIT {
   }
 
   @Test
-  void counterRestoresTheSqlLoggerOnClose() {
+  void aClosedCounterStopsCounting() {
     final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    final var counter = new SqlQueryCounter(jdbi, PROBE_FRAGMENT);
+    runProbeQuery(jdbi);
+    counter.close();
+    runProbeQuery(jdbi);
 
-    try (var counter = new SqlQueryCounter(jdbi, PROBE_FRAGMENT)) {
-      assertEquals(0, counter.count());
+    assertEquals(1, counter.count(), "a closed counter must leave the application's logger");
+  }
+
+  @Test
+  void overlappingCountersClosedOutOfOrderDoNotDropEachOther() {
+    final Jdbi jdbi = Entity.getJdbi();
+    final var first = new SqlQueryCounter(jdbi, PROBE_FRAGMENT);
+    try (var second = new SqlQueryCounter(jdbi, PROBE_FRAGMENT)) {
+      first.close();
+      runProbeQuery(jdbi);
+
+      assertEquals(0, first.count());
+      assertEquals(1, second.count(), "closing the first counter must not drop the second");
     }
-
-    assertSame(
-        original,
-        jdbi.getConfig(SqlStatements.class).getSqlLogger(),
-        "closing the counter must hand the application's logger back");
   }
 
   @Test
@@ -108,10 +110,10 @@ class SqlTestDecoratorsIT {
                 jdbi, PROBE_FRAGMENT, () -> new IllegalStateException("injected"))) {
 
       final var thrown = assertThrows(IllegalStateException.class, () -> runProbeQuery(jdbi));
-      assertEquals("injected", thrown.getMessage(), "the outer probe fired");
-      assertEquals(1, counter.count(), "and the inner counter still saw the same statement");
+      assertEquals("injected", thrown.getMessage(), "the probe fired");
+      assertEquals(1, counter.count(), "and the counter still saw the same statement");
 
-      // The probe is spent; the counter keeps counting through it.
+      // The probe is spent; the counter keeps counting.
       assertEquals(1, runProbeQuery(jdbi));
       assertEquals(2, counter.count());
     }
@@ -120,9 +122,8 @@ class SqlTestDecoratorsIT {
   @Test
   void transactionCounterSeparatesCommitsFromRollbacks() {
     final Jdbi jdbi = Entity.getJdbi();
-    final TransactionHandler original = jdbi.getTransactionHandler();
-
-    try (var transactions = new TransactionCounter(jdbi)) {
+    final var transactions = new TransactionCounter(jdbi);
+    try (transactions) {
       jdbi.useTransaction(handle -> handle.createQuery(PROBE_SQL).mapTo(Integer.class).one());
       assertEquals(1, transactions.commits());
       assertEquals(0, transactions.rollbacks());
@@ -140,10 +141,9 @@ class SqlTestDecoratorsIT {
       assertEquals(1, transactions.rollbacks());
     }
 
-    assertSame(
-        original,
-        jdbi.getTransactionHandler(),
-        "closing the counter must hand the application's handler back");
+    jdbi.useTransaction(handle -> handle.createQuery(PROBE_SQL).mapTo(Integer.class).one());
+    assertEquals(
+        1, transactions.commits(), "a closed counter must leave the application's handler");
   }
 
   private static int runProbeQuery(final Jdbi jdbi) {

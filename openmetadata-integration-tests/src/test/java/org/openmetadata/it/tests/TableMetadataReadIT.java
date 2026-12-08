@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,9 +17,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.StatementScopes;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
@@ -37,9 +36,10 @@ import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RequestEntityCache;
 
-/** Uses real SQL execution counts because mock timings cannot detect an N+1 read. */
-// Temporarily decorates the application's SQL logger
-@Tag(TestTags.SERIAL)
+/**
+ * Uses real SQL execution counts because mock timings cannot detect an N+1 read. Each counter keeps
+ * only this test's statements: those of the calling thread, or of a request for its own table.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class TableMetadataReadIT {
 
@@ -132,7 +132,7 @@ class TableMetadataReadIT {
         table,
         new CustomMetric().withName("column_sum").withColumnName("c0").withExpression("sum(c0)"));
 
-    try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "from entity_extension")) {
+    try (var queries = countRequestsFor(table)) {
       TableColumnList page = columnPage(table, "customMetrics");
       assertEquals(1, queries.count());
       assertEquals(3, page.getData().size());
@@ -158,7 +158,7 @@ class TableMetadataReadIT {
             "legacyColumnExtension",
             JsonUtils.pojoToJson(Map.of("note", "legacy")));
 
-    try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "from entity_extension")) {
+    try (var queries = countRequestsFor(table)) {
       TableColumnList page = columnPage(table, "extension");
       assertEquals(Map.of("note", "legacy"), page.getData().getFirst().getExtension());
       assertNull(page.getData().getLast().getExtension());
@@ -229,6 +229,13 @@ class TableMetadataReadIT {
             TableRepository.CUSTOM_METRICS_EXTENSION + scope + "." + metric.getName(),
             "customMetric",
             JsonUtils.pojoToJson(metric));
+  }
+
+  private SqlQueryCounter countRequestsFor(Table table) {
+    return SqlQueryCounter.forRequests(
+        Entity.getJdbi(),
+        "from entity_extension",
+        StatementScopes.requestPathContains(table.getId().toString()));
   }
 
   private TableColumnList columnPage(Table table, String fields) {

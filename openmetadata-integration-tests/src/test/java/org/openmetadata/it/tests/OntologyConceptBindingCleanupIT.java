@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -30,7 +29,6 @@ import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.service.Entity;
@@ -40,8 +38,6 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
  * A successful binding write removes the concept's links to deleted and missing assets one page
  * of rows at a time, and the column capacity check counts every surviving page.
  */
-// Counts SQL statements while a binding write cleans dead rows
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyConceptBindingCleanupIT extends BaseOntologyApprovalIT {
   private static final int PAGE = 500;
@@ -66,7 +62,7 @@ class OntologyConceptBindingCleanupIT extends BaseOntologyApprovalIT {
       assertTrue(shift(first.getId(), PAGE).toString().compareTo(middle.getId().toString()) < 0);
       insertMissingBindings(concept, first.getId(), PAGE);
 
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(concept.getId());
       observed.run(() -> bind(concept, written, List.of(), 3L));
 
       assertEquals(List.of(0L, 500L, 3L, 3L), observed.bindingRows());
@@ -95,7 +91,7 @@ class OntologyConceptBindingCleanupIT extends BaseOntologyApprovalIT {
       assertStatus(400, () -> bind(concept, narrow, List.of(column(property)), 5L));
       admin().tables().delete(wide.get(2).getAssetId());
 
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(concept.getId());
       observed.run(() -> bind(concept, narrow, List.of(column(property)), 5L));
 
       assertEquals(List.of(0L, 500L, 5L, 5L), observed.bindingRows());

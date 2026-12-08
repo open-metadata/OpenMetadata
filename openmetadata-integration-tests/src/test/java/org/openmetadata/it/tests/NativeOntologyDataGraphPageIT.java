@@ -40,7 +40,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -48,9 +47,9 @@ import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.StatementScopes;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyLoadedPrefix;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -63,8 +62,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /** {@code POST /dataGraph/pages}: topology over the loaded concept prefixes, and its cursor. */
-// Counts SQL statements while serving the native data graph over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
   private static final URI UNBOUND = URI.create("urn:Unbound");
@@ -192,7 +189,7 @@ class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
     bindAll(concept, bound);
     insertDuplicatePairs(bound.getFirst(), bound.getLast());
     final List<Long> candidateRows = new CopyOnWriteArrayList<>();
-    try (var queries = prefixLineageRows(candidateRows)) {
+    try (var queries = prefixLineageRows(ontology, candidateRows)) {
       final var first = graphPage(admin(), ontology, List.of(), clusterPage(0, 12));
       assertEquals(1, first.getTopology().getLineageEdges().size());
       assertNotNull(first.getTopology().getAfter());
@@ -270,7 +267,7 @@ class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
   }
 
   private static NativeOntologyDataGraphPage anEmptyFirstTopologyPage(final Ontology ontology) {
-    final var observed = new ScanObservation();
+    final var observed = new ScanObservation(ontology.getId());
     final var first =
         observed.watch(() -> graphPage(admin(), ontology, List.of(), clusterPage(0, 12)));
     assertEquals(List.of(500L), observed.axiomRows());
@@ -320,17 +317,19 @@ class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
     assertEquals(List.of(), page.getTopology().getLineageEdges());
   }
 
-  private static SqlQueryCounter prefixLineageRows(final List<Long> candidateRows) {
+  private static SqlQueryCounter prefixLineageRows(
+      final Ontology ontology, final List<Long> candidateRows) {
+    final var ownRequests = StatementScopes.requestPathContains(ontology.getId().toString());
     return SqlQueryCounter.forRequests(
         Entity.getJdbi(),
         "select",
         statement -> {
           final var sql = statement.getRenderedSql().toLowerCase(Locale.ROOT);
-          if (sql.contains(PREFIX_LINEAGE)) {
+          final boolean candidate = ownRequests.test(statement) && sql.contains(PREFIX_LINEAGE);
+          if (candidate) {
             statement.addCleanable(() -> candidateRows.add(statement.getMappedRows()));
-            return true;
           }
-          return false;
+          return candidate;
         });
   }
 

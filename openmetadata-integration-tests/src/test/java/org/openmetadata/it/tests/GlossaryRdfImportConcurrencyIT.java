@@ -26,7 +26,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -36,22 +35,19 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.JdbiDecoratorStack;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.ontology.RelationshipTypeIds;
@@ -59,10 +55,9 @@ import org.openmetadata.service.ontology.RelationshipTypeIds;
 /**
  * Races a REST edit of an existing inverse partner against an RDF import that completes it. Each
  * test pauses the import at one registry statement and runs the competing request there, so each
- * of the importer's claim checks has a test that fails without it.
+ * of the importer's claim checks has a test that fails without it. The gate opens only on the
+ * import request for the test's own glossary.
  */
-// Temporarily replaces the global SQL logger to gate registry statements
-@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryRdfImportConcurrencyIT {
@@ -382,19 +377,18 @@ public class GlossaryRdfImportConcurrencyIT {
 
   /** Runs the competing request once, when the import reaches the requested registry statement. */
   private static final class StatementGate implements SqlLogger, AutoCloseable {
-    private final Jdbi jdbi = Entity.getJdbi();
-    private final SqlLogger delegate = jdbi.getConfig(SqlStatements.class).getSqlLogger();
     private final Fixture fixture;
     private final Boundary boundary;
     private final Runnable competingRequest;
     private final AtomicBoolean inserted = new AtomicBoolean();
     private final AtomicBoolean fired = new AtomicBoolean();
+    private final JdbiDecoratorStack.Registration registration;
 
     StatementGate(Fixture fixture, Boundary boundary, Runnable competingRequest) {
       this.fixture = fixture;
       this.boundary = boundary;
       this.competingRequest = competingRequest;
-      jdbi.setSqlLogger(this);
+      this.registration = JdbiDecoratorStack.addSqlLogger(Entity.getJdbi(), this);
     }
 
     boolean fired() {
@@ -402,18 +396,7 @@ public class GlossaryRdfImportConcurrencyIT {
     }
 
     @Override
-    public void logBeforeExecution(StatementContext context) {
-      delegate.logBeforeExecution(context);
-    }
-
-    @Override
-    public void logException(StatementContext context, SQLException exception) {
-      delegate.logException(context, exception);
-    }
-
-    @Override
     public void logAfterExecution(StatementContext context) {
-      delegate.logAfterExecution(context);
       if (isImportStatement() && reachedBoundary(context) && fired.compareAndSet(false, true)) {
         competingRequest.run();
       }
@@ -445,7 +428,7 @@ public class GlossaryRdfImportConcurrencyIT {
 
     @Override
     public void close() {
-      jdbi.setSqlLogger(delegate);
+      registration.close();
     }
   }
 }

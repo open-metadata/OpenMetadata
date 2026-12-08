@@ -7,26 +7,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
-import org.openmetadata.it.tests.EntityTransactionBoundaryIT.TransactionCounter;
 import org.openmetadata.it.tests.EntityTransactionBoundaryIT.UnregisteredChartRepository;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
+import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ChartRepository;
 import org.openmetadata.service.util.EntityUtil;
 
+/** An enclosing transaction rolls back a bulk state change; commits are counted on this thread. */
 @ExtendWith(TestNamespaceExtension.class)
-// Counts transaction commits around an enclosing bulk state change
-@Tag(TestTags.SERIAL)
 class EntitySubtreeAtomicityIT {
   @BeforeAll
   static void initialize() {

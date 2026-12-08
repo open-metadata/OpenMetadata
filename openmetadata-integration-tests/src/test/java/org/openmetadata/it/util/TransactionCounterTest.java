@@ -1,6 +1,7 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.jdbi.v3.core.Jdbi;
@@ -56,14 +57,19 @@ class TransactionCounterTest {
   }
 
   @Test
-  void restoresTheApplicationTransactionHandlerOnClose() {
+  void closingLeavesTheSharedHandlerInPlace() {
     Jdbi jdbi = unconnectedJdbi();
     TransactionHandler original = jdbi.getTransactionHandler();
+    TransactionHandler shared;
 
     try (var transactions = new TransactionCounter(jdbi)) {
-      assertSame(transactions, jdbi.getTransactionHandler());
+      shared = jdbi.getTransactionHandler();
+      assertNotSame(original, shared, "the counter joins the stack around the server's handler");
     }
 
-    assertSame(original, jdbi.getTransactionHandler());
+    assertSame(
+        shared,
+        jdbi.getTransactionHandler(),
+        "closing must not swap a captured handler back over later counters");
   }
 }

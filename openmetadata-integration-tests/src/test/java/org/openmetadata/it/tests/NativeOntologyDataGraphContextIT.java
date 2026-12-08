@@ -38,7 +38,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -46,9 +45,9 @@ import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.StatementScopes;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyLoadedPrefix;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -59,8 +58,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /** {@code POST /dataGraph/pages}: the loaded context that cluster and binding pages grow. */
-// Counts SQL statements while serving the native data graph over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphContextIT extends BaseOntologyApprovalIT {
   private static final int TABLE_ONLY_RANK = 57;
@@ -298,11 +295,14 @@ class NativeOntologyDataGraphContextIT extends BaseOntologyApprovalIT {
       final OpenMetadataClient client,
       final Ontology ontology,
       final List<NativeOntologyLoadedPrefix> loaded) {
+    final var ownRequests = StatementScopes.requestPathContains(ontology.getId().toString());
     try (var queries =
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "select",
-            statement -> statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select"))) {
+            statement ->
+                ownRequests.test(statement)
+                    && statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select"))) {
       assertEquals(
           loaded.size(),
           graphPage(client, ontology, loaded, clusterPage(0, 12)).getLoaded().size());

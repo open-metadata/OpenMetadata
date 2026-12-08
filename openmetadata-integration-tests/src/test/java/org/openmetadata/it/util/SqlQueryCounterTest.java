@@ -2,6 +2,7 @@ package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -113,30 +114,32 @@ class SqlQueryCounterTest {
   }
 
   @Test
-  void restoresTheApplicationSqlLoggerOnClose() {
+  void closingLeavesTheSharedLoggerInPlace() {
     Jdbi jdbi = unconnectedJdbi();
-    SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    SqlLogger shared;
 
     try (var counter = new SqlQueryCounter(jdbi, "entity_relationship")) {
-      assertSame(counter, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+      shared = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+      assertNotSame(counter, shared, "the counter joins the stack instead of replacing the logger");
     }
 
-    assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+    assertSame(
+        shared,
+        jdbi.getConfig(SqlStatements.class).getSqlLogger(),
+        "closing must not swap a captured logger back over later decorators");
   }
 
   @Test
-  void nestedCountersUnwindInOrder() {
+  void overlappingCountersClosedOutOfOrderShareOneLogger() {
     Jdbi jdbi = unconnectedJdbi();
-    SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    var first = new SqlQueryCounter(jdbi, "first");
+    SqlLogger shared = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    var second = new SqlQueryCounter(jdbi, "second");
 
-    try (var outer = new SqlQueryCounter(jdbi, "outer")) {
-      try (var inner = new SqlQueryCounter(jdbi, "inner")) {
-        assertSame(inner, jdbi.getConfig(SqlStatements.class).getSqlLogger());
-      }
-      assertSame(outer, jdbi.getConfig(SqlStatements.class).getSqlLogger());
-    }
-
-    assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+    first.close();
+    assertSame(shared, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+    second.close();
+    assertSame(shared, jdbi.getConfig(SqlStatements.class).getSqlLogger());
   }
 
   @Test

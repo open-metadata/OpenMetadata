@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -142,15 +143,19 @@ class SqlFailureProbeTest {
   }
 
   @Test
-  void restoresTheApplicationSqlLoggerOnClose() {
+  void closingLeavesTheSharedLoggerInPlace() {
     Jdbi jdbi = unconnectedJdbi();
-    SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+    SqlLogger shared;
 
     try (var probe = probe(jdbi, "insert into chart_entity")) {
-      assertSame(probe, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+      shared = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+      assertNotSame(probe, shared, "the probe joins the stack instead of replacing the logger");
     }
 
-    assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+    assertSame(
+        shared,
+        jdbi.getConfig(SqlStatements.class).getSqlLogger(),
+        "closing must not swap a captured logger back over later decorators");
   }
 
   @Test

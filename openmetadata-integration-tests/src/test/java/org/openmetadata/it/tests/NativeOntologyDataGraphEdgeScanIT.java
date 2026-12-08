@@ -26,7 +26,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -36,7 +35,6 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -45,8 +43,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** The axiom scan behind the data graph's concept edges: permission, page boundaries, keysets. */
-// Counts SQL statements while serving the native data graph over HTTP
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
   @Test
@@ -83,7 +79,7 @@ class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
 
     final var cloneIds = insertIrrelevantAxioms(ontology, irrelevant, 501);
     try {
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(ontology.getId());
       final var graph = observed.watch(() -> graph(admin(), ontology, "?edgeLimit=1"));
       assertEdge(graph, customer, order, property);
       assertEquals(List.of(500L, 3L), observed.axiomRows());
@@ -113,7 +109,7 @@ class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
                       .withOwners(List.of(readerReference(reader))));
       assertStatus(403, () -> readAxiom(reader, denied));
       assertEquals(allowed.getId(), readAxiom(reader, allowed).getId());
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(ontology.getId());
       final var graph = observed.watch(() -> graph(reader, ontology, "?edgeLimit=1"));
       assertEquals(1, graph.getEdges().size());
       assertEdge(graph, order, customer, property);
@@ -156,7 +152,7 @@ class NativeOntologyDataGraphEdgeScanIT extends BaseOntologyApprovalIT {
                   new AxiomClone(ids.get(2), names.get(2), INVOICE))));
       assertAxiomNameOrdering(ontology, names, ids);
       assertStatus(409, () -> assertion(ontology, CUSTOMER, ORDER, names.getFirst()));
-      final var observed = new ScanObservation();
+      final var observed = new ScanObservation(ontology.getId());
       final var graph = observed.watch(() -> graph(admin(), ontology, "?edgeLimit=2"));
       assertEquals(2, graph.getEdges().size());
       assertEdge(graph, customer, order, property);

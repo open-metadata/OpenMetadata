@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.groupUnder;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.team;
 import static org.openmetadata.it.factories.TeamHierarchyTestFactory.user;
@@ -22,9 +23,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Tag;
+import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
@@ -32,7 +35,6 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
@@ -51,11 +53,9 @@ import org.openmetadata.service.jdbi3.EntityRepository;
  * keeps an entry for 30 seconds, rarely absorbed them.
  *
  * <p>How many assets a team or user owns must not change how often the listing reads their table.
- * {@code SqlQueryCounter.forRequests} decorates the application-wide SQL logger and matches any
- * in-flight request, so this class has to run alone.
+ * The counter keeps only reads bound to this test's own assets, so concurrent container reads are
+ * not counted.
  */
-// Decorates the application's SQL logger to count statements for one request
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class TeamUserOwnsFanOutIT {
 
@@ -74,9 +74,10 @@ class TeamUserOwnsFanOutIT {
     assertEquals(narrowAssets, ownsOfOnlyListedTeam(narrowParent));
     assertEquals(wideAssets, ownsOfOnlyListedTeam(wideParent));
 
-    int narrow = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedTeam(narrowParent));
-    int wide = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedTeam(wideParent));
+    int narrow = coldReadsOfOwnedAssets(narrowAssets, () -> ownsOfOnlyListedTeam(narrowParent));
+    int wide = coldReadsOfOwnedAssets(wideAssets, () -> ownsOfOnlyListedTeam(wideParent));
 
+    assertTrue(narrow > 0, "The counter must observe the reads of the owned assets");
     assertEquals(
         narrow,
         wide,
@@ -97,9 +98,10 @@ class TeamUserOwnsFanOutIT {
     assertEquals(narrowAssets, ownsOfOnlyListedUser(narrowGroup));
     assertEquals(wideAssets, ownsOfOnlyListedUser(wideGroup));
 
-    int narrow = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedUser(narrowGroup));
-    int wide = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedUser(wideGroup));
+    int narrow = coldReadsOfOwnedAssets(narrowAssets, () -> ownsOfOnlyListedUser(narrowGroup));
+    int wide = coldReadsOfOwnedAssets(wideAssets, () -> ownsOfOnlyListedUser(wideGroup));
 
+    assertTrue(narrow > 0, "The counter must observe the reads of the owned assets");
     assertEquals(
         narrow,
         wide,
@@ -165,18 +167,26 @@ class TeamUserOwnsFanOutIT {
   }
 
   /**
-   * Counts reads of the owned assets' table for one listing, with the entity cache empty. The
-   * cache drops an entry 30 seconds after loading it, so a Teams page visit normally finds it
-   * cold; a warm cache would also hide a per-asset read entirely.
+   * Counts reads of the owned assets' table for one listing, with those assets out of the entity
+   * cache. The cache drops an entry 30 seconds after loading it, so a Teams page visit normally
+   * finds it cold; a warm cache would also hide a per-asset read entirely.
    */
-  private static int coldReadsOfOwnedAssets(Supplier<Set<UUID>> listing) {
+  private static int coldReadsOfOwnedAssets(Set<UUID> assets, Supplier<Set<UUID>> listing) {
     // Warm the auth caches so the count reflects the listing itself.
     listing.get();
-    EntityRepository.CACHE_WITH_ID.invalidateAll();
+    assets.forEach(
+        id -> EntityRepository.CACHE_WITH_ID.invalidate(new ImmutablePair<>(Entity.CONTAINER, id)));
     try (SqlQueryCounter counter =
-        SqlQueryCounter.forRequests(Entity.getJdbi(), OWNED_ASSET_TABLE)) {
+        SqlQueryCounter.forRequests(Entity.getJdbi(), OWNED_ASSET_TABLE, boundToAnyOf(assets))) {
       listing.get();
       return counter.count();
     }
+  }
+
+  private static Predicate<StatementContext> boundToAnyOf(Set<UUID> assets) {
+    return statement -> {
+      final String bound = statement.getBinding().toString();
+      return assets.stream().anyMatch(id -> bound.contains(id.toString()));
+    };
   }
 }
