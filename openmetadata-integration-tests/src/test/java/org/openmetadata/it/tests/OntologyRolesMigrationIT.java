@@ -6,12 +6,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -26,7 +27,8 @@ import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
  * Exercises the 2.1.0 step that gives the DataSteward role of an installed catalog the ontology
  * policies, against the real database.
  */
-@Isolated("detaches policies from the shared DataSteward role")
+// detaches policies from the shared DataSteward role
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyRolesMigrationIT {
   private static final List<String> ONTOLOGY_POLICIES =

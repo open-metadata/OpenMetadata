@@ -31,6 +31,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -43,6 +44,7 @@ import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
@@ -87,7 +89,8 @@ import org.openmetadata.sdk.network.RequestOptions;
  * one. Within this class the tests also run {@code SAME_THREAD} because IntakeForm is
  * singleton-per-entityType — parallel methods would collide on the uniqueness constraint.
  */
-@Isolated("IntakeForms apply server-wide per entity type; serialize with all other ITs")
+// IntakeForms apply server-wide per entity type; serialize with all other ITs
+@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class IntakeFormResourceIT {

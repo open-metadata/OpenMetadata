@@ -24,14 +24,15 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
@@ -53,7 +54,8 @@ import org.openmetadata.service.jdbi3.EntityRepository;
  * {@code SqlQueryCounter.forRequests} decorates the application-wide SQL logger and matches any
  * in-flight request, so this class has to run alone.
  */
-@Isolated("Decorates the application's SQL logger to count statements for one request")
+// Decorates the application's SQL logger to count statements for one request
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class TeamUserOwnsFanOutIT {
 

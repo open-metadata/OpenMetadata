@@ -9,13 +9,14 @@ import static org.openmetadata.it.tests.ConnectionSecretsMigrationFixtures.write
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.automations.CreateWorkflow;
@@ -36,7 +37,8 @@ import org.openmetadata.service.secrets.SecretsManagerUpdateService;
  * A soft-deleted service or Test Connection workflow can be restored, so {@code migrate}
  * re-encrypts the secrets it still holds in plain text.
  */
-@Isolated("Runs migrate's secrets update over every stored service and workflow")
+// Runs migrate's secrets update over every stored service and workflow
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class SecretsManagerUpdateSoftDeletedIT {
   private static final String PLAIN = "soft-deleted-plain-password";

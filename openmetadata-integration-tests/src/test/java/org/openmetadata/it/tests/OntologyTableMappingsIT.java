@@ -44,13 +44,14 @@ import java.util.stream.IntStream;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -85,7 +86,8 @@ import org.slf4j.LoggerFactory;
  * person who may not read the working draft. It also counts the statements of a read of 300 classes
  * with 600 bindings, and changes a binding while the read is in flight.
  */
-@Isolated("Counts SQL statements and writes bindings in the middle of a read")
+// Counts SQL statements and writes bindings in the middle of a read
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   private static final URI CUSTOMER = URI.create("urn:Customer");

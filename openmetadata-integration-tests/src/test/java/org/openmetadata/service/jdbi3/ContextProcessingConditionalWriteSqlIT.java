@@ -12,9 +12,10 @@ import java.util.UUID;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.Article;
@@ -29,7 +30,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
-@Isolated("replaces the static Entity collection DAO and the page/contextFile repositories")
+// replaces the static Entity collection DAO and the page/contextFile repositories
+@Tag(TestTags.SERIAL)
 class ContextProcessingConditionalWriteSqlIT {
   private CollectionDAO originalDao;
   private EntityRepository<Page> originalPageRepository;

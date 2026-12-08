@@ -24,12 +24,14 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.auth.PersonalAccessToken;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.security.credentials.CredentialSourceTestSupport;
@@ -50,7 +52,7 @@ import org.testcontainers.DockerClientFactory;
  * name cache lives 60 s and the test pauses within seconds of filling it). So a 200 for the session
  * token shows the 503s are the credential check and nothing else.
  */
-@Isolated
+@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialDatabaseOutageIT {
   private static final Duration MARGIN = Duration.ofSeconds(3);

@@ -25,6 +25,7 @@ import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.entity.data.Metric;
 
@@ -41,7 +42,7 @@ import org.openmetadata.schema.entity.data.Metric;
  * {@code CsvAsyncJobResourceIT#test_exportResultIsInTheJobRowAndNotOnLocalDisk} is the test that
  * pins that down, by asserting no node-local file is produced at all.
  */
-@Tag("multi-node")
+@Tag(TestTags.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class CsvExportMultiNodeIT {
 
