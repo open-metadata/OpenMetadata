@@ -520,7 +520,7 @@
       "count": 1
     },
     "om-playwright/no-positional-locator": {
-      "count": 31
+      "count": 30
     }
   },
   "playwright/e2e/Features/SSOTestLogin.spec.ts": {
