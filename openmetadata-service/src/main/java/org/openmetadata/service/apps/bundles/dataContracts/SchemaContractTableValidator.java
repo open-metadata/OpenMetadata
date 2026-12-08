@@ -110,7 +110,10 @@ public final class SchemaContractTableValidator {
     List<EntityError> failures = new ArrayList<>();
     String after = null;
     do {
-      ResultList<Table> page = tableRepository.listAfter(null, fields, filter, PAGE_SIZE, after);
+      // Keyset paging without a total: counting the schema's tables on every page grows with the
+      // square of their number.
+      ResultList<Table> page =
+          tableRepository.listAfterKeyset(filter, PAGE_SIZE, after, 0, false, fields);
       Outcome pageOutcome = validatePage(schemaContract, tablesIn(page.getData(), scope), user);
       onPage.accept(pageOutcome);
       processed += pageOutcome.processed();

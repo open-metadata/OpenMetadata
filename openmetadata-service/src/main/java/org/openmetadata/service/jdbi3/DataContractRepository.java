@@ -279,6 +279,23 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     super.postUpdate(original, updated);
     unlinkForeignTestSuite(original, updated);
     postCreateOrUpdate(updated);
+    if (isNoLongerInherited(original, updated)) {
+      DataContractInheritedResultsCleanup.removeInBackground(updated);
+    }
+  }
+
+  @Override
+  protected void postDelete(DataContract entity, boolean hardDelete) {
+    super.postDelete(entity, hardDelete);
+    if (entity.getEntityStatus() == EntityStatus.APPROVED) {
+      DataContractInheritedResultsCleanup.removeInBackground(entity);
+    }
+  }
+
+  // A parent contract that leaves Approved is no longer inherited by its assets.
+  private static boolean isNoLongerInherited(DataContract original, DataContract updated) {
+    return original.getEntityStatus() == EntityStatus.APPROVED
+        && updated.getEntityStatus() != EntityStatus.APPROVED;
   }
 
   /**
@@ -1847,6 +1864,14 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     return merged;
   }
 
+  /**
+   * Whether a stored contract only holds results: nobody has reviewed it and it adds no rules or
+   * terms of its own, like the contract validation stores for an asset that inherits one.
+   */
+  public static boolean holdsOnlyResults(DataContract contract) {
+    return onlyHoldsInheritedTerms(contract);
+  }
+
   private static boolean onlyHoldsInheritedTerms(DataContract contract) {
     return isUnreviewed(contract.getEntityStatus())
         && !definesOwnRules(contract)
@@ -1880,6 +1905,11 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   public boolean isGovernedBy(EntityInterface<?> entity, DataContract parentContract) {
     DataContract inherited = getInheritableContract(entity);
     return inherited != null && inherited.getId().equals(parentContract.getId());
+  }
+
+  /** The approved parent contract {@code entity} inherits, if any. */
+  public Optional<DataContract> findInheritableContract(EntityInterface<?> entity) {
+    return Optional.ofNullable(getInheritableContract(entity));
   }
 
   /**

@@ -1,9 +1,9 @@
 # An inherited data contract carries its approved parent's status
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial)
+- **Revisions:** v1 2026-10-30 (initial); v2 2026-12-08 (results re-checked only on change, removed with their parent, keyset paging)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`
+- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `DataContractValidationAppIT.aLaterRunLeavesAnUnchangedTablesResultAloneAndReRunsAChangedOne`, `DataContractValidationAppIT.deletingTheSchemaContractRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.movingTheSchemaContractOutOfApprovedRemovesTheResultsContractsOfItsTables`, `DataContractValidationAppIT.aResultsContractGivenRulesOfItsOwnIsKeptWhenTheSchemaContractGoes`, `DataContractValidationAppIT.anAssetRemovedFromItsDataProductLosesItsResultsContractOnTheNextRun`, `ResultsContractFreshnessTest`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`
 - **Related:** #36658, supersedes ADR:2026-10-19-a-table-inherits-its-schemas-approved-data-contract
 
 ## Context
@@ -37,6 +37,19 @@ database schema's contract when it is **Approved**. The two are never merged wit
   contract of its own gets one to hold its results, as validating a Data Product asset already
   did. Tables are read 100 at a time per schema; a table in a Data Product with an approved
   contract is left to that contract.
+- The app re-checks a contract that only holds an asset's results when something it depends on
+  changed after its latest result: the asset, the parent contract, or (for a table) its schema,
+  whose owners and tags the table inherits. A parent with an SLA is re-checked every run, since
+  freshness depends on time, and every result is re-checked once it is older than 7 days, which
+  also catches changes those timestamps cannot see (a changed owner team, a changed column
+  profile). An unchanged catalog writes no new results.
+- A contract that only holds an asset's results (unreviewed status, no rules or terms of its own)
+  is deleted when its asset stops inheriting a contract: in the background when the parent
+  contract is deleted or leaves Approved, and on the app's next run when the asset leaves the
+  Data Product or schema. One a user gave rules, terms or a status of their own is kept.
+- The app and the cleanup page contracts and tables by keyset without a total; a count on every
+  page grows with the square of the catalog (10k tables in one schema: 110 counts over 1.1M rows
+  per run).
 - A contract lookup by entity id is indexed (`idx_data_contract_entity_entity_id`, 2.1.2), so the
   per-table work above does not grow with the number of stored contracts.
 - System jobs read a Data Product's assets from search with a system scope
@@ -48,8 +61,10 @@ database schema's contract when it is **Approved**. The two are never merged wit
 An approved schema or Data Product contract shows as Approved, and as inherited, on every asset it
 governs, before and after validation, and every such asset is validated on each app run and by
 Run now on the parent. Each
-governed table gets one stored contract to hold its results; when the parent contract stops being
-Approved, those stay behind as the tables' own Draft contracts. The view and the stored contract
+governed table gets one stored contract to hold its results, and loses it when it stops inheriting
+a contract. A run costs a few indexed reads per governed asset and writes results only for the
+assets that changed, so it grows linearly with the catalog; the first run after a schema contract
+is approved validates every table once. The view and the stored contract
 can differ in status and description, so
 any client that patches a contract must read the stored one. `RuleEngine` applies a contract's
 semantics when the effective status is Approved; no write path enables that enforcement today. If

@@ -239,9 +239,141 @@ public class DataContractValidationAppIT {
     assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
   }
 
-  /** An approved contract on the table's schema that requires one owner; the table has none. */
-  private static void schemaContract(TestNamespace ns, Table table, EntityStatus status) {
+  @Test
+  void aLaterRunLeavesAnUnchangedTablesResultAloneAndReRunsAChangedOne(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    schemaContract(ns, table, EntityStatus.APPROVED);
+    runApp();
+    DataContract stored = storedContractOf(table);
+    String firstResult = latestResultIdOf(stored);
+
+    runApp();
+    assertEquals(firstResult, latestResultIdOf(stored), "nothing changed, so no new result");
+
     SdkClients.adminClient()
+        .tables()
+        .update(
+            table.getId().toString(),
+            SdkClients.adminClient()
+                .tables()
+                .get(table.getId().toString())
+                .withDescription("Changed after the last run"));
+    runApp();
+    assertNotEquals(firstResult, latestResultIdOf(stored), "a changed table is re-checked");
+  }
+
+  @Test
+  void deletingTheSchemaContractRemovesTheResultsContractsOfItsTables(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    DataContract parent = schemaContract(ns, table, EntityStatus.APPROVED);
+    runApp();
+    storedContractOf(table);
+
+    SdkClients.adminClient()
+        .dataContracts()
+        .delete(parent.getId().toString(), Map.of("hardDelete", "true"));
+
+    awaitNoContractOn(table);
+  }
+
+  @Test
+  void movingTheSchemaContractOutOfApprovedRemovesTheResultsContractsOfItsTables(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    DataContract parent = schemaContract(ns, table, EntityStatus.APPROVED);
+    runApp();
+    storedContractOf(table);
+
+    SdkClients.adminClient()
+        .dataContracts()
+        .update(
+            parent.getId().toString(),
+            SdkClients.adminClient()
+                .dataContracts()
+                .get(parent.getId().toString())
+                .withEntityStatus(EntityStatus.DRAFT));
+
+    awaitNoContractOn(table);
+  }
+
+  @Test
+  void aResultsContractGivenRulesOfItsOwnIsKeptWhenTheSchemaContractGoes(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    DataContract parent = schemaContract(ns, table, EntityStatus.APPROVED);
+    runApp();
+    DataContract stored = storedContractOf(table);
+    SdkClients.adminClient()
+        .dataContracts()
+        .update(
+            stored.getId().toString(),
+            SdkClients.adminClient()
+                .dataContracts()
+                .get(stored.getId().toString())
+                .withSemantics(List.of(HAS_ONE_OWNER)));
+
+    SdkClients.adminClient()
+        .dataContracts()
+        .delete(parent.getId().toString(), Map.of("hardDelete", "true"));
+    runApp();
+
+    assertEquals(stored.getId(), storedContractOf(table).getId());
+  }
+
+  @Test
+  void anAssetRemovedFromItsDataProductLosesItsResultsContractOnTheNextRun(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table asset = assetOfDataProductWithContract(ns, EntityStatus.APPROVED);
+    runApp();
+    storedContractOf(asset);
+
+    Table withoutProduct =
+        SdkClients.adminClient().tables().get(asset.getId().toString(), "domains,dataProducts");
+    withoutProduct.setDataProducts(List.of());
+    SdkClients.adminClient().tables().update(asset.getId().toString(), withoutProduct);
+    runApp();
+
+    awaitNoContractOn(asset);
+  }
+
+  /** The contract stored on {@code table} to hold its results; fails if there is none. */
+  private static DataContract storedContractOf(Table table) {
+    DataContract contract =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    assertNotEquals(Boolean.TRUE, contract.getInherited(), "the run stores a contract for results");
+    return contract;
+  }
+
+  private static String latestResultIdOf(DataContract stored) {
+    return SdkClients.adminClient()
+        .dataContracts()
+        .getLatestResult(stored.getId())
+        .getId()
+        .toString();
+  }
+
+  private static void awaitNoContractOn(Table table) {
+    Awaitility.await("no contract left on " + table.getName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              OpenMetadataException missing =
+                  assertThrows(
+                      OpenMetadataException.class,
+                      () ->
+                          SdkClients.adminClient()
+                              .dataContracts()
+                              .getByEntityId(table.getId(), "table"));
+              assertEquals(404, missing.getStatusCode());
+            });
+  }
+
+  /** An approved contract on the table's schema that requires one owner; the table has none. */
+  private static DataContract schemaContract(TestNamespace ns, Table table, EntityStatus status) {
+    return SdkClients.adminClient()
         .dataContracts()
         .create(
             new CreateDataContract()
