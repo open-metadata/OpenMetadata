@@ -101,7 +101,7 @@ export const GlobalSettingItem = ({
   };
 
   return (
-    <div className="d-flex items-center justify-between p-y-xs global-settings-item tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
+    <div className="d-flex items-center justify-between p-y-xs global-settings-item tw:min-w-0 tw:flex-1 tw:text-(length:--tw-text-sm) tw:font-medium">
       <Typography data-testid="global-setting-label">{label}</Typography>
 
       {isEditing ? (

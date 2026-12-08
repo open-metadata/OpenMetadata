@@ -61,9 +61,9 @@ const AppInstallVerifyCard = ({
           className="tw:w-44 tw:gap-0 app-card-divider"
           label={
             <CheckCircle
-              className="tw:size-6 tw:shrink-0"
+              className="tw:shrink-0"
               color={LIGHT_GREEN_COLOR}
-              size={14}
+              size={24}
             />
           }
         />

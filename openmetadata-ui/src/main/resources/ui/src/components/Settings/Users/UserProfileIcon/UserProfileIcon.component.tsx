@@ -286,7 +286,7 @@ export const UserProfileIcon = () => {
             width="40"
           />
         )}
-        <div className="name-persona-container tw:flex tw:max-w-30 tw:flex-col tw:text-left tw:text-(length:--text-sm) tw:leading-5">
+        <div className="name-persona-container tw:flex tw:max-w-30 tw:flex-col tw:text-left tw:text-(length:--tw-text-sm) tw:leading-5">
           <Tooltip
             arrow
             excludeTriggerFromTabOrder

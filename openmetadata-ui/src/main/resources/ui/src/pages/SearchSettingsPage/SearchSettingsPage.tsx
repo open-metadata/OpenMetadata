@@ -15,6 +15,7 @@ import {
   AccordionHeader,
   AccordionItem,
   AccordionPanel,
+  Badge,
   Box,
   Button,
   Grid,
@@ -116,9 +117,13 @@ const SearchBoostsSection = ({
                     <Typography className="text-sm font-semibold m-0 tw:text-primary">
                       {t('label.term-boost')}
                     </Typography>
-                    <Typography className="count-label tw:rounded-2xl tw:bg-utility-brand-50 tw:px-2 tw:py-0.5 tw:text-sm tw:font-medium tw:text-utility-brand-700">
+                    <Badge
+                      className="count-label"
+                      color="brand"
+                      size="sm"
+                      type="pill-color">
                       {searchConfig?.globalSettings?.termBoosts?.length ?? 0}
-                    </Typography>
+                    </Badge>
                   </Box>
                 </Box>
               </AccordionHeader>
@@ -167,10 +172,14 @@ const SearchBoostsSection = ({
                     <Typography className="text-sm font-semibold m-0 tw:text-primary">
                       {t('label.field-value-boost')}
                     </Typography>
-                    <Typography className="count-label tw:rounded-2xl tw:bg-utility-brand-50 tw:px-2 tw:py-0.5 tw:text-sm tw:font-medium tw:text-utility-brand-700">
+                    <Badge
+                      className="count-label"
+                      color="brand"
+                      size="sm"
+                      type="pill-color">
                       {searchConfig?.globalSettings?.fieldValueBoosts?.length ??
                         0}
-                    </Typography>
+                    </Badge>
                   </Box>
                 </Box>
               </AccordionHeader>
@@ -597,7 +606,9 @@ const SearchSettingsPage = () => {
             className="layout-row p-x-xs global-settings-cards-container tw:-mx-2.5 tw:-mt-2.5 tw:mb-2 tw:gap-5"
             wrap="wrap">
             <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
-              <Typography className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
+              <Typography
+                className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1"
+                weight="medium">
                 {t('label.enable-roles-polices-in-search')}
               </Typography>
               <Toggle
@@ -616,7 +627,9 @@ const SearchSettingsPage = () => {
               />
             </Box>
             <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
-              <Typography className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1 tw:text-(length:--text-sm) tw:font-medium">
+              <Typography
+                className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1"
+                weight="medium">
                 {t('label.enable-entity', {
                   entity: t('label.column-indexing'),
                 })}

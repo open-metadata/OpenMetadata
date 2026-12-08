@@ -727,7 +727,10 @@ const EntitySearchSettings = () => {
           style={getLayoutGutter(12, 12)}
           wrap="wrap">
           <Box className="layout-column tw:block" style={{ flex: 'auto' }}>
-            <Typography className="ranking-stage-title tw:text-md tw:font-medium tw:text-primary">
+            <Typography
+              className="ranking-stage-title tw:text-primary"
+              size="text-md"
+              weight="medium">
               {stageName ? startCase(stageName) : t('label.no-data')}
             </Typography>
           </Box>
@@ -751,7 +754,9 @@ const EntitySearchSettings = () => {
         {stage.purpose && (
           <Typography
             as="p"
-            className="ranking-stage-purpose tw:mt-2 tw:mb-3.5 tw:text-sm tw:leading-5.5 tw:text-tertiary">
+            className="ranking-stage-purpose tw:mt-2 tw:mb-3.5 tw:leading-5.5"
+            color="secondary"
+            size="text-sm">
             {stage.purpose}
           </Typography>
         )}
@@ -764,7 +769,8 @@ const EntitySearchSettings = () => {
             </Typography>
             <Typography
               as="p"
-              className="ranking-stage-value tw:m-0 tw:text-sm tw:leading-5.5 tw:text-primary">
+              className="ranking-stage-value tw:m-0 tw:leading-5.5 tw:text-primary"
+              size="text-sm">
               {matchType}
             </Typography>
           </Grid.Item>

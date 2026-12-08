@@ -68,13 +68,17 @@ const SettingItemCard = ({
           )}
         </div>
         <div className="setting-card-content tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2 tw:leading-5">
-          <Typography className="setting-card-title font-semibold tw:text-secondary">
+          <Typography
+            className="setting-card-title tw:text-secondary"
+            weight="semibold">
             {data.category ?? data.label}
           </Typography>
           <Typography
             as="p"
-            className="setting-card-description font-normal text-sm tw:mb-0 tw:text-secondary"
-            ellipsis={{ rows: 2 }}>
+            className="setting-card-description tw:mb-0 tw:text-secondary"
+            ellipsis={{ rows: 2 }}
+            size="text-sm"
+            weight="regular">
             {data.description}
           </Typography>
         </div>
