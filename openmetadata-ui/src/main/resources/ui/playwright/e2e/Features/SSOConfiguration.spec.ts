@@ -129,7 +129,7 @@ test.describe('SSO Configuration Tests', () => {
       await verifyProviderFields(page, SSO_COMMON_FIELDS);
 
       // Verify OIDC specific fields with OIDC prefix in labels
-      await page.getByText(/advanced config/i).click();
+      await page.getByRole('button', { name: /advanced config/i }).click();
 
       for (const field of OIDC_COMMON_FIELDS) {
         const fieldElement = page.getByLabel(field);
@@ -156,7 +156,7 @@ test.describe('SSO Configuration Tests', () => {
       await verifyProviderFields(page, SSO_COMMON_FIELDS);
 
       // Verify OIDC specific fields with OIDC prefix in labels
-      await page.getByText(/advanced config/i).click();
+      await page.getByRole('button', { name: /advanced config/i }).click();
 
       const oidcFields = [...OIDC_COMMON_FIELDS, 'OIDC Tenant'];
 
@@ -185,7 +185,7 @@ test.describe('SSO Configuration Tests', () => {
       await verifyProviderFields(page, SSO_COMMON_FIELDS);
 
       // Verify OIDC specific fields with OIDC prefix in labels
-      await page.getByText(/advanced config/i).click();
+      await page.getByRole('button', { name: /advanced config/i }).click();
 
       const oidcFields = [...OIDC_COMMON_FIELDS, 'OIDC Tenant'];
 
@@ -455,7 +455,9 @@ test.describe('SSO Configuration Tests', () => {
 
       await expect(advancedConfigCollapse).toBeVisible();
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
 
       await expect(advancedConfigHeader).toBeVisible();
     });
@@ -465,7 +467,9 @@ test.describe('SSO Configuration Tests', () => {
     }) => {
       await selectSSOProvider(page, 'google');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
 
       await advancedConfigHeader.click();
 
@@ -519,7 +523,9 @@ test.describe('SSO Configuration Tests', () => {
     }) => {
       await selectSSOProvider(page, 'google');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
 
       await advancedConfigHeader.click();
 
@@ -612,20 +618,19 @@ test.describe('SSO Configuration Tests', () => {
       }
     });
 
-    test('should hide clientAuthenticationMethod for Auth0 provider', async ({
+    test('should show clientAuthenticationMethod as read-only for Auth0 provider', async ({
       page,
     }) => {
       await selectSSOProvider(page, 'auth0');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      await page.getByRole('button', { name: /advanced config/i }).click();
 
-      await advancedConfigHeader.click();
-
-      const clientAuthMethodField = page.locator(
-        '[id*="clientAuthenticationMethod"]'
-      );
-
-      await expect(clientAuthMethodField).not.toBeVisible();
+      await expect(
+        page.getByRole('combobox', { name: /oidc client authentication/i })
+      ).toBeDisabled();
+      await expect(
+        page.getByText('Set automatically for this provider.')
+      ).toBeVisible();
     });
 
     test('should show clientAuthenticationMethod for Okta provider', async ({
@@ -633,24 +638,23 @@ test.describe('SSO Configuration Tests', () => {
     }) => {
       await selectSSOProvider(page, 'okta');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
 
       await advancedConfigHeader.click();
 
-      const clientAuthMethodField = page.locator(
-        '[id*="clientAuthenticationMethod"]'
-      );
-      const fieldCount = await clientAuthMethodField.count();
-
-      if (fieldCount > 0) {
-        await expect(clientAuthMethodField.first()).toBeVisible();
-      }
+      await expect(
+        page.getByRole('combobox', { name: /oidc client authentication/i })
+      ).toBeEnabled();
     });
 
     test('should hide tenant field for Auth0 provider', async ({ page }) => {
       await selectSSOProvider(page, 'auth0');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
 
       await advancedConfigHeader.click();
 
@@ -686,7 +690,9 @@ test.describe('SSO Configuration Tests', () => {
     }) => {
       await selectSSOProvider(page, 'google');
 
-      const advancedConfigHeader = page.getByText(/advanced config/i);
+      const advancedConfigHeader = page.getByRole('button', {
+        name: /advanced config/i,
+      });
       const advancedConfigPanel = page.locator(
         '.sso-advanced-properties-collapse .ant-collapse-item'
       );
