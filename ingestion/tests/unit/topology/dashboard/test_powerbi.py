@@ -2841,12 +2841,28 @@ class PowerBIUnitTest(TestCase):
         mock_context.dashboard_service = "test_powerbi_service"
         self.powerbi.context.get = MagicMock(return_value=mock_context)
 
+        other_entity = DashboardDataModel(
+            name="other", id=uuid.uuid4(), dataModelType=DataModelType.PowerBIDataModel.value, columns=[]
+        )
+
+        # Every id resolves, so only the relation type keeps the hidden staging lakehouse out
         with patch.object(
             OpenMetadata,
             "get_by_name",
-            side_effect=lambda entity, fqn: dataflow_entity if fqn.endswith(".gen2-df-1") else None,
+            side_effect=lambda entity, fqn: dataflow_entity if fqn.endswith(".gen2-df-1") else other_entity,
         ):
             results = list(self.powerbi.create_dataset_upstream_dataflow_lineage(model, model_entity))
 
         edges = [(r.right.edge.fromEntity.id, r.right.edge.toEntity.id) for r in results]
         assert edges == [(dataflow_entity.id, model_entity.id)]
+
+    def test_fabric_dataflow_owner_from_artifact_access_right(self):
+        """Users of a Dataflow Gen2 with CI/CD carry artifactUserAccessRight, not dataflowUserAccessRight"""
+        dataflow = Group(**SCAN_WORKSPACE_WITH_FABRIC_DATAFLOW).fabric_dataflows[0]
+        owner = EntityReferenceList(root=[EntityReference(id=uuid.uuid4(), name="owner", type="user")])
+        self.powerbi.source_config.includeOwners = True
+
+        with patch.object(self.powerbi.metadata, "get_reference_by_email", return_value=owner):
+            owners = self.powerbi.get_owner_ref(dashboard_details=dataflow)
+
+        assert [ref.name for ref in owners.root] == ["owner"]

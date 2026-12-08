@@ -86,7 +86,8 @@ HTTP_TOO_MANY_REQUESTS = 429
 
 # Dataflow Gen2 with CI/CD is a Fabric item: its definition is only readable through the
 # Fabric REST API, which accepts the Power BI token (both are the same Entra resource).
-# ponytail: public cloud only; derive it from apiURL once a sovereign-cloud tenant needs it.
+# ponytail: public cloud only; map sovereign-cloud apiURLs to their Fabric hosts once a tenant needs it.
+PUBLIC_POWERBI_API_URL = "https://api.powerbi.com"
 FABRIC_API_URL = "https://api.fabric.microsoft.com"
 HTTP_ACCEPTED = 202
 FABRIC_OPERATION_MAX_POLLS = 30
@@ -768,6 +769,13 @@ class PowerBiApiClient:
         """Read the M document of a Dataflow Gen2 with CI/CD, which the admin export API rejects
         API doc: https://learn.microsoft.com/en-us/rest/api/fabric/dataflow/items/get-dataflow-definition
         """
+        if clean_uri(self.config.apiURL or PUBLIC_POWERBI_API_URL) != PUBLIC_POWERBI_API_URL:
+            logger.warning(
+                f"Skipping the definition of Dataflow Gen2 {dataflow_id}: it is read through the Fabric API,"
+                f" which is supported only with the public cloud API URL {PUBLIC_POWERBI_API_URL},"
+                f" not {self.config.apiURL}"
+            )
+            return None
         path = f"/workspaces/{workspace_id}/dataflows/{dataflow_id}/getDefinition"
         try:
             logger.debug(f"Calling the Fabric API({FABRIC_API_URL}/v1{path}) to get the dataflow definition")
