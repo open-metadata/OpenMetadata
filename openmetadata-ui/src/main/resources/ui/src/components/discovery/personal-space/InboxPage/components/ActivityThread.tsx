@@ -50,6 +50,7 @@ import CommentComposer, {
   CommentEditForm,
 } from '../../../../common/CommentComposer/CommentComposer';
 import { formatActivityTime, INBOX_MESSAGE_CLASS } from '../inbox.utils';
+import { useConfirmDelete } from '../useConfirmDelete';
 import { useFeedDeleteAccess } from '../useFeedDeleteAccess';
 import AuthorPopover from './AuthorPopover';
 
@@ -109,8 +110,6 @@ const ReplyRow = ({
   const canDelete = canDeleteFeedPost(currentUser, deleteAccess, reply.author);
 
   const [isEditing, setIsEditing] = useState(false);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleEditSave = useCallback(
     async (message: string) => {
@@ -129,19 +128,12 @@ const ReplyRow = ({
     [reply, threadId, onChanged]
   );
 
-  const handleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    try {
+  const { requestDelete, modalProps } = useConfirmDelete(
+    useCallback(async () => {
       await deleteConversationReply(threadId, reply.id);
       onChanged();
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      // Close on failure too — retry clicks stack identical error toasts.
-      setShowDeleteDialog(false);
-      setIsDeleting(false);
-    }
-  }, [reply.id, threadId, onChanged]);
+    }, [reply.id, threadId, onChanged])
+  );
 
   const handleReaction = useCallback(
     async (reactionType: ReactionType, operation: ReactionOperation) => {
@@ -200,7 +192,7 @@ const ReplyRow = ({
                   icon={Trash01}
                   size="lg"
                   tooltip={t('label.delete')}
-                  onClick={() => setShowDeleteDialog(true)}
+                  onClick={requestDelete}
                 />
               )}
             </Box>
@@ -227,11 +219,8 @@ const ReplyRow = ({
 
       <DeleteModal
         entityTitle={t('label.comment')}
-        isDeleting={isDeleting}
         message={t('message.confirm-delete-message')}
-        open={showDeleteDialog}
-        onCancel={() => setShowDeleteDialog(false)}
-        onDelete={handleDelete}
+        {...modalProps}
       />
     </Box>
   );

@@ -36,7 +36,7 @@ function SummaryListItem({
       data-testid="summary-list-item"
       key={entityDetails.name}
       span={24}>
-      <div className="summary-list-item-container">
+      <div className="summary-list-item-container tw:mb-4 tw:rounded-xl tw:bg-primary_alt tw:p-4">
         <Grid className="layout-row layout-grid" style={getLayoutGutter(0, 8)}>
           <Grid.Item
             className="layout-column d-flex items-baseline"
