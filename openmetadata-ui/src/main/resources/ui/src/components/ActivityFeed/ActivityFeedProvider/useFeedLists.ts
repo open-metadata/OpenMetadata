@@ -519,15 +519,16 @@ export const updateCachedConversations = (
 /** Reads a list's next page once its end scrolls into view. */
 export const useLoadMoreWhenInView = (
   {
+    error,
     hasMore,
     isBusy,
     loadMore,
-  }: Pick<FeedList<unknown>, 'hasMore' | 'isBusy' | 'loadMore'>,
+  }: Pick<FeedList<unknown>, 'error' | 'hasMore' | 'isBusy' | 'loadMore'>,
   isInView: boolean
 ) => {
   useEffect(() => {
-    if (isInView && hasMore && !isBusy) {
+    if (isInView && hasMore && !isBusy && !error) {
       loadMore();
     }
-  }, [hasMore, isBusy, isInView, loadMore]);
+  }, [error, hasMore, isBusy, isInView, loadMore]);
 };
