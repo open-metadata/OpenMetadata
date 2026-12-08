@@ -201,106 +201,134 @@ test.describe(
     });
 
     test.describe('Positive - View Results', () => {
-      test('User with TEST_CASE.VIEW_ALL can view test case and results in UI', async ({
-        viewResultsPage,
-      }) => {
-        await visitProfilerPage(viewResultsPage, table);
-        await expect(viewResultsPage.getByTestId(testCaseName)).toBeVisible();
+      test(
+        'User with TEST_CASE.VIEW_ALL can view test case and results in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitProfilerPage(viewResultsPage, table);
+          await expect(viewResultsPage.getByTestId(testCaseName)).toBeVisible();
 
-        await visitTestCaseDetailsPage(viewResultsPage);
-        await expect(
-          viewResultsPage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
-      });
-
-      test('User with TEST_CASE.VIEW_ALL can view test RESULT CONTENT in UI', async ({
-        viewResultsPage,
-      }) => {
-        await visitTestCaseDetailsPage(viewResultsPage);
-        const resultContainer = viewResultsPage.getByTestId(
-          'test-case-result-tab-container'
-        );
-        await expect(resultContainer).toBeVisible();
-
-        const resultChart = viewResultsPage.getByTestId('chart-container');
-        if (await resultChart.first().isVisible()) {
-          await expect(resultChart.filter({ visible: true })).not.toHaveCount(
-            0
-          );
+          await visitTestCaseDetailsPage(viewResultsPage);
+          await expect(
+            viewResultsPage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
         }
-      });
+      );
 
-      test('User with TABLE.VIEW_TESTS can view test case and results in UI (alternative)', async ({
-        tableEditResultsPage,
-      }) => {
-        await visitProfilerPage(tableEditResultsPage, table);
-        await expect(
-          tableEditResultsPage.getByTestId(testCaseName)
-        ).toBeVisible();
+      test(
+        'User with TEST_CASE.VIEW_ALL can view test RESULT CONTENT in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitTestCaseDetailsPage(viewResultsPage);
+          const resultContainer = viewResultsPage.getByTestId(
+            'test-case-result-tab-container'
+          );
+          await expect(resultContainer).toBeVisible();
 
-        await visitTestCaseDetailsPage(tableEditResultsPage);
-        await expect(
-          tableEditResultsPage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
-      });
+          const resultChart = viewResultsPage.getByTestId('chart-container');
+          if (await resultChart.first().isVisible()) {
+            await expect(resultChart.filter({ visible: true })).not.toHaveCount(
+              0
+            );
+          }
+        }
+      );
 
-      test('User with only TABLE.EDIT_TESTS (no TEST_CASE.VIEW_ALL) can still view results in UI via TABLE.VIEW_TESTS', async ({
-        tableEditResultsPage,
-      }) => {
-        await visitTestCaseDetailsPage(tableEditResultsPage);
-        await expect(
-          tableEditResultsPage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
-      });
+      test(
+        'User with TABLE.VIEW_TESTS can view test case and results in UI (alternative)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditResultsPage }) => {
+          await visitProfilerPage(tableEditResultsPage, table);
+          await expect(
+            tableEditResultsPage.getByTestId(testCaseName)
+          ).toBeVisible();
+
+          await visitTestCaseDetailsPage(tableEditResultsPage);
+          await expect(
+            tableEditResultsPage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
+        }
+      );
+
+      test(
+        'User with only TABLE.EDIT_TESTS (no TEST_CASE.VIEW_ALL) can still view results in UI via TABLE.VIEW_TESTS',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditResultsPage }) => {
+          await visitTestCaseDetailsPage(tableEditResultsPage);
+          await expect(
+            tableEditResultsPage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
+        }
+      );
     });
 
     test.describe('Positive - Edit Results', () => {
-      test('User with TEST_CASE.EDIT_ALL can see edit action on test case', async ({
-        editResultsPage,
-      }) => {
-        await visitProfilerPage(editResultsPage, table);
-        const actionDropdown = editResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          editResultsPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await editResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TEST_CASE.EDIT_ALL can see edit action on test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ editResultsPage }) => {
+          await visitProfilerPage(editResultsPage, table);
+          const actionDropdown = editResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            editResultsPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await editResultsPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with TABLE.EDIT_TESTS can see edit action on test case (alternative)', async ({
-        tableEditResultsPage,
-      }) => {
-        await visitProfilerPage(tableEditResultsPage, table);
-        const actionDropdown = tableEditResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          tableEditResultsPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await tableEditResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TABLE.EDIT_TESTS can see edit action on test case (alternative)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditResultsPage }) => {
+          await visitProfilerPage(tableEditResultsPage, table);
+          const actionDropdown = tableEditResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            tableEditResultsPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await tableEditResultsPage.keyboard.press('Escape');
+        }
+      );
     });
 
     test.describe('Positive - Delete Results', () => {
-      test('User with TABLE.DELETE + TEST_CASE.DELETE can see delete option for test case', async ({
-        deleteResultsPage,
-      }) => {
-        await visitProfilerPage(deleteResultsPage, table);
-        const actionDropdown = deleteResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          deleteResultsPage.getByTestId(`delete-${testCaseName}`)
-        ).toBeVisible();
-        await deleteResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TABLE.DELETE + TEST_CASE.DELETE can see delete option for test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ deleteResultsPage }) => {
+          await visitProfilerPage(deleteResultsPage, table);
+          const actionDropdown = deleteResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            deleteResultsPage.getByTestId(`delete-${testCaseName}`)
+          ).toBeVisible();
+          await deleteResultsPage.keyboard.press('Escape');
+        }
+      );
     });
 
     test.describe('Negative - Edit Results', () => {

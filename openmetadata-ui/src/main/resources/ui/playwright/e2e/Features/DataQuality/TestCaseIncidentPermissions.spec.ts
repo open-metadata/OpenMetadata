@@ -267,73 +267,101 @@ test.describe(
     });
 
     test.describe('Positive - View Incidents', () => {
-      test('User with TEST_CASE.VIEW_ALL can view incidents in UI', async ({
-        viewIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(viewIncidentsPage);
-        await expect(viewIncidentsPage.getByTestId('open-task')).toBeVisible();
-        await expect(
-          viewIncidentsPage.getByTestId('closed-task')
-        ).toBeVisible();
-        await expect(
-          viewIncidentsPage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
-      });
+      test(
+        'User with TEST_CASE.VIEW_ALL can view incidents in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ viewIncidentsPage }) => {
+          await visitTestCaseIncidentPage(viewIncidentsPage);
+          await expect(
+            viewIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          await expect(
+            viewIncidentsPage.getByTestId('closed-task')
+          ).toBeVisible();
+          await expect(
+            viewIncidentsPage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
+        }
+      );
 
-      test('User with TEST_CASE.VIEW_ALL can view incident CONTENT in UI', async ({
-        viewIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(viewIncidentsPage);
-        await expect(viewIncidentsPage.getByTestId('open-task')).toBeVisible();
-        await expect(
-          viewIncidentsPage.getByTestId('closed-task')
-        ).toBeVisible();
-        await expect(viewIncidentsPage.getByTestId('open-task')).toContainText(
-          /open/i
-        );
-        await expect(
-          viewIncidentsPage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
-      });
+      test(
+        'User with TEST_CASE.VIEW_ALL can view incident CONTENT in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ viewIncidentsPage }) => {
+          await visitTestCaseIncidentPage(viewIncidentsPage);
+          await expect(
+            viewIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          await expect(
+            viewIncidentsPage.getByTestId('closed-task')
+          ).toBeVisible();
+          await expect(
+            viewIncidentsPage.getByTestId('open-task')
+          ).toContainText(/open/i);
+          await expect(
+            viewIncidentsPage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
+        }
+      );
 
-      test('User with TABLE.VIEW_TESTS can view incidents in UI (alternative)', async ({
-        tableViewIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(tableViewIncidentsPage);
-        await expect(
-          tableViewIncidentsPage.getByTestId('open-task')
-        ).toBeVisible();
-        await expect(
-          tableViewIncidentsPage.getByTestId('closed-task')
-        ).toBeVisible();
-        await expect(
-          tableViewIncidentsPage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
-      });
+      test(
+        'User with TABLE.VIEW_TESTS can view incidents in UI (alternative)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ tableViewIncidentsPage }) => {
+          await visitTestCaseIncidentPage(tableViewIncidentsPage);
+          await expect(
+            tableViewIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          await expect(
+            tableViewIncidentsPage.getByTestId('closed-task')
+          ).toBeVisible();
+          await expect(
+            tableViewIncidentsPage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
+        }
+      );
     });
 
     test.describe('Positive - Edit Incidents', () => {
-      test('User with TEST_CASE.EDIT_ALL can see edit icon on incidents', async ({
-        editIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(editIncidentsPage);
-        await expect(editIncidentsPage.getByTestId('open-task')).toBeVisible();
-        const editIcon = editIncidentsPage.getByTestId('edit-resolution-icon');
-        await expect(editIcon.filter({ visible: true })).not.toHaveCount(0);
-      });
+      test(
+        'User with TEST_CASE.EDIT_ALL can see edit icon on incidents',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ editIncidentsPage }) => {
+          await visitTestCaseIncidentPage(editIncidentsPage);
+          await expect(
+            editIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          const editIcon = editIncidentsPage.getByTestId(
+            'edit-resolution-icon'
+          );
+          await expect(editIcon.filter({ visible: true })).not.toHaveCount(0);
+        }
+      );
 
-      test('User with TABLE.EDIT_TESTS can see edit icon on incidents (alternative)', async ({
-        tableEditIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(tableEditIncidentsPage);
-        await expect(
-          tableEditIncidentsPage.getByTestId('open-task')
-        ).toBeVisible();
-        const editIcon = tableEditIncidentsPage.getByTestId(
-          'edit-resolution-icon'
-        );
-        await expect(editIcon.filter({ visible: true })).not.toHaveCount(0);
-      });
+      test(
+        'User with TABLE.EDIT_TESTS can see edit icon on incidents (alternative)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditIncidentsPage }) => {
+          await visitTestCaseIncidentPage(tableEditIncidentsPage);
+          await expect(
+            tableEditIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          const editIcon = tableEditIncidentsPage.getByTestId(
+            'edit-resolution-icon'
+          );
+          await expect(editIcon.filter({ visible: true })).not.toHaveCount(0);
+        }
+      );
     });
 
     test.describe('Negative - Edit Incidents', () => {
@@ -388,38 +416,43 @@ test.describe(
         }
       );
 
-      test('Consumer-like user cannot see edit icon and cannot create/edit incidents', async ({
-        consumerLikePage,
-      }) => {
-        await visitTestCaseIncidentPage(consumerLikePage);
-        await expect(consumerLikePage.getByTestId('open-task')).toBeVisible();
-        await expect(
-          consumerLikePage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
+      test(
+        'Consumer-like user cannot see edit icon and cannot create/edit incidents',
+        migratedTo.split(
+          'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx',
+          'TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotCreateIncidentStatus_403'
+        ),
+        async ({ consumerLikePage }) => {
+          await visitTestCaseIncidentPage(consumerLikePage);
+          await expect(consumerLikePage.getByTestId('open-task')).toBeVisible();
+          await expect(
+            consumerLikePage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
 
-        const { apiContext } = await getApiContext(consumerLikePage);
-        const postRes = await apiContext.post(
-          '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
-          {
-            data: {
-              testCaseReference: testCaseFqn,
-              testCaseResolutionStatusType: 'Ack',
-            },
-          }
-        );
-        expect(postRes.status()).toBe(403);
-
-        if (incidentId) {
-          const patchRes = await apiContext.patch(
-            `/api/v1/dataQuality/testCases/testCaseIncidentStatus/${incidentId}`,
+          const { apiContext } = await getApiContext(consumerLikePage);
+          const postRes = await apiContext.post(
+            '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
             {
-              data: [{ op: 'add', path: '/severity', value: 'Severity4' }],
-              headers: { 'Content-Type': 'application/json-patch+json' },
+              data: {
+                testCaseReference: testCaseFqn,
+                testCaseResolutionStatusType: 'Ack',
+              },
             }
           );
-          expect(patchRes.status()).toBe(403);
+          expect(postRes.status()).toBe(403);
+
+          if (incidentId) {
+            const patchRes = await apiContext.patch(
+              `/api/v1/dataQuality/testCases/testCaseIncidentStatus/${incidentId}`,
+              {
+                data: [{ op: 'add', path: '/severity', value: 'Severity4' }],
+                headers: { 'Content-Type': 'application/json-patch+json' },
+              }
+            );
+            expect(patchRes.status()).toBe(403);
+          }
         }
-      });
+      );
     });
   }
 );
