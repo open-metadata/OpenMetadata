@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnManualTask: FC<Props> = ({
+export const SquarePlusBottom: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,10 @@ export const BpmnManualTask: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M6.621 11.474v-2.58m0 0V4.29a1.29 1.29 0 0 1 2.58 0v3.869l2.266.352h.001c1.42.213 2.131.32 2.632.62.826.495 1.425 1.238 1.425 2.324 0 .756-.187 1.264-.641 2.627-.288.865-.433 1.298-.668 1.64a2.95 2.95 0 0 1-1.615 1.164c-.399.115-.855.115-1.767.115H9.8c-1.315 0-1.972 0-2.537-.247a3 3 0 0 1-.707-.437c-.473-.394-.767-.982-1.355-2.158-.477-.954-.715-1.43-.727-1.925a2.2 2.2 0 0 1 .085-.66c.136-.476.487-.877 1.19-1.68z"
+      d="M5.692 4.078h8.616A2.69 2.69 0 0 1 17 6.77v6.462a2.69 2.69 0 0 1-2.692 2.692H5.692A2.69 2.69 0 0 1 3 13.232V6.77a2.69 2.69 0 0 1 2.692-2.692M10 10.54v3.23m-1.615-1.615h3.23"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnManualTask.displayName = 'BpmnManualTask';
+SquarePlusBottom.displayName = 'SquarePlusBottom';

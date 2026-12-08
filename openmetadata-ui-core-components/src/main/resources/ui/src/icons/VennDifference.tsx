@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayParallelAlt: FC<Props> = ({
+export const VennDifference: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,20 +33,20 @@ export const BpmnGatewayParallelAlt: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M10 6.64a4.308 4.308 0 0 1 0 6.72 4.308 4.308 0 0 1 0-6.72"
+      d="M10 6.643a4.306 4.306 0 1 0 0 6.717 4.306 4.306 0 0 1 0-6.717m0 0a4.305 4.305 0 1 1 0 6.717 4.307 4.307 0 0 0 0-6.717"
       fill="currentColor"
       fillOpacity={0.35}
     />
     <path
-      d="M11.615 10A4.308 4.308 0 1 1 3 10a4.308 4.308 0 0 1 8.615 0"
+      d="M11.615 10.001a4.306 4.306 0 1 1-8.611 0 4.306 4.306 0 0 1 8.611 0"
       stroke="currentColor"
       strokeWidth={1.3}
     />
     <path
-      d="M17 10a4.308 4.308 0 1 1-8.615 0A4.308 4.308 0 0 1 17 10"
+      d="M16.996 10.001a4.306 4.306 0 1 1-8.611 0 4.306 4.306 0 0 1 8.611 0"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayParallelAlt.displayName = 'BpmnGatewayParallelAlt';
+VennDifference.displayName = 'VennDifference';

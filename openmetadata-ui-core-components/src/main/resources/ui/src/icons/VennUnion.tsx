@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayInclusiveAlt: FC<Props> = ({
+export const VennUnion: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -54,4 +54,4 @@ export const BpmnGatewayInclusiveAlt: FC<Props> = ({
     />
   </svg>
 );
-BpmnGatewayInclusiveAlt.displayName = 'BpmnGatewayInclusiveAlt';
+VennUnion.displayName = 'VennUnion';

@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayEventBased: FC<Props> = ({
+export const DiamondPlus: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,15 +33,10 @@ export const BpmnGatewayEventBased: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M8.444 3.7q1.555-1.555 3.111 0l4.667 4.666q1.555 1.556 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.11z"
-      stroke="currentColor"
-      strokeWidth={1.3}
-    />
-    <path
-      d="m10 6.813 2.956 2.144-1.122 3.489H8.167l-1.122-3.49z"
+      d="M8.444 3.778q1.555-1.556 3.111 0l4.667 4.666q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.11zM10 7.223v5.555M7.223 10h5.555"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayEventBased.displayName = 'BpmnGatewayEventBased';
+DiamondPlus.displayName = 'DiamondPlus';

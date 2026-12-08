@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayEventBasedAlt: FC<Props> = ({
+export const DiamondX: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,15 +33,10 @@ export const BpmnGatewayEventBasedAlt: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M6 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6"
-      fill="currentColor"
-      fillOpacity={0.35}
-    />
-    <path
-      d="M9 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0m8 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0m-8 0h2"
+      d="M8.444 3.59q1.555-1.555 3.111 0l4.667 4.667q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.111zM8 7.813l4 4m0-4-4 4"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayEventBasedAlt.displayName = 'BpmnGatewayEventBasedAlt';
+DiamondX.displayName = 'DiamondX';

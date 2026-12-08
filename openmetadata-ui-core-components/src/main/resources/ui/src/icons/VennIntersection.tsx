@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayParallel: FC<Props> = ({
+export const VennIntersection: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,20 @@ export const BpmnGatewayParallel: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M8.444 3.778q1.555-1.556 3.111 0l4.667 4.666q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.11zM10 7.223v5.555M7.223 10h5.555"
+      d="M10 6.64a4.308 4.308 0 0 1 0 6.72 4.308 4.308 0 0 1 0-6.72"
+      fill="currentColor"
+      fillOpacity={0.35}
+    />
+    <path
+      d="M11.615 10A4.308 4.308 0 1 1 3 10a4.308 4.308 0 0 1 8.615 0"
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      d="M17 10a4.308 4.308 0 1 1-8.615 0A4.308 4.308 0 0 1 17 10"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayParallel.displayName = 'BpmnGatewayParallel';
+VennIntersection.displayName = 'VennIntersection';

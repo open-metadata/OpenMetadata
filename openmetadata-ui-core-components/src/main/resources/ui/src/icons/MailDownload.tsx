@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayExclusiveAlt: FC<Props> = ({
+export const MailDownload: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,20 +33,15 @@ export const BpmnGatewayExclusiveAlt: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M10 6.643a4.306 4.306 0 1 0 0 6.717 4.306 4.306 0 0 1 0-6.717m0 0a4.305 4.305 0 1 1 0 6.717 4.307 4.307 0 0 0 0-6.717"
-      fill="currentColor"
-      fillOpacity={0.35}
-    />
-    <path
-      d="M11.615 10.001a4.306 4.306 0 1 1-8.611 0 4.306 4.306 0 0 1 8.611 0"
+      d="M4.5 9h11a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5v-5A1.5 1.5 0 0 1 4.5 9"
       stroke="currentColor"
       strokeWidth={1.3}
     />
     <path
-      d="M16.996 10.001a4.306 4.306 0 1 1-8.611 0 4.306 4.306 0 0 1 8.611 0"
+      d="m3.5 10 6.5 4 6.5-4M10 3v4.5m1.8-1.8L10 7.5 8.2 5.7"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayExclusiveAlt.displayName = 'BpmnGatewayExclusiveAlt';
+MailDownload.displayName = 'MailDownload';

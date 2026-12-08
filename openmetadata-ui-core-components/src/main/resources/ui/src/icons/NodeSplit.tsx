@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayExclusive: FC<Props> = ({
+export const NodeSplit: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,10 @@ export const BpmnGatewayExclusive: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M8.444 3.59q1.555-1.555 3.111 0l4.667 4.667q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.111zM8 7.813l4 4m0-4-4 4"
+      d="M6.23 9.998a1.615 1.615 0 1 1-3.23 0 1.615 1.615 0 0 1 3.23 0m0 .002h3.231m0 0 3.77-3.77H17M9.46 10l3.77 3.769H17"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnGatewayExclusive.displayName = 'BpmnGatewayExclusive';
+NodeSplit.displayName = 'NodeSplit';

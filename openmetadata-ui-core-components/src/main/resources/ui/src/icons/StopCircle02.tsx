@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnGatewayInclusive: FC<Props> = ({
+export const StopCircle02: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,15 +33,14 @@ export const BpmnGatewayInclusive: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M8.444 3.778q1.555-1.556 3.111 0l4.667 4.666q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.11z"
+      d="M17.36 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"
       stroke="currentColor"
       strokeWidth={1.3}
     />
     <path
-      d="M12.778 10a2.778 2.778 0 1 1-5.555 0 2.778 2.778 0 0 1 5.555 0"
-      stroke="currentColor"
-      strokeWidth={1.3}
+      d="M11.651 7.848H9.067a.86.86 0 0 0-.862.861v2.585c0 .476.386.861.862.861h2.584a.86.86 0 0 0 .862-.861V8.709a.86.86 0 0 0-.862-.861"
+      fill="currentColor"
     />
   </svg>
 );
-BpmnGatewayInclusive.displayName = 'BpmnGatewayInclusive';
+StopCircle02.displayName = 'StopCircle02';

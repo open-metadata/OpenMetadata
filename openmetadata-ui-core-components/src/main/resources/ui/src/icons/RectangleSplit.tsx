@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnReceiveTask: FC<Props> = ({
+export const RectangleSplit: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,15 +33,10 @@ export const BpmnReceiveTask: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M4.5 9h11a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5v-5A1.5 1.5 0 0 1 4.5 9"
-      stroke="currentColor"
-      strokeWidth={1.3}
-    />
-    <path
-      d="m3.5 10 6.5 4 6.5-4M10 3v4.5m1.8-1.8L10 7.5 8.2 5.7"
+      d="M5 5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2m-2 5h14"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnReceiveTask.displayName = 'BpmnReceiveTask';
+RectangleSplit.displayName = 'RectangleSplit';

@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnEndEvent: FC<Props> = ({
+export const NoteFolded: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,14 +33,15 @@ export const BpmnEndEvent: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M17.36 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"
+      d="M4.078 4.167c0-.31.104-.606.29-.825A.92.92 0 0 1 5.064 3h9.87c.261 0 .512.123.697.342s.29.515.29.825v7.583L11.48 17H5.065a.92.92 0 0 1-.698-.341 1.28 1.28 0 0 1-.289-.825z"
       stroke="currentColor"
       strokeWidth={1.3}
     />
     <path
-      d="M11.651 7.848H9.067a.86.86 0 0 0-.862.861v2.585c0 .476.386.861.862.861h2.584a.86.86 0 0 0 .862-.861V8.709a.86.86 0 0 0-.862-.861"
-      fill="currentColor"
+      d="M11.48 17v-4.083c0-.31.104-.607.29-.825a.92.92 0 0 1 .697-.342h3.455"
+      stroke="currentColor"
+      strokeWidth={1.3}
     />
   </svg>
 );
-BpmnEndEvent.displayName = 'BpmnEndEvent';
+NoteFolded.displayName = 'NoteFolded';

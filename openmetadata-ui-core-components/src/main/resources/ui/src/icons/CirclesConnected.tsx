@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnSubProcess: FC<Props> = ({
+export const CirclesConnected: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,15 @@ export const BpmnSubProcess: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M5.692 4.078h8.616A2.69 2.69 0 0 1 17 6.77v6.462a2.69 2.69 0 0 1-2.692 2.692H5.692A2.69 2.69 0 0 1 3 13.232V6.77a2.69 2.69 0 0 1 2.692-2.692M10 10.54v3.23m-1.615-1.615h3.23"
+      d="M6 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6"
+      fill="currentColor"
+      fillOpacity={0.35}
+    />
+    <path
+      d="M9 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0m8 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0m-8 0h2"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnSubProcess.displayName = 'BpmnSubProcess';
+CirclesConnected.displayName = 'CirclesConnected';

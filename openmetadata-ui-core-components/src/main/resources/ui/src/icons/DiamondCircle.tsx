@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const BpmnLane: FC<Props> = ({
+export const DiamondCircle: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,15 @@ export const BpmnLane: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M5 5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2m-2 5h14"
+      d="M8.444 3.778q1.555-1.556 3.111 0l4.667 4.666q1.555 1.555 0 3.111l-4.667 4.667q-1.556 1.555-3.11 0l-4.667-4.667q-1.556-1.556 0-3.11z"
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      d="M12.778 10a2.778 2.778 0 1 1-5.555 0 2.778 2.778 0 0 1 5.555 0"
       stroke="currentColor"
       strokeWidth={1.3}
     />
   </svg>
 );
-BpmnLane.displayName = 'BpmnLane';
+DiamondCircle.displayName = 'DiamondCircle';
