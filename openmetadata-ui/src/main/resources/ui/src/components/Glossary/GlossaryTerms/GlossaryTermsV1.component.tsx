@@ -57,6 +57,7 @@ import { useGenericContext } from '../../Customization/GenericProvider/GenericCo
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { AssetSelectionModal } from '../../DataAssets/AssetsSelectionModal/AssetSelectionModal';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
+import GlossaryTermAiDraftNotice from '../../governance/glossary/GlossaryReview/GlossaryTermAiDraftNotice';
 import { useGlossaryStore } from '../useGlossary.store';
 import { GlossaryTermsV1Props } from './GlossaryTermsV1.interface';
 import { AssetsTabRef } from './tabs/AssetsTabs.component';
@@ -282,7 +283,6 @@ const GlossaryTermsV1 = ({
             onAddGlossaryTerm={onAddGlossaryTerm}
             onAssetAdd={() => setAssetModalVisible(true)}
             onDelete={handleGlossaryTermDelete}
-            onProposalDecided={refreshActiveGlossaryTerm}
           />
         </div>
 
@@ -328,6 +328,13 @@ const GlossaryTermsV1 = ({
                 }
                 id={key}
                 key={key}>
+                {key === EntityTabs.OVERVIEW && (
+                  <GlossaryTermAiDraftNotice
+                    isVersionView={isVersionView}
+                    term={glossaryTerm}
+                    onDecided={refreshActiveGlossaryTerm}
+                  />
+                )}
                 {children}
               </Tabs.Panel>
             ))}

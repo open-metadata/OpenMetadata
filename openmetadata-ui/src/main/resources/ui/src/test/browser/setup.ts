@@ -19,6 +19,7 @@ import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useSearchStore } from '../../hooks/useSearchStore';
+import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
@@ -91,6 +92,8 @@ afterEach(async () => {
     const unhandled = [...new Set(unhandledApiCalls.splice(0))];
     worker.resetHandlers();
     globalThis.history.replaceState(null, '', runnerUrl);
+    // The settings modal's hash lives in module state, which the URL reset above does not reach.
+    resetSettingsHashForTests();
     localStorage.clear();
     resetStores();
     // Explore keeps search results for 30 s across mounts (as across a user's

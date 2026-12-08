@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/entity/type';
@@ -80,6 +80,10 @@ jest.mock('../GlossaryTermTab/GlossaryTermTab.component', () =>
 );
 jest.mock('../GlossaryHeader/GlossaryHeader.component', () =>
   jest.fn().mockReturnValue(<div>GlossaryHeader.component</div>)
+);
+jest.mock(
+  '../../governance/glossary/GlossaryReview/GlossaryTermAiDraftNotice',
+  () => jest.fn().mockReturnValue(<div data-testid="ai-draft-notice" />)
 );
 jest.mock('../../Customization/GenericTab/GenericTab', () => ({
   GenericTab: jest.fn().mockImplementation(() => <div>GenericTab</div>),
@@ -178,6 +182,9 @@ describe('Test Glossary-term component', () => {
       });
 
     expect(mockPush).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole('tabpanel')).getByTestId('ai-draft-notice')
+    ).toBeInTheDocument();
   });
 
   it('Should render GlossaryTermTab component', async () => {
@@ -203,6 +210,7 @@ describe('Test Glossary-term component', () => {
       'label.custom-property-plural',
       'label.data-observability',
     ]);
+    expect(screen.queryByTestId('ai-draft-notice')).not.toBeInTheDocument();
   });
 
   it('should call getGlossaryTermDetailPageTabs without onExtensionUpdate', async () => {
