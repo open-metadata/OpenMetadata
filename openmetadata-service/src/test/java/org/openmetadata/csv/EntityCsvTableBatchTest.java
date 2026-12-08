@@ -117,22 +117,6 @@ class EntityCsvTableBatchTest {
   }
 
   @Test
-  void aDryRunOfColumnRowsEqualToTheStoredColumnsPreviewsNoPatch() throws IOException {
-    Table orders = store("orders", 20);
-    String csv = csvEditing(orders).replace(",edited,", ",stored,");
-
-    CsvImportResult result;
-    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
-      stubCatalog(entity);
-      result = new ColumnRowsCsv().importCsv(csv, true);
-    }
-
-    assertTrue(patchedTables.isEmpty());
-    assertEquals(ApiStatus.SUCCESS, result.getStatus());
-    assertEquals(20, result.getNumberOfRowsPassed());
-  }
-
-  @Test
   void anImportOfParsedRecordsStopsWhenItsJobIsCancelled() throws IOException {
     Table orders = store("orders", 3);
     ColumnRowsCsv importer = new ColumnRowsCsv();

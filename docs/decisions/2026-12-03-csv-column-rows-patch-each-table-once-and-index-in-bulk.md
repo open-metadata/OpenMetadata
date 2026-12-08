@@ -82,6 +82,7 @@ row equal to the stored column costs none, because a PATCH that changes nothing 
 blank cell leaves an absent value absent, and a row that names a column's own stored tags keeps
 their labels; derived tags, which the export does not write, are not compared). That matters to an
 import that does not skip unchanged rows, such as a non-admin's. Such rows are still authorized:
-EDIT_ALL on the table, as any row that changes nothing needs
+a table whose rows all change nothing needs EDIT_ALL, as any row that changes nothing does
 (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write), so a non-admin cannot test
-guesses against a column they may not edit.
+guesses against a column they may not edit; an unchanged row beside changed ones is authorized as
+their PATCH, as REST would authorize it.
