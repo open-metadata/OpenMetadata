@@ -22,6 +22,7 @@ import {
   uniq,
   upperFirst,
 } from 'lodash';
+import { NO_VALUE } from '../../../components/Database/Profiler/TestSummary/TestSummary.constants';
 import { INCIDENT_STATUS_CONFIG } from '../../../components/DataQuality/IncidentManager/IncidentManagerPageHeader/TestCaseLastRunBanner.constants';
 import {
   formatExpectation,
@@ -29,10 +30,9 @@ import {
   getRunExpectation,
 } from '../../../components/DataQuality/IncidentManager/RunDetailsCard/RunDetailsCard.utils';
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
-import { NO_VALUE } from '../../../components/Database/Profiler/TestSummary/TestSummary.constants';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
-import { DataInsightChart } from '../../../generated/api/dataInsight/kpi/createKpiRequest';
 import { EntityType } from '../../../enums/entity.enum';
+import { DataInsightChart } from '../../../generated/api/dataInsight/kpi/createKpiRequest';
 import { Kpi, KpiTargetType } from '../../../generated/dataInsight/kpi/kpi';
 import {
   AlertType,
@@ -58,8 +58,8 @@ import {
   formatDate,
   getCronDescription,
 } from '../../date-time/DateTimeUtils';
-import { getColumnNameFromEntityLink } from '../../EntityPureUtils';
 import { getEntityName } from '../../EntityNameUtils';
+import { getColumnNameFromEntityLink } from '../../EntityPureUtils';
 import { getEntityFQN } from '../../FeedUtilsPure';
 import { getNameFromFQN } from '../../FqnUtils';
 import {
@@ -70,8 +70,8 @@ import { getSettingsLink } from '../../SettingsModalLinkUtils';
 import { getTestSuiteDetailsPath } from '../../TestSuiteUtils';
 import type {
   HoverCardConfig,
-  HoverCardRow,
   HoverCardProgress,
+  HoverCardRow,
   HoverCardStatus,
   HoverCardView,
 } from './hoverCard.types';

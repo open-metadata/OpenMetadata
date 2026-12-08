@@ -46,13 +46,13 @@ import { getHoverCardViewMoreHref } from './hoverCardViewMore.utils';
 import {
   ALERT_HOVER_CARD_CONFIG,
   DATA_INSIGHT_CHART_HOVER_CARD_CONFIG,
-  type DataInsightChartHoverCardEntity,
   INCIDENT_HOVER_CARD_CONFIG,
   KPI_HOVER_CARD_CONFIG,
   TEST_CASE_HOVER_CARD_CONFIG,
   TEST_DEFINITION_HOVER_CARD_CONFIG,
   TEST_SUITE_HOVER_CARD_CONFIG,
   toIncidentHoverCardEntity,
+  type DataInsightChartHoverCardEntity,
 } from './qualityHoverCard.configs';
 
 jest.mock('../../../rest/alertsAPI', () => ({ getAlertsFromName: jest.fn() }));
