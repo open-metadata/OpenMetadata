@@ -11,10 +11,66 @@
  *  limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import AuthenticatedAppRouter from './AuthenticatedAppRouter';
+
+jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
+  usePermissionProvider: jest.fn(() => ({ permissions: {} })),
+}));
+
+jest.mock('../../hooks/authHooks', () => ({
+  useAuth: jest.fn(() => ({ isAdminUser: false })),
+}));
+
+jest.mock(
+  '../Settings/Applications/ApplicationsProvider/ApplicationsProvider',
+  () => ({
+    useApplicationsProvider: jest.fn(() => ({ plugins: [] })),
+  })
+);
+
+jest.mock('../../pages/DataQuality/DataQualityPage', () => () => (
+  <div>DataQualityPage</div>
+));
+
+jest.mock('../../pages/IncidentManager/IncidentManagerPage', () => () => (
+  <div>IncidentManagerPage</div>
+));
+
+jest.mock(
+  '../../pages/IncidentManager/IncidentManagerDetailPage/IncidentManagerDetailPage',
+  () => () => <div>IncidentManagerDetailPage</div>
+);
+
+jest.mock('../../pages/TestCaseVersionPage/TestCaseVersionPage', () => () => (
+  <div>TestCaseVersionPage</div>
+));
+
+const renderAt = (path: string) =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthenticatedAppRouter />
+    </MemoryRouter>
+  );
 
 describe('AuthenticatedAppRouter', () => {
   it('loads the authenticated route module', () => {
     expect(AuthenticatedAppRouter).toBeDefined();
+  });
+
+  it.each([
+    ['/data-quality', 'DataQualityPage'],
+    ['/data-quality/test-cases', 'DataQualityPage'],
+    ['/incident-manager', 'IncidentManagerPage'],
+    ['/test-case/svc.db.schema.table.test', 'IncidentManagerDetailPage'],
+    ['/test-case/svc.db.schema.table.test/versions/0.2', 'TestCaseVersionPage'],
+  ])('renders %s without a resource-level view grant', async (path, page) => {
+    renderAt(path);
+
+    expect(await screen.findByText(page)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 });

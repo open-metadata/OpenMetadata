@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { borderAfter, borderAfter2 } from '@/utils/tailwindClasses';
 import { cx, sortCx } from '@/utils/cx';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { createContext, forwardRef, useContext, useMemo } from 'react';
@@ -92,7 +93,19 @@ export const cardStyles = sortCx({
     tile: { root: 'tw:hover:bg-primary_hover' },
     stat: { root: 'tw:hover:border-utility-brand-300 tw:hover:shadow-sm' },
   },
-  selected: { root: 'tw:border-2 tw:border-brand' },
+  // A selected card shows a 2px brand edge without changing its layout or its
+  // outline (the focus ring): the card's own border turns brand and ::after
+  // adds whatever width is missing, which depends on the variant's border.
+  selected: { root: 'tw:border-brand tw:after:outline-brand' },
+  selectedVariants: {
+    default: { root: borderAfter },
+    elevated: { root: borderAfter },
+    outlined: { root: '' },
+    ghost: { root: borderAfter2 },
+    muted: { root: borderAfter },
+    tile: { root: borderAfter },
+    stat: { root: borderAfter },
+  },
 });
 
 // ─── Sub-component interfaces ──────────────────────────────────────────────────
@@ -220,6 +233,7 @@ const CardBase = forwardRef<HTMLDivElement, CardProps>(
             isClickable && cardStyles.interactive.root,
             isClickable && cardStyles.interactiveVariants[variant].root,
             isSelected && cardStyles.selected.root,
+            isSelected && cardStyles.selectedVariants[variant].root,
             className
           )}>
           {children}

@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { PageType } from '../../../generated/system/ui/page';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import {
@@ -36,7 +37,6 @@ import { ActivityFeedLayoutType } from '../../ActivityFeed/ActivityFeedTab/Activ
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
 import { useGlossaryStore } from '../useGlossary.store';
-import './glossary-details.less';
 import type { GlossaryDetailsProps } from './GlossaryDetails.interface';
 
 const GlossaryHeader = withSuspenseFallback(
@@ -79,6 +79,7 @@ const GlossaryDetails = ({
 }: GlossaryDetailsProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const isAiMode = useIsAiMode();
   const { activeGlossary: glossary } = useGlossaryStore();
   const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
     EntityType.GLOSSARY,
@@ -189,6 +190,10 @@ const GlossaryDetails = ({
     isVersionView,
   ]);
 
+  const fillsSpaceUnderHeader = (key: string) =>
+    key === EntityTabs.RELATIONS_GRAPH ||
+    (isAiMode && key === EntityTabs.ACTIVITY_FEED);
+
   const isExpandViewSupported = useMemo(
     () => checkIfExpandViewSupported(tabs[0], activeTab, PageType.Glossary),
     [tabs[0], activeTab]
@@ -242,17 +247,19 @@ const GlossaryDetails = ({
           </Tabs.List>
           {tabs.map(({ key, children }) => (
             <Tabs.Panel
-              className={classNames(
-                'tw:flex tw:flex-col',
-                // The graph pins its toolbar to its own bottom edge, so it must
-                // fill the space left under the header rather than a fixed
-                // viewport calc that ignores the header's actual height.
-                key === EntityTabs.RELATIONS_GRAPH
-                  ? 'tw:min-h-0 tw:flex-1 tw:overflow-hidden'
-                  : // The widget grid sizes itself to its content, so the panel
-                    // scrolls to keep the last terms and pagination reachable.
-                    'tw:h-[calc(100vh-176px-var(--navbar-height))] tw:overflow-y-auto'
-              )}
+              className={classNames('tw:flex tw:flex-col', {
+                // The graph pins its toolbar to its own bottom edge, and the AI
+                // mode feed fits itself to its panel, so both fill the space
+                // left under the header rather than a fixed viewport calc that
+                // ignores the header's actual height.
+                'tw:min-h-0 tw:flex-1': fillsSpaceUnderHeader(key),
+                'tw:overflow-hidden': key === EntityTabs.RELATIONS_GRAPH,
+                // The widget grid sizes itself to its content, so the panel
+                // scrolls to keep the last terms and pagination reachable.
+                'tw:overflow-y-auto': key !== EntityTabs.RELATIONS_GRAPH,
+                'tw:h-[calc(100vh-176px-var(--navbar-height))]':
+                  !fillsSpaceUnderHeader(key),
+              })}
               id={key}
               key={key}>
               {children}
