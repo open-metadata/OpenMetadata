@@ -383,11 +383,11 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       reactionOperation: ReactionOperation
     ) => {
       try {
-        const added =
-          reactionOperation === ReactionOperation.ADD
-            ? await addActivityReaction(activityId, reactionType)
-            : undefined;
-        if (!added) {
+        const isAdd = reactionOperation === ReactionOperation.ADD;
+        const added = isAdd
+          ? await addActivityReaction(activityId, reactionType)
+          : undefined;
+        if (!isAdd) {
           await removeActivityReaction(activityId, reactionType);
         }
         const update = (event: ActivityEvent): ActivityEvent =>
