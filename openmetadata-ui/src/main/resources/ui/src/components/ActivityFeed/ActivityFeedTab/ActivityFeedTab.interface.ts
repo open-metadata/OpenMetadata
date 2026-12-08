@@ -31,6 +31,11 @@ export enum ActivityFeedLayoutType {
 }
 
 export interface ActivityFeedTabBasicProps {
+  /**
+   * Draws the outer border and radius; off where the host already frames the tab.
+   * ADR:2026-12-08-less-migration-keeps-what-a-fresh-page-load-shows
+   */
+  bordered?: boolean;
   isForFeedTab?: boolean;
   hasGlossaryReviewer?: boolean;
   onUpdateFeedCount?: (feedCount: FeedCounts) => void;
