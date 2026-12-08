@@ -153,9 +153,11 @@ class CsvImportExportJobHandlerTest {
   }
 
   @Test
-  void aBurstOfRowsChecksTheJobForCancellationOncePerCallback() {
+  void aBurstOfRowsChecksTheJobForCancellationOnceASecondPerCallback() {
     CsvAsyncJobManager jobs = mock(CsvAsyncJobManager.class);
-    CsvImportExportJobHandler handler = new CsvImportExportJobHandler(jobs, user -> false);
+    long[] now = {0};
+    CsvImportExportJobHandler handler =
+        new CsvImportExportJobHandler(jobs, user -> false, () -> now[0]);
     BackgroundJob job = new BackgroundJob();
     job.setId(7L);
     job.setCreatedBy("admin");
@@ -168,8 +170,12 @@ class CsvImportExportJobHandlerTest {
       importCallback.checkpoint();
       exportCallback.checkpoint();
     }
-
     // Each callback checks at once, then at most once a second: one read each, not 1,000.
-    org.mockito.Mockito.verify(jobs, org.mockito.Mockito.times(2)).checkpoint("7");
+    verify(jobs, times(2)).checkpoint("7");
+
+    now[0] += ThrottledCheckpoint.INTERVAL.toNanos();
+    importCallback.checkpoint();
+    exportCallback.checkpoint();
+    verify(jobs, times(4)).checkpoint("7");
   }
 }

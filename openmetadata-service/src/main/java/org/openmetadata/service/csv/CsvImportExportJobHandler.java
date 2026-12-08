@@ -19,6 +19,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.csv.CsvExportProgressCallback;
@@ -51,14 +52,22 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public class CsvImportExportJobHandler implements JobHandler {
   private final CsvAsyncJobManager jobManager;
   private final Predicate<String> isAdminUser;
+  private final LongSupplier nanoTime;
 
   public CsvImportExportJobHandler(CsvAsyncJobManager jobManager) {
     this(jobManager, CsvImportExportJobHandler::isAdminUser);
   }
 
   CsvImportExportJobHandler(CsvAsyncJobManager jobManager, Predicate<String> isAdminUser) {
+    this(jobManager, isAdminUser, System::nanoTime);
+  }
+
+  /** {@code nanoTime} is the clock a job's cancellation checks are spaced by. */
+  CsvImportExportJobHandler(
+      CsvAsyncJobManager jobManager, Predicate<String> isAdminUser, LongSupplier nanoTime) {
     this.jobManager = jobManager;
     this.isAdminUser = isAdminUser;
+    this.nanoTime = nanoTime;
   }
 
   // A job whose creator no longer resolves is imported without skipping rows.
@@ -150,7 +159,9 @@ public class CsvImportExportJobHandler implements JobHandler {
 
   CsvImportProgressCallback importProgressCallback(BackgroundJob job) {
     String jobId = String.valueOf(job.getId());
-    ThrottledCheckpoint cancelCheck = new ThrottledCheckpoint(() -> jobManager.checkpoint(jobId));
+    ThrottledCheckpoint cancelCheck =
+        new ThrottledCheckpoint(
+            () -> jobManager.checkpoint(jobId), nanoTime, ThrottledCheckpoint.INTERVAL);
     return new CsvImportProgressCallback() {
       @Override
       public void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message) {
@@ -193,7 +204,9 @@ public class CsvImportExportJobHandler implements JobHandler {
 
   CsvExportProgressCallback exportProgressCallback(BackgroundJob job) {
     String jobId = String.valueOf(job.getId());
-    ThrottledCheckpoint cancelCheck = new ThrottledCheckpoint(() -> jobManager.checkpoint(jobId));
+    ThrottledCheckpoint cancelCheck =
+        new ThrottledCheckpoint(
+            () -> jobManager.checkpoint(jobId), nanoTime, ThrottledCheckpoint.INTERVAL);
     return new CsvExportProgressCallback() {
       @Override
       public void onProgress(int exported, int total, String message) {

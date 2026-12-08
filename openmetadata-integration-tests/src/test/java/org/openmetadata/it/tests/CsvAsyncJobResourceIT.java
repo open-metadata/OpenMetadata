@@ -171,10 +171,8 @@ public class CsvAsyncJobResourceIT {
     assertEquals(400, result.statusCode(), "Export jobs have no import result: " + result.body());
   }
 
-  // An entity import is limited by size only
-  // (ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows);
-  // the
-  // column-search import keeps its row cap.
+  // An entity import is limited by size only, the column-search import by its row cap
+  // (ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows).
   @Test
   void test_columnImportPayloadOverRowCapIsRejected() throws Exception {
     String oversized = "name\n" + "row\n".repeat(100_001);

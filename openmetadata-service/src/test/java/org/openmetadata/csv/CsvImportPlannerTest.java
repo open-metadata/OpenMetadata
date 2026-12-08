@@ -273,7 +273,7 @@ class CsvImportPlannerTest {
   }
 
   @Test
-  void aRowAsWideAsTheCapFailsAloneAndLeavesTheOtherRowsTheirOwnWidth() throws Exception {
+  void aRowAsWideAsTheCapFailsAlone() throws Exception {
     // 4,096 values, the last one not empty: an unquoted separator split a value this far.
     String wide = "svc.db.sch.t.C,changed" + ",".repeat(CsvRows.MAX_COLUMNS - 3) + ",x";
     String upload = "FQN,Description\nsvc.db.sch.t.A_BEZ,new\n" + wide + "\n";
@@ -283,23 +283,23 @@ class CsvImportPlannerTest {
 
     assertEquals(1, plan.overflowingRows());
     assertEquals(2, imported.size(), "header + A_BEZ; the wide row fails first");
-    assertEquals(HEADERS.size(), imported.get(1).size());
+    assertEquals("svc.db.sch.t.A_BEZ", imported.get(1).get(HEADERS.indexOf("fullyQualifiedName")));
   }
 
   @Test
   void aRecordWiderThanAnyLayoutRefusesTheFileBeforeItIsRead() throws Exception {
-    {
-      CsvImportPlan plan = plan("name*\n" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
+    CsvImportPlan plan = plan("name*\n" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
 
-      assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
-      assertFalse(plan.isPlanned());
-    }
+    assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
+    assertFalse(plan.isPlanned());
+  }
+
+  @Test
+  void aQuoteInsideAnUnquotedValueDoesNotHideATooWideRecord() throws Exception {
     // A quote inside an unquoted value is a character: it opens nothing, and the count goes on.
-    {
-      CsvImportPlan plan = plan("name*\nx\"" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
+    CsvImportPlan plan = plan("name*\nx\"" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
 
-      assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
-    }
+    assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
   }
 
   @Test
