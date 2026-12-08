@@ -11,7 +11,12 @@
  *  limitations under the License.
  */
 import { type Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/base';
+
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/data-quality/incident-manager/IncidentManagerLocaleLayout.browser.test.tsx'
+);
 
 /**
  * Issue #30522 — a long Russian "No Severity" placeholder made the nowrap chip
@@ -214,80 +219,88 @@ test.describe('Incident Manager table in a long-string locale', () => {
   // that ru-RU fits at 1440px for every dataset: an incident in the "Assigned"
   // state adds ~98px of Status column in ru-RU and puts this edge back outside
   // the viewport. That is a separate string, not the severity chip.
-  test('keeps the Assignee column on screen when the Russian severity placeholder is rendered', async ({
-    page,
-  }) => {
-    await pinNav(page, true);
+  test(
+    'keeps the Assignee column on screen when the Russian severity placeholder is rendered',
+    MIGRATED,
+    async ({ page }) => {
+      await pinNav(page, true);
 
-    // Guard: the page really is rendering the long Russian placeholder.
-    await expect(getSeverityChip(page)).toContainText(RU_NO_SEVERITY);
+      // Guard: the page really is rendering the long Russian placeholder.
+      await expect(getSeverityChip(page)).toContainText(RU_NO_SEVERITY);
 
-    // Precondition, not the bug: fixes the width this assertion is measured at.
-    expect(await getTableContainerWidth(page)).toBe(
-      EXPANDED_NAV_CONTAINER_WIDTH
-    );
+      // Precondition, not the bug: fixes the width this assertion is measured at.
+      expect(await getTableContainerWidth(page)).toBe(
+        EXPANDED_NAV_CONTAINER_WIDTH
+      );
 
-    const assigneeCell = getIncidentRow(page, NO_SEVERITY_ROW)
-      .locator('td')
-      .filter({ has: page.getByTestId('assignee') });
+      const assigneeCell = getIncidentRow(page, NO_SEVERITY_ROW)
+        .locator('td')
+        .filter({ has: page.getByTestId('assignee') });
 
-    const assigneeBox = await assigneeCell.boundingBox();
+      const assigneeBox = await assigneeCell.boundingBox();
 
-    expect(assigneeBox).not.toBeNull();
-    expect(
-      Math.round((assigneeBox?.x ?? 0) + (assigneeBox?.width ?? 0))
-    ).toBeLessThanOrEqual(VIEWPORT.width);
-  });
+      expect(assigneeBox).not.toBeNull();
+      expect(
+        Math.round((assigneeBox?.x ?? 0) + (assigneeBox?.width ?? 0))
+      ).toBeLessThanOrEqual(VIEWPORT.width);
+    }
+  );
 
   // Run against both nav states because the bound is a property of the chip, not
   // of how much room the table happens to have.
   for (const navExpanded of [true, false]) {
     const navLabel = navExpanded ? 'expanded' : 'collapsed';
 
-    test(`bounds the Russian severity chip regardless of its column, with the nav ${navLabel}`, async ({
-      page,
-    }) => {
-      await pinNav(page, navExpanded);
+    test(
+      `bounds the Russian severity chip regardless of its column, with the nav ${navLabel}`,
+      MIGRATED,
+      async ({ page }) => {
+        await pinNav(page, navExpanded);
 
-      const severityChip = getSeverityChip(page);
+        const severityChip = getSeverityChip(page);
 
-      await expect(severityChip).toContainText(RU_NO_SEVERITY);
+        await expect(severityChip).toContainText(RU_NO_SEVERITY);
 
-      const severityChipBox = await severityChip.boundingBox();
+        const severityChipBox = await severityChip.boundingBox();
 
-      expect(Math.round(severityChipBox?.width ?? 0)).toBeLessThanOrEqual(
-        CHIP_MAX_WIDTH
-      );
-    });
+        expect(Math.round(severityChipBox?.width ?? 0)).toBeLessThanOrEqual(
+          CHIP_MAX_WIDTH
+        );
+      }
+    );
   }
 
-  test('keeps the full Russian severity label reachable when the chip is truncated', async ({
-    page,
-  }) => {
-    await pinNav(page, true);
+  test(
+    'keeps the full Russian severity label reachable when the chip is truncated',
+    MIGRATED,
+    async ({ page }) => {
+      await pinNav(page, true);
 
-    const severityChip = getSeverityChip(page);
-    const severityLabel = severityChip.getByTestId(SEVERITY_CHIP_LABEL_TEST_ID);
+      const severityChip = getSeverityChip(page);
+      const severityLabel = severityChip.getByTestId(
+        SEVERITY_CHIP_LABEL_TEST_ID
+      );
 
-    // Assert presence before measuring: `.evaluate()` on a missing locator hangs
-    // until the test timeout instead of failing on the real assertion.
-    await expect(severityLabel).toBeVisible();
+      // Assert presence before measuring: `.evaluate()` on a missing locator hangs
+      // until the test timeout instead of failing on the real assertion.
+      await expect(severityLabel).toBeVisible();
 
-    // The label is genuinely clipped, so the hover affordance is load-bearing.
-    const labelOverflow = await severityLabel.evaluate(
-      (element) => element.scrollWidth - element.clientWidth
-    );
+      // The label is genuinely clipped, so the hover affordance is load-bearing.
+      const labelOverflow = await severityLabel.evaluate(
+        (element) => element.scrollWidth - element.clientWidth
+      );
 
-    expect(labelOverflow).toBeGreaterThan(0);
-    // The full text is surfaced on hover by the design-system Tooltip (a
-    // react-aria overlay with role="tooltip"), not a native title attribute.
-    await severityLabel.hover();
-    await expect(page.getByRole('tooltip')).toContainText(RU_NO_SEVERITY);
+      expect(labelOverflow).toBeGreaterThan(0);
+      // The full text is surfaced on hover by the design-system Tooltip (a
+      // react-aria overlay with role="tooltip"), not a native title attribute.
+      await severityLabel.hover();
+      await expect(page.getByRole('tooltip')).toContainText(RU_NO_SEVERITY);
 
-    // Truncation is visual only — the button's accessible name still carries
-    // the whole string.
-    await expect(severityChip).toContainText(RU_NO_SEVERITY);
-  });
+      // Truncation is visual only — the button's accessible name still carries
+      // the whole string.
+      await expect(severityChip).toContainText(RU_NO_SEVERITY);
+    }
+  );
 });
 
 // Regression guard, not a reproduction: status chips are unbounded, so nothing
@@ -302,39 +315,41 @@ test.describe('Incident Manager status chips in a long-string locale', () => {
     await openIncidentManager(page, RU_LOCALE, ALL_STATUS_INCIDENTS);
   });
 
-  test('never truncates a status chip, whose labels are longest in Russian', async ({
-    page,
-  }) => {
-    await pinNav(page, true);
+  test(
+    'never truncates a status chip, whose labels are longest in Russian',
+    MIGRATED,
+    async ({ page }) => {
+      await pinNav(page, true);
 
-    const statusLabels = page.locator('[data-testid$="-status-label"]');
+      const statusLabels = page.locator('[data-testid$="-status-label"]');
 
-    await expect(statusLabels).toHaveCount(4);
+      await expect(statusLabels).toHaveCount(4);
 
-    // `toHaveCount` waits for attachment, not for layout. A label that never
-    // laid out measures 0/0, which reads as "not clipped" below, so establish
-    // that all four rendered before drawing conclusions from their widths.
-    const widths = await statusLabels.evaluateAll((elements) =>
-      elements.map((element) => element.clientWidth)
-    );
+      // `toHaveCount` waits for attachment, not for layout. A label that never
+      // laid out measures 0/0, which reads as "not clipped" below, so establish
+      // that all four rendered before drawing conclusions from their widths.
+      const widths = await statusLabels.evaluateAll((elements) =>
+        elements.map((element) => element.clientWidth)
+      );
 
-    expect(widths.filter((width) => width === 0)).toEqual([]);
+      expect(widths.filter((width) => width === 0)).toEqual([]);
 
-    const clipped = await statusLabels.evaluateAll((elements) =>
-      elements
-        .filter((element) => element.scrollWidth > element.clientWidth)
-        .map((element) => element.textContent)
-    );
+      const clipped = await statusLabels.evaluateAll((elements) =>
+        elements
+          .filter((element) => element.scrollWidth > element.clientWidth)
+          .map((element) => element.textContent)
+      );
 
-    expect(clipped).toEqual([]);
+      expect(clipped).toEqual([]);
 
-    // An unbounded chip must not advertise a tooltip it has no need for.
-    const titles = await statusLabels.evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute('title'))
-    );
+      // An unbounded chip must not advertise a tooltip it has no need for.
+      const titles = await statusLabels.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute('title'))
+      );
 
-    expect(titles).toEqual([null, null, null, null]);
-  });
+      expect(titles).toEqual([null, null, null, null]);
+    }
+  );
 });
 
 test.describe('Incident Manager table in a short-string locale', () => {
@@ -348,22 +363,24 @@ test.describe('Incident Manager table in a short-string locale', () => {
   for (const navExpanded of [true, false]) {
     const navLabel = navExpanded ? 'expanded' : 'collapsed';
 
-    test(`leaves a short severity label sized to its content, with the nav ${navLabel}`, async ({
-      page,
-    }) => {
-      await pinNav(page, navExpanded);
+    test(
+      `leaves a short severity label sized to its content, with the nav ${navLabel}`,
+      MIGRATED,
+      async ({ page }) => {
+        await pinNav(page, navExpanded);
 
-      const severityLabel = getIncidentRow(page, NO_SEVERITY_ROW).getByTestId(
-        SEVERITY_CHIP_LABEL_TEST_ID
-      );
+        const severityLabel = getIncidentRow(page, NO_SEVERITY_ROW).getByTestId(
+          SEVERITY_CHIP_LABEL_TEST_ID
+        );
 
-      await expect(severityLabel).toBeVisible();
+        await expect(severityLabel).toBeVisible();
 
-      const labelOverflow = await severityLabel.evaluate(
-        (element) => element.scrollWidth - element.clientWidth
-      );
+        const labelOverflow = await severityLabel.evaluate(
+          (element) => element.scrollWidth - element.clientWidth
+        );
 
-      expect(labelOverflow).toBe(0);
-    });
+        expect(labelOverflow).toBe(0);
+      }
+    );
   }
 });

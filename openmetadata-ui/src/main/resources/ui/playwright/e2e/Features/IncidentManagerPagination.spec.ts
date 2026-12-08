@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -18,6 +19,10 @@ import { redirectToHomePage } from '../../utils/common';
 import { seedFailedIncidents } from '../../utils/incidentManager';
 import { sidebarClick } from '../../utils/sidebar';
 import { test } from '../fixtures/pages';
+
+const MIGRATED_TO_LIST_PAGE = migratedTo.browser(
+  'src/pages/IncidentManager/IncidentManagerPage.browser.test.tsx'
+);
 
 // 22 incidents guarantees more than one page at the default page size of 15 —
 // the minimum needed to exercise Next/Previous and the page indicator.
@@ -57,60 +62,66 @@ test.describe('Incident Manager pagination', () => {
     await redirectToHomePage(page);
   });
 
-  test('Next, Previous and page indicator', async ({ page }) => {
-    const initialListRes = page.waitForResponse((res) =>
-      res.url().includes(listUrl)
-    );
-    await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
-    await initialListRes;
+  test(
+    'Next, Previous and page indicator',
+    MIGRATED_TO_LIST_PAGE,
+    async ({ page }) => {
+      const initialListRes = page.waitForResponse((res) =>
+        res.url().includes(listUrl)
+      );
+      await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
+      await initialListRes;
 
-    await expect(
-      page.getByTestId('test-case-incident-manager-table')
-    ).toBeVisible();
-    await expect(page.getByTestId('pagination')).toBeVisible();
-    await expect(page.getByTestId('page-indicator')).toContainText('1');
+      await expect(
+        page.getByTestId('test-case-incident-manager-table')
+      ).toBeVisible();
+      await expect(page.getByTestId('pagination')).toBeVisible();
+      await expect(page.getByTestId('page-indicator')).toContainText('1');
 
-    const nextListRes = page.waitForResponse(
-      (res) => res.url().includes(listUrl) && res.url().includes('offset=15')
-    );
-    await page.getByTestId('next').click();
-    await nextListRes;
+      const nextListRes = page.waitForResponse(
+        (res) => res.url().includes(listUrl) && res.url().includes('offset=15')
+      );
+      await page.getByTestId('next').click();
+      await nextListRes;
 
-    await expect(page.getByTestId('page-indicator')).toContainText('2');
+      await expect(page.getByTestId('page-indicator')).toContainText('2');
 
-    const prevListRes = page.waitForResponse(
-      (res) => res.url().includes(listUrl) && res.url().includes('offset=0')
-    );
-    await page.getByTestId('previous').click();
-    await prevListRes;
+      const prevListRes = page.waitForResponse(
+        (res) => res.url().includes(listUrl) && res.url().includes('offset=0')
+      );
+      await page.getByTestId('previous').click();
+      await prevListRes;
 
-    await expect(page.getByTestId('page-indicator')).toContainText('1');
-  });
+      await expect(page.getByTestId('page-indicator')).toContainText('1');
+    }
+  );
 
-  test('Page size dropdown updates list limit and resets to page 1', async ({
-    page,
-  }) => {
-    const initialListRes = page.waitForResponse((res) =>
-      res.url().includes(listUrl)
-    );
-    await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
-    await initialListRes;
+  test(
+    'Page size dropdown updates list limit and resets to page 1',
+    MIGRATED_TO_LIST_PAGE,
+    async ({ page }) => {
+      const initialListRes = page.waitForResponse((res) =>
+        res.url().includes(listUrl)
+      );
+      await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
+      await initialListRes;
 
-    await expect(page.getByTestId('pagination')).toBeVisible();
-    await expect(
-      page.getByTestId('page-size-selection-dropdown')
-    ).toBeVisible();
+      await expect(page.getByTestId('pagination')).toBeVisible();
+      await expect(
+        page.getByTestId('page-size-selection-dropdown')
+      ).toBeVisible();
 
-    await page.getByTestId('page-size-selection-dropdown').click();
-    const listWithLimit50 = page.waitForResponse(
-      (res) => res.url().includes(listUrl) && res.url().includes('limit=50')
-    );
-    await page.getByRole('menuitem', { name: /50.*page/i }).click();
-    await listWithLimit50;
+      await page.getByTestId('page-size-selection-dropdown').click();
+      const listWithLimit50 = page.waitForResponse(
+        (res) => res.url().includes(listUrl) && res.url().includes('limit=50')
+      );
+      await page.getByRole('menuitem', { name: /50.*page/i }).click();
+      await listWithLimit50;
 
-    await expect(page.getByTestId('page-indicator')).toContainText('1');
-    await expect(
-      page.getByTestId('page-size-selection-dropdown')
-    ).toContainText('50');
-  });
+      await expect(page.getByTestId('page-indicator')).toContainText('1');
+      await expect(
+        page.getByTestId('page-size-selection-dropdown')
+      ).toContainText('50');
+    }
+  );
 });

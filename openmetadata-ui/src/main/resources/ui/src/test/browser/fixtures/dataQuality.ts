@@ -275,10 +275,21 @@ export const serveTestSuites = (testSuites: TestSuite[]) => {
   return calls;
 };
 
+/** The incident list's exact-match filters: query param -> the field it matches. */
+const INCIDENT_FILTERS: Record<
+  string,
+  (status: TestCaseResolutionStatus) => string | undefined
+> = {
+  testCaseResolutionStatusType: (status) => status.testCaseResolutionStatusType,
+  testCaseFQN: (status) => status.testCaseReference?.fullyQualifiedName,
+  assignee: (status) => status.testCaseResolutionStatusDetails?.assignee?.name,
+};
+
 /**
  * GET /dataQuality/testCases/testCaseIncidentStatus/search/list. `latest=true`
- * keeps the newest status of each incident (`stateId`); status and test case
- * filters apply. Records every request.
+ * keeps the newest status of each incident (`stateId`); status, test case,
+ * assignee (by name) and `originEntityFQN` (the test case's table) filters
+ * apply. Records every request.
  */
 export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
   const calls: URL[] = [];
@@ -288,8 +299,7 @@ export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
       ({ request }) => {
         const url = new URL(request.url);
         calls.push(url);
-        const type = url.searchParams.get('testCaseResolutionStatusType');
-        const testCaseFqn = url.searchParams.get('testCaseFQN');
+        const origin = url.searchParams.get('originEntityFQN');
         const newest = new Map<string, TestCaseResolutionStatus>();
         for (const status of statuses) {
           const current = newest.get(status.stateId ?? '');
@@ -301,11 +311,21 @@ export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
           url.searchParams.get('latest') === 'true'
             ? [...newest.values()]
             : statuses;
+        const matchesParams = (status: TestCaseResolutionStatus) =>
+          Object.entries(INCIDENT_FILTERS).every(([param, field]) => {
+            const wanted = url.searchParams.get(param);
+
+            return !wanted || field(status) === wanted;
+          });
+        const inOrigin = (status: TestCaseResolutionStatus) =>
+          !origin ||
+          Boolean(
+            status.testCaseReference?.fullyQualifiedName?.startsWith(
+              `${origin}.`
+            )
+          );
         const rows = candidates.filter(
-          (status) =>
-            (!type || status.testCaseResolutionStatusType === type) &&
-            (!testCaseFqn ||
-              status.testCaseReference?.fullyQualifiedName === testCaseFqn)
+          (status) => matchesParams(status) && inOrigin(status)
         );
 
         return HttpResponse.json(offsetPage(rows, url));
@@ -315,6 +335,44 @@ export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
 
   return calls;
 };
+
+/**
+ * The assignee filter's options: POST /search/aggregate on the incident index,
+ * one bucket per assignee with its latest record (`top_hits#top`), as
+ * useIncidentAssignees reads it. Other aggregations fall through.
+ */
+export const serveIncidentAssignees = (assignees: EntityReference[]) =>
+  worker.use(
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.clone().json()) as { index?: string };
+      if (body.index !== 'testCaseResolutionStatus') {
+        return undefined;
+      }
+
+      return HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
+          'sterms#testCaseResolutionStatusDetails.assignee.id': {
+            buckets: assignees.map((assignee) => ({
+              key: assignee.id,
+              doc_count: 1,
+              'top_hits#top': {
+                hits: {
+                  hits: [
+                    {
+                      _source: {
+                        testCaseResolutionStatusDetails: { assignee },
+                      },
+                    },
+                  ],
+                },
+              },
+            })),
+          },
+        },
+      });
+    })
+  );
 
 const EMPTY_REPORT: DataQualityReport = { data: [], metadata: {} };
 
