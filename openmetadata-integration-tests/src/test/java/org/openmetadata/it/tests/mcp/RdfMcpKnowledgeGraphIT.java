@@ -36,19 +36,13 @@ import java.util.regex.Pattern;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFParser;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
-import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfAccessFixtures;
@@ -56,20 +50,12 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
-import org.openmetadata.schema.entity.data.DatabaseSchema;
-import org.openmetadata.schema.entity.data.Table;
-import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.ColumnDataType;
-import org.openmetadata.schema.type.ColumnLineage;
-import org.openmetadata.schema.type.EntitiesEdge;
-import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -91,7 +77,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The scale data is written in exactly the shape {@code RdfIndexApp} projects (see {@link
  * ColumnLineageFixture}) into a dedicated named graph, which reads see through the union default
- * graph, as production entity writes do. {@link RdfMcpKnowledgeGraphSerialIT} builds the same
+ * graph, as production entity writes do. {@link RdfMcpReindexColumnLineageIT} builds the same
  * shape through the real lineage API and a real reindex to show the synthetic data matches real
  * output.
  *

@@ -128,7 +128,7 @@ import org.quartz.spi.TriggerFiredBundle;
  * AutoPilotApplication configuration, which no other class reads. The SearchIndexingApplication
  * triggers reindex one entity type no other test searches, under {@link
  * SharedResourceLocks#SEARCH_INDEX_APP}. The tests that stop the workflow executor or swap the
- * pipeline client are in {@link AppsResourceSerialIT}.
+ * pipeline client are in {@link AppsTriggerAndFailedUninstallIT}.
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
