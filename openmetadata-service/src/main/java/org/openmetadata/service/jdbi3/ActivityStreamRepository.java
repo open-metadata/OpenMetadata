@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -70,6 +71,8 @@ public class ActivityStreamRepository {
   private static final String NO_TEAM_ID = new UUID(0L, 0L).toString();
   // 30-day window cap on `days`, plus one day for a window that starts at the start of a day.
   public static final int MAX_START_TS_DAYS = 31;
+  // Stands in for an absent end time, so one query serves bounded and unbounded windows.
+  private static final long NO_END_TIME = Long.MAX_VALUE;
 
   private final CollectionDAO.ActivityStreamDAO activityStreamDAO;
 
@@ -100,10 +103,11 @@ public class ActivityStreamRepository {
     if (entityType != null) {
       events =
           entityId != null
-              ? listByEntity(entityType, entityId, domainIds, afterTimestamp, limit)
+              ? listByEntity(
+                  entityType, entityId, domainIds, TimeRange.since(afterTimestamp), limit)
               : listByEntityType(entityType, domainIds, afterTimestamp, limit);
     } else if (actorId != null) {
-      events = listByActor(actorId, domainIds, afterTimestamp, limit);
+      events = listByActor(actorId, domainIds, TimeRange.since(afterTimestamp), limit);
     } else if (!nullOrEmpty(domainIds)) {
       events = listByDomains(domainIds, afterTimestamp, limit);
     } else {
@@ -113,34 +117,26 @@ public class ActivityStreamRepository {
   }
 
   public ResultList<ActivityEvent> getEntityActivityById(
-      SecurityContext securityContext,
-      String entityType,
-      UUID entityId,
-      String domain,
-      int days,
-      int limit) {
-    long afterTimestamp = afterTimestamp(days);
-    List<UUID> domainIds = getEffectiveDomainsByFqn(securityContext, domain);
+      SecurityContext securityContext, String entityType, UUID entityId, ActivityPage page) {
+    TimeRange range = rangeOf(page);
+    List<UUID> domainIds = getEffectiveDomainsByFqn(securityContext, page.domain());
     List<EntityReference> sources = activitySourcesOf(entityType, entityId);
-    return limit == 0
-        ? new ResultList<>(List.of(), null, null, countAcross(sources, domainIds, afterTimestamp))
-        : result(listAcross(sources, domainIds, afterTimestamp, limit));
+    return page.limit() == 0
+        ? new ResultList<>(List.of(), null, null, countAcross(sources, domainIds, range))
+        : result(listAcross(sources, domainIds, range, page.limit()));
   }
 
-  private int countAcross(
-      List<EntityReference> sources, List<UUID> domainIds, long afterTimestamp) {
+  private int countAcross(List<EntityReference> sources, List<UUID> domainIds, TimeRange range) {
     return sources.stream()
-        .mapToInt(ref -> countByEntity(ref.getType(), ref.getId(), domainIds, afterTimestamp))
+        .mapToInt(ref -> countByEntity(ref.getType(), ref.getId(), domainIds, range))
         .sum();
   }
 
   // Newest first across all sources, capped at limit: each source is already capped at limit.
   private List<ActivityEvent> listAcross(
-      List<EntityReference> sources, List<UUID> domainIds, long afterTimestamp, int limit) {
+      List<EntityReference> sources, List<UUID> domainIds, TimeRange range, int limit) {
     return sources.stream()
-        .flatMap(
-            ref ->
-                listByEntity(ref.getType(), ref.getId(), domainIds, afterTimestamp, limit).stream())
+        .flatMap(ref -> listByEntity(ref.getType(), ref.getId(), domainIds, range, limit).stream())
         .sorted(Comparator.comparing(ActivityEvent::getTimestamp).reversed())
         .limit(limit)
         .toList();
@@ -164,18 +160,26 @@ public class ActivityStreamRepository {
   }
 
   public ResultList<ActivityEvent> getEntityActivityByFqn(
-      SecurityContext securityContext,
-      String entityType,
-      String fqn,
-      String domain,
-      int days,
-      int limit) {
+      SecurityContext securityContext, String entityType, String fqn, ActivityPage page) {
     EntityInterface<?> entity = Entity.getEntityByName(entityType, fqn, "", null);
-    return getEntityActivityById(securityContext, entityType, entity.getId(), domain, days, limit);
+    return getEntityActivityById(securityContext, entityType, entity.getId(), page);
   }
 
   /** The window shared by the user-scoped feeds: domain filter, look-back and page size. */
   public record FeedWindow(String domain, int days, Long startTs, int limit) {}
+
+  /**
+   * A page of one entity's or one user's activity: domain filter, look-back, an optional end time
+   * (epoch millis, exclusive) and page size.
+   */
+  public record ActivityPage(String domain, int days, Long endTs, int limit) {}
+
+  /** Event timestamps from {@code after}, inclusive, to {@code before}, exclusive. */
+  public record TimeRange(long after, long before) {
+    static TimeRange since(long after) {
+      return new TimeRange(after, NO_END_TIME);
+    }
+  }
 
   /** Activity for entities owned by {@code subject} or one of their teams. */
   public ResultList<ActivityEvent> getMyFeed(
@@ -227,13 +231,13 @@ public class ActivityStreamRepository {
   }
 
   public ResultList<ActivityEvent> getUserActivity(
-      SecurityContext securityContext, UUID userId, String domain, int days, int limit) {
+      SecurityContext securityContext, UUID userId, ActivityPage page) {
     return result(
         listByActor(
             userId,
-            getEffectiveDomainsByFqn(securityContext, domain),
-            afterTimestamp(days),
-            limit));
+            getEffectiveDomainsByFqn(securityContext, page.domain()),
+            rangeOf(page),
+            page.limit()));
   }
 
   public int getActivityCount(SecurityContext securityContext, String domain, int days) {
@@ -416,9 +420,10 @@ public class ActivityStreamRepository {
 
   /** List activity for a specific entity. */
   public List<ActivityEvent> listByEntity(
-      String entityType, UUID entityId, long afterTimestamp, int limit) {
+      String entityType, UUID entityId, TimeRange range, int limit) {
     List<String> jsonList =
-        activityStreamDAO.listByEntity(entityType, entityId.toString(), afterTimestamp, limit);
+        activityStreamDAO.listByEntity(
+            entityType, entityId.toString(), range.after(), range.before(), limit);
     return jsonList.stream().map(json -> JsonUtils.readValue(json, ActivityEvent.class)).toList();
   }
 
@@ -445,38 +450,44 @@ public class ActivityStreamRepository {
 
   /** List activity for a specific entity scoped to specific domains. */
   public List<ActivityEvent> listByEntity(
-      String entityType, UUID entityId, List<UUID> domainIds, long afterTimestamp, int limit) {
+      String entityType, UUID entityId, List<UUID> domainIds, TimeRange range, int limit) {
     if (nullOrEmpty(domainIds)) {
-      return listByEntity(entityType, entityId, afterTimestamp, limit);
+      return listByEntity(entityType, entityId, range, limit);
     }
 
     List<String> domainIdStrings = domainIds.stream().map(UUID::toString).toList();
     String domainJson = JsonUtils.pojoToJson(domainIdStrings);
     List<String> jsonList =
         activityStreamDAO.listByEntityAndDomains(
-            entityType, entityId.toString(), domainJson, domainIdStrings, afterTimestamp, limit);
+            entityType,
+            entityId.toString(),
+            domainJson,
+            domainIdStrings,
+            range.after(),
+            range.before(),
+            limit);
     return jsonList.stream().map(json -> JsonUtils.readValue(json, ActivityEvent.class)).toList();
   }
 
   /** List activity by a specific actor (user). */
-  public List<ActivityEvent> listByActor(UUID actorId, long afterTimestamp, int limit) {
+  public List<ActivityEvent> listByActor(UUID actorId, TimeRange range, int limit) {
     List<String> jsonList =
-        activityStreamDAO.listByActor(actorId.toString(), afterTimestamp, limit);
+        activityStreamDAO.listByActor(actorId.toString(), range.after(), range.before(), limit);
     return jsonList.stream().map(json -> JsonUtils.readValue(json, ActivityEvent.class)).toList();
   }
 
   /** List activity by a specific actor (user) scoped to specific domains. */
   public List<ActivityEvent> listByActor(
-      UUID actorId, List<UUID> domainIds, long afterTimestamp, int limit) {
+      UUID actorId, List<UUID> domainIds, TimeRange range, int limit) {
     if (nullOrEmpty(domainIds)) {
-      return listByActor(actorId, afterTimestamp, limit);
+      return listByActor(actorId, range, limit);
     }
 
     List<String> domainIdStrings = domainIds.stream().map(UUID::toString).toList();
     String domainJson = JsonUtils.pojoToJson(domainIdStrings);
     List<String> jsonList =
         activityStreamDAO.listByActorAndDomains(
-            actorId.toString(), domainJson, domainIdStrings, afterTimestamp, limit);
+            actorId.toString(), domainJson, domainIdStrings, range.after(), range.before(), limit);
     return jsonList.stream().map(json -> JsonUtils.readValue(json, ActivityEvent.class)).toList();
   }
 
@@ -651,21 +662,27 @@ public class ActivityStreamRepository {
   }
 
   /** Get count of activity events for a specific entity. */
-  public int countByEntity(String entityType, UUID entityId, long afterTimestamp) {
-    return activityStreamDAO.countByEntity(entityType, entityId.toString(), afterTimestamp);
+  public int countByEntity(String entityType, UUID entityId, TimeRange range) {
+    return activityStreamDAO.countByEntity(
+        entityType, entityId.toString(), range.after(), range.before());
   }
 
   /** Get count of activity events for a specific entity scoped to specific domains. */
   public int countByEntity(
-      String entityType, UUID entityId, List<UUID> domainIds, long afterTimestamp) {
+      String entityType, UUID entityId, List<UUID> domainIds, TimeRange range) {
     if (nullOrEmpty(domainIds)) {
-      return countByEntity(entityType, entityId, afterTimestamp);
+      return countByEntity(entityType, entityId, range);
     }
 
     List<String> domainIdStrings = domainIds.stream().map(UUID::toString).toList();
     String domainJson = JsonUtils.pojoToJson(domainIdStrings);
     return activityStreamDAO.countByEntityAndDomains(
-        entityType, entityId.toString(), domainJson, domainIdStrings, afterTimestamp);
+        entityType,
+        entityId.toString(),
+        domainJson,
+        domainIdStrings,
+        range.after(),
+        range.before());
   }
 
   /**
@@ -791,6 +808,12 @@ public class ActivityStreamRepository {
     return startTs != null
         ? Math.max(startTs, afterTimestamp(MAX_START_TS_DAYS))
         : afterTimestamp(days);
+  }
+
+  /** {@code now - days} up to the page's end time, or without an upper bound when it has none. */
+  private TimeRange rangeOf(ActivityPage page) {
+    return new TimeRange(
+        afterTimestamp(page.days()), Objects.requireNonNullElse(page.endTs(), NO_END_TIME));
   }
 
   private ResultList<ActivityEvent> result(List<ActivityEvent> events) {

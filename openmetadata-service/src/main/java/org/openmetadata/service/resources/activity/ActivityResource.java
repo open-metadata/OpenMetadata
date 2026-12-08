@@ -55,6 +55,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ActivityStreamRepository;
+import org.openmetadata.service.jdbi3.ActivityStreamRepository.ActivityPage;
 import org.openmetadata.service.jdbi3.ActivityStreamRepository.FeedWindow;
 import org.openmetadata.service.jdbi3.ConversationRepository;
 import org.openmetadata.service.resources.Collection;
@@ -95,6 +96,10 @@ public class ActivityResource {
           + "Floored at "
           + ActivityStreamRepository.MAX_START_TS_DAYS
           + " days ago.";
+  private static final String END_TS_DESCRIPTION =
+      "Exclusive upper bound in epoch millis: only events strictly older are returned. To load "
+          + "the next older page, pass the oldest returned event's timestamp + 1 and skip the ids "
+          + "already shown.";
 
   private final ActivityStreamRepository activityStreamRepository;
   private final ConversationRepository conversationRepository;
@@ -315,6 +320,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
                   "Maximum number of events to return. Pass 0 for a count-only response "
@@ -327,7 +333,7 @@ public class ActivityResource {
     authorizeTargetView(
         securityContext, new ResourceContext<>(entityType, entityId, null, Include.ALL));
     return activityStreamRepository.getEntityActivityById(
-        securityContext, entityType, entityId, domain, days, limit);
+        securityContext, entityType, entityId, new ActivityPage(domain, days, endTs, limit));
   }
 
   @GET
@@ -358,6 +364,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
                   "Maximum number of events to return. Pass 0 for a count-only response "
@@ -370,7 +377,7 @@ public class ActivityResource {
           int limit) {
     authorizeTargetView(securityContext, new ResourceContext<>(entityType, null, fqn, Include.ALL));
     return activityStreamRepository.getEntityActivityByFqn(
-        securityContext, entityType, fqn, domain, days, limit);
+        securityContext, entityType, fqn, new ActivityPage(domain, days, endTs, limit));
   }
 
   @GET
@@ -586,6 +593,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(description = "Maximum number of events to return")
           @DefaultValue("50")
           @Min(1)
@@ -594,7 +602,8 @@ public class ActivityResource {
           int limit) {
     return viewableOnly(
         securityContext,
-        activityStreamRepository.getUserActivity(securityContext, userId, domain, days, limit));
+        activityStreamRepository.getUserActivity(
+            securityContext, userId, new ActivityPage(domain, days, endTs, limit)));
   }
 
   @GET

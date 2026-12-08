@@ -56,8 +56,10 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.ActivityStreamRepository.ActivityPage;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -220,11 +222,7 @@ class ActivityStreamRepositoryTest {
     SecurityContext securityContext = mock(SecurityContext.class);
     when(dao.list(anyLong(), eq(200))).thenReturn(List.of());
 
-    try (MockedStatic<DefaultAuthorizer> authMock = mockStatic(DefaultAuthorizer.class)) {
-      SubjectContext subject = mock(SubjectContext.class);
-      when(subject.isAdmin()).thenReturn(true);
-      authMock.when(() -> getSubjectContext(securityContext)).thenReturn(subject);
-
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext)) {
       repository.listActivityEvents(
           securityContext, null, null, null, null, null, 30, startTs, 200);
     }
@@ -232,6 +230,63 @@ class ActivityStreamRepositoryTest {
     ArgumentCaptor<Long> after = ArgumentCaptor.forClass(Long.class);
     verify(dao).list(after.capture(), eq(200));
     return after.getValue();
+  }
+
+  @Test
+  void userActivityStopsBeforeEndTs() {
+    assertEquals(1_000L, userActivityUpperBound(1_000L));
+  }
+
+  @Test
+  void userActivityHasNoUpperBoundWithoutEndTs() {
+    assertEquals(Long.MAX_VALUE, userActivityUpperBound(null));
+  }
+
+  @Test
+  void entityActivityCountStopsBeforeEndTs() {
+    CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    SecurityContext securityContext = mock(SecurityContext.class);
+    UUID tableId = UUID.randomUUID();
+    when(collectionDAO.relationshipDAO())
+        .thenReturn(mock(CollectionDAO.EntityRelationshipDAO.class));
+    when(dao.countByEntity(eq(Entity.TABLE), eq(tableId.toString()), anyLong(), eq(1_000L)))
+        .thenReturn(3);
+
+    ResultList<ActivityEvent> countOnly;
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext);
+        MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      countOnly =
+          new ActivityStreamRepository(dao)
+              .getEntityActivityById(
+                  securityContext, Entity.TABLE, tableId, new ActivityPage(null, 30, 1_000L, 0));
+    }
+
+    assertEquals(3, countOnly.getPaging().getTotal());
+  }
+
+  private static long userActivityUpperBound(Long endTs) {
+    CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
+    SecurityContext securityContext = mock(SecurityContext.class);
+    UUID userId = UUID.randomUUID();
+
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext)) {
+      new ActivityStreamRepository(dao)
+          .getUserActivity(securityContext, userId, new ActivityPage(null, 30, endTs, 50));
+    }
+
+    ArgumentCaptor<Long> before = ArgumentCaptor.forClass(Long.class);
+    verify(dao).listByActor(eq(userId.toString()), anyLong(), before.capture(), eq(50));
+    return before.getValue();
+  }
+
+  private static MockedStatic<DefaultAuthorizer> asAdmin(SecurityContext securityContext) {
+    MockedStatic<DefaultAuthorizer> authMock = mockStatic(DefaultAuthorizer.class);
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(true);
+    authMock.when(() -> getSubjectContext(securityContext)).thenReturn(subject);
+    return authMock;
   }
 
   private static long daysAgo(int days) {
