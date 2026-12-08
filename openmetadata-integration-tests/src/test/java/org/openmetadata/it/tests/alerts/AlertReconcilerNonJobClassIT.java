@@ -27,7 +27,7 @@ import org.quartz.JobPersistenceException;
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-class AlertReconcilerSerialIT {
+class AlertReconcilerNonJobClassIT {
 
   // A job naming a class that loads but is not a job cannot even be read, and while its trigger is
   // due the scheduler acquires nothing else: every alert and the audit log stop. The reconciler

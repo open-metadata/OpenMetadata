@@ -65,7 +65,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  *
  * <p>Every test owns its database, table, test case and incident and filters by its own test case.
  * The staged-index case routes every live test case write to its staged indices, so it lives in
- * {@link TestCaseSoftDeleteSearchSerialIT}.
+ * {@link TestCaseSoftDeleteStagedIndexIT}.
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

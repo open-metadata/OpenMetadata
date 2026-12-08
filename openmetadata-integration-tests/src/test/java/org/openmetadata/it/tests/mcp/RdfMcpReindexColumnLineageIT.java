@@ -81,8 +81,8 @@ import org.openmetadata.service.Entity;
 @Tag(TestTags.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
-public class RdfMcpKnowledgeGraphSerialIT extends McpTestBase {
-  private static final String FIXTURE_PREFIX = "rdfmcpserial";
+public class RdfMcpReindexColumnLineageIT extends McpTestBase {
+  private static final String FIXTURE_PREFIX = "rdfmcpreindex";
   private static final Set<AppRunRecord.Status> FAILED_RUN_STATUSES =
       EnumSet.of(AppRunRecord.Status.FAILED, AppRunRecord.Status.ACTIVE_ERROR);
   private static final Set<AppRunRecord.Status> FINISHED_RUN_STATUSES =

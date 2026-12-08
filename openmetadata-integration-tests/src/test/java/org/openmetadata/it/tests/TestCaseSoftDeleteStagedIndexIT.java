@@ -47,7 +47,7 @@ import org.openmetadata.service.search.SearchRepository;
  * routing has no per-test scope.
  */
 @Tag(TestTags.SERIAL)
-public class TestCaseSoftDeleteSearchSerialIT {
+public class TestCaseSoftDeleteStagedIndexIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
