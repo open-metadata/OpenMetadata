@@ -394,7 +394,8 @@ test.describe(
      */
     test(
       'Data Consumer can successfully export test cases',
-      migratedTo.javaIT(
+      migratedTo.split(
+        'src/test/browser/bulk-import/BulkImport.TestCase.browser.test.tsx',
         'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
       ),
       async ({ dataConsumerPage }) => {
@@ -489,7 +490,8 @@ test.describe(
      */
     test(
       'Data Steward can successfully export test cases',
-      migratedTo.javaIT(
+      migratedTo.split(
+        'src/test/browser/bulk-import/BulkImport.TestCase.browser.test.tsx',
         'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
       ),
       async ({ dataStewardPage }) => {
@@ -584,7 +586,8 @@ test.describe(
      */
     test(
       'User with ViewAll on TEST_CASE resource can successfully export test cases',
-      migratedTo.javaIT(
+      migratedTo.split(
+        'src/test/browser/bulk-import/BulkImport.TestCase.browser.test.tsx',
         'TestCaseExportFilterIT#test_exportAllowedForNonAdminViewers'
       ),
       async ({ testCaseEditPage }) => {
