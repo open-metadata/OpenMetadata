@@ -26,6 +26,7 @@ from metadata.generated.schema.entity.teams.user import User
 from metadata.generated.schema.tests.testDefinition import EntityType
 from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.dbt.constants import (
     DBT_SQL_LANGUAGE,
@@ -682,8 +683,9 @@ _BACKTICK_QUOTED_PATTERN = re.compile(r"`([^`]+)`")
 
 
 def _unquote_backticks(column_name: str) -> str:
-    """`limit` -> limit, keeping a name with a dot quoted ("a.b") so it is not read as a nested path"""
-    return _BACKTICK_QUOTED_PATTERN.sub(lambda match: fqn.quote_name(match.group(1)), column_name)
+    """`limit` -> limit, keeping a name with a dot quoted ("a.b") so it is not read as a nested path.
+    Reserved characters such as `"` are encoded the way OpenMetadata stores the column name."""
+    return _BACKTICK_QUOTED_PATTERN.sub(lambda match: fqn.quote_name(replace_separators(match.group(1))), column_name)
 
 
 def get_manifest_column_name(manifest_node) -> str | None:

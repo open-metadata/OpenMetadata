@@ -972,7 +972,9 @@ class DbtUnitTest(TestCase):
             ("`a.b`", '"a.b"'),
             ('"MyCol"', '"MyCol"'),
             ("AMOUNT$USD", "AMOUNT$USD"),
+            ("ORDER#ID", "ORDER#ID"),
             ("address.city", "address.city"),
+            ('`a"b`', "a__reserved__quote__b"),
         ):
             for node in (
                 SimpleNamespace(column_name=column),
@@ -4741,6 +4743,7 @@ class TestDbtTestOnMissingColumn:
             columns=[
                 Column(name="ORDER_TOTAL", dataType=DataType.INT),
                 Column(name="limit", dataType=DataType.INT),
+                Column(name='a"b', dataType=DataType.STRING),
                 Column(
                     name="ADDRESS",
                     dataType=DataType.STRUCT,
@@ -4800,9 +4803,10 @@ class TestDbtTestOnMissingColumn:
         "column_name, entity_link",
         [
             ("`limit`", f"<#E::table::{TABLE_FQN}::columns::limit>"),
+            ('`a"b`', f"<#E::table::{TABLE_FQN}::columns::a__reserved__quote__b>"),
             ('JSON_VALUE(attributes, "$.uid")', f"<#E::table::{TABLE_FQN}>"),
         ],
-        ids=["backtick_quoted_column", "sql_expression"],
+        ids=["backtick_quoted_column", "backtick_quoted_column_with_double_quote", "sql_expression"],
     )
     def test_sql_column_name_is_resolved(self, column_name, entity_link):
         source = self._source(self._table())
