@@ -1,7 +1,7 @@
 # Cloudberry has a distinct database service type and catalog adapter
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-07 (catalog existence, database selection, and TLS failures)
+- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-07 (catalog existence, database selection, and TLS failures); v3 2026-12-08 (compression read isolation)
 - **Deciders:** gpby
 - **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, `test_profiler.py`, and `test_data_quality.py` in the same integration directory; cross-language registration is guarded by reviewer
 - **Related:** [#38743](https://github.com/open-metadata/OpenMetadata/issues/38743), [PR #38744](https://github.com/open-metadata/OpenMetadata/pull/38744)
@@ -81,3 +81,11 @@ This connector adds no custom properties. Storage orientation and the distinctio
 and replicated distribution are not persisted. Compression describes table defaults, not
 per-column encoding overrides. Cloudberry ZSTD levels above 9 are omitted from `compressionLevel`
 because the standard OpenMetadata field permits only 1-9; they are not clamped or mislabeled.
+
+## Amendment v3 — compression read isolation
+
+Read compression rows for one schema using a scoped SQLAlchemy connection, materialize them,
+and release the connection before making OpenMetadata HTTP requests. Closing the connection
+rolls back a failed catalog query, so the next schema can still be read when the connection
+uses a transaction rather than the default `AUTOCOMMIT`. The catalog integration test induces
+a real SQL error and checks continuation under both `AUTOCOMMIT` and `READ COMMITTED`.

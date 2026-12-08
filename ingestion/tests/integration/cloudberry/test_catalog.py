@@ -16,6 +16,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.api.services.createDatabaseService import CreateDatabaseServiceRequest
@@ -169,20 +170,32 @@ def test_compression_table_failure_does_not_stop_remaining_tables(compression_so
     assert all(tables[name].compressionEnabled is not None for name in remaining)
 
 
-def test_compression_schema_failure_does_not_stop_other_schemas(compression_source, monkeypatch):
+@pytest.mark.parametrize("isolation_level", ["AUTOCOMMIT", "READ COMMITTED"])
+def test_compression_schema_failure_does_not_stop_other_schemas(compression_source, isolation_level):
     source, tables = compression_source
     source.schema_entity_source_state.add("cloudberry_test.om_cloudberry.unreadable_schema")
-    execute = source.connection.execute
+    source.connection.rollback()
+    source.connection.execution_options(isolation_level=isolation_level)
+    source.engine.update_execution_options(isolation_level=isolation_level)
 
-    def fail_schema(statement, params=None, **kwargs):
-        if statement is GET_COMPRESSION and params["schema"] == "unreadable_schema":
-            raise SQLAlchemyError("schema unavailable")
-        return execute(statement, params, **kwargs)
+    def fail_schema(connection, cursor, statement, parameters, context, executemany):
+        if (
+            context.compiled is not None
+            and context.compiled.statement is GET_COMPRESSION
+            and context.compiled_parameters[0]["schema"] == "unreadable_schema"
+        ):
+            return "SELECT 1 / 0", ()
+        return statement, parameters
 
-    monkeypatch.setattr(source.connection, "execute", fail_schema)
-    errors = [result.left for result in source.yield_table_compression() if result.left]
+    event.listen(source.engine, "before_cursor_execute", fail_schema, retval=True)
+    try:
+        errors = [result.left for result in source.yield_table_compression() if result.left]
+    finally:
+        event.remove(source.engine, "before_cursor_execute", fail_schema)
     assert len(errors) == 1 and "unreadable_schema" in errors[0].name
+    assert "division by zero" in errors[0].error
     assert all(table.compressionEnabled is not None for table in tables.values())
+    assert source.connection.exec_driver_sql("SELECT 1").scalar_one() == 1
 
 
 def test_cloudberry_reflects_the_catalog(source_config, metadata_client):

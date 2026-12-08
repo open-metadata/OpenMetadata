@@ -234,7 +234,7 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
 
     def _patch_schema_compression(self, schema_name: str) -> Iterable[Either[Barrier]]:
         context = vars(self.context.get())
-        for name, codec, level in self.connection.execute(GET_COMPRESSION, {"schema": schema_name}):
+        for name, codec, level in self._read_schema_compression(schema_name):
             table_fqn = fqn.build(
                 self.metadata,
                 entity_type=Table,
@@ -247,35 +247,7 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
             if not table_fqn or table_fqn not in self.database_source_state:
                 continue
             try:
-                table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
-                if table is None:
-                    yield Either(
-                        left=StackTraceError(
-                            name=table_fqn,
-                            error=f"Cloudberry table {table_fqn} was not persisted before compression metadata",
-                        ),
-                        right=None,
-                    )
-                    continue
-                updated = table.model_copy(deep=True)
-                updated.compressionEnabled = bool(codec and codec != "none")
-                updated.compressionCodec = codec if updated.compressionEnabled else None
-                updated.compressionStrategy = (
-                    CompressionStrategy(
-                        compressionType=CompressionType.MANUAL,
-                        # Cloudberry permits ZSTD levels up to 19; OpenMetadata represents only 1-9.
-                        compressionLevel=level if level is not None and 1 <= level <= 9 else None,
-                    )
-                    if updated.compressionEnabled
-                    else None
-                )
-                self.metadata.patch(
-                    entity=Table,
-                    source=table,
-                    destination=updated,
-                    allowed_fields=COMPRESSION_FIELDS,
-                    skip_on_failure=False,
-                )
+                self._patch_table_compression(table_fqn, codec, level)
             except Exception as exc:
                 yield Either(
                     left=StackTraceError(
@@ -285,6 +257,38 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
                     ),
                     right=None,
                 )
+
+    def _read_schema_compression(self, schema_name: str) -> list[tuple[str, str | None, int | None]]:
+        # Release the catalog connection before making HTTP requests; closing also rolls back failed reads.
+        with self.engine.connect() as connection:
+            return [
+                (name, codec, level)
+                for name, codec, level in connection.execute(GET_COMPRESSION, {"schema": schema_name})
+            ]
+
+    def _patch_table_compression(self, table_fqn: str, codec: str | None, level: int | None) -> None:
+        table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+        if table is None:
+            raise ValueError(f"Cloudberry table {table_fqn} was not persisted before compression metadata")
+        updated = table.model_copy(deep=True)
+        updated.compressionEnabled = bool(codec and codec != "none")
+        updated.compressionCodec = codec if updated.compressionEnabled else None
+        updated.compressionStrategy = (
+            CompressionStrategy(
+                compressionType=CompressionType.MANUAL,
+                # Cloudberry permits ZSTD levels up to 19; OpenMetadata represents only 1-9.
+                compressionLevel=level if level is not None and 1 <= level <= 9 else None,
+            )
+            if updated.compressionEnabled
+            else None
+        )
+        self.metadata.patch(
+            entity=Table,
+            source=table,
+            destination=updated,
+            allowed_fields=COMPRESSION_FIELDS,
+            skip_on_failure=False,
+        )
 
     def get_table_partition_details(
         self, table_name: str, schema_name: str, inspector: Inspector
