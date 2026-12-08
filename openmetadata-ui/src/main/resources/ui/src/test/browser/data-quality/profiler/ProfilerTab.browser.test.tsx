@@ -1,0 +1,287 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+/**
+ * A table's profiler: the column profile graphs and a test case's result graph
+ * per role, and the table's profiler settings (`tableProfilerConfig`).
+ */
+import { http, HttpResponse } from 'msw';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import {
+  ColumnProfile,
+  PartitionIntervalTypes,
+  TableProfilerConfig,
+} from '../../../../generated/entity/data/table';
+import { TestCaseStatus } from '../../../../generated/tests/testCase';
+import { queryClient } from '../../../../queryClient';
+import {
+  entityConfig,
+  mountEntityPage,
+} from '../../entity-matrix/entityMatrix';
+import {
+  makeTestCase,
+  serveDataQualityReport,
+  serveTableProfile,
+  serveTestCasePage,
+} from '../../fixtures/dataQuality';
+import {
+  ADMIN,
+  DATA_CONSUMER,
+  DATA_STEWARD,
+  Persona,
+  servePersona,
+} from '../../fixtures/personas';
+import { ALL_COLUMNS, makeTable, TABLE_FQN } from '../../fixtures/table';
+import { worker } from '../../msw';
+import { renderApp } from '../../renderWithApp';
+import { scaled, suiteTimeout } from '../../timeouts';
+
+const [EXCLUDED, PROFILED, PARTITION] = ALL_COLUMNS;
+const PROFILE_TIMESTAMP = 1_700_000_000_000;
+
+const COLUMN_PROFILE: ColumnProfile = {
+  name: PROFILED.name,
+  timestamp: PROFILE_TIMESTAMP,
+  valuesCount: 100,
+  nullCount: 0,
+  uniqueCount: 50,
+  uniqueProportion: 0.5,
+  distinctCount: 50,
+  distinctProportion: 0.5,
+  min: 1,
+  max: 100,
+  mean: 50,
+  sum: 5000,
+};
+
+const TEST_CASE = makeTestCase(1, {
+  column: PROFILED.name,
+  status: TestCaseStatus.Failed,
+  testCaseResult: {
+    timestamp: PROFILE_TIMESTAMP,
+    testCaseStatus: TestCaseStatus.Failed,
+    result: 'Found min=10001, max=27809 vs. the expected min=90001, max=96162.',
+    testResultValue: [
+      { name: 'minValueForMaxInCol', value: '10001' },
+      { name: 'maxValueForMaxInCol', value: '27809' },
+    ],
+  },
+});
+
+const PERSONAS: [string, Persona][] = [
+  ['an admin', ADMIN],
+  ['a data consumer', DATA_CONSUMER],
+  ['a data steward', DATA_STEWARD],
+];
+
+const byTestId = (id: string) => page.getByTestId(id);
+
+/** Opens the table's profiler at `tab` (`column-profile`, `data-quality`). */
+const openProfiler = (tab: string, persona: Persona) => {
+  serveTableProfile();
+  serveDataQualityReport();
+
+  return mountEntityPage(
+    {
+      ...entityConfig('Table'),
+      url: `/table/${encodeURIComponent(TABLE_FQN)}/profiler/${tab}`,
+    },
+    persona
+  );
+};
+
+beforeEach(() => {
+  queryClient.clear();
+});
+
+describe('Profiler › graphs by role', suiteTimeout(150_000), () => {
+  test.each(PERSONAS)(
+    "%s sees a column's profile graphs",
+    async (_, persona) => {
+      const columnProfiles: string[] = [];
+      worker.use(
+        http.get('/api/v1/tables/:fqn/columnProfile', ({ params }) => {
+          columnProfiles.push(String(params.fqn));
+
+          return HttpResponse.json({
+            data: [COLUMN_PROFILE],
+            paging: { total: 1 },
+          });
+        })
+      );
+      await openProfiler('column-profile', persona);
+
+      await userEvent.click(
+        page.getByRole('link', { name: PROFILED.name, exact: true })
+      );
+
+      for (const graph of ['count', 'proportion', 'math', 'sum']) {
+        await expect
+          .element(page.getByCSS(`#${graph}_graph`), {
+            timeout: scaled(30_000),
+          })
+          .toBeVisible();
+      }
+
+      expect(columnProfiles).toContain(PROFILED.fullyQualifiedName);
+    }
+  );
+
+  test.each(PERSONAS)(
+    "%s sees a failed test case's last run and its graph",
+    async (_, persona) => {
+      servePersona(persona);
+      serveTestCasePage(TEST_CASE);
+      await renderApp(
+        `/test-case/${TEST_CASE.fullyQualifiedName}/test-case-results`,
+        persona.user
+      );
+
+      await expect
+        .element(byTestId('test-case-last-run-banner-failed'), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+      await expect
+        .element(page.getByCSS(`#${TEST_CASE.name}_graph`))
+        .toBeVisible();
+    }
+  );
+});
+
+/**
+ * GET and PUT `/tables/:id/tableProfilerConfig` as the server keeps them: the
+ * PUT replaces the stored config whole and the next GET returns it.
+ */
+const serveProfilerConfig = () => {
+  let stored: TableProfilerConfig | undefined;
+  const puts: TableProfilerConfig[] = [];
+  worker.use(
+    http.get('/api/v1/tables/:id/tableProfilerConfig', () =>
+      HttpResponse.json({ ...makeTable(), tableProfilerConfig: stored })
+    ),
+    http.put('/api/v1/tables/:id/tableProfilerConfig', async ({ request }) => {
+      stored = (await request.json()) as TableProfilerConfig;
+      puts.push(stored);
+
+      return HttpResponse.json({ ...makeTable(), tableProfilerConfig: stored });
+    })
+  );
+
+  return puts;
+};
+
+const modal = () => byTestId('profiler-settings-modal');
+
+const openSettings = async () => {
+  await userEvent.click(byTestId('profiler-setting-btn'));
+
+  await expect
+    .element(modal().getByTestId('sample-data-count-input'))
+    .toBeVisible();
+};
+
+const save = async (puts: TableProfilerConfig[], count: number) => {
+  await userEvent.click(modal().getByRole('button', { name: 'Save' }));
+
+  await expect.poll(() => puts).toHaveLength(count);
+  await expect.element(modal()).not.toBeInTheDocument();
+};
+
+const pickColumn = async (testId: string, name: string) => {
+  await userEvent.fill(modal().getByTestId(testId).getByRole('combobox'), name);
+  await userEvent.click(page.getByRole('option', { name, exact: true }));
+};
+
+const SAVED_WITHOUT_SAMPLE: TableProfilerConfig = {
+  excludeColumns: [EXCLUDED.name],
+  profileQuery: 'select * from table',
+  includeColumns: [{ columnName: PROFILED.name }],
+  partitioning: {
+    partitionColumnName: PARTITION.name,
+    partitionIntervalType: PartitionIntervalTypes.ColumnValue,
+    partitionValues: ['test'],
+    enablePartitioning: true,
+  },
+  sampleDataCount: 100,
+};
+
+describe('Profiler › table settings', suiteTimeout(150_000), () => {
+  test('saves sample, columns and partitioning, clears the sample, and keeps partitioning on a save without edits', async () => {
+    const puts = serveProfilerConfig();
+    await openProfiler('data-quality', ADMIN);
+    await openSettings();
+
+    const sliderInput = modal().getByTestId('slider-input');
+    await userEvent.fill(sliderInput, '60');
+    await userEvent.fill(modal().getByTestId('sample-data-count-input'), '100');
+    await userEvent.fill(
+      modal().getByTestId('exclude-column-select').getByRole('combobox'),
+      EXCLUDED.name
+    );
+    await userEvent.click(
+      page.getByRole('option', { name: EXCLUDED.name, exact: true })
+    );
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(modal().getByCSS('.cm-content'));
+    await userEvent.keyboard('select * from table');
+    await pickColumn('include-column-select', PROFILED.name);
+    await userEvent.click(modal().getByTestId('enable-partition-switch'));
+    await userEvent.click(
+      modal().getByTestId('interval-type').getByRole('button')
+    );
+    await userEvent.click(
+      page.getByRole('option', { name: 'COLUMN-VALUE', exact: true })
+    );
+    await pickColumn('column-name', PARTITION.name);
+    await userEvent.fill(modal().getByTestId('partition-value'), 'test');
+    await save(puts, 1);
+
+    expect(puts[0]).toEqual({
+      ...SAVED_WITHOUT_SAMPLE,
+      profileSampleConfig: {
+        sampleConfigType: 'STATIC',
+        config: { profileSample: 60, profileSampleType: 'PERCENTAGE' },
+      },
+    });
+
+    await openSettings();
+
+    await expect
+      .element(modal().getByTestId('slider-input'))
+      .toHaveValue('60%');
+    await expect
+      .element(modal().getByTestId('partition-value'))
+      .toHaveValue('test');
+
+    await userEvent.click(modal().getByTestId('clear-slider-input'));
+
+    await expect.element(modal().getByTestId('slider-input')).toHaveValue('');
+
+    await save(puts, 2);
+
+    expect(puts[1]).toEqual(SAVED_WITHOUT_SAMPLE);
+
+    await openSettings();
+
+    await expect.element(modal().getByTestId('profile-sample')).toBeVisible();
+    await expect
+      .element(modal().getByTestId('slider-input'))
+      .not.toBeInTheDocument();
+    await expect.element(modal().getByTestId('interval-type')).toBeVisible();
+
+    await save(puts, 3);
+
+    expect(puts[2]).toEqual(SAVED_WITHOUT_SAMPLE);
+  });
+});

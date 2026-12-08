@@ -15,6 +15,7 @@ import {
   DOMAIN_TAGS,
   PLAYWRIGHT_INGESTION_TAG_OBJ,
 } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { ResponseDataType } from '../../../support/entity/Entity.interface';
 import { TableClass } from '../../../support/entity/TableClass';
 import { ClassificationClass } from '../../../support/tag/ClassificationClass';
@@ -26,6 +27,11 @@ import { getCurrentMillis } from '../../../utils/dateTime';
 import { selectComboBoxOption } from '../../../utils/destination';
 import { verifyTestCaseLastRunBanner } from '../../../utils/testCases';
 import { test } from '../../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/data-quality/profiler/ProfilerTab.browser.test.tsx';
+const PROFILE_READ_IT =
+  'EntityProfileResourceIT#testDataConsumerAndStewardCanReadTableColumnProfilesAndTestResults';
 
 const table = new TableClass();
 const testClassification = new ClassificationClass();
@@ -211,7 +217,10 @@ test.describe(
      */
     test(
       'Admin role can access profiler and view test case graphs',
-      PLAYWRIGHT_INGESTION_TAG_OBJ,
+      {
+        ...migratedTo.browser(BROWSER_TEST),
+        tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag, '@migrated-browser'],
+      },
       async ({ page }) => {
         test.slow();
         await validateProfilerAccessForRole(page, table, createdTestCase);
@@ -224,7 +233,14 @@ test.describe(
      */
     test(
       'Data consumer role can access profiler and view test case graphs',
-      PLAYWRIGHT_INGESTION_TAG_OBJ,
+      {
+        ...migratedTo.split(BROWSER_TEST, PROFILE_READ_IT),
+        tag: [
+          PLAYWRIGHT_INGESTION_TAG_OBJ.tag,
+          '@migrated-browser',
+          '@migrated-java-it',
+        ],
+      },
       async ({ dataConsumerPage }) => {
         test.slow();
         await validateProfilerAccessForRole(
@@ -241,7 +257,14 @@ test.describe(
      */
     test(
       'Data steward role can access profiler and view test case graphs',
-      PLAYWRIGHT_INGESTION_TAG_OBJ,
+      {
+        ...migratedTo.split(BROWSER_TEST, PROFILE_READ_IT),
+        tag: [
+          PLAYWRIGHT_INGESTION_TAG_OBJ.tag,
+          '@migrated-browser',
+          '@migrated-java-it',
+        ],
+      },
       async ({ dataStewardPage }) => {
         test.slow();
         await validateProfilerAccessForRole(
@@ -257,199 +280,205 @@ test.describe(
      * @description Tests profiler configuration updates including profile sample, exclude/include columns,
      * partition settings, and validates settings persistence and reset functionality.
      */
-    test('Update profiler setting modal', async ({ page }) => {
-      const profilerSetting = {
-        profileSample: '60',
-        sampleDataCount: '100',
-        profileQuery: 'select * from table',
-        excludeColumns: table.entity?.columns[0].name,
-        includeColumns: table.entity?.columns[1].name,
-        partitionColumnName: table.entity?.columns[2].name,
-        partitionIntervalType: 'COLUMN-VALUE',
-        partitionValues: 'test',
-      };
-
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await page.getByTestId('profiler').click();
-      await page.getByRole('tab', { name: 'Data Quality' }).click();
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-
-      await test.step('Update profiler setting', async () => {
-        await page.click('[data-testid="profiler-setting-btn"]');
-        await page.getByTestId('profiler-settings-modal').waitFor();
-
-        await page.locator('[data-testid="slider-input"]').clear();
-        await page
-          .locator('[data-testid="slider-input"]')
-          .fill(profilerSetting.profileSample);
-
-        await page.locator('[data-testid="sample-data-count-input"]').clear();
-        await page
-          .locator('[data-testid="sample-data-count-input"]')
-          .fill(profilerSetting.sampleDataCount);
-        await page
-          .getByTestId('exclude-column-select')
-          .getByRole('combobox')
-          .fill(profilerSetting.excludeColumns);
-        await page
-          .getByRole('listbox')
-          .getByRole('option', {
-            name: profilerSetting.excludeColumns,
-            exact: true,
-          })
-          .click();
-        await page.keyboard.press('Escape');
-        await clickCodeEditor(page);
-        await page.keyboard.type(profilerSetting.profileQuery);
-
-        await selectComboBoxOption({
-          page,
-          testId: 'include-column-select',
-          optionName: profilerSetting.includeColumns,
-        });
-        await page.locator('[data-testid="enable-partition-switch"]').click();
-        await page.locator('[data-testid="interval-type"]').click();
-        await page
-          .getByRole('listbox')
-          .getByRole('option', {
-            name: profilerSetting.partitionIntervalType,
-            exact: true,
-          })
-          .click();
-
-        await selectComboBoxOption({
-          page,
-          testId: 'column-name',
-          optionName: profilerSetting.partitionColumnName,
-        });
-        await page
-          .locator('[data-testid="partition-value"]')
-          .fill(profilerSetting.partitionValues);
-
-        const updateTableProfilerConfigResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/tables/') &&
-            response.url().includes('/tableProfilerConfig') &&
-            response.request().method() === 'PUT'
-        );
-        await page.getByRole('button', { name: 'Save' }).click();
-        const updateResponse = await updateTableProfilerConfigResponse;
-        const requestBody = updateResponse.request().postDataJSON();
-
-        expect(requestBody).toEqual({
-          excludeColumns: [table.entity?.columns[0].name],
+    test(
+      'Update profiler setting modal',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const profilerSetting = {
+          profileSample: '60',
+          sampleDataCount: '100',
           profileQuery: 'select * from table',
-          profileSampleConfig: {
-            sampleConfigType: 'STATIC',
-            config: {
-              profileSample: 60,
-              profileSampleType: 'PERCENTAGE',
+          excludeColumns: table.entity?.columns[0].name,
+          includeColumns: table.entity?.columns[1].name,
+          partitionColumnName: table.entity?.columns[2].name,
+          partitionIntervalType: 'COLUMN-VALUE',
+          partitionValues: 'test',
+        };
+
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await page.getByTestId('profiler').click();
+        await page.getByRole('tab', { name: 'Data Quality' }).click();
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+
+        await test.step('Update profiler setting', async () => {
+          await page.click('[data-testid="profiler-setting-btn"]');
+          await page.getByTestId('profiler-settings-modal').waitFor();
+
+          await page.locator('[data-testid="slider-input"]').clear();
+          await page
+            .locator('[data-testid="slider-input"]')
+            .fill(profilerSetting.profileSample);
+
+          await page.locator('[data-testid="sample-data-count-input"]').clear();
+          await page
+            .locator('[data-testid="sample-data-count-input"]')
+            .fill(profilerSetting.sampleDataCount);
+          await page
+            .getByTestId('exclude-column-select')
+            .getByRole('combobox')
+            .fill(profilerSetting.excludeColumns);
+          await page
+            .getByRole('listbox')
+            .getByRole('option', {
+              name: profilerSetting.excludeColumns,
+              exact: true,
+            })
+            .click();
+          await page.keyboard.press('Escape');
+          await clickCodeEditor(page);
+          await page.keyboard.type(profilerSetting.profileQuery);
+
+          await selectComboBoxOption({
+            page,
+            testId: 'include-column-select',
+            optionName: profilerSetting.includeColumns,
+          });
+          await page.locator('[data-testid="enable-partition-switch"]').click();
+          await page.locator('[data-testid="interval-type"]').click();
+          await page
+            .getByRole('listbox')
+            .getByRole('option', {
+              name: profilerSetting.partitionIntervalType,
+              exact: true,
+            })
+            .click();
+
+          await selectComboBoxOption({
+            page,
+            testId: 'column-name',
+            optionName: profilerSetting.partitionColumnName,
+          });
+          await page
+            .locator('[data-testid="partition-value"]')
+            .fill(profilerSetting.partitionValues);
+
+          const updateTableProfilerConfigResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/tables/') &&
+              response.url().includes('/tableProfilerConfig') &&
+              response.request().method() === 'PUT'
+          );
+          await page.getByRole('button', { name: 'Save' }).click();
+          const updateResponse = await updateTableProfilerConfigResponse;
+          const requestBody = updateResponse.request().postDataJSON();
+
+          expect(requestBody).toEqual({
+            excludeColumns: [table.entity?.columns[0].name],
+            profileQuery: 'select * from table',
+            profileSampleConfig: {
+              sampleConfigType: 'STATIC',
+              config: {
+                profileSample: 60,
+                profileSampleType: 'PERCENTAGE',
+              },
             },
-          },
-          includeColumns: [{ columnName: table.entity?.columns[1].name }],
-          partitioning: {
-            partitionColumnName: table.entity?.columns[2].name,
-            partitionIntervalType: 'COLUMN-VALUE',
-            partitionValues: ['test'],
-            enablePartitioning: true,
-          },
-          sampleDataCount: 100,
-        });
-      });
-
-      await test.step('Reset profile sample type', async () => {
-        await page.click('[data-testid="profiler-setting-btn"]');
-        await page.getByTestId('profiler-settings-modal').waitFor();
-
-        await expect(
-          page.locator('[data-testid="profile-sample"]')
-        ).toBeVisible();
-
-        await page.getByTestId('clear-slider-input').click();
-
-        await expect(page.locator('[data-testid="slider-input"]')).toBeEmpty();
-
-        const updateTableProfilerConfigResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/tables/') &&
-            response.url().includes('/tableProfilerConfig') &&
-            response.request().method() === 'PUT'
-        );
-        await page.getByRole('button', { name: 'Save' }).click();
-        const updateResponse = await updateTableProfilerConfigResponse;
-        const requestBody = updateResponse.request().postDataJSON();
-
-        expect(requestBody).toEqual({
-          excludeColumns: [table.entity?.columns[0].name],
-          profileQuery: 'select * from table',
-          includeColumns: [{ columnName: table.entity?.columns[1].name }],
-          partitioning: {
-            partitionColumnName: table.entity?.columns[2].name,
-            partitionIntervalType: 'COLUMN-VALUE',
-            partitionValues: ['test'],
-            enablePartitioning: true,
-          },
-          sampleDataCount: 100,
+            includeColumns: [{ columnName: table.entity?.columns[1].name }],
+            partitioning: {
+              partitionColumnName: table.entity?.columns[2].name,
+              partitionIntervalType: 'COLUMN-VALUE',
+              partitionValues: ['test'],
+              enablePartitioning: true,
+            },
+            sampleDataCount: 100,
+          });
         });
 
-        await page.getByTestId('profiler-settings-modal').waitFor({
-          state: 'detached',
+        await test.step('Reset profile sample type', async () => {
+          await page.click('[data-testid="profiler-setting-btn"]');
+          await page.getByTestId('profiler-settings-modal').waitFor();
+
+          await expect(
+            page.locator('[data-testid="profile-sample"]')
+          ).toBeVisible();
+
+          await page.getByTestId('clear-slider-input').click();
+
+          await expect(
+            page.locator('[data-testid="slider-input"]')
+          ).toBeEmpty();
+
+          const updateTableProfilerConfigResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/tables/') &&
+              response.url().includes('/tableProfilerConfig') &&
+              response.request().method() === 'PUT'
+          );
+          await page.getByRole('button', { name: 'Save' }).click();
+          const updateResponse = await updateTableProfilerConfigResponse;
+          const requestBody = updateResponse.request().postDataJSON();
+
+          expect(requestBody).toEqual({
+            excludeColumns: [table.entity?.columns[0].name],
+            profileQuery: 'select * from table',
+            includeColumns: [{ columnName: table.entity?.columns[1].name }],
+            partitioning: {
+              partitionColumnName: table.entity?.columns[2].name,
+              partitionIntervalType: 'COLUMN-VALUE',
+              partitionValues: ['test'],
+              enablePartitioning: true,
+            },
+            sampleDataCount: 100,
+          });
+
+          await page.getByTestId('profiler-settings-modal').waitFor({
+            state: 'detached',
+          });
+
+          // Validate the profiler setting is updated
+          await page.click('[data-testid="profiler-setting-btn"]');
+          await page.getByTestId('profiler-settings-modal').waitFor();
+
+          await expect(
+            page.locator('[data-testid="profile-sample"]')
+          ).toBeVisible();
+          await expect(
+            page.locator('[data-testid="slider-input"]')
+          ).not.toBeVisible();
+          await expect(
+            page.getByTestId('profile-sample').getByRole('button')
+          ).toBeVisible();
         });
 
-        // Validate the profiler setting is updated
-        await page.click('[data-testid="profiler-setting-btn"]');
-        await page.getByTestId('profiler-settings-modal').waitFor();
+        await test.step('Preserve partitioning when saving without any edit', async () => {
+          // Close the drawer the previous step left open, then reopen it clean.
+          await page.getByRole('button', { name: 'Cancel' }).click();
+          await page
+            .getByTestId('profiler-settings-modal')
+            .waitFor({ state: 'detached' });
 
-        await expect(
-          page.locator('[data-testid="profile-sample"]')
-        ).toBeVisible();
-        await expect(
-          page.locator('[data-testid="slider-input"]')
-        ).not.toBeVisible();
-        await expect(
-          page.getByTestId('profile-sample').getByRole('button')
-        ).toBeVisible();
-      });
+          await page.click('[data-testid="profiler-setting-btn"]');
+          await page.getByTestId('profiler-settings-modal').waitFor();
+          await expect(page.getByTestId('interval-type')).toBeVisible();
 
-      await test.step('Preserve partitioning when saving without any edit', async () => {
-        // Close the drawer the previous step left open, then reopen it clean.
-        await page.getByRole('button', { name: 'Cancel' }).click();
-        await page
-          .getByTestId('profiler-settings-modal')
-          .waitFor({ state: 'detached' });
+          const updateTableProfilerConfigResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/tables/') &&
+              response.url().includes('/tableProfilerConfig') &&
+              response.request().method() === 'PUT'
+          );
+          await page.getByRole('button', { name: 'Save' }).click();
+          const updateResponse = await updateTableProfilerConfigResponse;
+          const requestBody = updateResponse.request().postDataJSON();
 
-        await page.click('[data-testid="profiler-setting-btn"]');
-        await page.getByTestId('profiler-settings-modal').waitFor();
-        await expect(page.getByTestId('interval-type')).toBeVisible();
-
-        const updateTableProfilerConfigResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/tables/') &&
-            response.url().includes('/tableProfilerConfig') &&
-            response.request().method() === 'PUT'
-        );
-        await page.getByRole('button', { name: 'Save' }).click();
-        const updateResponse = await updateTableProfilerConfigResponse;
-        const requestBody = updateResponse.request().postDataJSON();
-
-        // Saving without touching anything must round-trip the stored
-        // partitioning block. The backend replaces this extension wholesale,
-        // so any field missing from the payload is erased on the server.
-        expect(requestBody).toEqual({
-          excludeColumns: [table.entity?.columns[0].name],
-          profileQuery: 'select * from table',
-          includeColumns: [{ columnName: table.entity?.columns[1].name }],
-          partitioning: {
-            partitionColumnName: table.entity?.columns[2].name,
-            partitionIntervalType: 'COLUMN-VALUE',
-            partitionValues: ['test'],
-            enablePartitioning: true,
-          },
-          sampleDataCount: 100,
+          // Saving without touching anything must round-trip the stored
+          // partitioning block. The backend replaces this extension wholesale,
+          // so any field missing from the payload is erased on the server.
+          expect(requestBody).toEqual({
+            excludeColumns: [table.entity?.columns[0].name],
+            profileQuery: 'select * from table',
+            includeColumns: [{ columnName: table.entity?.columns[1].name }],
+            partitioning: {
+              partitionColumnName: table.entity?.columns[2].name,
+              partitionIntervalType: 'COLUMN-VALUE',
+              partitionValues: ['test'],
+              enablePartitioning: true,
+            },
+            sampleDataCount: 100,
+          });
         });
-      });
-    });
+      }
+    );
   }
 );
