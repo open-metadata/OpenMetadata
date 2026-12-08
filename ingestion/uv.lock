@@ -9761,6 +9761,12 @@ pii-processor = [
     { name = "presidio-analyzer" },
     { name = "spacy" },
 ]
+pinecone = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pandas" },
+]
 pinotdb = [
     { name = "pinotdb" },
 ]
@@ -10936,6 +10942,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'mongo'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'pandas'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'pii-processor'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'pinecone'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'playwright'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'slim'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'test'", specifier = ">=2,<3" },
@@ -10976,6 +10983,7 @@ requires-dist = [
     { name = "pandas", marker = "extra == 'mongo'", specifier = ">=2.2.2,<3" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=2.2.2,<3" },
     { name = "pandas", marker = "extra == 'pii-processor'", specifier = ">=2.2.2,<3" },
+    { name = "pandas", marker = "extra == 'pinecone'", specifier = ">=2.2.2,<3" },
     { name = "pandas", marker = "extra == 'playwright'", specifier = ">=2.2.2,<3" },
     { name = "pandas", marker = "extra == 's3'", specifier = ">=2.2.2,<3" },
     { name = "pandas", marker = "extra == 'slim'", specifier = ">=2.2.2,<3" },
@@ -11371,7 +11379,7 @@ requires-dist = [
     { name = "werkzeug", marker = "extra == 'airflow'", specifier = ">=3.0.6" },
     { name = "werkzeug", marker = "extra == 'playwright'", specifier = ">=3.0.6" },
 ]
-provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "duckdb", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "informix", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mcp", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
+provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "duckdb", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "informix", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mcp", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinecone", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
 
 [package.metadata.requires-dev]
 bootstrap = [

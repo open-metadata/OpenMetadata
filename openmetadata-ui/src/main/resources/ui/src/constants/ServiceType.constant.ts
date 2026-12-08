@@ -200,6 +200,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
   DatabaseServiceType.DuckDB,
+  DatabaseServiceType.Pinecone,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =
@@ -271,14 +272,17 @@ export const OPTIONAL_SCOPE_PROPERTIES = new Set([
   'domainFilterPattern',
   'fileFilterPattern',
   'glossaryFilterPattern',
+  'lineageRecordLimit',
   'mlModelFilterPattern',
   'modelFilterPattern',
   'pipelineFilterPattern',
   'projectFilterPattern',
+  'sampleSize',
   'schemaFilterPattern',
   'searchIndexFilterPattern',
   'serverFilterPattern',
   'sobjectNames',
+  'sourceUriField',
   'spreadsheetFilterPattern',
   'storedProcedureFilterPattern',
   'supportsMetadataExtraction',

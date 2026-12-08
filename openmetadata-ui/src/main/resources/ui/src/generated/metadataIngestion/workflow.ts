@@ -316,6 +316,8 @@ export interface ServiceConnection {
  *
  * Neo4j Connection Config
  *
+ * Pinecone Connection Config
+ *
  * Kafka Connection Config
  *
  * Redpanda Connection Config
@@ -724,6 +726,8 @@ export interface AirflowConnectionObject {
      * Host and port of the Neo4j server, e.g. `localhost:7687`. The port can be omitted to use
      * 7687.
      *
+     * Pinecone control plane URL. Only change it to go through a proxy.
+     *
      * Pub/Sub APIs URL. For local testing with the emulator, use http://localhost:8085.
      *
      * Host and port of the Amundsen Neo4j Connection. This expect a URI format like:
@@ -780,6 +784,8 @@ export interface AirflowConnectionObject {
      * Admin role for full metadata extraction.
      *
      * API key to authenticate with the SAP ERP APIs.
+     *
+     * Pinecone API key. Keys belong to a single project; read access to its indexes is enough.
      *
      * Fivetran API Key.
      *
@@ -1349,6 +1355,8 @@ export interface AirflowConnectionObject {
      * the pattern. In IOMETE, a database corresponds to an OpenMetadata schema.
      *
      * Regex to only include/exclude InfoAreas that match the pattern.
+     *
+     * Regex to only include/exclude indexes that match the pattern.
      */
     schemaFilterPattern?: FilterPattern;
     /**
@@ -1392,6 +1400,8 @@ export interface AirflowConnectionObject {
      *
      * Regex to only include/exclude InfoProviders (ADSOs, CompositeProviders) that match the
      * pattern.
+     *
+     * Regex to only include/exclude namespaces that match the pattern.
      */
     tableFilterPattern?: FilterPattern;
     /**
@@ -1430,7 +1440,11 @@ export interface AirflowConnectionObject {
      * Optional name to give to the database in OpenMetadata. If left blank, we will use 'epic'
      * as the database name.
      *
-     * Neo4j database to extract metadata from. If left blank, the user's home database is used.
+     * Neo4j database to extract metadata from. If left blank, the user's home database is
+     * used.
+     *
+     * Name of the Pinecone project the API key belongs to, shown as the database. Indexes
+     * become schemas and namespaces become tables. Defaults to `default`.
      */
     databaseName?: string;
     /**
@@ -2071,6 +2085,30 @@ export interface AirflowConnectionObject {
      * pattern, e.g. properties written back by graph algorithms.
      */
     propertyFilterPattern?: FilterPattern;
+    /**
+     * Records read per namespace to collect source URIs for lineage. A namespace with more
+     * records gets partial lineage. Reading records consumes Pinecone read units.
+     */
+    lineageRecordLimit?: number;
+    /**
+     * Records fetched per namespace to infer its metadata fields as columns. Fetching records
+     * consumes Pinecone read units.
+     */
+    sampleSize?: number;
+    /**
+     * Metadata field holding the URI of the file each record was embedded from, such as
+     * `source_uri` holding `s3://bucket/docs/policy.pdf`. When set, lineage is drawn from the
+     * storage containers holding those files to the namespace. Ingest the storage service first
+     * so the containers exist.
+     */
+    sourceUriField?: string;
+    /**
+     * Read index data through the project's private endpoints (AWS PrivateLink, Google Private
+     * Service Connect or Azure Private Link) instead of the public internet. Turn it on when
+     * the project only accepts private traffic. The ingestion must run where the private
+     * endpoint hosts resolve, and still reaches the API URL to list the indexes.
+     */
+    usePrivateEndpoints?: boolean;
     /**
      * basic.auth.user.info schema registry config property, Client HTTP credentials in the form
      * of username:password.
@@ -2785,6 +2823,10 @@ export interface UsernamePasswordAuthentication {
  *
  * Regex to only include/exclude node and relationship properties (columns) that match the
  * pattern, e.g. properties written back by graph algorithms.
+ *
+ * Regex to only include/exclude indexes that match the pattern.
+ *
+ * Regex to only include/exclude namespaces that match the pattern.
  *
  * Regex to only fetch topics that matches the pattern.
  *
@@ -5738,6 +5780,7 @@ export enum AirflowConnectionType {
     OpenMetadata = "OpenMetadata",
     OpenSearch = "OpenSearch",
     Oracle = "Oracle",
+    Pinecone = "Pinecone",
     PinotDB = "PinotDB",
     Postgres = "Postgres",
     PowerBI = "PowerBI",

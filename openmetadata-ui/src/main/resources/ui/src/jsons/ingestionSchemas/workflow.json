@@ -16173,6 +16173,108 @@
                         "username",
                         "password"
                       ]
+                    },
+                    {
+                      "title": "PineconeConnection",
+                      "description": "Pinecone Connection Config",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.database.PineconeConnection",
+                      "definitions": {
+                        "pineconeType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "Pinecone"
+                          ],
+                          "default": "Pinecone"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/pineconeType",
+                          "default": "Pinecone"
+                        },
+                        "apiKey": {
+                          "title": "API Key",
+                          "description": "Pinecone API key. Keys belong to a single project; read access to its indexes is enough.",
+                          "type": "string",
+                          "format": "password"
+                        },
+                        "hostPort": {
+                          "title": "API URL",
+                          "description": "Pinecone control plane URL. Only change it to go through a proxy.",
+                          "type": "string",
+                          "format": "uri",
+                          "default": "https://api.pinecone.io"
+                        },
+                        "usePrivateEndpoints": {
+                          "title": "Use Private Endpoints",
+                          "description": "Read index data through the project's private endpoints (AWS PrivateLink, Google Private Service Connect or Azure Private Link) instead of the public internet. Turn it on when the project only accepts private traffic. The ingestion must run where the private endpoint hosts resolve, and still reaches the API URL to list the indexes.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "databaseName": {
+                          "title": "Project Name",
+                          "description": "Name of the Pinecone project the API key belongs to, shown as the database. Indexes become schemas and namespaces become tables. Defaults to `default`.",
+                          "type": "string"
+                        },
+                        "sampleSize": {
+                          "title": "Sample Size",
+                          "description": "Records fetched per namespace to infer its metadata fields as columns. Fetching records consumes Pinecone read units.",
+                          "type": "integer",
+                          "default": 100,
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "sourceUriField": {
+                          "title": "Source URI Field",
+                          "description": "Metadata field holding the URI of the file each record was embedded from, such as `source_uri` holding `s3://bucket/docs/policy.pdf`. When set, lineage is drawn from the storage containers holding those files to the namespace. Ingest the storage service first so the containers exist.",
+                          "type": "string"
+                        },
+                        "lineageRecordLimit": {
+                          "title": "Lineage Record Limit",
+                          "description": "Records read per namespace to collect source URIs for lineage. A namespace with more records gets partial lineage. Reading records consumes Pinecone read units.",
+                          "type": "integer",
+                          "default": 1000,
+                          "minimum": 1,
+                          "maximum": 100000
+                        },
+                        "schemaFilterPattern": {
+                          "title": "Index Filter Pattern",
+                          "description": "Regex to only include/exclude indexes that match the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "tableFilterPattern": {
+                          "title": "Namespace Filter Pattern",
+                          "description": "Regex to only include/exclude namespaces that match the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "verifySSL": {
+                          "title": "Verify SSL",
+                          "description": "Client SSL verification.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/verifySSL",
+                          "default": "no-ssl"
+                        },
+                        "sslConfig": {
+                          "title": "SSL Configuration",
+                          "description": "SSL Configuration details.",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        },
+                        "supportsProfiler": {
+                          "title": "Supports Profiler",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "apiKey"
+                      ]
                     }
                   ]
                 }

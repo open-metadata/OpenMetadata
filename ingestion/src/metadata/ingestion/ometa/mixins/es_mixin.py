@@ -344,6 +344,8 @@ class ESMixin(Generic[T]):
         from_count: int = 0,
         size: int = 10,
         fields: str | None = None,
+        *,
+        raise_on_error: bool = False,
     ) -> list[Container] | None:
         """
         Given a service name and filters, search for containers using Elasticsearch.
@@ -354,17 +356,20 @@ class ESMixin(Generic[T]):
             from_count (int): The starting index of the search results.
             size (int): The maximum number of records to return.
             fields (Optional[str]): Comma-separated list of fields to be returned.
+            raise_on_error (bool): Propagate search errors instead of returning None, so a
+                failed search is not mistaken for a path no container holds.
 
         Returns:
             Optional[List[Container]]: A list of containers that match the search criteria, or None if no entities are found.
         """
-        return self._es_search_entity(
+        return self._es_search_entity(  # pyright: ignore[reportReturnType]
             entity_type=Container,
             field_value=full_path,
             field_name="fullPath",
             from_count=from_count,
             size=size,
             fields=fields,
+            raise_on_error=raise_on_error,
         )
 
     def _es_search_entity(

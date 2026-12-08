@@ -1,0 +1,31 @@
+source:
+  type: pinecone
+  serviceName: local_pinecone
+  serviceConnection:
+    config:
+      type: Pinecone
+      apiKey: pcsk_your_api_key
+      # usePrivateEndpoints: false  # read index data through the project's private endpoints
+      # databaseName: rag-prod  # name of the Pinecone project, defaults to "default"
+      # sampleSize: 100  # records read per namespace to infer its metadata fields
+      # sourceUriField: source_uri  # metadata field holding each record's source file, for lineage
+      # lineageRecordLimit: 1000  # records read per namespace to collect source files
+      # schemaFilterPattern:  # indexes
+      #   includes:
+      #     - "prod-.*"
+      # tableFilterPattern:  # namespaces
+      #   excludes:
+      #     - "__default__"
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+#  loggerLevel: INFO # DEBUG, INFO, WARN or ERROR
+  openMetadataServerConfig:
+    hostPort: http://localhost:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: "<ingestion-bot-jwt>"

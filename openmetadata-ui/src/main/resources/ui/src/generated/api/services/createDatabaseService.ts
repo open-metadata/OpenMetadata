@@ -188,6 +188,8 @@ export interface DatabaseConnection {
  * SAP BW/4HANA Database Connection Config
  *
  * Neo4j Connection Config
+ *
+ * Pinecone Connection Config
  */
 export interface Connection {
     /**
@@ -302,6 +304,8 @@ export interface Connection {
      *
      * Host and port of the Neo4j server, e.g. `localhost:7687`. The port can be omitted to use
      * 7687.
+     *
+     * Pinecone control plane URL. Only change it to go through a proxy.
      */
     hostPort?: string;
     /**
@@ -327,6 +331,8 @@ export interface Connection {
      * the pattern. In IOMETE, a database corresponds to an OpenMetadata schema.
      *
      * Regex to only include/exclude InfoAreas that match the pattern.
+     *
+     * Regex to only include/exclude indexes that match the pattern.
      */
     schemaFilterPattern?: FilterPattern;
     /**
@@ -375,6 +381,8 @@ export interface Connection {
      *
      * Regex to only include/exclude InfoProviders (ADSOs, CompositeProviders) that match the
      * pattern.
+     *
+     * Regex to only include/exclude namespaces that match the pattern.
      */
     tableFilterPattern?: FilterPattern;
     /**
@@ -420,7 +428,11 @@ export interface Connection {
      * Optional name to give to the database in OpenMetadata. If left blank, we will use 'epic'
      * as the database name.
      *
-     * Neo4j database to extract metadata from. If left blank, the user's home database is used.
+     * Neo4j database to extract metadata from. If left blank, the user's home database is
+     * used.
+     *
+     * Name of the Pinecone project the API key belongs to, shown as the database. Indexes
+     * become schemas and namespaces become tables. Defaults to `default`.
      */
     databaseName?: string;
     /**
@@ -1246,6 +1258,8 @@ export interface Connection {
     tmode?: TransactionMode;
     /**
      * API key to authenticate with the SAP ERP APIs.
+     *
+     * Pinecone API key. Keys belong to a single project; read access to its indexes is enough.
      */
     apiKey?: string;
     /**
@@ -1336,6 +1350,30 @@ export interface Connection {
      * pattern, e.g. properties written back by graph algorithms.
      */
     propertyFilterPattern?: FilterPattern;
+    /**
+     * Records read per namespace to collect source URIs for lineage. A namespace with more
+     * records gets partial lineage. Reading records consumes Pinecone read units.
+     */
+    lineageRecordLimit?: number;
+    /**
+     * Records fetched per namespace to infer its metadata fields as columns. Fetching records
+     * consumes Pinecone read units.
+     */
+    sampleSize?: number;
+    /**
+     * Metadata field holding the URI of the file each record was embedded from, such as
+     * `source_uri` holding `s3://bucket/docs/policy.pdf`. When set, lineage is drawn from the
+     * storage containers holding those files to the namespace. Ingest the storage service first
+     * so the containers exist.
+     */
+    sourceUriField?: string;
+    /**
+     * Read index data through the project's private endpoints (AWS PrivateLink, Google Private
+     * Service Connect or Azure Private Link) instead of the public internet. Turn it on when
+     * the project only accepts private traffic. The ingestion must run where the private
+     * endpoint hosts resolve, and still reaches the API URL to list the indexes.
+     */
+    usePrivateEndpoints?: boolean;
     [property: string]: any;
 }
 
@@ -2096,6 +2134,10 @@ export interface AccessDatabaseLocationLocalPathOrS3 {
  *
  * Regex to only include/exclude node and relationship properties (columns) that match the
  * pattern, e.g. properties written back by graph algorithms.
+ *
+ * Regex to only include/exclude indexes that match the pattern.
+ *
+ * Regex to only include/exclude namespaces that match the pattern.
  */
 export interface FilterPattern {
     /**
@@ -2492,6 +2534,7 @@ export enum ConfigType {
     Mysql = "Mysql",
     Neo4J = "Neo4j",
     Oracle = "Oracle",
+    Pinecone = "Pinecone",
     PinotDB = "PinotDB",
     Postgres = "Postgres",
     Presto = "Presto",
@@ -2655,6 +2698,7 @@ export enum DatabaseServiceType {
     Mysql = "Mysql",
     Neo4J = "Neo4j",
     Oracle = "Oracle",
+    Pinecone = "Pinecone",
     PinotDB = "PinotDB",
     Postgres = "Postgres",
     Presto = "Presto",

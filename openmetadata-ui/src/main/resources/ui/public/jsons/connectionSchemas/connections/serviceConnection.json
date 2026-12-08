@@ -23724,6 +23724,205 @@
                     "username",
                     "password"
                   ]
+                },
+                {
+                  "title": "PineconeConnection",
+                  "description": "Pinecone Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.PineconeConnection",
+                  "definitions": {
+                    "pineconeType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "Pinecone"
+                      ],
+                      "default": "Pinecone"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "Pinecone",
+                      "type": "string",
+                      "enum": [
+                        "Pinecone"
+                      ]
+                    },
+                    "apiKey": {
+                      "title": "API Key",
+                      "description": "Pinecone API key. Keys belong to a single project; read access to its indexes is enough.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "hostPort": {
+                      "title": "API URL",
+                      "description": "Pinecone control plane URL. Only change it to go through a proxy.",
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.pinecone.io"
+                    },
+                    "usePrivateEndpoints": {
+                      "title": "Use Private Endpoints",
+                      "description": "Read index data through the project's private endpoints (AWS PrivateLink, Google Private Service Connect or Azure Private Link) instead of the public internet. Turn it on when the project only accepts private traffic. The ingestion must run where the private endpoint hosts resolve, and still reaches the API URL to list the indexes.",
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "databaseName": {
+                      "title": "Project Name",
+                      "description": "Name of the Pinecone project the API key belongs to, shown as the database. Indexes become schemas and namespaces become tables. Defaults to `default`.",
+                      "type": "string"
+                    },
+                    "sampleSize": {
+                      "title": "Sample Size",
+                      "description": "Records fetched per namespace to infer its metadata fields as columns. Fetching records consumes Pinecone read units.",
+                      "type": "integer",
+                      "default": 100,
+                      "minimum": 1,
+                      "maximum": 1000
+                    },
+                    "sourceUriField": {
+                      "title": "Source URI Field",
+                      "description": "Metadata field holding the URI of the file each record was embedded from, such as `source_uri` holding `s3://bucket/docs/policy.pdf`. When set, lineage is drawn from the storage containers holding those files to the namespace. Ingest the storage service first so the containers exist.",
+                      "type": "string"
+                    },
+                    "lineageRecordLimit": {
+                      "title": "Lineage Record Limit",
+                      "description": "Records read per namespace to collect source URIs for lineage. A namespace with more records gets partial lineage. Reading records consumes Pinecone read units.",
+                      "type": "integer",
+                      "default": 1000,
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "schemaFilterPattern": {
+                      "title": "Index Filter Pattern",
+                      "description": "Regex to only include/exclude indexes that match the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "tableFilterPattern": {
+                      "title": "Namespace Filter Pattern",
+                      "description": "Regex to only include/exclude namespaces that match the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "apiKey"
+                  ]
                 }
               ]
             }
@@ -61961,6 +62160,205 @@
                     "hostPort",
                     "username",
                     "password"
+                  ]
+                },
+                {
+                  "title": "PineconeConnection",
+                  "description": "Pinecone Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.PineconeConnection",
+                  "definitions": {
+                    "pineconeType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "Pinecone"
+                      ],
+                      "default": "Pinecone"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "Pinecone",
+                      "type": "string",
+                      "enum": [
+                        "Pinecone"
+                      ]
+                    },
+                    "apiKey": {
+                      "title": "API Key",
+                      "description": "Pinecone API key. Keys belong to a single project; read access to its indexes is enough.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "hostPort": {
+                      "title": "API URL",
+                      "description": "Pinecone control plane URL. Only change it to go through a proxy.",
+                      "type": "string",
+                      "format": "uri",
+                      "default": "https://api.pinecone.io"
+                    },
+                    "usePrivateEndpoints": {
+                      "title": "Use Private Endpoints",
+                      "description": "Read index data through the project's private endpoints (AWS PrivateLink, Google Private Service Connect or Azure Private Link) instead of the public internet. Turn it on when the project only accepts private traffic. The ingestion must run where the private endpoint hosts resolve, and still reaches the API URL to list the indexes.",
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "databaseName": {
+                      "title": "Project Name",
+                      "description": "Name of the Pinecone project the API key belongs to, shown as the database. Indexes become schemas and namespaces become tables. Defaults to `default`.",
+                      "type": "string"
+                    },
+                    "sampleSize": {
+                      "title": "Sample Size",
+                      "description": "Records fetched per namespace to infer its metadata fields as columns. Fetching records consumes Pinecone read units.",
+                      "type": "integer",
+                      "default": 100,
+                      "minimum": 1,
+                      "maximum": 1000
+                    },
+                    "sourceUriField": {
+                      "title": "Source URI Field",
+                      "description": "Metadata field holding the URI of the file each record was embedded from, such as `source_uri` holding `s3://bucket/docs/policy.pdf`. When set, lineage is drawn from the storage containers holding those files to the namespace. Ingest the storage service first so the containers exist.",
+                      "type": "string"
+                    },
+                    "lineageRecordLimit": {
+                      "title": "Lineage Record Limit",
+                      "description": "Records read per namespace to collect source URIs for lineage. A namespace with more records gets partial lineage. Reading records consumes Pinecone read units.",
+                      "type": "integer",
+                      "default": 1000,
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "schemaFilterPattern": {
+                      "title": "Index Filter Pattern",
+                      "description": "Regex to only include/exclude indexes that match the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "tableFilterPattern": {
+                      "title": "Namespace Filter Pattern",
+                      "description": "Regex to only include/exclude namespaces that match the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
+                      "type": "boolean",
+                      "default": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "apiKey"
                   ]
                 }
               ]

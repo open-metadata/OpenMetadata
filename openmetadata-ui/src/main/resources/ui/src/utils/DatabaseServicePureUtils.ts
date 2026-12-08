@@ -134,6 +134,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/iometeConnection.json'),
   [DatabaseServiceType.Neo4J]: () =>
     loadConnectionSchema('connections/database/neo4jConnection.json'),
+  [DatabaseServiceType.Pinecone]: () =>
+    loadConnectionSchema('connections/database/pineconeConnection.json'),
 };
 
 const resolveSchemaModule = (mod: SchemaModule): Record<string, unknown> => {
