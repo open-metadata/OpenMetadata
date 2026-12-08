@@ -127,7 +127,8 @@ class NativeOntologyDataGraphPagerTest {
             LineagePosition.FIRST,
             false,
             true,
-            0);
+            0,
+            "");
     final var second =
         NativeOntologyDataGraphPager.semanticPage(
             rows, Set.of(axiomId), concepts, continuation, 499);
@@ -168,7 +169,8 @@ class NativeOntologyDataGraphPagerTest {
             LineagePosition.FIRST,
             page.done(),
             true,
-            0);
+            0,
+            "");
     final var decoded = RestUtil.decodeCursor(CODEC.encode(cursor));
     assertFalse(decoded.contains("confidential-axiom-"));
     assertFalse(decoded.contains("semanticAfter\""));
@@ -197,7 +199,7 @@ class NativeOntologyDataGraphPagerTest {
             .withAxiomType(OntologyAxiomType.OBJECT_PROPERTY_ASSERTION);
     final var row = new EdgeAxiomRow("shrunk", UUID.randomUUID(), JsonUtils.pojoToJson(axiom));
     final var stale =
-        new Cursor(1, "context", row.position(), 2, LineagePosition.FIRST, false, true, 0);
+        new Cursor(1, "context", row.position(), 2, LineagePosition.FIRST, false, true, 0, "");
     final var concepts = Map.of("urn:source", UUID.randomUUID(), "urn:target", UUID.randomUUID());
     assertThrows(
         PreconditionFailedException.class,

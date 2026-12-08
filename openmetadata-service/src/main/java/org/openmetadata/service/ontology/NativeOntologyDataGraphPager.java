@@ -234,19 +234,33 @@ public final class NativeOntologyDataGraphPager {
         .withAfter(
             semantic.done() && lineage.done() && declared.done()
                 ? null
-                : codec.encode(cursor.next(semantic, lineage, declared.next())));
+                : codec.encode(cursor.next(semantic, lineage, declared)));
   }
 
   /**
    * The links the properties' domains and ranges give, at most one page of them from the cursor's
-   * offset, with every link they give kept to leave out of the axiom links.
+   * offset, with every link they give kept to leave out of the axiom links. The offset counts into
+   * the list the cursor's digest names, so a cursor issued before a property changed is refused.
    */
   private PropertyPage propertyPage(
       final Scope scope, final Map<String, UUID> byIri, final Cursor cursor) {
     final var all = List.copyOf(graph.propertyLinks(scope.access(), scope.ontologyId(), byIri));
-    final int from = Math.min(cursor.propertyOffset(), all.size());
+    final String digest = propertyDigest(all);
+    final boolean resumed = !cursor.propertyDigest().isEmpty();
+    if (resumed && !digest.equals(cursor.propertyDigest())) {
+      throw graphChanged();
+    }
+    final int from = cursor.propertyOffset();
     final int next = Math.min(from + CANDIDATE_LIMIT, all.size());
-    return new PropertyPage(new LinkedHashSet<>(all.subList(from, next)), new HashSet<>(all), next);
+    return new PropertyPage(
+        new LinkedHashSet<>(all.subList(from, next)), new HashSet<>(all), next, digest);
+  }
+
+  static String propertyDigest(final List<Link> links) {
+    return DigestUtils.sha256Hex(
+        links.stream()
+            .map(link -> link.from() + ":" + link.to() + ":" + link.propertyIri())
+            .collect(Collectors.joining("\n")));
   }
 
   /**
@@ -502,7 +516,7 @@ public final class NativeOntologyDataGraphPager {
 
   private record Scope(Access access, UUID ontologyId, List<NativeOntologyLoadedPrefix> loaded) {}
 
-  record PropertyPage(Set<Link> page, Set<Link> all, int next) {
+  record PropertyPage(Set<Link> page, Set<Link> all, int next, String digest) {
     boolean done() {
       return next >= all.size();
     }
@@ -518,12 +532,15 @@ public final class NativeOntologyDataGraphPager {
       LineagePosition lineageAfter,
       boolean semanticDone,
       boolean lineageDone,
-      int propertyOffset) {
+      int propertyOffset,
+      String propertyDigest) {
     static Cursor first(final String digest) {
-      return new Cursor(1, digest, AxiomPosition.FIRST, 0, LineagePosition.FIRST, false, false, 0);
+      return new Cursor(
+          1, digest, AxiomPosition.FIRST, 0, LineagePosition.FIRST, false, false, 0, "");
     }
 
-    Cursor next(final SemanticPage semantic, final LineagePage lineage, final int propertyNext) {
+    Cursor next(
+        final SemanticPage semantic, final LineagePage lineage, final PropertyPage properties) {
       return new Cursor(
           1,
           contextDigest,
@@ -532,7 +549,8 @@ public final class NativeOntologyDataGraphPager {
           lineage.after(),
           semantic.done(),
           lineage.done(),
-          propertyNext);
+          properties.next(),
+          properties.digest());
     }
   }
 }

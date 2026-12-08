@@ -122,7 +122,8 @@ public final class NativeOntologyTopologyCursorCodec {
         cursor.lineageAfter(),
         cursor.semanticDone(),
         cursor.lineageDone(),
-        cursor.propertyOffset());
+        cursor.propertyOffset(),
+        cursor.propertyDigest());
   }
 
   private static void requireUuidOrEmpty(final String value) {
@@ -139,7 +140,8 @@ public final class NativeOntologyTopologyCursorCodec {
       LineagePosition lineageAfter,
       boolean semanticDone,
       boolean lineageDone,
-      int propertyOffset) {
+      int propertyOffset,
+      String propertyDigest) {
     static WireCursor of(final Cursor cursor) {
       return new WireCursor(
           cursor.version(),
@@ -149,7 +151,8 @@ public final class NativeOntologyTopologyCursorCodec {
           cursor.lineageAfter(),
           cursor.semanticDone(),
           cursor.lineageDone(),
-          cursor.propertyOffset());
+          cursor.propertyOffset(),
+          cursor.propertyDigest());
     }
 
     boolean isComplete() {
@@ -157,6 +160,7 @@ public final class NativeOntologyTopologyCursorCodec {
           && semanticAfterId != null
           && targetOffset >= 0
           && propertyOffset >= 0
+          && propertyDigest != null
           && lineageAfter != null
           && lineageAfter.fromId() != null
           && lineageAfter.toId() != null

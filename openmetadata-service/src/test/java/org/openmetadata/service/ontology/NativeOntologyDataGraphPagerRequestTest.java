@@ -159,6 +159,21 @@ class NativeOntologyDataGraphPagerRequestTest {
   }
 
   @Test
+  void aPropertyEditBetweenPagesAsksForARefreshInsteadOfSkippingEdges() {
+    final var loaded = List.of(prefix(1, new UUID(0, 999)));
+    givenVisible(1, 1);
+    givenPropertyLinks(501);
+    final var pager = pager();
+    final var first = pager.page(READER, ONTOLOGY, request(loaded, clusters(0, 12)));
+    givenPropertyLinks(502);
+    final var next = request(first.getLoaded(), topology(first.getTopology().getAfter()));
+    assertEquals(
+        "The loaded graph changed. Refresh the graph.",
+        assertThrows(PreconditionFailedException.class, () -> pager.page(READER, ONTOLOGY, next))
+            .getMessage());
+  }
+
+  @Test
   void aRefusedCursorIsAnsweredBeforeAnyRead() {
     final var pager = unreadPager(CODEC);
     final var loaded = List.of(prefix(1, null));
@@ -344,12 +359,13 @@ class NativeOntologyDataGraphPagerRequestTest {
         LineagePosition.FIRST,
         false,
         true,
-        0);
+        0,
+        "");
   }
 
   private static Cursor lineageOnly(final List<NativeOntologyLoadedPrefix> loaded) {
     return new Cursor(
-        1, digest(loaded), AxiomPosition.FIRST, 0, LineagePosition.FIRST, true, false, 0);
+        1, digest(loaded), AxiomPosition.FIRST, 0, LineagePosition.FIRST, true, false, 0, "");
   }
 
   private static String digest(final List<NativeOntologyLoadedPrefix> loaded) {

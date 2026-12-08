@@ -36,7 +36,8 @@ class NativeOntologyTopologyCursorCodecTest {
                 UUID.randomUUID().toString(), UUID.randomUUID().toString(), "typed"),
             false,
             true,
-            5);
+            5,
+            "properties");
     assertEquals(cursor, CODEC.decode(CODEC.encode(cursor), "context"));
     assertThrows(BadRequestException.class, () -> CODEC.decode(CODEC.encode(cursor), "changed"));
     assertThrows(BadRequestException.class, () -> CODEC.decode("not base64", "context"));
@@ -115,7 +116,7 @@ class NativeOntologyTopologyCursorCodecTest {
     return """
         {"version":%d,"contextDigest":"%s","semanticAfterId":"%s","targetOffset":%d,\
         "lineageAfter":{"fromId":"%s","toId":"%s","relationType":"%s"},\
-        "semanticDone":%b,"lineageDone":%b}"""
+        "semanticDone":%b,"lineageDone":%b,"propertyOffset":%d,"propertyDigest":"%s"}"""
         .formatted(
             cursor.version(),
             cursor.contextDigest(),
@@ -126,7 +127,8 @@ class NativeOntologyTopologyCursorCodecTest {
             cursor.lineageAfter().relationType(),
             cursor.semanticDone(),
             cursor.lineageDone(),
-            cursor.propertyOffset());
+            cursor.propertyOffset(),
+            cursor.propertyDigest());
   }
 
   private static void assertRefused(
@@ -148,6 +150,7 @@ class NativeOntologyTopologyCursorCodecTest {
             "typed"),
         false,
         false,
-        0);
+        0,
+        "");
   }
 }
