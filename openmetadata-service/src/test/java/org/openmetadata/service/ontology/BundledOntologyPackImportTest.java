@@ -41,8 +41,9 @@ import org.openmetadata.service.rdf.RdfSerializationFormat;
  * Every bundled pack is read by the real native importer. {@code members} is what the importer
  * keeps (concepts, properties and axioms). {@code skipped} is what reading the pack reports leaving
  * out. {@code previewSkipped} adds what the preview then drops because a subproperty link names a
- * property the pack never declares, so a change to either the pack bytes or the importer shows up
- * here.
+ * property the pack never declares. {@code operations} is the size of the change set the preview
+ * plans against an empty ontology, which the install job applies. A change to either the pack bytes
+ * or the importer shows up here.
  */
 class BundledOntologyPackImportTest {
   private final OntologyPackCatalog catalog = OntologyPackCatalog.bundled();
@@ -51,22 +52,22 @@ class BundledOntologyPackImportTest {
 
   static Stream<Arguments> packs() {
     return Stream.of(
-        Arguments.of("brick", 11825, 11216, 11228),
-        Arguments.of("dcat", 62, 1307, 1322),
-        Arguments.of("dpv", 3692, 8425, 8425),
-        Arguments.of("epcis", 231, 1003, 1003),
-        Arguments.of("fhir", 16567, 19235, 19509),
-        Arguments.of("fibo", 9940, 102527, 102529),
-        Arguments.of("foaf", 105, 158, 159),
-        Arguments.of("gs1", 1523, 14098, 14128),
-        Arguments.of("hr-open", 14, 0, 0),
-        Arguments.of("iof", 2642, 8283, 8286),
-        Arguments.of("isa-95", 16, 0, 0),
-        Arguments.of("odrl", 758, 544, 544),
-        Arguments.of("org", 65, 408, 410),
-        Arguments.of("owl-time", 211, 532, 532),
-        Arguments.of("prov-o", 130, 548, 548),
-        Arguments.of("sosa-ssn", 144, 199, 199));
+        Arguments.of("brick", 11825, 11216, 11228, 11810),
+        Arguments.of("dcat", 62, 1307, 1322, 48),
+        Arguments.of("dpv", 3692, 8425, 8425, 3688),
+        Arguments.of("epcis", 231, 1003, 1003, 199),
+        Arguments.of("fhir", 16567, 19235, 19509, 15673),
+        Arguments.of("fibo", 9940, 102527, 102529, 9901),
+        Arguments.of("foaf", 105, 158, 159, 100),
+        Arguments.of("gs1", 1523, 14098, 14128, 1071),
+        Arguments.of("hr-open", 14, 0, 0, 14),
+        Arguments.of("iof", 2642, 8283, 8286, 2642),
+        Arguments.of("isa-95", 16, 0, 0, 16),
+        Arguments.of("odrl", 758, 544, 544, 756),
+        Arguments.of("org", 65, 408, 410, 50),
+        Arguments.of("owl-time", 211, 532, 532, 208),
+        Arguments.of("prov-o", 130, 548, 548, 130),
+        Arguments.of("sosa-ssn", 144, 199, 199, 144));
   }
 
   @Test
@@ -79,7 +80,11 @@ class BundledOntologyPackImportTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("packs")
   void aBundledPackReadsToTheRecordedMembersAndSkippedReport(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+      final String packId,
+      final int members,
+      final int skipped,
+      final int previewSkipped,
+      final int operations) {
     final var document = NativeOntologyRdfImporter.read(wholePack(packId));
 
     assertEquals(
@@ -103,7 +108,11 @@ class BundledOntologyPackImportTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("packs")
   void everyPackFitsOneOntologyAndPreviewsWithoutErrors(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+      final String packId,
+      final int members,
+      final int skipped,
+      final int previewSkipped,
+      final int operations) {
     assertTrue(members <= OntologyReleaseManifest.MAX_MEMBERS, packId + " members");
     final var selected =
         loader.select(
@@ -127,7 +136,7 @@ class BundledOntologyPackImportTest {
     assertEquals(
         previewSkipped, summary.getSkippedStatements().getTotal(), packId + " preview skipped");
     assertFalse(summary.getItems().isEmpty(), packId + " items");
-    assertFalse(preview.getChangeSet().getOperations().isEmpty(), packId + " operations");
+    assertEquals(operations, preview.getChangeSet().getOperations().size(), packId + " operations");
   }
 
   private static OntologyWorkingSnapshot.Snapshot emptyTarget() {

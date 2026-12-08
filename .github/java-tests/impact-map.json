@@ -770,7 +770,6 @@
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyReleaseManifestTest.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyReleaseReaderTest.java",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/NativeOntologyCapacityPerfIT.java",
-        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/NativeOntologyEveryPackInstallIT.java",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/RdfLibraryPackActivationIT.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyPackModelsTest.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/ontology/OntologyPackInstallationsTest.java",
@@ -781,6 +780,20 @@
         "*Ontology*IT",
         "*RelationshipType*IT",
         "*GlossaryTermRelation*IT"
+      ]
+    },
+    {
+      "name": "ontology-packs",
+      "description": "Bundled ontology packs: their content, the importer that plans them and the job that installs them. Selects the every-pack round trip, which no area pattern names.",
+      "sources": [
+        "openmetadata-service/src/main/resources/json/data/ontology/packs/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/rdf/NativeOntologyRdfImporter.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackInstall*.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackSlice*.java",
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/BundledPacksRoundTripIT.java"
+      ],
+      "tests": [
+        "BundledPacks*IT"
       ]
     },
     {

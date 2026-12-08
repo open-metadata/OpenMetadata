@@ -1,9 +1,9 @@
 # Ontology library packs are verbatim pinned upstream releases
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses)
+- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (planned operations pinned; the every-pack IT checks storage only)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, NativeOntologyEveryPackInstallIT
+- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, BundledPacksRoundTripIT
 - **Related:** ADR:2026-10-19-native-ontology-imports-use-working-drafts
 
 ## Context
@@ -49,3 +49,12 @@ Documents have a 64 MiB retained serialized-payload budget and samples have a se
 The Library uses `POST /ontologies/{id}/library/{packId}/summary`, which returns `NativeOntologyImportSummary` without a change set. It retains the 5,000-item listing limit and total counts. Existing `/review` and `/preview` response contracts remain available. Summaries and change sets are never cached: every request reads and authorizes the current working draft, then computes its statuses and clash warnings. The install job continues to reconstruct its own plan from verified bundled content.
 
 `OntologyPackModelsTest`, `OntologyPackSamplerTest` and `NativeOntologyLibraryPreviewIT` guard reuse, mutation isolation, eviction, response bounds and current-draft authorization. A cold selection still parses and reconciles the whole pack; a warm summary still reconciles the current draft.
+
+## Amendment v6: planned operations are pinned; the every-pack IT checks storage only
+
+`BundledOntologyPackImportTest` pins the number of operations each bundled pack plans against an
+empty ontology, as a literal per pack. `BundledPacksRoundTripIT` replaces
+`NativeOntologyEveryPackInstallIT`. It drives only the public API: it installs each pack through
+the library install job on a real database, checks that every applied member is stored and that
+installing again applies nothing. The repeated review, sample and catalogue checks are gone; other
+tests already prove them once.
