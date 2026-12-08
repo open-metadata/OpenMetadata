@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -34,6 +35,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
@@ -66,6 +68,7 @@ import org.openmetadata.service.Entity;
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
+@Tag(TestTags.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfResourceIT {

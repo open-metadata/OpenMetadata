@@ -34,6 +34,7 @@ import java.util.stream.LongStream;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -45,6 +46,7 @@ import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
@@ -64,6 +66,7 @@ import org.openmetadata.service.rdf.RdfUpdater;
  * watermark, or reasoning results computed before them would pass for current. Isolated, so no
  * other test records a write outside the queue while one is measured.
  */
+@Tag(TestTags.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
