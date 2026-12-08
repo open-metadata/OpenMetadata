@@ -28,7 +28,8 @@ class CsvRowsTest {
 
     assertEquals(2, rows.width());
     assertEquals(List.of("x,y\ny", "say \"hi, there\""), rows.row(1));
-    assertEquals(List.of("c", ""), rows.row(2), "a short record is padded to the widest");
+    assertEquals(List.of("c"), rows.row(2), "a short record keeps its own length");
+    assertEquals("", rows.value(2, 1), "a value past a record's end reads as empty");
   }
 
   @Test
@@ -40,10 +41,35 @@ class CsvRowsTest {
   }
 
   @Test
-  void textAfterAClosingQuoteStaysAndAnUnclosedQuoteRunsToTheEnd() throws IOException {
+  void textAfterAClosingQuoteStaysInItsValue() throws IOException {
     assertEquals(List.of("xy", "z"), CsvRows.read("a,b\n\"x\"y,z\n").row(1));
-    assertEquals(
-        List.of("never closed,z\nlast", ""), CsvRows.read("a,b\n\"never closed,z\nlast").row(1));
+  }
+
+  @Test
+  void aQuoteThatIsNeverClosedRefusesTheFileAndNamesItsRecord() {
+    // Read on, the open quote would make every later row part of one value.
+    CsvRows.UnclosedQuoteException refused =
+        assertThrows(
+            CsvRows.UnclosedQuoteException.class,
+            () -> CsvRows.read("FQN,Description\nsvc.t.c1,\"Customer id\nsvc.t.c2,Order id\n"));
+
+    assertTrue(
+        refused.getMessage().startsWith("Record 2 opens a quoted value"), refused.getMessage());
+  }
+
+  @Test
+  void aQuoteClosingTheLastValueOfTheFileIsNotOpen() throws IOException {
+    assertEquals(List.of("x", "quoted"), CsvRows.read("a,b\nx,\"quoted\"").row(1));
+  }
+
+  @Test
+  void oneWideRecordDoesNotWidenTheOthers() throws IOException {
+    String wide = "x" + ",".repeat(CsvRows.MAX_COLUMNS - 1);
+    CsvRows rows = CsvRows.read("a,b\n" + wide + "\nc,d\n");
+
+    assertEquals(CsvRows.MAX_COLUMNS, rows.width());
+    assertEquals(CsvRows.MAX_COLUMNS, rows.row(1).size());
+    assertEquals(List.of("c", "d"), rows.row(2));
   }
 
   @Test

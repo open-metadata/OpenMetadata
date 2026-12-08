@@ -105,12 +105,14 @@ public final class CsvImportRunner {
 
   public Outcome run(Upload upload, CsvImportProgressCallback callback) throws IOException {
     Path file = Files.createTempFile("om-csv-import-", ".csv");
+    Outcome outcome;
     try {
       upload.copyTo(file);
-      return runPlanned(file, callback);
+      outcome = runPlanned(file, callback);
     } finally {
       Files.deleteIfExists(file);
     }
+    return outcome;
   }
 
   private Outcome runPlanned(Path file, CsvImportProgressCallback callback) throws IOException {

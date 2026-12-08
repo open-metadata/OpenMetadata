@@ -122,7 +122,7 @@ public final class CsvImportPlanner {
           match.isFound()
               ? planMatched(upload, request, match, head.get(match.headerRowIndex()))
               : CsvImportPlan.passThrough(rawRowsAsCsv(upload));
-    } catch (CsvRows.TooWideException e) {
+    } catch (CsvRows.TooWideException | CsvRows.UnclosedQuoteException e) {
       plan = CsvImportPlan.refused(e.getMessage());
     }
     return plan;
@@ -265,7 +265,7 @@ public final class CsvImportPlanner {
 
   private static boolean anyValueBelowHeader(CsvRows upload, int headerRowIndex, int column) {
     return IntStream.range(headerRowIndex + 1, upload.size())
-        .anyMatch(row -> !upload.row(row).get(column).isEmpty());
+        .anyMatch(row -> !upload.value(row, column).isEmpty());
   }
 
   private static List<String> absentHeaders(List<String> headers, CsvHeaderMatcher.Match match) {
@@ -338,7 +338,7 @@ public final class CsvImportPlanner {
       boolean empty = true;
       for (int i = 0; i < cells.length; i++) {
         if (match.hasColumn(i)) {
-          String value = raw.get(match.sourceColumn(i));
+          String value = CsvRows.valueOf(raw, match.sourceColumn(i));
           empty &= value.isEmpty();
           cells[i] = i == entityType ? rowType(value) : value;
         }
@@ -357,7 +357,7 @@ public final class CsvImportPlanner {
    */
   private static int overflow(List<String> raw, FileShape shape) {
     int overflow = 0;
-    for (int i = shape.columns() - 1; i >= shape.headerColumns() && overflow == 0; i--) {
+    for (int i = raw.size() - 1; i >= shape.headerColumns() && overflow == 0; i--) {
       overflow = raw.get(i).isEmpty() ? 0 : i + 1;
     }
     return overflow;
@@ -408,9 +408,10 @@ public final class CsvImportPlanner {
   }
 
   private static CurrentRows currentRows(CsvRows export, List<Integer> keys) {
+    // Padded so that "a,b" and "a,b," are one entry; the export is as wide as the layout.
     Set<List<String>> entries = new LinkedHashSet<>();
     for (int r = 1; r < export.size(); r++) {
-      entries.add(export.row(r));
+      entries.add(padded(export.row(r), export.width()));
     }
     Map<List<String>, List<String>> byKey = new HashMap<>();
     Map<List<String>, Integer> counts = new HashMap<>();
@@ -428,6 +429,14 @@ public final class CsvImportPlanner {
           }
         });
     return new CurrentRows(byKey, ambiguous);
+  }
+
+  private static List<String> padded(List<String> row, int width) {
+    List<String> padded = new ArrayList<>(width);
+    for (int i = 0; i < width; i++) {
+      padded.add(CsvRows.valueOf(row, i));
+    }
+    return padded;
   }
 
   private static List<String> keyOf(List<String> row, List<Integer> keys) {

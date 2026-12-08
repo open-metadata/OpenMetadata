@@ -39,6 +39,11 @@ export const readCsvRows = async (text: string): Promise<CsvRows> => {
     throw new Error(`A record has more than ${MAX_CSV_COLUMNS} values`);
   }
   const result = parse<string[]>(text, { delimiter, skipEmptyLines: false });
+  const quoteError = result.errors.find((error) => error.type === 'Quotes');
+  if (quoteError) {
+    // A malformed quote is left to the server, which refuses an unclosed one with its reason.
+    throw new Error(quoteError.message);
+  }
 
   return { rows: result.data, delimiter };
 };

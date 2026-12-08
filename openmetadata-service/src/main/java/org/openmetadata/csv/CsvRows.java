@@ -31,10 +31,11 @@ import java.util.List;
  *
  * <p>Values are read as RFC 4180 and Commons CSV read them: a quote opens a quoted value only as its
  * first character, and inside one a doubled quote is a quote and a line break is part of the value.
- * Unlike a strict parser, a file that breaks those rules is still read: text after a closing quote
- * stays in the value, and an unclosed quote runs to the end of the file. A byte-order mark is
- * dropped, empty lines are skipped, and a record shorter than the widest is padded with empty
- * values, so every record is {@link #width()} values wide.
+ * Text after a closing quote stays in its value, as a lenient reader keeps it. A quote that is never
+ * closed refuses the file ({@link UnclosedQuoteException}): read on, it would turn every later row
+ * into one value. A byte-order mark is dropped and empty lines are skipped. Each record keeps its
+ * own length; {@link #value} reads past a record's end as empty, so one wide record costs only its
+ * own values.
  */
 public final class CsvRows {
   /** The most values a record of an upload may have. */
@@ -66,11 +67,23 @@ public final class CsvRows {
     }
   }
 
+  /** A quoted value is never closed, so the file's records cannot be told apart. */
+  public static final class UnclosedQuoteException extends IOException {
+    UnclosedQuoteException(long record) {
+      super(
+          String.format(
+              "Record %d opens a quoted value that is never closed; check the file's quotes.",
+              record));
+    }
+  }
+
   public static CsvRows read(Path file) throws IOException {
     char delimiter = CsvDelimiter.detect(readHead(file));
+    CsvRows rows;
     try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      return parse(reader, delimiter);
+      rows = parse(reader, delimiter);
     }
+    return rows;
   }
 
   public static CsvRows read(String csv) throws IOException {
@@ -88,9 +101,19 @@ public final class CsvRows {
     return rows.size();
   }
 
-  /** Record {@code index} (0-based, in file order), {@link #width()} values wide. */
+  /** Record {@code index} (0-based, in file order), as long as it was read. */
   public List<String> row(int index) {
     return rows.get(index);
+  }
+
+  /** The value at {@code column} of record {@code row}, or empty past the record's end. */
+  public String value(int row, int column) {
+    return valueOf(rows.get(row), column);
+  }
+
+  /** The value at {@code column} of {@code record}, or empty past its end. */
+  public static String valueOf(List<String> record, int column) {
+    return column < record.size() ? record.get(column) : "";
   }
 
   /** The first {@code limit} records. */
@@ -171,12 +194,12 @@ public final class CsvRows {
     }
 
     private void acceptUnquoted(char character) throws TooWideException {
-      if (character == '\n' && afterCarriageReturn) {
-        afterCarriageReturn = false;
-        return;
-      }
+      // A line feed right after a carriage return ends nothing more: the pair is one line break.
+      boolean secondHalfOfCrLf = character == '\n' && afterCarriageReturn;
       afterCarriageReturn = character == '\r';
-      if (character == '\n' || character == '\r') {
+      if (secondHalfOfCrLf) {
+        afterCarriageReturn = false;
+      } else if (character == '\n' || character == '\r') {
         endRecord();
       } else if (character == delimiter) {
         endValue();
@@ -201,7 +224,7 @@ public final class CsvRows {
       }
     }
 
-    private void endRecord() throws TooWideException {
+    private void endRecord() {
       if (lineHasContent) {
         record.add(value.toString());
         widest = Math.max(widest, record.size());
@@ -214,16 +237,12 @@ public final class CsvRows {
       recordNumber++;
     }
 
-    CsvRows finish() throws TooWideException {
-      // A quote at the very end closes its value; an unclosed one keeps what it read.
-      quoteInQuoted = false;
-      quoted = false;
-      endRecord();
-      for (List<String> row : rows) {
-        while (row.size() < widest) {
-          row.add("");
-        }
+    CsvRows finish() throws UnclosedQuoteException {
+      // A quote as the file's last character closes its value; any other open quote never closed.
+      if (quoted && !quoteInQuoted) {
+        throw new UnclosedQuoteException(recordNumber);
       }
+      endRecord();
       return new CsvRows(Collections.unmodifiableList(rows), widest);
     }
   }

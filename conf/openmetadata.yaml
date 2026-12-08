@@ -397,10 +397,9 @@ database:
     mysqlConnectTimeout: ${DB_MYSQL_CONNECT_TIMEOUT:-60000}  # Connection timeout in milliseconds
     mysqlSocketTimeout: ${DB_MYSQL_SOCKET_TIMEOUT:-300000}  # Socket timeout in milliseconds
 
-# CSV bulk import/export. Uploads are parsed and diffed by an embedded DuckDB whose memory (native,
-# outside the heap) and threads are capped below. Nothing caps the heap an import uses: it holds the
-# file several times over, so the upload limit, when 0, is 1/32 of the heap (32 MB at the default
-# 1 GB heap, at most 1 GB). Raise it together with the heap (OPENMETADATA_HEAP_OPTS).
+# CSV bulk import/export. An import parses and compares its upload on the heap and holds the file
+# several times over, so the upload limit, when 0, is 1/32 of the heap (32 MB at the default 1 GB
+# heap, at most 1 GB). Raise it together with the heap (OPENMETADATA_HEAP_OPTS).
 csvImportExport:
   maxImportBytes: ${CSV_IMPORT_MAX_BYTES:-0}
   skipUnchangedRows: ${CSV_IMPORT_SKIP_UNCHANGED_ROWS:-true}

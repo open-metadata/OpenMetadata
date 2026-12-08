@@ -26,13 +26,15 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
 1. **The upload is read in Java** (`CsvRows`), every value as text, in file order. The delimiter is
    chosen by `CsvDelimiter` (a comma-first sniffer reads a narrow `FQN;Description` file as one
    column). Values are read as RFC 4180 and Commons CSV read them (a quote opens a quoted value only
-   as its first character; inside one a doubled quote is a quote and a line break is text), but a
-   file that breaks those rules is still read: text after a closing quote stays in its value, and an
-   unclosed quote runs to the end of the file. A byte-order mark is dropped, empty lines are
-   skipped, and a short record is padded to the widest. A record of more than 4,096 values
-   (`CsvRows.MAX_COLUMNS`) refuses the file as soon as it is read, so a file of separators cannot
-   exhaust the heap; the browser stops reading such a file and sends it as read, for the server to
-   refuse.
+   as its first character; inside one a doubled quote is a quote and a line break is text). Text
+   after a closing quote stays in its value. A quote that is never closed refuses the file, naming
+   its record: read on, it would make every later row part of one value, written to one entity,
+   with the rest of the file silently gone. A byte-order mark is dropped and empty lines are
+   skipped. Each record keeps its own length (a value past its end reads as empty), so one wide
+   record costs only its own values, and a record of more than 4,096 values (`CsvRows.MAX_COLUMNS`)
+   refuses the file as soon as it is read: a file of separators cannot exhaust the heap. The browser
+   sends a file it cannot read this way (a quote error, a record past the cap) as read, for the
+   server to refuse with its reason.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
    any order, below a junk first row. An optional prefixed header may come without its prefix

@@ -263,6 +263,30 @@ class CsvImportPlannerTest {
   }
 
   @Test
+  void aQuoteThatIsNeverClosedRefusesTheFileInsteadOfImportingTheRestAsOneValue() throws Exception {
+    String upload = "FQN,Description\nsvc.db.sch.t.A_BEZ,\"opened\nsvc.db.sch.t.C,changed\n";
+
+    CsvImportPlan plan = plan(upload, () -> CURRENT_EXPORT, true);
+
+    assertTrue(plan.refusal().contains("Record 2 opens a quoted value"), plan.refusal());
+    assertFalse(plan.isPlanned());
+  }
+
+  @Test
+  void aRowAsWideAsTheCapFailsAloneAndLeavesTheOtherRowsTheirOwnWidth() throws Exception {
+    // 4,096 values, the last one not empty: an unquoted separator split a value this far.
+    String wide = "svc.db.sch.t.C,changed" + ",".repeat(CsvRows.MAX_COLUMNS - 3) + ",x";
+    String upload = "FQN,Description\nsvc.db.sch.t.A_BEZ,new\n" + wide + "\n";
+
+    CsvImportPlan plan = plan(upload, () -> CURRENT_EXPORT, true);
+    List<CSVRecord> imported = parse(plan.csvToImport());
+
+    assertEquals(1, plan.overflowingRows());
+    assertEquals(2, imported.size(), "header + A_BEZ; the wide row fails first");
+    assertEquals(HEADERS.size(), imported.get(1).size());
+  }
+
+  @Test
   void aRecordWiderThanAnyLayoutRefusesTheFileBeforeItIsRead() throws Exception {
     {
       CsvImportPlan plan = plan("name*\n" + ",".repeat(CsvRows.MAX_COLUMNS) + "\n", null, false);
