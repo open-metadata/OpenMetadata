@@ -15,8 +15,10 @@ import {
   deepClone,
   Operation as PatchOperation,
 } from 'fast-json-patch';
+import { omit } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { CreateTestDefinition } from '../../../generated/api/tests/createTestDefinition';
 import { Operation } from '../../../generated/entity/policies/policy';
 import {
   EntityType,
@@ -26,7 +28,7 @@ import {
 } from '../../../generated/tests/testDefinition';
 import { worker } from '../msw';
 import { persona } from './dataQuality';
-import { named } from './entities';
+import { named, uid } from './entities';
 import { cursorPage } from './paging';
 
 const TEST_DEFINITIONS_PATH = '/api/v1/dataQuality/testDefinitions';
@@ -88,16 +90,26 @@ const listed = (definitions: TestDefinition[], url: URL) => {
     .sort((a, b) => direction * sortKey(a).localeCompare(sortKey(b)));
 };
 
+/** A dimension the edit form offers, as Settings > Data Quality lists it. */
+export const ACCURACY_DIMENSION = {
+  id: uid('d1e00000', 1),
+  name: 'Accuracy',
+  displayName: 'Accuracy',
+  fullyQualifiedName: 'Accuracy',
+};
+
 /**
  * The Test Library endpoints: the cursor-paged list (filters `q`,
  * `entityType`, `testPlatform`, ordered by `sortField`/`sortOrder` as the
- * server does), PATCH by id and DELETE by name, which change what later list
- * requests return. Records each list request, patch and deleted FQN.
+ * server does), POST, PATCH by id and DELETE by name, which change what later
+ * list requests return. Records each list request, created body, patch and
+ * deleted FQN.
  */
 export const serveTestDefinitions = (definitions: TestDefinition[]) => {
   let stored = definitions.map((definition) => deepClone(definition));
   const server = {
     calls: [] as URL[],
+    created: [] as CreateTestDefinition[],
     patches: [] as PatchOperation[][],
     deleted: [] as string[],
   };
@@ -107,6 +119,21 @@ export const serveTestDefinitions = (definitions: TestDefinition[]) => {
       server.calls.push(url);
 
       return HttpResponse.json(cursorPage(listed(stored, url), url));
+    }),
+    http.post(TEST_DEFINITIONS_PATH, async ({ request }) => {
+      const body = (await request.json()) as CreateTestDefinition;
+      server.created.push(body);
+      const created: TestDefinition = {
+        // The server resolves domain FQNs to references; the form sends none.
+        ...omit(body, 'domains'),
+        id: uid('c0ea7ed0', server.created.length),
+        fullyQualifiedName: body.name,
+        provider: ProviderType.User,
+        enabled: true,
+      };
+      stored = [...stored, created];
+
+      return HttpResponse.json(created, { status: 201 });
     }),
     http.patch(`${TEST_DEFINITIONS_PATH}/:id`, async ({ params, request }) => {
       const ops = (await request.json()) as PatchOperation[];
@@ -123,7 +150,7 @@ export const serveTestDefinitions = (definitions: TestDefinition[]) => {
     }),
     // The edit form lists the dimensions a definition can be classified under.
     http.get('/api/v1/dataQuality/dimensions', () =>
-      HttpResponse.json({ data: [], paging: { total: 0 } })
+      HttpResponse.json({ data: [ACCURACY_DIMENSION], paging: { total: 1 } })
     ),
     http.delete(`${TEST_DEFINITIONS_PATH}/name/:fqn`, ({ params }) => {
       server.deleted.push(String(params.fqn));

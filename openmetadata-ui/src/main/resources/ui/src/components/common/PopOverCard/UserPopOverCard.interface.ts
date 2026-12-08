@@ -14,36 +14,6 @@
 import { HTMLAttributes, ReactNode } from 'react';
 import { To } from 'react-router-dom';
 import { OwnerType } from '../../../enums/user.enum';
-import { User } from '../../../generated/entity/teams/user';
-
-export interface UserTeamsProps {
-  user: User;
-}
-
-export interface UserRolesProps {
-  user: User;
-}
-
-export interface PopoverContentProps {
-  userName: string;
-  type: OwnerType;
-}
-
-export interface PopoverTitleProps {
-  userName: string;
-  profilePicture: JSX.Element;
-  type: OwnerType;
-  onTitleClick?: () => void;
-}
-
-export interface TeamPopoverContentProps {
-  teamName: string;
-}
-
-export interface TeamPopoverTitleProps {
-  teamName: string;
-  profilePicture: JSX.Element;
-}
 
 export interface UserPopOverCardProps extends HTMLAttributes<HTMLDivElement> {
   userName: string;

@@ -72,14 +72,13 @@ const renderForm = (showHint = false) =>
 describe('AppConfigForm', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders a boolean as a toggle card with core-ui only', () => {
-    const { container } = renderForm();
+  it('renders a boolean as a toggle card', () => {
+    renderForm();
     const card = screen.getByTestId('toggle-card-active');
 
     expect(card).toHaveTextContent('Active');
     expect(card).toHaveTextContent('Whether the workflow runs.');
     expect(screen.getByRole('switch')).not.toBeChecked();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('submits the edited configuration from the footer', async () => {

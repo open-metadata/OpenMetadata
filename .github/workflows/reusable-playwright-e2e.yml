@@ -637,7 +637,7 @@ jobs:
           path: ${{ runner.temp }}/playwright-selection
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -1099,7 +1099,7 @@ jobs:
 
       - name: Setup Node.js for fixture state
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -1666,7 +1666,7 @@ jobs:
 
       - name: Setup Node.js
         id: setup-node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
 
@@ -2303,7 +2303,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 

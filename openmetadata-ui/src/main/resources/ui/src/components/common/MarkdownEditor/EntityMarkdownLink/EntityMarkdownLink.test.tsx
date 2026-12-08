@@ -312,6 +312,46 @@ describe('EntityMarkdownLink', () => {
     expect(link).toHaveAttribute('href', '#unknowntype/some.entity');
   });
 
+  describe('link protocols', () => {
+    it.each([
+      'javascript:alert(1)',
+      'JavaScript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+    ])('drops the href for %s', (href) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>Unsafe</EntityMarkdownLink>
+      );
+
+      expect(screen.getByText('Unsafe')).toHaveAttribute('href', '');
+    });
+
+    it.each(['mailto:user@example.com', '/settings/members', '#section'])(
+      'keeps the href for %s',
+      (href) => {
+        renderWithRouter(
+          <EntityMarkdownLink href={href}>Safe</EntityMarkdownLink>
+        );
+
+        expect(screen.getByText('Safe')).toHaveAttribute('href', href);
+      }
+    );
+
+    it('opens an https link in a new tab', () => {
+      renderWithRouter(
+        <EntityMarkdownLink href="https://docs.open-metadata.org">
+          Docs
+        </EntityMarkdownLink>
+      );
+
+      const link = screen.getByText('Docs');
+
+      expect(link).toHaveAttribute('href', 'https://docs.open-metadata.org');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+  });
+
   describe('ingestionPipeline entity links', () => {
     beforeEach(() => {
       mockGetEntityLink.mockClear();
