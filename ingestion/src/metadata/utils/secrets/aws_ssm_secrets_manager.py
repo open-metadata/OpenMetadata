@@ -27,7 +27,7 @@ from metadata.utils.secrets.aws_based_secrets_manager import (
     NULL_VALUE,
     AWSBasedSecretsManager,
 )
-from metadata.utils.secrets.secrets_manager import logger
+from metadata.utils.secrets.secrets_manager import describe_error, loggable_reference, logger, scrub_for_reference
 
 
 class AWSSSMSecretsManager(AWSBasedSecretsManager):
@@ -49,11 +49,13 @@ class AWSSSMSecretsManager(AWSBasedSecretsManager):
         try:
             kwargs = {"Name": secret_id, "WithDecryption": True}
             response = self.client.get_parameter(**kwargs)
-            logger.debug("Got value for parameter %s.", secret_id)
+            logger.debug("Got value for parameter %s.", loggable_reference(secret_id))
         except ClientError as err:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Couldn't get value for parameter [{secret_id}]: {err}")
+            logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
+            logger.error(
+                f"Couldn't get value for parameter [{loggable_reference(secret_id)}]: {describe_error(err, secret_id)}"
+            )
             raise err  # noqa: TRY201
         if "Parameter" in response and "Value" in response["Parameter"]:
             return response["Parameter"]["Value"] if response["Parameter"]["Value"] != NULL_VALUE else None
-        raise ValueError(f"Parameter for parameter name [{secret_id}] not present in the response.")
+        raise ValueError(f"Parameter for parameter name [{loggable_reference(secret_id)}] not present in the response.")
