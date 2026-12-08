@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -25,7 +24,6 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.EntityStatus;
@@ -38,9 +36,9 @@ import org.openmetadata.service.Entity;
  * redeploys must still start the workflow: the signal used to reach no live trigger version, so
  * the entity silently stayed in the stage it was created in.
  *
- * <p>Isolated because the workflow it deploys applies to every marked domain created meanwhile.
+ * <p>The workflow's trigger filter excludes every domain whose name lacks the test's namespaced
+ * marker, so domains other classes create never start it.
  */
-@Tag(TestTags.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowRedeploySignalIT {

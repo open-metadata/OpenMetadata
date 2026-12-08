@@ -39,7 +39,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -48,7 +47,6 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -64,9 +62,9 @@ import org.openmetadata.service.util.LineageDomainCoordinator.Stage;
  * writer must not finish while the first holds its locks (#33961, PR review P1).
  * ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
  */
-// a writer stopped at a checkpoint holds the domain move lock, which every domain and lineage write
-// in the server waits for
-@Tag(TestTags.SERIAL)
+// The methods take turns because the checkpoint listener is one slot for the whole server. A writer
+// stopped at a checkpoint holds the domain move lock for about half a second, which delays other
+// classes' domain and lineage writes without changing what they write.
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
 public class DomainLineageConcurrencyIT {

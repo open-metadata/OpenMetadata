@@ -13,10 +13,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
@@ -25,8 +23,6 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  * onto {@code entityStatus}, in the memory table and in its version history. Runs the shipped
  * statements against copies of those tables, twice, to prove they are complete and idempotent.
  */
-// executes the shipped 2.1.0 migration statements against the shared database
-@Tag(TestTags.SERIAL)
 class ContextMemoryStatusMigrationIT {
   private static final String MEMORY_TABLE = "context_memory";
   private static final String EXTENSION_TABLE = "entity_extension";
