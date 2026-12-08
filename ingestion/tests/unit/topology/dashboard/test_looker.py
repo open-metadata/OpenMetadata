@@ -471,7 +471,7 @@ class LookerUnitTest(TestCase):
             repositoryOwner="org", repositoryName="core,finance", token="token"
         )
         self.looker.source_config.markDeletedDataModels = True
-        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+        self.looker.datamodel_source_state = {"test_looker.model.orders_view"}
 
         self.looker.prepare()
         with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
@@ -487,7 +487,7 @@ class LookerUnitTest(TestCase):
             repositoryOwner="org", repositoryName="core,finance", token="token"
         )
         self.looker.source_config.markDeletedDataModels = True
-        self.looker.datamodel_source_state.add("test_looker.model.orders_view")
+        self.looker.datamodel_source_state = {"test_looker.model.orders_view"}
 
         self.looker.prepare()
         with patch.object(self.looker.metadata, "delete_stale_entities") as delete_stale:
