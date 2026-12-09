@@ -642,6 +642,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       String after,
       String status,
       String search,
+      String taskStatus,
       Long minDuration,
       Long maxDuration) {
     var filter =
@@ -650,6 +651,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
             endTs,
             status,
             search,
+            taskStatus,
             minDuration,
             maxDuration,
             before == null ? null : Long.valueOf(RestUtil.decodeCursor(before)),
@@ -661,7 +663,9 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       String fqn, PipelineStatusFilter filter, int limit) {
     var timeSeriesDAO = daoCollection.entityExtensionTimeSeriesDao();
     int total = timeSeriesDAO.countPipelineStatuses(fqn, filter);
-    List<PipelineStatus> page = timeSeriesDAO.listPipelineStatuses(fqn, filter, limit);
+    List<PipelineStatus> scanned =
+        timeSeriesDAO.listPipelineStatuses(fqn, filter, limit, filter.scanOrder());
+    List<PipelineStatus> page = filter.pagesBackward() ? scanned.reversed() : scanned;
     return new ResultList<>(
         page,
         page.isEmpty() ? null : page.getFirst().getTimestamp().toString(),

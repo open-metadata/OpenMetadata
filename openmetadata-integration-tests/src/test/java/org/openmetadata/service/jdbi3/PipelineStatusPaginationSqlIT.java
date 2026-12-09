@@ -80,9 +80,7 @@ class PipelineStatusPaginationSqlIT {
       ResultList<PipelineStatus> first =
           page(repository, 2, null, null, "Failed, Successful", "TARGET", 40L, 50L);
       assertPage(first, List.of(700L, 600L), 3);
-      assertEquals(
-          List.of(TASK_NAME),
-          first.getData().getFirst().getTaskStatus().stream().map(Status::getName).toList());
+      assertEquals(List.of(TASK_NAME), taskNames(first.getData().getFirst()));
       ResultList<PipelineStatus> next =
           page(
               repository,
@@ -107,7 +105,7 @@ class PipelineStatusPaginationSqlIT {
           List.of(700L, 600L),
           3);
       assertPage(
-          page(repository, 1, cursor(100), null, null, "target", 40L, 50L), List.of(700L), 3);
+          page(repository, 1, cursor(100), null, null, "target", 40L, 50L), List.of(300L), 3);
       assertPage(
           page(repository, 2, cursor(600), "invalid-ignored-after", null, "target", 40L, 50L),
           List.of(700L),
@@ -125,15 +123,19 @@ class PipelineStatusPaginationSqlIT {
       assertPage(page(repository, 2, null, null, null, " ", null, null), List.of(), 0);
       assertPage(page(repository, 2, null, null, null, "target", 0L, 0L), List.of(100L), 1);
       assertPage(
-          repository.getPipelineStatuses(FQN, 700L, 700L, 2, null, null, null, null, null, null),
+          repository.getPipelineStatuses(
+              FQN, 700L, 700L, 2, null, null, null, null, null, null, null),
           List.of(700L),
           1);
       assertPage(
-          repository.getPipelineStatuses(FQN, 901L, 1000L, 2, null, null, null, null, null, null),
+          repository.getPipelineStatuses(
+              FQN, 901L, 1000L, 2, null, null, null, null, null, null, null),
           List.of(),
           0);
 
       checkFiltersMatchTaskLevelTimings(repository);
+      checkBeforeReturnsThePreviousPage(repository);
+      checkTaskStatusFilter(repository);
       ResultList<PipelineStatus> totalOnly =
           page(repository, 0, null, null, null, null, null, null);
       assertPage(totalOnly, List.of(), 9);
@@ -191,6 +193,44 @@ class PipelineStatusPaginationSqlIT {
         5);
     assertPage(
         page(repository, 100, null, null, null, "target", 40L, null), List.of(700L, 600L, 300L), 3);
+  }
+
+  /** Going back from the third page lands on the second, not on the newest page. */
+  private void checkBeforeReturnsThePreviousPage(PipelineRepository repository) {
+    ResultList<PipelineStatus> second =
+        page(repository, 2, null, cursor(800), null, null, null, null);
+    assertPage(second, List.of(700L, 600L), 9);
+    ResultList<PipelineStatus> third =
+        page(repository, 2, null, second.getPaging().getAfter(), null, null, null, null);
+    assertPage(third, List.of(500L, 400L), 9);
+    assertPage(
+        page(repository, 2, third.getPaging().getBefore(), null, null, null, null, null),
+        List.of(700L, 600L),
+        9);
+    assertPage(page(repository, 2, cursor(800), null, null, null, null, null), List.of(900L), 9);
+  }
+
+  /** A task status keeps a run with a task in that status and narrows its tasks to those. */
+  private void checkTaskStatusFilter(PipelineRepository repository) {
+    ResultList<PipelineStatus> failed = taskStatusPage(repository, "Failed", null);
+    assertPage(failed, List.of(700L), 1);
+    assertEquals(List.of("other"), taskNames(failed.getData().getFirst()));
+    assertPage(taskStatusPage(repository, "Skipped, Failed", null), List.of(700L, 600L), 2);
+    ResultList<PipelineStatus> searched = taskStatusPage(repository, "Successful", "target");
+    assertPage(searched, List.of(700L), 1);
+    assertEquals(List.of(TASK_NAME), taskNames(searched.getData().getFirst()));
+    assertPage(taskStatusPage(repository, "Failed", "target"), List.of(), 0);
+    assertPage(taskStatusPage(repository, "Aborted", null), List.of(), 0);
+  }
+
+  private static ResultList<PipelineStatus> taskStatusPage(
+      PipelineRepository repository, String taskStatus, String search) {
+    return repository.getPipelineStatuses(
+        FQN, 100L, 900L, 100, null, null, null, search, taskStatus, null, null);
+  }
+
+  private static List<String> taskNames(PipelineStatus status) {
+    return status.getTaskStatus().stream().map(Status::getName).toList();
   }
 
   private void checkStoredStatusLookup(PipelineRepository repository, AtomicInteger jsonRowsRead) {
@@ -350,12 +390,13 @@ class PipelineStatusPaginationSqlIT {
     int largestPage = PipelineRepository.MAX_PIPELINE_STATUS_PAGE_SIZE;
     ResultList<PipelineStatus> largest =
         repository.getPipelineStatuses(
-            FQN, 2000L, 6999L, largestPage, null, null, null, "target", 40L, 40L);
+            FQN, 2000L, 6999L, largestPage, null, null, null, "target", null, 40L, 40L);
     assertEquals(
         largestPage, jsonRowsRead.get(), "The largest page must read only its own JSON rows");
     jsonRowsRead.set(0);
     ResultList<PipelineStatus> page =
-        repository.getPipelineStatuses(FQN, 2000L, 6999L, 20, null, null, null, "target", 40L, 40L);
+        repository.getPipelineStatuses(
+            FQN, 2000L, 6999L, 20, null, null, null, "target", null, 40L, 40L);
     assertEquals(
         20, jsonRowsRead.get(), "Limited requests must consume only the selected JSON rows");
     assertEquals(largestPage, largest.getData().size());
@@ -428,8 +469,13 @@ class PipelineStatusPaginationSqlIT {
             status(
                 700,
                 StatusType.Failed,
-                List.of(task("other", 0L, 10000L), task(TASK_NAME, 10L, 50L))),
-            status(600, StatusType.Successful, List.of(task("TARGET", 20L, 70L))),
+                List.of(
+                    task("other", 0L, 10000L).withExecutionStatus(StatusType.Failed),
+                    task(TASK_NAME, 10L, 50L).withExecutionStatus(StatusType.Successful))),
+            status(
+                600,
+                StatusType.Successful,
+                List.of(task("TARGET", 20L, 70L).withExecutionStatus(StatusType.Skipped))),
             status(500, StatusType.Failed, List.of(task("target", 10L, null))).withEndTime(900L),
             status(400, StatusType.Successful, List.of(task("target", 100L, 90L))),
             status(
@@ -493,7 +539,7 @@ class PipelineStatusPaginationSqlIT {
       Long min,
       Long max) {
     return repository.getPipelineStatuses(
-        FQN, 100L, 900L, limit, before, after, status, search, min, max);
+        FQN, 100L, 900L, limit, before, after, status, search, null, min, max);
   }
 
   private static void assertPage(

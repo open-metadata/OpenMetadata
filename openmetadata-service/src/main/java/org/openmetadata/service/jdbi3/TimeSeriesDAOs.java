@@ -928,6 +928,7 @@ public interface TimeSeriesDAOs {
         Long endTs,
         String statusesJson,
         String taskNamePattern,
+        String taskStatusesJson,
         Long minDuration,
         Long maxDuration,
         Long beforeTs,
@@ -937,6 +938,7 @@ public interface TimeSeriesDAOs {
           Long endTs,
           String statuses,
           String search,
+          String taskStatuses,
           Long minDuration,
           Long maxDuration,
           Long beforeTs,
@@ -946,10 +948,20 @@ public interface TimeSeriesDAOs {
             endTs,
             buildStatusesJson(statuses),
             buildTaskNamePattern(search),
+            buildStatusesJson(taskStatuses),
             minDuration,
             maxDuration,
             beforeTs,
             afterTs);
+      }
+
+      /** A {@code before} page is scanned oldest first, so it holds the rows nearest the cursor. */
+      boolean pagesBackward() {
+        return beforeTs != null;
+      }
+
+      String scanOrder() {
+        return pagesBackward() ? "ASC" : "DESC";
       }
 
       private static String buildStatusesJson(String statuses) {
@@ -971,9 +983,26 @@ public interface TimeSeriesDAOs {
       }
     }
 
-    String PIPELINE_DURATION_FILTER =
+    String NO_TASK_FILTER = " :taskNamePattern IS NULL AND :taskStatusesJson IS NULL ";
+    String MYSQL_TASK_MATCH =
         """
-        AND (:taskNamePattern IS NULL OR task_timings.matched > 0)
+        (:taskNamePattern IS NULL
+          OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR JSON_CONTAINS(CAST(:taskStatusesJson AS JSON), JSON_QUOTE(task.executionStatus)))
+        """;
+    String POSTGRES_TASK_MATCH =
+        """
+        (:taskNamePattern IS NULL
+          OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR CAST(:taskStatusesJson AS jsonb) @> jsonb_build_array(task.value->>'executionStatus'))
+        """;
+    String PIPELINE_DURATION_FILTER =
+        "AND (("
+            + NO_TASK_FILTER
+            + ") OR task_timings.matched > 0)\n"
+            + """
         AND ((:minDuration IS NULL AND :maxDuration IS NULL) OR (
           task_timings.maxEnd >= task_timings.minStart
           AND (:minDuration IS NULL OR task_timings.maxEnd - task_timings.minStart >= :minDuration)
@@ -987,12 +1016,16 @@ public interface TimeSeriesDAOs {
           SELECT COUNT(*) matched, MIN(task.startTime) minStart, MAX(task.endTime) maxEnd
           FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
             name TEXT PATH '$.name',
+            executionStatus TEXT PATH '$.executionStatus',
             startTime BIGINT PATH '$.startTime',
             endTime BIGINT PATH '$.endTime'
           )) task
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + MYSQL_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -1011,9 +1044,12 @@ public interface TimeSeriesDAOs {
           FROM jsonb_array_elements(
             COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
           ) task(value)
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + POSTGRES_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -1023,30 +1059,36 @@ public interface TimeSeriesDAOs {
         """
             + PIPELINE_DURATION_FILTER;
     String MYSQL_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT JSON_ARRAYAGG(task.taskIndex)
-          FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
-            taskIndex FOR ORDINALITY, name TEXT PATH '$.name'
-          )) task
-          WHERE LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT JSON_ARRAYAGG(task.taskIndex)
+              FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
+                taskIndex FOR ORDINALITY,
+                name TEXT PATH '$.name',
+                executionStatus TEXT PATH '$.executionStatus'
+              )) task
+              WHERE """
+            + MYSQL_TASK_MATCH
+            + ") END taskIndexes\n";
     String POSTGRES_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT jsonb_agg(task.taskIndex)
-          FROM jsonb_array_elements(
-            COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-          ) WITH ORDINALITY task(value, taskIndex)
-          WHERE LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT jsonb_agg(task.taskIndex)
+              FROM jsonb_array_elements(
+                COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
+              ) WITH ORDINALITY task(value, taskIndex)
+              WHERE """
+            + POSTGRES_TASK_MATCH
+            + ") END taskIndexes\n";
     String PIPELINE_STATUS_PAGE =
         """
         AND (:beforeTs IS NULL OR history.timestamp > :beforeTs)
         AND (:afterTs IS NULL OR history.timestamp < :afterTs)
-        ORDER BY history.timestamp DESC LIMIT :limit
+        ORDER BY history.timestamp <scanOrder> LIMIT :limit
         """;
 
     /**
@@ -1119,7 +1161,8 @@ public interface TimeSeriesDAOs {
     List<PipelineStatus> listPipelineStatuses(
         @BindFQN("entityFQNHash") String fqn,
         @BindMethods PipelineStatusFilter filter,
-        @Bind("limit") int limit);
+        @Bind("limit") int limit,
+        @Define("scanOrder") String scanOrder);
 
     class PipelineStatusPageMapper implements RowMapper<PipelineStatus> {
       @Override
