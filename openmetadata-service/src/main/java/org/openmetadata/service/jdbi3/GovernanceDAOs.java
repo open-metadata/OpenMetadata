@@ -608,6 +608,9 @@ public interface GovernanceDAOs {
             + " ORDER BY decidedAt")
     @RegisterRowMapper(ChangeRequestMappers.ApprovalDecisionMapper.class)
     List<ApprovalDecision> listByRequest(@BindUUID("changeRequestId") UUID changeRequestId);
+
+    @SqlUpdate("DELETE FROM approval_decision WHERE id = :id")
+    void delete(@BindUUID("id") UUID id);
   }
 
   interface ChangeLifecycleEventDAO {

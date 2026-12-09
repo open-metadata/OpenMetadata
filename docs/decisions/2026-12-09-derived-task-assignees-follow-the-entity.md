@@ -20,11 +20,14 @@ have left.
 
 ## Decision
 
-1. When an entity's `owners` or `reviewers` change — by anyone, bots included — the governance
-   change-event consumer looks at every open task about that entity or anything under it by FQN,
-   after the change event is recorded. The change event must name the field: a CSV batch import
-   records its versions without field changes today, so an imported owner or reviewer change does
-   not reach derived tasks until the import records its changes the way an update does.
+1. When an entity's `owners` or `reviewers` change, or it moves to another `parent` or `glossary`
+   — by anyone, bots included — the governance change-event consumer looks at every open task
+   about that entity or anything under it by FQN, after the change event is recorded. These are
+   the fields children inherit their assignees through; a new source that is an FQN ancestor of
+   the tasks it feeds is added by naming its field in `AssigneeSourceChange`. The change event must
+   name the field: a CSV batch import records its versions without field changes today, so an
+   imported change does not reach these tasks until the import records its changes the way an
+   update does.
 2. Only an entity workflow's approval step follows the entity: the workflows that listen to the
    entity's change events. Tasks no entity workflow holds — task workflows such as description or
    suggestion requests, and tasks created by hand — keep the assignees they were given. A step's
@@ -69,7 +72,6 @@ An entity workflow's open approval stays with whoever its entity names now. A ru
 that a child's own owners replace the parent's, while reviewers merge, is honoured because each
 task is derived from its own entity. The cost is one indexed page query per owner or reviewer
 change, plus a re-derivation per open entity-workflow task under it. Team membership changes are
-not reached, because the team is not an FQN prefix of the asset. Moving a glossary term is not reached
-either: the move names `parent` and `glossary`, not owners or reviewers, so its sub-terms' open
-approvals keep the reviewers they inherited before the move. Revisit if they need to follow too,
-or if task volume under a single parent makes the page walk too slow for the consumer.
+not reached, because the team is not an FQN prefix of the asset. A moved term's own approval is
+left to its workflow, which starts again on the move. Revisit if team membership needs to follow
+too, or if task volume under a single parent makes the page walk too slow for the consumer.

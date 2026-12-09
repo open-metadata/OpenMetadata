@@ -25,22 +25,24 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.Entity;
 
 /**
- * A change to an entity's owners or reviewers, the fields open tasks derive their assignees from,
- * read from its change event: the entity, the version the change produced, and whether its author
- * starts workflows (a bot starts only those that list it in {@code triggeringBot}).
+ * A change to where an entity's open tasks, and those of everything under it, take their assignees
+ * from: its own owners or reviewers, or the parent it inherits them from. Read from its change
+ * event: the entity, the version the change produced, and whether its author starts workflows (a
+ * bot starts only those that list it in {@code triggeringBot}). A new source that is an FQN ancestor
+ * of the tasks it feeds is added by naming its field in {@link #ASSIGNEE_SOURCE_FIELDS}.
  */
 public record AssigneeSourceChange(
     String entityType, String entityFqn, Double version, Author author) {
 
   private static final Set<String> ASSIGNEE_SOURCE_FIELDS =
-      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS);
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS, Entity.FIELD_PARENT, Entity.GLOSSARY);
 
   /** Who made the change, as far as which workflows it starts. */
   public record Author(boolean startsWorkflows, String triggeringBot) {
     public static final Author PERSON = new Author(true, null);
   }
 
-  /** The change the event records, or empty when it changes neither owners nor reviewers. */
+  /** The change the event records, or empty when it changes no field assignees come from. */
   public static Optional<AssigneeSourceChange> of(final ChangeEvent event, final Author author) {
     final ChangeDescription change = event.getChangeDescription();
     final boolean relevant =

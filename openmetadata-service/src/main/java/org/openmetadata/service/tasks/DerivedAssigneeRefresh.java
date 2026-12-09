@@ -235,10 +235,15 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
-  // A step the failed resolution already completed has nothing left to undo; the failure that got
-  // here is the one to report.
+  // The step stays open, so the approval recorded on its change request is withdrawn. A step the
+  // failed resolution already completed has nothing left to undo in the engine; the failure that
+  // got here is the one to report.
   private static void undoAutomaticApproval(
       final ApprovalStep step, final RuntimeException failure) {
+    if (step.reviewsChangeRequest()) {
+      ApprovalDecisionService.withdrawAutomaticApproval(
+          step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
+    }
     try {
       ApprovalStepRuntime.cancelAutomaticApproval(step);
     } catch (FlowableObjectNotFoundException completed) {

@@ -57,6 +57,17 @@ class AssigneeSourceChangeTest {
   }
 
   @Test
+  void aMoveToAnotherParentChangesWhereChildrenInheritFrom() {
+    ChangeEvent moved =
+        ownersEvent(
+            List.of(),
+            new ChangeDescription()
+                .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_PARENT))));
+
+    assertTrue(AssigneeSourceChange.of(moved, AssigneeSourceChange.Author.PERSON).isPresent());
+  }
+
+  @Test
   void otherFieldsCreatesAndTasksChangeNothing() {
     ChangeDescription description =
         new ChangeDescription()

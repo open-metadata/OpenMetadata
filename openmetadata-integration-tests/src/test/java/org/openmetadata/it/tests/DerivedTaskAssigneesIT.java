@@ -40,6 +40,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
@@ -64,6 +65,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * An open task whose assignees were derived from an entity follows that entity's owners and
@@ -123,6 +125,36 @@ public class DerivedTaskAssigneesIT {
         .atMost(TIMEOUT)
         .pollInterval(POLL)
         .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
+  }
+
+  @Test
+  void termMovedToAnotherParent_movesItsSubTermsApprovalToTheNewReviewers(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER3);
+    GlossaryTerm first = createTerm(glossary, null, "first", List.of(shared().USER1), List.of());
+    GlossaryTerm second = createTerm(glossary, null, "second", List.of(shared().USER2), List.of());
+    GlossaryTerm moved = createTerm(glossary, first, "moved", List.of(), List.of());
+    GlossaryTerm child = createTerm(glossary, moved, "child", List.of(), List.of());
+    Task childTask =
+        awaitOpenTask(
+            child.getFullyQualifiedName(), Set.of(shared().USER1.getId(), shared().USER3.getId()));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/" + moved.getId() + "/moveAsync",
+            new MoveGlossaryTermRequest()
+                .withParent(
+                    new EntityReference().withId(second.getId()).withType(Entity.GLOSSARY_TERM)));
+
+    // The child records no change of its own; it now inherits the new parent's reviewer.
+    String movedChild =
+        FullyQualifiedName.add(
+            FullyQualifiedName.add(second.getFullyQualifiedName(), "moved"), "child");
+    assertEquals(
+        childTask.getId(),
+        awaitOpenTask(movedChild, Set.of(shared().USER2.getId(), shared().USER3.getId())).getId());
   }
 
   @Test
