@@ -12,7 +12,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Locator, page } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../generated/api/configuration/appConfiguration';
 import {
   IngestionPipeline,
@@ -32,10 +32,10 @@ import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
 
-// ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request. The tab has no pager,
-// so it must read past the first page: more agents than one 100-row request, and far more than
-// the 15 the tab used to show.
+// ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request. The tab reads the whole
+// list and pages it on screen: more agents than one 100-row request, and far more than one page.
 const AGENT_COUNT = 105;
+const PAGE_SIZE = 15;
 const SERVICE = makeServiceSummary('agents-paging-service', 0);
 
 const PIPELINES = many(
@@ -100,19 +100,20 @@ const servePipelinePages = () => {
 };
 
 /**
- * Every card renders, the Agents tab badge counts them all, and the list was read in two
- * requests: the second picks up from the first one's cursor.
+ * The badge counts every agent, the list was read in two requests (the second picks up from the
+ * first one's cursor), and the cards are paged on screen without asking the server again.
  */
-const expectEveryAgentListed = async (
-  requests: URL[],
-  agentsBadge: Locator
-) => {
+const expectEveryAgentPaged = async (requests: URL[], agentsBadge: Locator) => {
+  const lastPage = Math.ceil(AGENT_COUNT / PAGE_SIZE);
+
   await expect.element(agentCard(PIPELINES[0]), firstRender).toBeVisible();
-  await expect.element(agentCard(PIPELINES[AGENT_COUNT - 1])).toBeVisible();
+  await expect.element(agentsBadge).toHaveTextContent(String(AGENT_COUNT));
   await expect
     .poll(() => page.getByTestId(/^agent-card-/).elements().length)
-    .toBe(AGENT_COUNT);
-  await expect.element(agentsBadge).toHaveTextContent(String(AGENT_COUNT));
+    .toBe(PAGE_SIZE);
+  await expect
+    .element(page.getByTestId('page-indicator'))
+    .toHaveTextContent(`1 of ${lastPage}`);
 
   await networkIdle();
 
@@ -124,15 +125,27 @@ const expectEveryAgentListed = async (
     '100',
     '100',
   ]);
+
+  await userEvent.click(page.getByTestId('next'));
+
+  await expect.element(agentCard(PIPELINES[PAGE_SIZE])).toBeVisible();
+  await expect.element(agentCard(PIPELINES[0])).not.toBeInTheDocument();
+  await expect
+    .element(page.getByTestId('page-indicator'))
+    .toHaveTextContent(`2 of ${lastPage}`);
+
+  await networkIdle();
+
+  expect(requests).toHaveLength(2);
 };
 
-describe('Service Agents tab lists every agent across pages', () => {
+describe('Service Agents tab reads every agent and pages them on screen', () => {
   it('classic service page', async () => {
     const requests = servePipelinePages();
 
     await renderApp(`/service/databaseServices/${SERVICE.name}/agents`);
 
-    await expectEveryAgentListed(
+    await expectEveryAgentPaged(
       requests,
       page.getByTestId('agents').getByTestId('count')
     );
@@ -141,7 +154,7 @@ describe('Service Agents tab lists every agent across pages', () => {
   describe('AI-mode service page', () => {
     beforeEach(serveShellChrome);
 
-    it('lists every agent', async () => {
+    it('pages every agent', async () => {
       const requests = servePipelinePages();
 
       await mountApp(
@@ -149,7 +162,7 @@ describe('Service Agents tab lists every agent across pages', () => {
         DefaultAppMode.AI
       );
 
-      await expectEveryAgentListed(requests, page.getByTestId('agents-tab'));
+      await expectEveryAgentPaged(requests, page.getByTestId('agents-tab'));
     });
   });
 });

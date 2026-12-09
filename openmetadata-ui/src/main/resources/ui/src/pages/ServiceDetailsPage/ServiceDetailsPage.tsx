@@ -679,7 +679,8 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
-  // The Metadata view renders every agent as a card with no pager, so the whole list is read.
+  // The whole list is read and the Metadata view pages it on screen, so the summary card and the
+  // badge count every agent.
   const getAllIngestionWorkflows = useCallback(async () => {
     try {
       setIsIngestionPipelineLoading(true);

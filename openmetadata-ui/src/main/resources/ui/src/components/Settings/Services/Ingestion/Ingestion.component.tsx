@@ -44,6 +44,7 @@ const Ingestion: React.FC<IngestionProps> = ({
   agents,
   serviceDetails,
   ingestionPipelineList,
+  ingestionPagingInfo,
   airflowInformation,
   isLoading,
   isCollateAgentLoading,
@@ -227,6 +228,7 @@ const Ingestion: React.FC<IngestionProps> = ({
           ingestionPipelineList={ingestionPipelineList}
           isLoading={isAgentsLoading}
           isRefreshing={isLoading}
+          pagingInfo={ingestionPagingInfo}
           serviceCategory={serviceCategory}
           serviceDetails={serviceDetails}
           serviceName={decodedServiceFQN}

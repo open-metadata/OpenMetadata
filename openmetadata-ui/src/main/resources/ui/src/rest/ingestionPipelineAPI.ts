@@ -93,7 +93,7 @@ export const getIngestionPipelines = async (data: {
 const ALL_INGESTION_PIPELINES_PAGE_SIZE = 100;
 
 /**
- * Follows the `after` cursor to the end, for views that render every pipeline with no pager
+ * Follows the `after` cursor to the end, for views that need every pipeline at once
  * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
  */
 export const getAllIngestionPipelines = async (

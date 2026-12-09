@@ -23,6 +23,7 @@ import {
   IngestionPipeline,
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { UsePagingInterface } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { ServicesType } from '../../../interface/service.interface';
 import { deleteIngestionPipelineById } from '../../../rest/ingestionPipelineAPI';
@@ -38,12 +39,15 @@ import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import LogViewerModal from '../../common/LogViewerModal/LogViewerModal.component';
+import NextPrevious from '../../common/NextPrevious/NextPrevious';
+import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import AddIngestionButton from '../../Settings/Services/Ingestion/AddIngestionButton.component';
 import '../agents-preview.css';
 import { Agent, AgentRun, RenderRunAction } from '../AgentsPage.interface';
 import { useAgentActions } from '../hooks/useAgentActions';
 import { useAgentLogs } from '../hooks/useAgentLogs';
 import { useAgentPermissions } from '../hooks/useAgentPermissions';
+import { isAgentActive } from '../utils/agents.utils';
 import AgentGroup from './AgentGroup.component';
 import RunHistoryDrawer from './RunHistoryDrawer.component';
 
@@ -56,6 +60,8 @@ interface MetadataAgentsViewProps {
   ingestionPipelineList: IngestionPipeline[];
   /** First load of the pipeline fetch — before it lands, an empty list means "not known yet". */
   isLoading?: boolean;
+  /** Which page of `agents` is on screen: the whole list is loaded, so pages are cut here. */
+  pagingInfo: UsePagingInterface;
   serviceCategory: ServiceCategory;
   serviceDetails: ServicesType;
   serviceName: string;
@@ -84,6 +90,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   ingestionPipelineList,
   isLoading,
   isRefreshing,
+  pagingInfo,
   serviceCategory,
   serviceDetails,
   serviceName,
@@ -110,6 +117,23 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request: the list is read
+  // whole, so the summary card and badge count every agent and only the cards are paged. A
+  // refresh or delete that shortens the list must not leave the view past its last page.
+  const { currentPage, pageSize, handlePageChange, handlePageSizeChange } =
+    pagingInfo;
+  const lastPage = Math.max(1, Math.ceil(agents.length / pageSize));
+  const page = Math.min(currentPage, lastPage);
+  const pageAgents = useMemo(
+    () => agents.slice((page - 1) * pageSize, page * pageSize),
+    [agents, page, pageSize]
+  );
+  const handleAgentsPageChange = useCallback(
+    ({ currentPage: nextPage }: PagingHandlerParams) =>
+      handlePageChange(nextPage),
+    [handlePageChange]
+  );
+
   // The `agents` prop updates live (service progress stream), so read the
   // current status of the open agent from it rather than the click-time
   // snapshot — this is what tells polling when the run has finished.
@@ -118,9 +142,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     [agents, logsFor]
   );
   // A pinned (older, finished) run is never live, whatever the agent is doing now.
-  const isLogsAgentActive =
-    !logsRunId &&
-    (liveLogsAgent?.status === 'running' || liveLogsAgent?.status === 'queued');
+  const isLogsAgentActive = !logsRunId && isAgentActive(liveLogsAgent?.status);
 
   // Same reason for the run history drawer — its "Run now" guard has to see the
   // status the agent has now, not the one it had when the drawer was opened.
@@ -286,7 +308,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
       <AgentGroup
         addAgentSlot={addAgentSlot}
         agentPermissions={agentPermissions}
-        agents={agents}
+        agents={pageAgents}
         canCreateAgent={showAddAgent}
         dataTestId="metadata-agent-group"
         descKey="message.metadata-agents-description"
@@ -301,6 +323,17 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
         onRun={onRun}
         onRunDetails={onRunDetails}
       />
+      {agents.length > 0 && (
+        <NextPrevious
+          isNumberBased
+          currentPage={page}
+          isLoading={isRefreshing}
+          pageSize={pageSize}
+          paging={{ total: agents.length }}
+          pagingHandler={handleAgentsPageChange}
+          onShowSizeChange={handlePageSizeChange}
+        />
+      )}
       {runsFor && liveRunsAgent && (
         <RunHistoryDrawer
           open

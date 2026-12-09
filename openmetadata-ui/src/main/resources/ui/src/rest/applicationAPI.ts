@@ -217,8 +217,8 @@ export const getAiAutomationsByService = async (
   const automations: CollateAgentAutomation[] = [];
   let after: string | undefined;
 
-  // The endpoint pages at 10 by default and the Collate AI tab has no pager, so follow the cursor
-  // rather than rely on the template count staying under one page
+  // The endpoint pages at 10 by default and the Collate AI tab lists the whole set, so follow the
+  // cursor rather than rely on the template count staying under one page
   // (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
   do {
     const response = await APIClient.get<

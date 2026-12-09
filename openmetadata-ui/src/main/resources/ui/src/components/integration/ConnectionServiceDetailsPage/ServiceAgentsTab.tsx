@@ -57,6 +57,7 @@ const ServiceAgentsTab = ({
     agentCounts,
     autoPilotAction,
     collateAgentPagingInfo,
+    ingestionPagingInfo,
     collateAgentsList,
     ingestionPipelines,
     isCollateAgentLoading,
@@ -181,6 +182,7 @@ const ServiceAgentsTab = ({
             ingestionPipelineList={ingestionPipelines}
             isLoading={isIngestionPipelineFirstLoad}
             isRefreshing={isIngestionPipelineLoading}
+            pagingInfo={ingestionPagingInfo}
             renderRunAction={renderRunAction}
             serviceCategory={serviceCategory}
             serviceDetails={serviceDetails}
