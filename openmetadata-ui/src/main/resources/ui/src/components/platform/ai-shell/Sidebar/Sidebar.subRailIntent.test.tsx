@@ -17,6 +17,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { type UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
+import { governModule } from '../../../governance/govern/govern.module';
 import { OBSERVABILITY_ROUTES } from '../../../observability/observability.constants';
 import ObservabilityLayout from '../../../observability/ObservabilityLayout/ObservabilityLayout';
 import { observabilityModule } from '../../../observability/ObservabilityModule/observability.module';
@@ -29,13 +30,22 @@ import Sidebar from './Sidebar';
 // (i.e. during render), so per-test reassignment takes effect.
 let mockModules: AppModule[] = [];
 let mockPermissions: UIPermission | undefined;
+let mockHiddenSubNavIds = new Set<string>();
+let mockIsAdminUser = true;
 
 jest.mock('../sharedAppModules', () => ({
   useAllAppModules: () => mockModules,
 }));
 
 jest.mock('./useCustomizedMainNav', () => ({
-  useCustomizedMainNav: () => ({ nodes: [], hiddenSubNavIds: new Set() }),
+  useCustomizedMainNav: () => ({
+    nodes: [],
+    hiddenSubNavIds: mockHiddenSubNavIds,
+  }),
+}));
+
+jest.mock('../../../../hooks/authHooks', () => ({
+  useAuth: () => ({ isAdminUser: mockIsAdminUser }),
 }));
 
 jest.mock('./useContextCenterBadges', () => ({
@@ -163,6 +173,8 @@ const renderExpandedSidebar = () =>
 beforeEach(() => {
   mockModules = [observabilityModule];
   mockPermissions = permissionsWith(true);
+  mockHiddenSubNavIds = new Set();
+  mockIsAdminUser = true;
   useActiveModuleStore.setState({ activeModule: 'observability' });
   localStorage.clear();
   lastPathname = '';
@@ -352,5 +364,47 @@ describe('Sidebar expanded sub-panel intent CTAs', () => {
     expect(
       screen.getByTestId('ask-sub-panel-item-add-test-case')
     ).toBeInTheDocument();
+  });
+});
+
+describe('Sidebar sub-menu visibility', () => {
+  const renderGovern = () => {
+    mockModules = [governModule];
+    useActiveModuleStore.setState({ activeModule: 'govern' });
+
+    return render(
+      <MemoryRouter initialEntries={['/glossary']}>
+        <Sidebar />
+      </MemoryRouter>
+    );
+  };
+
+  it('hides Workflows from non-admins in the panel and the rail', () => {
+    mockIsAdminUser = false;
+    renderGovern();
+
+    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ask-sub-panel-collapse-btn'));
+
+    expect(screen.getByTestId('ask-sub-rail-item-glossary')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-rail-item-workflows')).toBeNull();
+  });
+
+  it('shows Workflows to admins', () => {
+    renderGovern();
+
+    expect(screen.getByTestId('ask-sub-panel-item-workflows')).toBeVisible();
+  });
+
+  it('drops the sub-items the persona hid, keeping the rest', () => {
+    mockHiddenSubNavIds = new Set(['govern.workflows', 'govern.metrics']);
+    renderGovern();
+
+    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
+    expect(screen.getByTestId('ask-sub-panel-item-tags')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
+    expect(screen.queryByTestId('ask-sub-panel-item-metrics')).toBeNull();
   });
 });
