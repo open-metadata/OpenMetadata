@@ -64,11 +64,19 @@ const NAME_ONLY_FQN_TYPES = new Set<string>([
   EntityType.BOT,
 ]);
 
+/**
+ * Types opened by an id rather than an FQN: an incident by its `stateId`. The
+ * header names the type until the entity loads, and when it cannot be read.
+ */
+const ID_KEYED_TYPES = new Set<string>([EntityType.INCIDENT]);
+
 // Quotes only keep a dotted name together in the FQN; the card shows the name.
 const getFqnParts = (entityType: string, fqn: string): string[] => {
   let parts: string[] = [];
 
-  if (NAME_ONLY_FQN_TYPES.has(entityType)) {
+  if (ID_KEYED_TYPES.has(entityType)) {
+    parts = [getHoverCardTypeLabel(entityType)];
+  } else if (NAME_ONLY_FQN_TYPES.has(entityType)) {
     parts = fqn ? [Fqn.unquoteName(fqn)] : [];
   } else if (fqn) {
     parts = Fqn.split(fqn).map((part) => Fqn.unquoteName(part));
