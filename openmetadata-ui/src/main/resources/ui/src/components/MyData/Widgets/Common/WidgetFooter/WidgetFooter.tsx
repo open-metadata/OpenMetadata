@@ -40,7 +40,7 @@ const WidgetFooter = ({
     <div
       className={classNames(
         'widget-footer tw:z-1 tw:w-full tw:rounded-b-xl tw:bg-surface tw:p-0',
-        'tw:shadow-[0_0_24px_-8px_var(--tw-shadow-color)] tw:shadow-gray-950/8',
+        'tw:shadow-[0_0_24px_-8px_var(--tw-shadow-color)] tw:shadow-black/8',
         className
       )}
       data-testid="widget-footer">
