@@ -83,14 +83,19 @@ public class TestNamespace {
       String shortRun = RUN_ID.substring(0, 8);
       String methodHash =
           methodId != null ? Integer.toHexString(Math.abs(methodId.hashCode()) % 0xFFFF) : "0";
-      long dispersedSequence =
-          (SHORT_ID_SEQUENCE_OFFSET
-                  + SHORT_PREFIX_SEQUENCE.getAndIncrement() * SHORT_ID_SEQUENCE_STEP)
-              & SHORT_PREFIX_SUFFIX_MASK;
       cachedShortPrefix =
-          shortRun + methodHash + SHORT_PREFIX_SUFFIX_FORMAT.formatted(dispersedSequence);
+          shortRun + methodHash + shortPrefixSuffix(SHORT_PREFIX_SEQUENCE.getAndIncrement());
     }
     return cachedShortPrefix;
+  }
+
+  /**
+   * The suffix of the {@code sequence}-th short prefix of this run. The step is odd, so any 65,536
+   * consecutive sequence values map to 65,536 distinct suffixes.
+   */
+  static String shortPrefixSuffix(long sequence) {
+    return SHORT_PREFIX_SUFFIX_FORMAT.formatted(
+        (SHORT_ID_SEQUENCE_OFFSET + sequence * SHORT_ID_SEQUENCE_STEP) & SHORT_PREFIX_SUFFIX_MASK);
   }
 
   public String shortPrefix(String base) {

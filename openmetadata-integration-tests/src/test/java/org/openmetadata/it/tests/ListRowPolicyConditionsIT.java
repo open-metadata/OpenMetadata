@@ -76,7 +76,7 @@ import org.openmetadata.service.Entity;
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
 public class ListRowPolicyConditionsIT {
   private static Runnable restoreListApis;
 

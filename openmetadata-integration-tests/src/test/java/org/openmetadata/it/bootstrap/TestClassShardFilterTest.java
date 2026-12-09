@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,7 @@ import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.EngineDescriptor;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.openmetadata.it.bootstrap.TestClassShardFilter.Shard;
+import org.openmetadata.it.bootstrap.TestClassShardFilter.ShardAssignment;
 
 class TestClassShardFilterTest {
   private static final List<Class<?>> CLASSES =
@@ -47,26 +50,77 @@ class TestClassShardFilterTest {
           Runtime.class,
           Math.class);
 
-  @Test
-  void everyClassRunsInExactlyOneShard() {
+  private static final Map<String, Long> SOME_RECORDED =
+      Map.of(String.class.getName(), 300L, Thread.class.getName(), 120L, Math.class.getName(), 5L);
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void everyClassRunsInExactlyOneShard(boolean someRecorded) {
+    final Map<String, Long> durations = someRecorded ? SOME_RECORDED : Map.of();
     for (Class<?> testClass : CLASSES) {
       final long owners =
           IntStream.rangeClosed(1, 3)
-              .filter(index -> isIncluded(new Shard(index, 3), classDescriptor(testClass)))
+              .filter(
+                  index -> isIncluded(new Shard(index, 3), durations, classDescriptor(testClass)))
               .count();
       assertEquals(1, owners, testClass.getName());
     }
   }
 
   @Test
+  void recordedClassesArePackedLongestFirstOntoTheLightestShard() {
+    final Map<String, Long> durations = Map.of("A", 10L, "B", 9L, "C", 5L, "D", 4L, "E", 1L);
+    final ShardAssignment first = new ShardAssignment(new Shard(1, 2), durations);
+    final ShardAssignment second = new ShardAssignment(new Shard(2, 2), durations);
+
+    assertEquals(
+        List.of("A", "D", "E"), durations.keySet().stream().sorted().filter(first::owns).toList());
+    assertEquals(
+        List.of("B", "C"), durations.keySet().stream().sorted().filter(second::owns).toList());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"parallel", "global-state"})
+  void theRecordedLanesSplitIntoShardsOfAboutTheSameTime(String lane) {
+    final Map<String, Long> durations = TestClassShardFilter.recordedDurations(lane);
+    final List<Long> loads =
+        IntStream.rangeClosed(1, 3)
+            .mapToObj(index -> new ShardAssignment(new Shard(index, 3), durations))
+            .map(
+                assignment ->
+                    durations.entrySet().stream()
+                        .filter(entry -> assignment.owns(entry.getKey()))
+                        .mapToLong(Map.Entry::getValue)
+                        .sum())
+            .toList();
+    final long longestClass = Collections.max(durations.values());
+    final long fairShare = durations.values().stream().mapToLong(Long::longValue).sum() / 3;
+
+    assertTrue(
+        Collections.max(loads) <= Math.max(fairShare, longestClass) + longestClass / 2,
+        "%s loads %s, fair share %d".formatted(lane, loads, fairShare));
+  }
+
+  @Test
+  void aLaneWithNoRecordIsShardedByNameAlone() {
+    assertTrue(TestClassShardFilter.recordedDurations("").isEmpty());
+    assertTrue(TestClassShardFilter.recordedDurations("no-such-lane").isEmpty());
+    assertTrue(
+        TestClassShardFilter.recordedDurations("parallel")
+            .containsKey("org.openmetadata.it.tests.LineageColumnMatrixIT"));
+  }
+
+  @Test
   void aNestedClassAndItsMethodsRunInTheShardOfTheOutermostClass() throws NoSuchMethodException {
     for (int index = 1; index <= 3; index++) {
       final Shard shard = new Shard(index, 3);
-      final boolean outer = isIncluded(shard, classDescriptor(TestClassShardFilterTest.class));
-      assertEquals(outer, isIncluded(shard, classDescriptor(Inner.class)));
+      final boolean outer =
+          isIncluded(shard, Map.of(), classDescriptor(TestClassShardFilterTest.class));
+      assertEquals(outer, isIncluded(shard, Map.of(), classDescriptor(Inner.class)));
       assertEquals(
           outer,
-          isIncluded(shard, methodDescriptor(Inner.class.getDeclaredMethod("aTestOfTheNest"))));
+          isIncluded(
+              shard, Map.of(), methodDescriptor(Inner.class.getDeclaredMethod("aTestOfTheNest"))));
     }
   }
 
@@ -75,7 +129,7 @@ class TestClassShardFilterTest {
     final TestClassShardFilter filter = new TestClassShardFilter(Optional.empty());
     CLASSES.forEach(testClass -> assertTrue(filter.apply(classDescriptor(testClass)).included()));
     final TestDescriptor root = new EngineDescriptor(UniqueId.forEngine("junit-jupiter"), "engine");
-    assertTrue(new TestClassShardFilter(Shard.parse("2/2")).apply(root).included());
+    assertTrue(isIncluded(new Shard(2, 2), Map.of(), root));
   }
 
   @Test
@@ -91,8 +145,11 @@ class TestClassShardFilterTest {
     assertThrows(IllegalArgumentException.class, () -> Shard.parse(value));
   }
 
-  private static boolean isIncluded(Shard shard, TestDescriptor descriptor) {
-    return new TestClassShardFilter(Optional.of(shard)).apply(descriptor).included();
+  private static boolean isIncluded(
+      Shard shard, Map<String, Long> durations, TestDescriptor descriptor) {
+    return new TestClassShardFilter(Optional.of(new ShardAssignment(shard, durations)))
+        .apply(descriptor)
+        .included();
   }
 
   private static TestDescriptor classDescriptor(Class<?> testClass) {

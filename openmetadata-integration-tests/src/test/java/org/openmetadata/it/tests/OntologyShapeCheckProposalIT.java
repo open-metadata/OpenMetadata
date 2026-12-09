@@ -415,8 +415,15 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   void boundChange(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "bound");
     try (OntologyShapeFixture fixture =
-        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("bound")) {
       fixture.bindAll();
+      // Unowned, the proposal goes to every platform admin, and a parallel test that hard-deletes
+      // its own admin user removes that assignee, rewriting the task as admin. A sole owner of this
+      // test's own keeps the task's last writer the governance bot.
+      final OpenMetadataClient owner =
+          OntologyBindingFixtures.client(access.userToken("owner", List.of()));
+      fixture.ownedBy(owner, "accounts");
       declareKey(fixture, "accounts", List.of("id"), "email");
       final OntologyShape shape =
           declare(
@@ -439,6 +446,9 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       final String testId =
           checkOf(checks(account), "age").getProposal().getTestCase().getId().toString();
       final String openTask = listed.getProposal().getTask().getId().toString();
+      assertEquals(
+          List.of(OntologyBindingFixtures.readerReference(owner).getName()),
+          assigneeNames(openTask));
 
       admin()
           .ontologyShapes()
@@ -822,6 +832,18 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   static final String NO_PROPOSAL = "{\"state\":\"none\"}";
 
   /** The open tasks that propose a check of the class. */
+  private static List<String> assigneeNames(final String taskId) {
+    final List<String> names = new ArrayList<>();
+    JsonUtils.readTree(
+            admin()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET, "/v1/tasks/%s?fields=assignees".formatted(taskId), null))
+        .path("assignees")
+        .forEach(assignee -> names.add(assignee.path("name").asText()));
+    return names;
+  }
+
   static List<JsonNode> openTasks(final OntologyConcept account) {
     final JsonNode all =
         JsonUtils.readTree(

@@ -1,10 +1,10 @@
-# Java integration lanes are sharded across runners by a hash of the test class name
+# Java integration lanes are sharded across runners by recorded test-class duration
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `TestClassShardFilterTest` (every class runs in exactly one shard; a malformed shard fails the run)
-- **Related:** `.github/workflows/reusable-java-integration-lanes.yml`, `TestClassShardFilter`
+- **Guard:** `TestClassShardFilterTest` (every class runs in exactly one shard; the recorded lanes split into shards of about the same time; a malformed shard fails the run)
+- **Related:** `.github/workflows/reusable-java-integration-lanes.yml`, `TestClassShardFilter`, `scripts/it_lane_durations.py`
 
 ## Context
 One runner per lane ran the parallel lane in 58–66 minutes against a 65-minute step timeout, so
@@ -14,24 +14,30 @@ shrinks with test fixes: JUnit runs every `@Isolated` class one at a time after 
 classes (an 11–18 minute serial tail), and a 4-vCPU runner caps how much concurrent work one
 server can take. Raising the worker count on one runner adds contention, not throughput.
 
+A first cut split classes by a hash of their name. It put 66% of the parallel lane's time on one
+of two shards (49 minutes against 29) and, with a better-mixed hash, both of the global-state
+lane's 10- and 14-minute classes on the same shard: a lane's time sits in a few large classes, so
+a split by count is a split by luck.
+
 ## Decision
 - A lane named `<lane>-<index>-of-<count>` runs shard `index` of `<lane>`: the lane runner passes
   `-DintegrationTests.lane=<lane> -DintegrationTests.shard=<index>/<count>`, and the
-  `TestClassShardFilter` JUnit post-discovery filter keeps a test class when
-  `floorMod(className.hashCode(), count) == index - 1`. Nested classes go with their outermost
-  class. Without the property every class runs, so local runs are unchanged.
-- Membership comes from the class name alone: no lists, no annotations, and a class stays in the
-  same shard from run to run. `@Isolated` classes are spread over the shards like any other, so
-  each shard's serial tail is a fraction of the old one.
+  `TestClassShardFilter` JUnit post-discovery filter keeps the classes of that shard. Without a
+  shard every class runs, so local runs are unchanged.
+- `it-lane-durations/<lane>.properties` records each class's CI duration. The filter packs the
+  recorded classes longest first onto the least-loaded shard; a class with no record goes to the
+  shard its MurmurHash3-mixed name hash picks. The assignment depends only on the file and the
+  class names, so every shard computes the same one and each class runs exactly once, however
+  stale the file. Nested classes go with their outermost class.
+- `scripts/it_lane_durations.py` regenerates a lane's file from the failsafe reports of one CI
+  run. Refresh it when a shard drifts well above its siblings; nothing else depends on it.
 - Every shard is a separate runner with its own server, database and search engine, so classes
-  in different shards never share state; global-state classes can be sharded for the same reason.
+  in different shards never share state, and `@Isolated` and global-state classes can be sharded.
 - Counts per profile live in each caller's `lanes_json`: the parallel lane runs in 2 shards on
-  Postgres and 4 on MySQL (1.85× Postgres per class; 3 shards left the largest near 42 minutes of
-  tests); the global-state lane in 2 everywhere.
+  Postgres and 4 on MySQL (1.85× Postgres per class); the global-state lane in 2 everywhere.
 
 ## Consequences
 Each shard pays the lane's fixed setup (about 5 minutes) again, so a CI run uses 8 more runner
-jobs. A hash does not balance by duration: a shard holding two of the slowest classes runs longer
-than its siblings, which matters most in the global-state lane. Raise a lane's count when its
-slowest shard nears the step timeout; switch to duration-weighted assignment only if hash
-imbalance, not total work, becomes the limit.
+jobs. A lane's slowest shard is bounded below by its longest class, so a class that alone nears
+the step timeout has to get faster or be split; raise a lane's shard count when its shards near
+the step timeout.

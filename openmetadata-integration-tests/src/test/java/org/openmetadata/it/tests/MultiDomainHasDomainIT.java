@@ -57,6 +57,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
 public class MultiDomainHasDomainIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();

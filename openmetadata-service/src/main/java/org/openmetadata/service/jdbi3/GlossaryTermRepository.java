@@ -35,7 +35,6 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.getUniqueTags
 import static org.openmetadata.service.resources.tags.TagLabelUtil.isSystemGenerated;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
-import static org.openmetadata.service.util.EntityUtil.compareEntityReferenceById;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getId;
@@ -61,7 +60,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -69,6 +67,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -181,6 +180,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private static final String ONTOLOGY_EDGE_ID_NAMESPACE = "ontology:";
   private static final int ONTOLOGY_RELATION_CANDIDATE_MULTIPLIER = 5;
   private static final int MAX_ONTOLOGY_RELATION_CANDIDATES = 2500;
+  private static final int USAGE_PAGE_SIZE = 1000;
+  // Elasticsearch's and OpenSearch's default index.max_result_window.
+  private static final int USAGE_RESULT_WINDOW = 10_000;
   private static final Comparator<TermRelation> TERM_RELATION_ORDER =
       Comparator.comparing((TermRelation relation) -> relation.getTerm().getFullyQualifiedName())
           .thenComparing(TermRelation::getRelationType);
@@ -1910,11 +1912,12 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     Set<String> targetFQNHashesFromDb =
         new HashSet<>(
             daoCollection.tagUsageDAO().getTargetFQNHashForTag(term.getFullyQualifiedName()));
+    String termFqn = term.getFullyQualifiedName();
     Map<String, EntityReference> targetFQNFromES =
-        getGlossaryUsageFromES(term.getFullyQualifiedName(), targetFQNHashesFromDb.size(), false);
+        taggedAssets(targetFQNHashesFromDb, from -> glossaryUsagePage(termFqn, from, false));
     // Inclusion of soft deleted assets as well
     targetFQNFromES.putAll(
-        getGlossaryUsageFromES(term.getFullyQualifiedName(), targetFQNHashesFromDb.size(), true));
+        taggedAssets(targetFQNHashesFromDb, from -> glossaryUsagePage(termFqn, from, true)));
 
     for (String fqnHash : targetFQNHashesFromDb) {
       // Update Result Processed
@@ -2087,8 +2090,44 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return row.getRequest() instanceof EntityReference ref && ref.getId() != null ? ref : null;
   }
 
-  protected Map<String, EntityReference> getGlossaryUsageFromES(
-      String glossaryFqn, int size, boolean softDeleted) {
+  /** One page of a term's search hits: the assets it names and how many hits it held. */
+  record UsagePage(List<EntityReference> refs, int hitCount) {}
+
+  /**
+   * The search documents of the assets tag_usage lists, keyed by FQN hash. Column documents carry
+   * their table's glossary terms, so more documents match a term than it has tagged assets, and a
+   * window cut at the number of tagged assets could leave a tagged table out; the hits are paged
+   * and kept only when tag_usage names them.
+   */
+  static Map<String, EntityReference> taggedAssets(
+      Set<String> taggedHashes, IntFunction<UsagePage> pageAt) {
+    Map<String, EntityReference> found = new HashMap<>();
+    int from = 0;
+    boolean morePages = !taggedHashes.isEmpty();
+    while (morePages) {
+      UsagePage page = pageAt.apply(from);
+      keepTagged(page.refs(), taggedHashes, found);
+      from += USAGE_PAGE_SIZE;
+      morePages =
+          page.hitCount() == USAGE_PAGE_SIZE
+              && found.size() < taggedHashes.size()
+              && from < USAGE_RESULT_WINDOW;
+    }
+    return found;
+  }
+
+  private static void keepTagged(
+      List<EntityReference> refs, Set<String> taggedHashes, Map<String, EntityReference> found) {
+    for (EntityReference ref : refs) {
+      String hash = FullyQualifiedName.buildHash(ref.getFullyQualifiedName());
+      if (taggedHashes.contains(hash)) {
+        found.putIfAbsent(hash, ref);
+      }
+    }
+  }
+
+  private UsagePage glossaryUsagePage(String glossaryFqn, int from, boolean softDeleted) {
+    UsagePage page = new UsagePage(List.of(), 0);
     try {
       String key = "_source";
       SearchRequest searchRequest =
@@ -2097,9 +2136,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                   String.format(
                       "** AND (tags.tagFQN:\"%s\")",
                       ReindexingUtil.escapeDoubleQuotes(glossaryFqn)))
-              .withSize(size)
+              .withSize(USAGE_PAGE_SIZE)
               .withIndex(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS))
-              .withFrom(0)
+              .withFrom(from)
               .withFetchSource(true)
               .withTrackTotalHits(false)
               .withSortFieldParam("_score")
@@ -2111,33 +2150,25 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .getSearchGateway()
               .search(searchRequest, AccessScope.system(SystemReason.GLOSSARY_ASSET_SYNC));
       String json = (String) response.getEntity();
-      Set<EntityReference> fqns = new TreeSet<>(compareEntityReferenceById);
-      for (Iterator<JsonNode> it =
-              ((ArrayNode) JsonUtils.extractValue(json, "hits", "hits")).elements();
-          it.hasNext(); ) {
-        JsonNode jsonNode = it.next();
-        String id = JsonUtils.extractValue(jsonNode, key, "id");
-        String fqn = JsonUtils.extractValue(jsonNode, key, "fullyQualifiedName");
-        String type = JsonUtils.extractValue(jsonNode, key, "entityType");
+      ArrayNode hits = (ArrayNode) JsonUtils.extractValue(json, "hits", "hits");
+      List<EntityReference> refs = new ArrayList<>();
+      for (JsonNode hit : hits) {
+        String id = JsonUtils.extractValue(hit, key, "id");
+        String fqn = JsonUtils.extractValue(hit, key, "fullyQualifiedName");
+        String type = JsonUtils.extractValue(hit, key, "entityType");
         if (!CommonUtil.nullOrEmpty(fqn) && !CommonUtil.nullOrEmpty(type)) {
-          fqns.add(
+          refs.add(
               new EntityReference()
                   .withId(UUID.fromString(id))
                   .withFullyQualifiedName(fqn)
                   .withType(type));
         }
       }
-
-      return fqns.stream()
-          .collect(
-              Collectors.toMap(
-                  entityReference ->
-                      FullyQualifiedName.buildHash(entityReference.getFullyQualifiedName()),
-                  entityReference -> entityReference));
+      page = new UsagePage(refs, hits.size());
     } catch (Exception ex) {
       LOG.error("Error while getting glossary usage from ES for validation", ex);
     }
-    return new HashMap<>();
+    return page;
   }
 
   public BulkOperationResult bulkRemoveGlossaryToAssets(

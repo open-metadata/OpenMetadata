@@ -66,6 +66,7 @@ import org.openmetadata.service.Entity;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
 public class SearchAggregateRbacIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();

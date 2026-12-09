@@ -111,6 +111,7 @@ public class ServiceAttributePolicyIT {
   /** Only this test toggles the global search settings, so only it takes the shared lock. */
   @Test
   @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+  @ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
   void denyOnServiceTag_hidesTheAssetsAndTheService_andUntaggingRestoresThem(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
@@ -198,6 +199,7 @@ public class ServiceAttributePolicyIT {
    */
   @Test
   @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+  @ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
   void search_followsRoleAndPolicyEditsWithoutWaitingOutTheFilterCache(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
@@ -262,6 +264,7 @@ public class ServiceAttributePolicyIT {
    */
   @Test
   @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+  @ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
   void denyOnServiceEnvironment_survivesAPutThatOmitsServiceAttributes(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();

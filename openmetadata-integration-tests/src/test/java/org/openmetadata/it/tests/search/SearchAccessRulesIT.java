@@ -103,6 +103,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.RBAC_PREFERENCES, mode = ResourceAccessMode.READ_WRITE)
 public class SearchAccessRulesIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String RUN_INDEX = "pipelineStatus";

@@ -4909,7 +4909,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus());
     assertEquals(setup.failTables.size(), result.getNumberOfRowsFailed());
-    assertTrue(result.getFailedRequest().isEmpty());
+    assertTrue(result.getFailedRequest().isEmpty(), result.toString());
     assertEquals(1, result.getSuccessRequest().size());
     assertEquals(
         setup.passTable.getId(),

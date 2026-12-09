@@ -31,6 +31,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.RbacPreferencesFixture;
+import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.schema.api.CreateBot;
@@ -486,17 +488,28 @@ public class AgentSparqlResourceIT {
     success(grantedToken, selectFixture());
   }
 
-  /** A graph built before the authorization projection was versioned stays closed to callers. */
+  /**
+   * While knowledge-graph enforcement is on, a graph built before the authorization projection was
+   * versioned stays closed to callers: the Policy AST it would be filtered by needs triples only a
+   * versioned full run writes (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
+   */
   @Test
   void preUpgradeProjectionIsNotReady() throws Exception {
-    recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+    Runnable restoreEnforcement =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), Surface.KNOWLEDGE_GRAPH);
     try {
-      assertError(
-          post(grantedToken, query(selectFixture())),
-          503,
-          AgentSparqlErrorCode.PROJECTION_NOT_READY);
+      recordRdfIndexRun(AppRunRecord.Status.SUCCESS, false);
+      try {
+        assertError(
+            post(grantedToken, query(selectFixture())),
+            503,
+            AgentSparqlErrorCode.PROJECTION_NOT_READY);
+      } finally {
+        recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      }
     } finally {
-      recordRdfIndexRun(AppRunRecord.Status.SUCCESS);
+      restoreEnforcement.run();
     }
     success(grantedToken, selectFixture());
   }
