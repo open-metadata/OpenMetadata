@@ -1439,6 +1439,67 @@ class LineageRepositoryTest {
     assertEntityDisplayNames(csv);
   }
 
+  /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */
+  @Test
+  void testLineageCsvExports_KeepColumnOrder() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(pipelineEdgeWithFormulas());
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    List<String> expected =
+        List.of(
+            "fromEntityFQN",
+            "fromServiceName",
+            "fromServiceType",
+            "fromOwners",
+            "fromDomain",
+            "toEntityFQN",
+            "toServiceName",
+            "toServiceType",
+            "toOwners",
+            "toDomain",
+            "fromChildEntityFQN",
+            "toChildEntityFQN",
+            "pipelineName",
+            "pipelineDisplayName",
+            "pipelineType",
+            "pipelineDescription",
+            "pipelineOwners",
+            "pipelineDomain",
+            "pipelineServiceName",
+            "pipelineServiceType",
+            "fromEntityDisplayName",
+            "toEntityDisplayName");
+
+    assertEquals(
+        expected,
+        headerOf(repository.exportCsvAsync("db.schema.from", 1, 1, null, "table", false)));
+    assertEquals(
+        expected,
+        headerOf(
+            repository.exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*")));
+  }
+
+  private static List<String> headerOf(String csv) throws Exception {
+    return CSVFormat.DEFAULT
+        .builder()
+        .setHeader()
+        .build()
+        .parse(new StringReader(csv))
+        .getHeaderNames();
+  }
+
   private static void assertEntityDisplayNames(String csv) throws Exception {
     CSVRecord row = parseSingleRecord(csv);
     assertEquals("Orders", row.get("fromEntityDisplayName"));

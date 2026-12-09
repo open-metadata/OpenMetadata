@@ -986,31 +986,7 @@ public class LineageRepository {
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
-      String[] headers = {
-        "fromEntityFQN",
-        "fromServiceName",
-        "fromServiceType",
-        "fromOwners",
-        "fromDomain",
-        "toEntityFQN",
-        "toServiceName",
-        "toServiceType",
-        "toOwners",
-        "toDomain",
-        "fromChildEntityFQN",
-        "toChildEntityFQN",
-        "pipelineName",
-        "pipelineDisplayName",
-        "pipelineType",
-        "pipelineDescription",
-        "pipelineOwners",
-        "pipelineDomain",
-        "pipelineServiceName",
-        "pipelineServiceType",
-        "fromEntityDisplayName",
-        "toEntityDisplayName"
-      };
-      csvWriter.writeNext(headers);
+      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
       writeEdge(csvWriter, entityMap, upstreamEdges);
@@ -2095,31 +2071,7 @@ public class LineageRepository {
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
-      String[] headers = {
-        "fromEntityFQN",
-        "fromServiceName",
-        "fromServiceType",
-        "fromOwners",
-        "fromDomain",
-        "toEntityFQN",
-        "toServiceName",
-        "toServiceType",
-        "toOwners",
-        "toDomain",
-        "fromChildEntityFQN",
-        "toChildEntityFQN",
-        "pipelineName",
-        "pipelineDisplayName",
-        "pipelineType",
-        "pipelineDescription",
-        "pipelineOwners",
-        "pipelineDomain",
-        "pipelineServiceName",
-        "pipelineServiceType",
-        "fromEntityDisplayName",
-        "toEntityDisplayName"
-      };
-      csvWriter.writeNext(headers);
+      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
       writeEdge(csvWriter, entityMap, upstreamEdges);
@@ -2189,6 +2141,31 @@ public class LineageRepository {
     return resolved;
   }
 
+  // Columns are append-only (ADR:2026-12-09-lineage-csv-export-columns-are-append-only).
+  private static final String[] LINEAGE_CSV_HEADERS = {
+    "fromEntityFQN",
+    "fromServiceName",
+    "fromServiceType",
+    "fromOwners",
+    "fromDomain",
+    "toEntityFQN",
+    "toServiceName",
+    "toServiceType",
+    "toOwners",
+    "toDomain",
+    "fromChildEntityFQN",
+    "toChildEntityFQN",
+    "pipelineName",
+    "pipelineDisplayName",
+    "pipelineType",
+    "pipelineDescription",
+    "pipelineOwners",
+    "pipelineDomain",
+    "pipelineServiceName",
+    "pipelineServiceType",
+    "fromEntityDisplayName",
+    "toEntityDisplayName"
+  };
   private static final String LINEAGE_ENTITY_TYPE = "lineage";
   private static final String LINEAGE_FQN_DELIMITER = "--upstream-->";
 
