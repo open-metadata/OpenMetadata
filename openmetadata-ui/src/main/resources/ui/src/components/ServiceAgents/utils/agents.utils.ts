@@ -14,7 +14,7 @@
 import {
   BookClosed,
   Code01,
-  Database01,
+  Database,
   Grid01,
   LayersThree01,
   PlatformLineage,
@@ -151,7 +151,7 @@ export const formatEtaShort = (info: EtaInfo, t: TFunction): string => {
 };
 
 export const AGENT_TYPE_ICON: Record<string, SvgComponent> = {
-  Metadata: Database01,
+  Metadata: Database,
   Usage: Zap,
   Profiler: Grid01,
   Lineage: PlatformLineage,

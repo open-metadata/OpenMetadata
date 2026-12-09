@@ -17,12 +17,14 @@ import {
   Card,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { CheckCircle02 } from '@openmetadata/ui-core-components/icons';
+import {
+  CheckCircle02,
+  CollateSupport as IconCollateSupport,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
 import { ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconCollateSupport } from '../../../assets/svg/ic-collate-support.svg';
 import { AIRFLOW_DOCS } from '../../../constants/docs.constants';
 import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/Services.constant';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
@@ -94,11 +96,7 @@ const SuccessScreen = ({
           direction="col"
           gap={4}
           itemClassName="layout-space-item">
-          <IconCollateSupport
-            data-testid="collate-support"
-            height={100}
-            width={100}
-          />
+          <IconCollateSupport data-testid="collate-support" size={100} />
           <Typography as="article">
             {t('message.pipeline-scheduler-message')}
           </Typography>

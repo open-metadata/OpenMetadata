@@ -82,7 +82,6 @@
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
         "playwright/e2e/Flow/ExploreAggregationCountsMatching.spec.ts",
         "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
-        "playwright/e2e/Flow/GlobalSearch.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
@@ -887,7 +886,6 @@
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/Tasks.spec.ts",
         "playwright/e2e/Pages/TasksUIFlow.spec.ts",
         "playwright/e2e/Pages/TaskComments.spec.ts"
       ]
@@ -1243,7 +1241,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/CustomPropertiesApiContract.spec.ts",
         "playwright/e2e/Pages/CustomProperties.spec.ts"
       ]
     },
@@ -1256,7 +1253,6 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Pages/CustomPropertiesApiContract.spec.ts",
         "playwright/e2e/Pages/CustomProperties.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts"
@@ -2271,7 +2267,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Auth/SSOSelfSignup.spec.ts",
         "playwright/e2e/Auth/OktaSelfSignupClaims.spec.ts"
       ]
     },
@@ -2415,14 +2410,6 @@
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/GlobalPageSize.spec.ts"
       ]
-    },
-    {
-      "_comment": "The Context Center icon in the classic left sidebar (also the Context Center asset and knowledge-page logo). Navbar.spec.ts walks the classic sidebar that renders it; its stroke weight is otherwise only visible to the visual-regression baselines.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/assets/svg/context-center.svg"
-      ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Flow/Navbar.spec.ts"]
     },
     {
       "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
