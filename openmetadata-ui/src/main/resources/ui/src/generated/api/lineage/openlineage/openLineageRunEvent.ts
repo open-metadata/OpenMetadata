@@ -17,7 +17,7 @@ export interface OpenLineageRunEvent {
     /**
      * The time the event occurred, in ISO 8601 format (UTC).
      */
-    eventTime: Date;
+    eventTime: string;
     /**
      * The lifecycle state of the run.
      */

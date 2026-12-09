@@ -17,13 +17,19 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -934,8 +940,22 @@ class OpenLineageMapperTest {
     assertNull(result.get(0).getEdge().getLineageDetails().getColumnsLineage());
   }
 
-  @Test
-  void mapRunEvent_airflowUtcOffsetAndSparkMicrosecondEventTimes_resolveExactEpochMillis() {
+  private static Stream<Arguments> validRfc3339EventTimes() {
+    return Stream.of(
+        Arguments.of("2026-09-08T08:29:49.711594Z", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711594+00:00", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711Z", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711+00:00", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49Z", 1788856189000L),
+        Arguments.of("2026-09-08T08:29:49+00:00", 1788856189000L),
+        Arguments.of("2026-09-08T13:59:49.711594+05:30", 1788856189711L),
+        Arguments.of("2026-09-08T01:29:49.711594123-07:00", 1788856189711L));
+  }
+
+  @ParameterizedTest(name = "[{index}] {0} -> {1}")
+  @MethodSource("validRfc3339EventTimes")
+  void mapRunEvent_airflowUtcOffsetAndSparkMicrosecondEventTimes_resolveExactEpochMillis(
+      String eventTime, long expectedEpochMillis) {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
     when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
@@ -944,43 +964,115 @@ class OpenLineageMapperTest {
         .thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
-    long expectedEpochMillis = 1788856189711L; // 2026-09-08T08:29:49.711Z
-    for (String eventTime :
-        List.of(
-            "2026-09-08T08:29:49.711594+00:00",
-            "2026-09-08T08:29:49.711594Z",
-            "2026-09-08T13:59:49.711594+05:30")) {
-      String payload =
-          """
-          {
-            "eventType": "COMPLETE",
-            "eventTime": "%s",
-            "run": { "runId": "%s" },
-            "job": { "namespace": "airflow-ns", "name": "daily_orders" },
-            "inputs": [{ "namespace": "ns", "name": "input_table" }],
-            "outputs": [{ "namespace": "ns", "name": "output_table" }],
-            "producer": "https://github.com/apache/airflow",
-            "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json"
-          }
-          """
-              .formatted(eventTime, UUID.randomUUID());
+    String payload =
+        """
+        {
+          "eventType": "COMPLETE",
+          "eventTime": "%s",
+          "run": { "runId": "%s" },
+          "job": { "namespace": "airflow-ns", "name": "daily_orders" },
+          "inputs": [{ "namespace": "ns", "name": "input_table" }],
+          "outputs": [{ "namespace": "ns", "name": "output_table" }],
+          "producer": "https://github.com/apache/airflow",
+          "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json"
+        }
+        """
+            .formatted(eventTime, UUID.randomUUID());
 
-      OpenLineageRunEvent decoded = JsonUtils.readValue(payload, OpenLineageRunEvent.class);
-      assertEquals(expectedEpochMillis, decoded.getEventTime().getTime(), eventTime);
+    OpenLineageRunEvent decoded = JsonUtils.readValue(payload, OpenLineageRunEvent.class);
+    assertEquals(eventTime, decoded.getEventTime());
 
-      List<AddLineage> edges = mapper.mapRunEvent(decoded, UPDATED_BY).lineageRequests();
-      assertEquals(1, edges.size(), eventTime);
-      LineageDetails details = edges.get(0).getEdge().getLineageDetails();
-      assertEquals(expectedEpochMillis, details.getCreatedAt(), eventTime);
-      assertEquals(expectedEpochMillis, details.getUpdatedAt(), eventTime);
-    }
+    List<AddLineage> edges = mapper.mapRunEvent(decoded, UPDATED_BY).lineageRequests();
+    assertEquals(1, edges.size(), eventTime);
+    LineageDetails details = edges.getFirst().getEdge().getLineageDetails();
+    assertEquals(expectedEpochMillis, details.getCreatedAt(), eventTime);
+    assertEquals(expectedEpochMillis, details.getUpdatedAt(), eventTime);
+  }
+
+  @Test
+  void mapRunEvent_missingEventTime_fallsBackToNominalStartTimeThenCurrentTime() {
+    EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
+    EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
+    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(any(OpenLineageInputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(inputRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    OpenLineageRunEvent withNominalStart = createBaseEvent(EventType.COMPLETE);
+    withNominalStart.setEventTime(null);
+    withNominalStart.setInputs(List.of(createInputDataset("ns", "input_table")));
+    withNominalStart.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+    RunFacets facets = new RunFacets();
+    facets.setAdditionalProperty(
+        "nominalTime", Map.of("nominalStartTime", "2026-09-08T08:29:49.711Z"));
+    withNominalStart.getRun().setFacets(facets);
+
+    LineageDetails nominalDetails =
+        mapper
+            .mapRunEvent(withNominalStart, UPDATED_BY)
+            .lineageRequests()
+            .getFirst()
+            .getEdge()
+            .getLineageDetails();
+    assertEquals(1788856189711L, nominalDetails.getCreatedAt());
+    assertEquals(1788856189711L, nominalDetails.getUpdatedAt());
+
+    OpenLineageRunEvent withoutTimestamps = createBaseEvent(EventType.COMPLETE);
+    withoutTimestamps.setEventTime(null);
+    withoutTimestamps.setInputs(List.of(createInputDataset("ns", "input_table")));
+    withoutTimestamps.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+
+    long before = System.currentTimeMillis();
+    LineageDetails fallbackDetails =
+        mapper
+            .mapRunEvent(withoutTimestamps, UPDATED_BY)
+            .lineageRequests()
+            .getFirst()
+            .getEdge()
+            .getLineageDetails();
+    long after = System.currentTimeMillis();
+    assertTrue(fallbackDetails.getCreatedAt() >= before && fallbackDetails.getCreatedAt() <= after);
+  }
+
+  @ParameterizedTest(name = "[{index}] rejects {0}")
+  @ValueSource(
+      strings = {
+        "not-a-timestamp",
+        "2026-09-08T08:29:49",
+        "2026-09-08",
+        "2026-02-30T00:00:00Z",
+        "2026-09-08T08:29:49+0530",
+        "",
+        "+999999999-12-31T23:59:59Z"
+      })
+  void mapRunEvent_unparseableEventTime_throwsIllegalArgumentExceptionNamingValue(
+      String invalidEventTime) {
+    OpenLineageRunEvent completeEvent = createBaseEvent(EventType.COMPLETE);
+    completeEvent.setEventTime(invalidEventTime);
+    completeEvent.setInputs(List.of(createInputDataset("ns", "input_table")));
+    completeEvent.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+
+    IllegalArgumentException completeError =
+        assertThrows(
+            IllegalArgumentException.class, () -> mapper.mapRunEvent(completeEvent, UPDATED_BY));
+    assertTrue(completeError.getMessage().contains(invalidEventTime), completeError.getMessage());
+    verifyNoInteractions(entityResolver);
+
+    OpenLineageRunEvent startEvent = createBaseEvent(EventType.START);
+    startEvent.setEventTime(invalidEventTime);
+
+    IllegalArgumentException startError =
+        assertThrows(
+            IllegalArgumentException.class, () -> mapper.mapRunEvent(startEvent, UPDATED_BY));
+    assertTrue(startError.getMessage().contains(invalidEventTime), startError.getMessage());
   }
 
   // Helper methods
 
   private OpenLineageRunEvent createBaseEvent(EventType eventType) {
     return new OpenLineageRunEvent()
-        .withEventTime(new Date())
+        .withEventTime(Instant.now().toString())
         .withProducer(URI.create("https://test.openlineage.io/producer"))
         .withSchemaURL(URI.create("https://openlineage.io/spec/1-0-5/OpenLineage.json"))
         .withEventType(eventType)

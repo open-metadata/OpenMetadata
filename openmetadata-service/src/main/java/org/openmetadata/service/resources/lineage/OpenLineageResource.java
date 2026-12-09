@@ -166,35 +166,48 @@ public class OpenLineageResource {
         new ResourceContext<>(Entity.TABLE));
 
     OpenLineageSettings settings = getSettings();
+    final Response response;
     if (!Boolean.TRUE.equals(settings.getEnabled())) {
-      return Response.status(Response.Status.SERVICE_UNAVAILABLE)
-          .entity(
-              new OpenLineageResponse()
-                  .withStatus(OpenLineageResponse.Status.FAILURE)
-                  .withMessage("OpenLineage API is disabled")
-                  .withLineageEdgesCreated(0))
-          .build();
+      response =
+          Response.status(Response.Status.SERVICE_UNAVAILABLE)
+              .entity(failureResponse("OpenLineage API is disabled"))
+              .build();
+    } else {
+      response = processSingleEvent(securityContext, event);
     }
+    return response;
+  }
 
-    String updatedBy = securityContext.getUserPrincipal().getName();
-    OpenLineageMapper mapper = createMapper(securityContext);
-
+  private Response processSingleEvent(
+      final SecurityContext securityContext, final OpenLineageRunEvent event) {
+    final String updatedBy = securityContext.getUserPrincipal().getName();
+    final OpenLineageMapper mapper = createMapper(securityContext);
+    Response response;
     try {
-      OpenLineageEventPlan plan = mapper.mapRunEvent(event, updatedBy);
-      OpenLineageResponse response =
+      final OpenLineageEventPlan plan = mapper.mapRunEvent(event, updatedBy);
+      final OpenLineageResponse body =
           OpenLineageResponses.forEvent(plan, addLineageEdges(securityContext, plan, updatedBy));
-      return Response.status(httpStatus(response.getStatus())).entity(response).build();
-
+      response = Response.status(httpStatus(body.getStatus())).entity(body).build();
+    } catch (IllegalArgumentException e) {
+      response =
+          Response.status(Response.Status.BAD_REQUEST)
+              .entity(failureResponse(e.getMessage()))
+              .build();
     } catch (Exception e) {
       LOG.error("Error processing OpenLineage event: {}", e.getMessage(), e);
-      OpenLineageResponse response =
-          new OpenLineageResponse()
-              .withStatus(OpenLineageResponse.Status.FAILURE)
-              .withMessage("Error processing event: " + e.getMessage())
-              .withLineageEdgesCreated(0);
-
-      return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(response).build();
+      response =
+          Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+              .entity(failureResponse("Error processing event: " + e.getMessage()))
+              .build();
     }
+    return response;
+  }
+
+  private static OpenLineageResponse failureResponse(final String message) {
+    return new OpenLineageResponse()
+        .withStatus(OpenLineageResponse.Status.FAILURE)
+        .withMessage(message)
+        .withLineageEdgesCreated(0);
   }
 
   @POST
