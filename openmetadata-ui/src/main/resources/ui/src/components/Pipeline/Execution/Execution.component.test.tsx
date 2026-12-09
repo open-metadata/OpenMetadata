@@ -28,6 +28,7 @@ import {
   getAllPipelineStatuses,
   getPipelineStatus,
 } from '../../../rest/pipelineAPI';
+import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import ExecutionsTab from './Execution.component';
 
 jest.mock('./ListView/ListViewTab.component', () =>
@@ -37,21 +38,43 @@ jest.mock('./ListView/ListViewTab.component', () =>
       ({
         executions,
         handleSearch,
+        pagination,
       }: {
         executions?: Array<PipelineStatus>;
         handleSearch: (value: string) => void;
+        pagination: { pagingHandler: (data: PagingHandlerParams) => void };
       }) => (
         <div>
           ListViewTab
           <span data-testid="execution-count">{executions?.length ?? 0}</span>
           <button onClick={() => handleSearch('extract')}>search</button>
+          <button
+            onClick={() =>
+              pagination.pagingHandler({
+                currentPage: 1,
+                cursorType: CursorType.BEFORE,
+              })
+            }>
+            first page
+          </button>
         </div>
       )
     )
 );
 
 jest.mock('./TreeView/TreeViewTab.component', () =>
-  jest.fn().mockImplementation(() => <div>TreeViewTab</div>)
+  jest
+    .fn()
+    .mockImplementation(
+      ({ executions }: { executions?: Array<PipelineStatus> }) => (
+        <div>
+          TreeViewTab
+          <span data-testid="tree-execution-count">
+            {executions?.length ?? 0}
+          </span>
+        </div>
+      )
+    )
 );
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -143,7 +166,7 @@ describe('Test Execution Component', () => {
     );
     expect(getAllPipelineStatuses).not.toHaveBeenCalled();
     expect(mockHandlePagingChange).toHaveBeenCalledWith({
-      before: undefined,
+      before: 'newest',
       after: 'oldest',
       total: 40,
     });
@@ -162,7 +185,7 @@ describe('Test Execution Component', () => {
     await waitFor(() =>
       expect(mockHandlePagingChange).toHaveBeenCalledWith({
         before: 'newest',
-        after: undefined,
+        after: 'oldest',
         total: 31,
       })
     );
@@ -180,6 +203,52 @@ describe('Test Execution Component', () => {
     render(<ExecutionsTab {...mockProps} />);
 
     expect(getPipelineStatus).not.toHaveBeenCalled();
+  });
+
+  it('Should wait for the URL to drop the cursor on the first page', () => {
+    mockPaging(1, {
+      cursorType: CursorType.BEFORE,
+      cursorValue: 'stale',
+      currentPage: '1',
+    });
+
+    render(<ExecutionsTab {...mockProps} />);
+
+    expect(getPipelineStatus).not.toHaveBeenCalled();
+  });
+
+  it('Should go back to the first page without a cursor', async () => {
+    render(<ExecutionsTab {...mockProps} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'first page' }));
+    });
+
+    expect(mockHandlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
+  });
+
+  it('Should not show one view the runs the other view read', async () => {
+    (getPipelineStatus as jest.Mock).mockResolvedValueOnce(
+      page([run(2), run(1)], 2)
+    );
+    (getAllPipelineStatuses as jest.Mock).mockReturnValueOnce(
+      new Promise(() => undefined)
+    );
+
+    render(<ExecutionsTab {...mockProps} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('execution-count')).toHaveTextContent('2')
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('radio', { name: 'Tree' }));
+    });
+
+    expect(screen.getByTestId('tree-execution-count')).toHaveTextContent('0');
   });
 
   it('Should keep the newest read when a superseded one resolves last', async () => {

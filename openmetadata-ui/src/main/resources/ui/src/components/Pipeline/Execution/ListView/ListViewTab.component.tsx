@@ -16,6 +16,7 @@ import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { MenuOptions } from '../../../../constants/execution.constants';
 import {
   PipelineStatus,
   StatusType,
@@ -37,7 +38,6 @@ import {
 
 interface ListViewProps {
   executions: Array<PipelineStatus> | undefined;
-  status: string;
   loading: boolean;
   searchString: string | undefined;
   handleSearch: (value: string) => void;
@@ -58,7 +58,6 @@ const renderNoWrap = (value?: string) => (
 
 const ListView = ({
   executions,
-  status,
   loading,
   searchString,
   handleSearch,
@@ -67,8 +66,8 @@ const ListView = ({
   const { t } = useTranslation();
 
   const tableData = useMemo(
-    () => getTableViewData(executions, status, searchString),
-    [executions, status, searchString]
+    () => getTableViewData(executions, MenuOptions.all, undefined),
+    [executions]
   );
 
   const searchProps = useMemo(

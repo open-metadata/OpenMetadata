@@ -14,6 +14,8 @@
 import { render, screen } from '@testing-library/react';
 import { StatusType } from '../../../../generated/entity/data/pipeline';
 import { EXECUTION_LIST_MOCK } from '../../../../mocks/PipelineVersion.mock';
+import { MenuOptions } from '../../../../constants/execution.constants';
+import { getTableViewData } from '../../../../utils/executionUtils';
 import ListView from './ListViewTab.component';
 
 jest.mock('../../../common/SearchBarComponent/SearchBar.component', () =>
@@ -39,7 +41,6 @@ jest.mock('../../../../utils/date-time/DateTimeUtils', () => ({
 
 const mockProps = {
   executions: EXECUTION_LIST_MOCK,
-  status: StatusType.Successful,
   loading: false,
   searchString: undefined,
   handleSearch: jest.fn(),
@@ -180,5 +181,15 @@ describe('Test ListViewTab Component', () => {
     expect(screen.getByTestId('pagination')).toBeInTheDocument();
     expect(screen.getByTestId('previous')).toBeDisabled();
     expect(screen.getByTestId('next')).toBeEnabled();
+  });
+
+  it('Should show the page the server filtered without filtering it again', () => {
+    render(<ListView {...mockProps} searchString="extract" />);
+
+    expect(getTableViewData).toHaveBeenCalledWith(
+      EXECUTION_LIST_MOCK,
+      MenuOptions.all,
+      undefined
+    );
   });
 });

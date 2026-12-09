@@ -84,69 +84,71 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   const isStatusFiltered = status !== MenuOptions.all;
   const statusKey = findKey(MenuOptions, (value) => value === status) ?? 'all';
 
-  const loadExecutions = (
-    read: (signal: AbortSignal) => Promise<PipelineStatus[]>
-  ) => {
-    // A superseded read must not land last.
-    const controller = new AbortController();
-    const { signal } = controller;
-    const run = async () => {
-      try {
-        setIsLoading(true);
-        const statuses = await read(signal);
-        if (!signal.aborted) {
-          setExecutions(statuses);
+  const loadExecutions = useCallback(
+    (read: (signal: AbortSignal) => Promise<PipelineStatus[]>) => {
+      // A superseded read must not land last.
+      const controller = new AbortController();
+      const { signal } = controller;
+      const run = async () => {
+        try {
+          setIsLoading(true);
+          const statuses = await read(signal);
+          if (!signal.aborted) {
+            setExecutions(statuses);
+          }
+        } catch (error) {
+          if (!signal.aborted) {
+            showErrorToast(
+              error as AxiosError,
+              t('message.fetch-pipeline-status-error')
+            );
+          }
+        } finally {
+          if (!signal.aborted) {
+            setIsLoading(false);
+          }
         }
-      } catch (error) {
-        if (!signal.aborted) {
-          showErrorToast(
-            error as AxiosError,
-            t('message.fetch-pipeline-status-error')
-          );
-        }
-      } finally {
-        if (!signal.aborted) {
-          setIsLoading(false);
-        }
+      };
+      run();
+
+      return () => controller.abort();
+    },
+    [t]
+  );
+
+  const readListPage = useCallback(
+    async (signal: AbortSignal) => {
+      const { cursorType, cursorValue } = pagingCursor;
+      const response = await getPipelineStatus(
+        pipelineFQN,
+        {
+          startTs: startTime,
+          endTs: endTime,
+          limit: pageSize,
+          search: searchValue || undefined,
+          taskStatus: isStatusFiltered ? statusKey : undefined,
+          ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
+        },
+        signal
+      );
+      if (!signal.aborted) {
+        handlePagingChange(response.paging);
       }
-    };
-    run();
 
-    return () => controller.abort();
-  };
-
-  const readListPage = async (signal: AbortSignal) => {
-    const { cursorType, cursorValue } = pagingCursor;
-    const response = await getPipelineStatus(
+      return response.data;
+    },
+    [
       pipelineFQN,
-      {
-        startTs: startTime,
-        endTs: endTime,
-        limit: pageSize,
-        search: searchValue || undefined,
-        taskStatus: isStatusFiltered ? statusKey : undefined,
-        ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
-      },
-      signal
-    );
-    // The API returns both cursors on every page, so the ends of the range are
-    // read from the page position.
-    if (!signal.aborted) {
-      handlePagingChange({
-        ...response.paging,
-        before:
-          currentPage > INITIAL_PAGING_VALUE
-            ? response.paging.before
-            : undefined,
-        after:
-          currentPage * pageSize < response.paging.total
-            ? response.paging.after
-            : undefined,
-      });
-    }
-
-    return response.data;
-  };
+      startTime,
+      endTime,
+      pageSize,
+      searchValue,
+      isStatusFiltered,
+      statusKey,
+      pagingCursor,
+      handlePagingChange,
+    ]
+  );
 
   const resetPaging = useCallback(
     () =>
@@ -185,7 +187,9 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
 
   const handleListPageChange = useCallback(
     ({ currentPage, cursorType }: PagingHandlerParams) => {
-      if (cursorType) {
+      if (currentPage === INITIAL_PAGING_VALUE) {
+        resetPaging();
+      } else if (cursorType) {
         handlePageChange(
           currentPage,
           { cursorType, cursorValue: paging[cursorType] },
@@ -193,7 +197,7 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
         );
       }
     },
-    [handlePageChange, paging, pageSize]
+    [handlePageChange, resetPaging, paging, pageSize]
   );
 
   const listPagination = useMemo(
@@ -218,24 +222,17 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   );
 
   useEffect(() => {
-    // A filter reset moves the page before the URL cursor follows it.
-    const isCursorSettled = Number(pagingCursor.currentPage) === currentPage;
+    // A filter reset moves the page before the URL cursor follows it, and the
+    // first page never carries a cursor.
+    const isCursorSettled =
+      Number(pagingCursor.currentPage) === currentPage &&
+      (currentPage > INITIAL_PAGING_VALUE || !pagingCursor.cursorValue);
     if (!isListView || !isCursorSettled) {
       return;
     }
 
     return loadExecutions(readListPage);
-  }, [
-    pipelineFQN,
-    isListView,
-    startTime,
-    endTime,
-    searchValue,
-    statusKey,
-    pageSize,
-    pagingCursor,
-    currentPage,
-  ]);
+  }, [isListView, pagingCursor, currentPage, loadExecutions, readListPage]);
 
   useEffect(() => {
     if (isListView) {
@@ -249,7 +246,7 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
         signal
       )
     );
-  }, [pipelineFQN, isListView, startTime, endTime]);
+  }, [pipelineFQN, isListView, startTime, endTime, loadExecutions]);
 
   return (
     <div
@@ -274,6 +271,7 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
               onSelectionChange={(keys) => {
                 const selected = [...keys][0];
                 if (selected) {
+                  setExecutions(undefined);
                   setView(selected as PIPELINE_EXECUTION_TABS);
                 }
               }}>
@@ -343,7 +341,6 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
               loading={isLoading}
               pagination={listPagination}
               searchString={searchValue}
-              status={status}
             />
           ) : (
             <TreeViewTab
