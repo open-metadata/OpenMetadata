@@ -101,6 +101,7 @@ import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
 import org.openmetadata.service.tasks.TaskIdGenerator;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -1955,10 +1956,7 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public void closeApprovalTaskForEntity(
       String entityFqn, TaskEntityType taskType, String user, String comment) {
-    Task task = findOpenTaskByEntityAndType(entityFqn, taskType);
-    if (task != null) {
-      closeTask(task, user, comment);
-    }
+    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
   }
 
   /**
@@ -2031,8 +2029,17 @@ public class TaskRepository extends EntityRepository<Task> {
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    Task task = findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval);
-    if (task != null) {
+    closeUnlessResolving(
+        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+  }
+
+  /**
+   * The entity change a resolution causes reaches here inside the resolve call; the task being
+   * resolved is left to its resolver
+   * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  private void closeUnlessResolving(Task task, String user, String comment) {
+    if (task != null && !TaskResolutionScope.isResolving(task.getId())) {
       closeTask(task, user, comment);
     }
   }
