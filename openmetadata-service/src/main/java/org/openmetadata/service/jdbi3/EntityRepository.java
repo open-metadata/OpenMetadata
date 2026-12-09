@@ -1593,6 +1593,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void validatePatch(T original, T updated, JsonPatch patch) {}
 
   /**
+   * Checks a PUT that restores a soft-deleted entity before the restore commits. The restore runs
+   * in its own transaction, so a rule the update breaks would otherwise leave the entity restored.
+   */
+  protected void validateBeforeRestore(T original, T updated) {}
+
+  /**
    * This function updates the Elasticsearch indexes wherever the specific entity is present.
    * It is typically invoked when there are changes in the entity that might affect its indexing in Elasticsearch.
    * The function ensures that the indexes are kept up-to-date with the latest state of the entity across all relevant Elasticsearch indexes.
@@ -5328,6 +5334,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
     boolean restoredWithVersionCheck = false;
     if (Boolean.TRUE.equals(original.getDeleted())) {
+      validateBeforeRestore(original, updated);
       try (var ignored = phase("putRestoreEntity")) {
         PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
         if (requireCurrentVersion) {
