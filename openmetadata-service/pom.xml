@@ -17,6 +17,7 @@
       Each fork gets a fixed heap. Without one every fork may grow to a quarter of the machine's
       memory, and on a 16 GB, 4-vCPU CI runner the forks plus Maven and the TLC child JVM ran it out
       of memory until GitHub lost the runner. JaCoCo's prepare-agent replaces the empty argLine.
+      ADR:2026-11-24-service-unit-tests-are-mock-only-and-run-in-parallel-forks
     -->
     <unitTests.maxHeap>1536m</unitTests.maxHeap>
     <argLine/>
