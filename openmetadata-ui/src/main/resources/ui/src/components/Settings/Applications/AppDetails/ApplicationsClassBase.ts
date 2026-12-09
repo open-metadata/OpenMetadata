@@ -200,7 +200,7 @@ class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
     const loader = schemaLoaderByPath.get(key);
-    if (!loader) {
+    if (typeof loader !== 'function') {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
       // silently returning an empty object.
@@ -233,7 +233,7 @@ class ApplicationsClassBase {
   public async importAppLogo(appName: string) {
     const key = `../../../../assets/svg/${appName}.svg`;
     const loader = logoLoaderByPath.get(key);
-    if (!loader) {
+    if (typeof loader !== 'function') {
       return { ReactComponent: LayoutGrid01 };
     }
     try {
