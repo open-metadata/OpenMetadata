@@ -43,6 +43,13 @@ const mockProps = {
   loading: false,
   searchString: undefined,
   handleSearch: jest.fn(),
+  pagination: {
+    currentPage: 1,
+    pageSize: 15,
+    paging: { total: 30, after: 'oldest' },
+    pagingHandler: jest.fn(),
+    showPagination: true,
+  },
 };
 
 describe('Test ListViewTab Component', () => {
@@ -165,5 +172,13 @@ describe('Test ListViewTab Component', () => {
     expect(screen.getByText('1,234')).toBeInTheDocument();
     expect(screen.getAllByText('--')).toHaveLength(1);
     expect(screen.queryByText('label.rows-written')).not.toBeInTheDocument();
+  });
+
+  it('Should render the server pager under the table', () => {
+    render(<ListView {...mockProps} />);
+
+    expect(screen.getByTestId('pagination')).toBeInTheDocument();
+    expect(screen.getByTestId('previous')).toBeDisabled();
+    expect(screen.getByTestId('next')).toBeEnabled();
   });
 });
