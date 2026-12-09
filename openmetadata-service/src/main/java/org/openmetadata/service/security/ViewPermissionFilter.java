@@ -20,6 +20,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
  * Decides which of many entity references the caller may {@link MetadataOperation#VIEW_BASIC}, for
@@ -55,10 +56,14 @@ public class ViewPermissionFilter {
 
   /** Ids of the {@code references} the caller may view. Never throws. */
   public Set<UUID> viewableIds(SecurityContext securityContext, List<EntityReference> references) {
-    Set<UUID> viewable = new HashSet<>();
-    bucketByType(references)
-        .forEach((type, refs) -> addViewableFromBucket(securityContext, type, refs, viewable));
-    return viewable;
+    return SubjectCache.withOwnerTeamPoliciesShared(
+        () -> {
+          Set<UUID> viewable = new HashSet<>();
+          bucketByType(references)
+              .forEach(
+                  (type, refs) -> addViewableFromBucket(securityContext, type, refs, viewable));
+          return viewable;
+        });
   }
 
   /** Whether the caller may view one reference. Never throws; anything but a clear allow denies. */

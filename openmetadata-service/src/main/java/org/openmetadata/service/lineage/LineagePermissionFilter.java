@@ -24,6 +24,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -61,9 +62,10 @@ public class LineagePermissionFilter {
    * Ceiling on nodes to authorize in one request. Batching makes the common graph cheap, but a hub
    * asset at max depth can still reach thousands of nodes and each one costs a policy evaluation.
    * Nodes past this limit are <b>removed</b>, never returned unchecked, and {@link
-   * Result#hiddenUnchecked()} reports that the ceiling was reached.
+   * Result#hiddenUnchecked()} reports that the ceiling was reached. The value is measured, not
+   * arbitrary (ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request).
    */
-  private static final int MAX_FILTERED_NODES = 500;
+  static final int MAX_FILTERED_NODES = 10_000;
 
   /**
    * The pruned graph, plus what has to be said about it. {@code hiddenNodes} counts every node
@@ -138,10 +140,13 @@ public class LineagePermissionFilter {
   }
 
   private Set<UUID> visibleIds(SecurityContext securityContext, List<EntityReference> nodes) {
-    Set<UUID> visible = new HashSet<>();
-    bucketByType(nodes)
-        .forEach((type, refs) -> addVisibleFromBucket(securityContext, type, refs, visible));
-    return visible;
+    return SubjectCache.withOwnerTeamPoliciesShared(
+        () -> {
+          Set<UUID> visible = new HashSet<>();
+          bucketByType(nodes)
+              .forEach((type, refs) -> addVisibleFromBucket(securityContext, type, refs, visible));
+          return visible;
+        });
   }
 
   /** One batch load and one hydrator per entity type, so cost scales with types, not nodes. */
