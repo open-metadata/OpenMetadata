@@ -23,6 +23,7 @@ import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.Import
 import org.openmetadata.service.glossary.GlossaryTermPropertyReferences.Typed;
 import org.openmetadata.service.glossary.GlossaryTermPropertyResolver.DeclaredProperty;
 import org.openmetadata.service.glossary.GlossaryTermPropertyScopes.Above;
+import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -97,7 +98,7 @@ public final class GlossaryTermPropertyGuard {
         GlossaryTermPropertyResolver.declaredProperties(
             entity, above.ancestors(), above.glossary());
     references.validateAndDropDangling(entity, declared, Map.of(), Map.of());
-    GlossaryTermPropertyRules.validateRequired(entity, above.ancestors(), above.glossary());
+    requireValuesUnlessWorkflow(entity, above);
   }
 
   /** Writes the reference rows of a term that was just created. */
@@ -146,7 +147,7 @@ public final class GlossaryTermPropertyGuard {
         GlossaryTermPropertyRules.changedKeys(
             original.getPropertyValues(), updated.getPropertyValues()));
     final Typed typed = syncReferences(original, updated, above);
-    GlossaryTermPropertyRules.validateRequired(updated, above.ancestors(), above.glossary());
+    requireValuesUnlessWorkflow(updated, above);
     checkBelow(original, updated, change);
     if (placementChanged) {
       checkMove(
@@ -448,6 +449,15 @@ public final class GlossaryTermPropertyGuard {
       }
     }
     return found;
+  }
+
+  // A workflow acts on a term whose scope gained a required property after the term was written,
+  // and failing it would strand an approval whose task is already resolved. Every other check
+  // still applies to it.
+  static void requireValuesUnlessWorkflow(final GlossaryTerm term, final Above above) {
+    if (!EntityStatusWorkflows.isWorkflowChange(term)) {
+      GlossaryTermPropertyRules.validateRequired(term, above.ancestors(), above.glossary());
+    }
   }
 
   /**
