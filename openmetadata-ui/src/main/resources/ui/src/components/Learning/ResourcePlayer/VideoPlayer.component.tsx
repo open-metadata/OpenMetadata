@@ -91,7 +91,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
 
-  // allow-scripts with allow-same-origin: only another origin's http(s) URL is safe to frame.
+  // allow-scripts with allow-same-origin: refuse non-web and same-origin URLs.
   const embedUrl = useMemo(() => {
     const safeUrl = getSafeEmbedUrl(resource.source.url);
 
