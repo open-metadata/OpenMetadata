@@ -344,13 +344,18 @@ describe('Impact analysis', () => {
       );
       expect(lastParam(exports, 'size')).toBeNull();
 
+      const previousTableRequests = entityCount.length;
       await userEvent.click(page.getByTestId('impact-on-dropdown'));
       await userEvent.click(
         page.getByRole('menuitemradio', { name: 'Table Level' })
       );
       await expect
-        .poll(() => lastParam(entityCount, 'query_filter'))
-        .not.toBeNull();
+        .poll(() => entityCount.length)
+        .toBeGreaterThan(previousTableRequests);
+      expect(lastParam(entityCount, 'column_filter')).toBeNull();
+      expect(JSON.parse(lastParam(entityCount, 'query_filter') ?? '')).toEqual(
+        queryFilter
+      );
       await userEvent.click(page.getByTestId('export-button'));
       await expect.poll(() => exports.length).toBe(2);
       expect(exports[1].pathname).toBe(
@@ -358,8 +363,8 @@ describe('Impact analysis', () => {
       );
       expect(lastParam(exports, 'direction')).toBe('Downstream');
       expect(lastParam(exports, 'column_filter')).toBeNull();
-      expect(JSON.parse(lastParam(exports, 'query_filter') ?? '')).toEqual(
-        queryFilter
+      expect(lastParam(exports, 'query_filter')).toBe(
+        lastParam(entityCount, 'query_filter')
       );
     },
     scaled(90_000)

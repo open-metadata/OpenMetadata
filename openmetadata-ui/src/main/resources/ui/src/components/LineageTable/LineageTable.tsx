@@ -411,21 +411,15 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     updateURLParams,
   ]);
 
-  // Column-level filter keys used for column_filter post-processing
-  // On Table-level: only COLUMN goes to column_filter (for Column dropdown in post-processing)
-  // On Column-level: COLUMN, TAG, GLOSSARY_TERMS all go to column_filter (filter columns)
-  const columnLevelFilterKeys = useMemo(() => {
-    if (impactLevel === EImpactLevel.ColumnLevel) {
-      return [
-        EntityFields.COLUMN,
-        EntityFields.TAG,
-        EntityFields.GLOSSARY_TERMS,
-      ];
-    }
-
-    // Table-level: only Column dropdown is a column filter
-    return [EntityFields.COLUMN];
-  }, [impactLevel]);
+  // Column selections belong only to column view. Exclude a lingering selection
+  // from the table query even before the controls reset on a mode switch.
+  const columnLevelFilterKeys = useMemo(
+    () =>
+      impactLevel === EImpactLevel.ColumnLevel
+        ? [EntityFields.COLUMN, EntityFields.TAG, EntityFields.GLOSSARY_TERMS]
+        : [EntityFields.COLUMN],
+    [impactLevel]
+  );
 
   // Query filter for table-level filtering (filters tables/nodes)
   // For Table-level: includes search value + table-level filters
@@ -608,7 +602,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         downstreamDepth: lineageConfig.downstreamDepth,
         queryFilter,
         lineageDirection,
-        columnFilterValue,
         startTime,
         endTime,
       });
@@ -626,7 +619,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         from: (currentPage - 1) * pageSize,
         size: pageSize,
         query_filter: queryFilter,
-        column_filter: columnFilterValue,
         include_pagination_info: shouldIncludePaginationInfo,
         startTime,
         endTime,
