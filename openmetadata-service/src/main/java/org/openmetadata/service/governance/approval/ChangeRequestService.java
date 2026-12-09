@@ -301,8 +301,8 @@ public final class ChangeRequestService {
   }
 
   /**
-   * Lowers the thresholds of the review task {@code taskId} to the reviewers still able to reach
-   * them, after the task's assignees were derived again; never raises them. Read and written under
+   * Sets the thresholds of the review task {@code taskId}'s policy after the task's assignees were
+   * derived again, recomputed by the caller from the node's configured ones. Read and written under
    * the entity and request locks, and only while the request is still reviewing that revision with
    * that task, as {@link #attachTask} links it.
    * ADR:2026-12-09-derived-task-assignees-follow-the-entity

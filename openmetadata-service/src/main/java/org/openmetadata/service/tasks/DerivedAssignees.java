@@ -104,8 +104,9 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
 
   /**
    * Recomputed from the node's configured thresholds, as at creation, so a threshold lowered when
-   * reviewers left comes back when reviewers return: never above the users still able to reach it,
-   * those asked now plus those who already voted that way. Links are users, every team expanded; an
+   * reviewers left comes back when reviewers return: never above the users able to vote, those
+   * asked now plus those who already voted. A vote either way keeps its voter counted, so a
+   * rejection never lowers the approvals still needed. Links are users, every team expanded; an
    * empty list is not capped, as at creation. A step whose change request counts agreement in its
    * catalog closes on its first resolution
    * (ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters).
@@ -115,20 +116,18 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
       final NodeThresholds node,
       final Votes votes,
       final boolean catalogCounts) {
-    final int ableToApprove = links.size() + votes.approvals();
-    final int ableToReject = links.size() + votes.rejections();
+    final int ableToVote = ableToVote(links, votes);
     final int approval =
-        CreateTask.modeApprovalThreshold(
-            node.approvalMode(), node.approvalThreshold(), ableToApprove);
+        CreateTask.modeApprovalThreshold(node.approvalMode(), node.approvalThreshold(), ableToVote);
     final boolean cappable = !links.isEmpty();
     return new Votes(
         catalogCounts
             ? CATALOG_COUNTS
-            : cappable ? CreateTask.capAtUsersAbleToVote(approval, ableToApprove) : approval,
+            : cappable ? CreateTask.capAtUsersAbleToVote(approval, ableToVote) : approval,
         catalogCounts
             ? CATALOG_COUNTS
             : cappable
-                ? CreateTask.capAtUsersAbleToVote(node.rejectionThreshold(), ableToReject)
+                ? CreateTask.capAtUsersAbleToVote(node.rejectionThreshold(), ableToVote)
                 : node.rejectionThreshold(),
         votes.approvals(),
         votes.rejections());
@@ -142,11 +141,16 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
   static Votes requestThresholds(final List<String> links, final ApprovalStep step) {
     final NodeThresholds node = step.configured();
     final Votes votes = step.votes();
+    final int ableToVote = ableToVote(links, votes);
     return new Votes(
-        CreateTask.capAtUsersAbleToVote(node.approvalThreshold(), links.size() + votes.approvals()),
-        CreateTask.capAtUsersAbleToVote(
-            node.rejectionThreshold(), links.size() + votes.rejections()),
+        CreateTask.capAtUsersAbleToVote(node.approvalThreshold(), ableToVote),
+        CreateTask.capAtUsersAbleToVote(node.rejectionThreshold(), ableToVote),
         votes.approvals(),
         votes.rejections());
+  }
+
+  // Those asked now plus everyone who already voted, either way: the users the step was put to.
+  private static int ableToVote(final List<String> links, final Votes votes) {
+    return links.size() + votes.approvals() + votes.rejections();
   }
 }

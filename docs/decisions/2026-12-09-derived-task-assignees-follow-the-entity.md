@@ -38,8 +38,10 @@ have left.
    - A step's task about the changed entity itself is left to its own workflow when that workflow
      starts again on this change (Default mode, listens to `Updated`, include/exclude admits a
      changed field, its filter keeps the entity, and the change's author starts it): the new run
-     supersedes the task, and moving it as well would notify the new assignees twice. An Enforce
-     workflow never starts again from a change event, so its task is moved.
+     supersedes the task when it opens its own, and moving it as well would notify the new
+     assignees twice. An Enforce workflow never starts again from a change event, so its task is
+     moved. A custom workflow whose new run ends without opening a task leaves the old one with its
+     old assignees.
 3. When the rule finds nobody, the node's empty-assignee strategy decides as it did when the step
    opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, and `none` approves
    the step automatically (recorded as `NoAssignees`). A change request under review gets the same
@@ -48,10 +50,11 @@ have left.
    and its current assignees can still act. "Nobody" must be a fact, never a failed read: a team,
    the admins or the workflow definition that cannot be read fail the refresh of that task, which
    stays as it is, and the task is read again just before an automatic approval.
-4. The step's thresholds, and a change request's stored review policy, are recomputed from the
-   node's configured thresholds the way a step opened now sets them, capped at the users still able
-   to reach them (asked now plus already voted that way). So a threshold lowered while reviewers
-   were missing comes back when they return.
+4. When the list changes, the step's thresholds and a change request's stored review policy are
+   recomputed from the node's configured thresholds the way a step opened now sets them, capped at
+   the users the step is put to: those asked now plus everyone who already voted, either way. So a
+   threshold lowered while reviewers were missing comes back when they return, and a rejection
+   never lowers the approvals still needed. A refresh that moves nobody writes nothing.
 5. The write happens under the task's row lock and only while the task is as it was read, so a
    concurrent reassignment wins. It is recorded as the governance bot's change, so the new assignees
    are notified once. The step and the change request's policy follow after the row commits; one

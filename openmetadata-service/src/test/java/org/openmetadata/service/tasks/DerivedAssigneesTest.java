@@ -38,13 +38,22 @@ class DerivedAssigneesTest {
   private static final NodeThresholds TWO_TO_APPROVE = new NodeThresholds(2, 2, null, false);
 
   @Test
-  void aThresholdDropsToTheUsersStillAbleToReachIt() {
+  void aThresholdDropsToTheUsersStillAbleToVote() {
     Votes capped =
         DerivedAssignees.thresholds(
-            List.of(ALICE), new NodeThresholds(3, 2, null, false), new Votes(3, 2, 1, 0), false);
+            List.of(ALICE), new NodeThresholds(3, 3, null, false), new Votes(3, 3, 0, 0), false);
 
-    assertEquals(2, capped.approvalThreshold());
+    assertEquals(1, capped.approvalThreshold());
     assertEquals(1, capped.rejectionThreshold());
+  }
+
+  @Test
+  void aRejectionNeverLowersTheApprovalsStillNeeded() {
+    Votes afterRejection =
+        DerivedAssignees.thresholds(List.of(BOB), TWO_TO_APPROVE, new Votes(2, 2, 0, 1), false);
+
+    assertEquals(2, afterRejection.approvalThreshold());
+    assertEquals(2, afterRejection.rejectionThreshold());
   }
 
   @Test

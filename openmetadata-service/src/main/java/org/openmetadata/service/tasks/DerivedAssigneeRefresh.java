@@ -18,7 +18,6 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -158,29 +157,28 @@ public final class DerivedAssigneeRefresh {
   }
 
   /**
-   * The task row already holds the derived list, but the step or its change request may not, when a
-   * refresh committed the row and then failed on the engine or the request: bring both in line so
-   * the task keeps following the rule. Setting the request's policy again is harmless.
+   * The task row already holds the derived list, but the step may not, when a refresh committed the
+   * row and then failed on the engine: bring it and its change request in line. A step that already
+   * holds the list, less its voters, is left untouched, so a change that moves nobody writes
+   * nothing.
    */
   private static void syncStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
-    if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))
-        || !sameThresholds(step.votes(), derived.thresholds())) {
+    if (!publishedLessVoters(step).equals(new LinkedHashSet<>(derived.links()))) {
       ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
+      followChangeRequest(task, step, derived);
     }
-    followChangeRequest(task, step, derived);
   }
 
-  private static boolean sameThresholds(final Votes current, final Votes derived) {
-    return Objects.equals(current.approvalThreshold(), derived.approvalThreshold())
-        && Objects.equals(current.rejectionThreshold(), derived.rejectionThreshold());
+  private static Set<String> publishedLessVoters(final ApprovalStep step) {
+    final Set<String> published = new LinkedHashSet<>(step.publishedEntityLinks());
+    published.removeAll(step.voterEntityLinks());
+    return published;
   }
 
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */
   static boolean holdsWhatTheRulePublished(final Task task, final ApprovalStep step) {
-    final Set<String> expected = new LinkedHashSet<>(step.publishedEntityLinks());
-    expected.removeAll(step.voterEntityLinks());
-    return expected.equals(links(task.getAssignees()));
+    return publishedLessVoters(step).equals(links(task.getAssignees()));
   }
 
   /**

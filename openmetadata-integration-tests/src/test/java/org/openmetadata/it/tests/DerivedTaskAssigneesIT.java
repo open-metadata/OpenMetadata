@@ -196,6 +196,49 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void enforceReviewWithARejection_isNotOpenedToOneApprovalByAnUnrelatedOwnerChange(
+      TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
+    GlossaryTerm term = createTerm(glossary, null, "rejected_once", List.of(), List.of());
+    WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
+    patch(
+        SdkClients.adminClient(),
+        Entity.GLOSSARY_TERM,
+        term.getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held after a rejection\"}]");
+    Task task =
+        awaitReviewTask(
+            term.getFullyQualifiedName(),
+            review.getId(),
+            Set.of(shared().USER1.getId(), shared().USER2.getId()));
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(), task, "reject", TaskResolutionType.Rejected, null);
+    awaitAssignees(task.getId(), Set.of(shared().USER2.getId()));
+
+    // The glossary's owners change: the review's reviewers stay as they are, so nothing is moved
+    // and the rejection still counts against the two approvals it needs.
+    replaceOwners(SdkClients.adminClient(), Entity.GLOSSARY, glossary.getId(), shared().USER3);
+    holdAssignees(task.getId(), Set.of(shared().USER2.getId()));
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user2Client(), task, "approve", TaskResolutionType.Approved, null);
+
+    Awaitility.await("one approval after a rejection does not publish the edit")
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
+        .until(
+            () ->
+                readTask(task.getId()).getStatus() == TaskEntityStatus.Open
+                    && !"held after a rejection"
+                        .equals(
+                            SdkClients.adminClient()
+                                .glossaryTerms()
+                                .get(term.getId().toString())
+                                .getDescription()));
+  }
+
+  @Test
   void enforceReviewNeedingTwoApprovals_isPublishedByTheOneReviewerLeft(TestNamespace ns)
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
