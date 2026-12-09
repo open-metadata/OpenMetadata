@@ -281,10 +281,7 @@ public class VectorDocBuilder {
     EntityReference reference = entity.getEntityReference();
     String entityType = reference == null ? null : reference.getType();
     final String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
-    final String semanticBody =
-        OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
-            ? body
-            : buildSemanticBodyText(entity, entityType);
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
     ChunkContext ctx =
         new ChunkContext(
             entity,
@@ -659,8 +656,7 @@ public class VectorDocBuilder {
     String metaLight = buildMetaLightText(entity, entityType);
     String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
     String semanticMetaLight = buildSemanticMetaLightText(entity, entityType);
-    String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
+    String semanticBody = semanticBodyFor(entity, entityType, body);
     String fingerprint = computeFingerprintForEntity(entity, body, semanticBody);
 
     List<String> chunks = TextChunkManager.chunk(body);
@@ -721,8 +717,7 @@ public class VectorDocBuilder {
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
     final String entityType = entity.getEntityReference().getType();
-    final String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
     return computeFingerprintForEntity(entity, body, semanticBody);
   }
 
@@ -1171,6 +1166,14 @@ public class VectorDocBuilder {
       return metaLight;
     }
     return metaLight + ". " + body;
+  }
+
+  private static String semanticBodyFor(
+      final EntityInterface<?> entity, final String entityType, final String body) {
+    // Reuse the ontology release body and avoid fetching the file's canonical snapshot again.
+    return OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
+        ? body
+        : buildSemanticBodyText(entity, entityType);
   }
 
   static String buildSemanticBodyText(EntityInterface<?> entity, String entityType) {
