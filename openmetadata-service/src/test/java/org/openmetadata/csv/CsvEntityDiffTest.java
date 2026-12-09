@@ -324,6 +324,23 @@ class CsvEntityDiffTest {
   }
 
   @Test
+  void test_isUnchangedDetectsAnInheritedReferenceAddedToAnotherField() {
+    final EntityReference inheritedOwner =
+        new EntityReference().withId(UUID.randomUUID()).withType("user").withInherited(true);
+    final GlossaryTerm stored =
+        new GlossaryTerm().withName("revenue").withOwners(List.of(inheritedOwner));
+    final EntityReference direct =
+        new EntityReference().withId(inheritedOwner.getId()).withType("user");
+    final GlossaryTerm addedAsReviewer =
+        new GlossaryTerm()
+            .withName("revenue")
+            .withOwners(List.of(direct))
+            .withReviewers(List.of(direct));
+
+    assertFalse(CsvEntityDiff.isUnchanged(stored, addedAsReviewer));
+  }
+
+  @Test
   void test_isUnchangedDetectsColumnCustomPropertyAndDescriptionChanges() {
     final Column colStored =
         new Column()

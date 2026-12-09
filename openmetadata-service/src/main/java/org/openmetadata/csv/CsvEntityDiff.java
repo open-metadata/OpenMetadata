@@ -65,8 +65,9 @@ public final class CsvEntityDiff {
 
   /**
    * A stored entity's comparable form, captured before an import mutates the entity in place.
-   * {@code inheritedReferences} are the stored side's inherited references: an export writes them
-   * as plain cells, so the same reference coming back is not an edit.
+   * {@code inheritedReferences} are the stored side's inherited references, keyed by the field
+   * they sit in: an export writes them as plain cells, so the same reference coming back in that
+   * field is not an edit, while the same reference added to another field is.
    */
   public record Baseline(
       Class<?> entityClass, JsonNode comparable, Set<String> inheritedReferences) {
@@ -83,7 +84,7 @@ public final class CsvEntityDiff {
     Baseline baseline = null;
     if (stored != null && !Boolean.TRUE.equals(stored.getDeleted())) {
       final Set<String> inherited = new HashSet<>();
-      collectInheritedReferences(JsonUtils.valueToTree(stored), inherited);
+      collectInheritedReferences(JsonUtils.valueToTree(stored), "", inherited);
       baseline =
           new Baseline(stored.getClass(), comparableForm(stored, Set.of()), Set.copyOf(inherited));
     }
@@ -149,21 +150,22 @@ public final class CsvEntityDiff {
     if (!certification.isMissingNode()) {
       tree.set(CERTIFICATION, certification);
     }
-    return normalize(tree, droppedReferences);
+    return normalize(tree, "", droppedReferences);
   }
 
-  private static JsonNode normalize(final JsonNode node, final Set<String> droppedReferences) {
+  private static JsonNode normalize(
+      final JsonNode node, final String path, final Set<String> droppedReferences) {
     final JsonNode normalized;
     if (isReference(node)) {
       final String key = referenceKey(node);
-      final boolean dropped = isInherited(node) || droppedReferences.contains(key);
+      final boolean dropped = isInherited(node) || droppedReferences.contains(scopedKey(path, key));
       normalized = dropped ? null : TextNode.valueOf(key);
     } else if (isTag(node)) {
       normalized = normalizeTag(node);
     } else if (node.isObject()) {
-      normalized = normalizeObject(node, droppedReferences);
+      normalized = normalizeObject(node, path, droppedReferences);
     } else if (node.isArray()) {
-      normalized = normalizeArray(node, droppedReferences);
+      normalized = normalizeArray(node, path, droppedReferences);
     } else {
       normalized = node;
     }
@@ -178,10 +180,11 @@ public final class CsvEntityDiff {
   }
 
   private static ObjectNode normalizeObject(
-      final JsonNode node, final Set<String> droppedReferences) {
+      final JsonNode node, final String path, final Set<String> droppedReferences) {
     final ObjectNode out = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : node.properties()) {
-      final JsonNode value = normalize(field.getValue(), droppedReferences);
+      final JsonNode value =
+          normalize(field.getValue(), path + "/" + field.getKey(), droppedReferences);
       if (value != null) {
         out.set(field.getKey(), value);
       }
@@ -194,14 +197,14 @@ public final class CsvEntityDiff {
    * stored order is not something a CSV row edits.
    */
   private static ArrayNode normalizeArray(
-      final JsonNode node, final Set<String> droppedReferences) {
+      final JsonNode node, final String path, final Set<String> droppedReferences) {
     final List<JsonNode> items = new ArrayList<>(node.size());
     boolean allKeys = true;
     boolean allNamed = true;
     for (JsonNode element : node) {
       allKeys &= isReference(element) || isTag(element);
       allNamed &= element.isObject() && element.path("name").isTextual();
-      final JsonNode value = normalize(element, droppedReferences);
+      final JsonNode value = normalize(element, elementPath(path, element), droppedReferences);
       if (value != null) {
         items.add(value);
       }
@@ -216,13 +219,29 @@ public final class CsvEntityDiff {
     return out;
   }
 
-  private static void collectInheritedReferences(final JsonNode node, final Set<String> found) {
+  private static void collectInheritedReferences(
+      final JsonNode node, final String path, final Set<String> found) {
     if (isReference(node) && isInherited(node)) {
-      found.add(referenceKey(node));
+      found.add(scopedKey(path, referenceKey(node)));
+    } else if (node.isObject()) {
+      node.properties()
+          .forEach(f -> collectInheritedReferences(f.getValue(), path + "/" + f.getKey(), found));
+    } else if (node.isArray()) {
+      node.forEach(
+          element -> collectInheritedReferences(element, elementPath(path, element), found));
     }
-    for (JsonNode child : node) {
-      collectInheritedReferences(child, found);
-    }
+  }
+
+  /** Elements of a named list (e.g. columns) are told apart by name, those of a reference list share the list's path. */
+  private static String elementPath(final String path, final JsonNode element) {
+    final JsonNode name = element.path("name");
+    return element.isObject() && name.isTextual() && !isReference(element)
+        ? path + "/" + name.asText()
+        : path;
+  }
+
+  private static String scopedKey(final String path, final String referenceKey) {
+    return path + "|" + referenceKey;
   }
 
   private static boolean isReference(final JsonNode node) {
