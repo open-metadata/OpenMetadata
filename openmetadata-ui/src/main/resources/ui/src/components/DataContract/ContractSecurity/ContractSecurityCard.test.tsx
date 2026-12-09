@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import {
   ContractSecurity,
@@ -477,5 +477,87 @@ describe('ContractSecurityCard', () => {
     expect(screen.getByText('label.identities')).toBeInTheDocument();
     // Should show NO_DATA_PLACEHOLDER for undefined identities
     expect(screen.getByText(NO_DATA_PLACEHOLDER)).toBeInTheDocument();
+  });
+
+  describe('compared with a previous version', () => {
+    it('pairs untitled policies by position, so only the real change is marked', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation();
+      const previousSecurity: ContractSecurity = {
+        policies: [
+          { accessPolicy: '', identities: ['analytics-team'] },
+          { accessPolicy: '', identities: ['finance-team'] },
+        ],
+      };
+      const security: ContractSecurity = {
+        policies: [
+          { accessPolicy: '', identities: ['analytics-team'] },
+          { accessPolicy: '', identities: ['finance-team', 'audit-team'] },
+        ],
+      };
+
+      render(
+        <ContractSecurityCard
+          previousSecurity={previousSecurity}
+          security={security}
+        />
+      );
+
+      expect(screen.getAllByTestId('diff-added')).toHaveLength(1);
+      expect(screen.getByTestId('diff-added')).toHaveTextContent('audit-team');
+      expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining('same key'),
+        expect.anything(),
+        expect.anything()
+      );
+
+      consoleError.mockRestore();
+    });
+
+    it('marks a removed policy and a changed row filter', () => {
+      const previousSecurity: ContractSecurity = {
+        policies: [
+          {
+            accessPolicy: 'Read Only',
+            identities: ['user1@example.com'],
+            rowFilters: [{ columnName: 'table.customer_id', values: ['1'] }],
+          },
+          { accessPolicy: 'Retired', identities: ['legacy-team'] },
+        ],
+      };
+      const security: ContractSecurity = {
+        policies: [
+          {
+            accessPolicy: 'Read Only',
+            identities: ['user1@example.com'],
+            rowFilters: [
+              { columnName: 'table.customer_id', values: ['1', '2'] },
+            ],
+          },
+        ],
+      };
+
+      render(
+        <ContractSecurityCard
+          previousSecurity={previousSecurity}
+          security={security}
+        />
+      );
+
+      const removed = screen.getAllByTestId('diff-removed');
+
+      expect(removed.map((node) => node.textContent)).toEqual(
+        expect.arrayContaining(['Retired', 'legacy-team'])
+      );
+
+      const rowFilter = screen.getByTestId('contract-security-rowFilter-0-0');
+
+      expect(within(rowFilter).getByTestId('diff-removed')).toHaveTextContent(
+        /^1$/
+      );
+      expect(within(rowFilter).getByTestId('diff-added')).toHaveTextContent(
+        '1, 2'
+      );
+    });
   });
 });

@@ -169,8 +169,8 @@ describe('Data contract version page', () => {
       const description = page.getByTestId('contract-description-card');
 
       await expect
-        .element(description.getByText('Marketing', { exact: false }))
-        .toBeVisible();
+        .element(description.getByTestId('diff-added').first())
+        .toHaveTextContent('Marketing');
       await expect
         .element(
           page
@@ -257,9 +257,51 @@ describe('Data contract version page', () => {
       await expect
         .element(page.getByTestId('contract-version-validation-only'))
         .toHaveTextContent('Validation result updated, no contract changes.');
+
+      await userEvent.click(page.getByTestId('contract-view-switch-tab-yaml'));
+
       await expect
-        .element(versionCard().getByTestId('diff-added'))
+        .element(page.getByTestId('contract-version-validation-only'))
+        .toBeVisible();
+      // A validation-only version has no YAML change to show, not even the "no change" message.
+      await expect
+        .element(versionCard().getByTestId('contract-yaml-diff-empty'))
         .not.toBeInTheDocument();
+    }
+  );
+
+  test(
+    'offers a reload when the versions fail to load',
+    suiteTimeout(90_000),
+    async () => {
+      servePersona(ADMIN);
+      serveContractVersions();
+      let failNextLoad = true;
+      worker.use(
+        http.get('/api/v1/dataContracts/name/:fqn', () => {
+          if (failNextLoad) {
+            failNextLoad = false;
+
+            return HttpResponse.json(
+              { code: 500, message: 'Internal error' },
+              { status: 500 }
+            );
+          }
+
+          return HttpResponse.json(V3);
+        })
+      );
+      renderApp(versionUrl('0.2'));
+
+      const loadError = page.getByTestId('contract-version-load-error');
+
+      await expect.element(loadError).toBeVisible();
+
+      await userEvent.click(loadError.getByRole('button', { name: 'Reload' }));
+
+      await expect
+        .element(page.getByTestId('contract-version-badge'))
+        .toHaveTextContent('0.2');
     }
   );
 

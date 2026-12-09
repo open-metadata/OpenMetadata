@@ -293,6 +293,25 @@ export const diffNestedContractList = <T>(
   return diffContractList(previous ?? current, current, getKey);
 };
 
+export interface KeyedContractItem<T> {
+  key: string;
+  value: T;
+}
+
+/**
+ * Pairs each item with the key it is diffed and rendered by. Untitled items (a policy with no
+ * access policy, a row filter with no column) all share an empty name, so their position tells
+ * them apart.
+ */
+export const keyContractItems = <T>(
+  items: T[] | undefined,
+  getName: (item: T) => string | undefined
+): KeyedContractItem<T>[] | undefined =>
+  items?.map((value, index) => ({
+    key: getName(value) || `#${index}`,
+    value,
+  }));
+
 export const splitContractClassification = (classification?: string) =>
   (classification ?? '')
     .split(',')

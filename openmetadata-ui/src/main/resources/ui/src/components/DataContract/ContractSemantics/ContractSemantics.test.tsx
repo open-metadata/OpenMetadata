@@ -380,4 +380,59 @@ describe('ContractSemantics', () => {
       ).toBeInTheDocument();
     });
   });
+
+  describe('compared with a previous version', () => {
+    it('marks added and removed rules and diffs a changed description', () => {
+      const previousSemantics: SemanticsRule[] = [
+        mockSemantics[0],
+        {
+          name: 'Old rule',
+          description: 'Retired check',
+          rule: '{}',
+          enabled: true,
+        },
+      ];
+      const semantics: SemanticsRule[] = [
+        { ...mockSemantics[0], description: 'First rule, now stricter' },
+        mockSemantics[1],
+      ];
+
+      const { container } = render(
+        <ContractSemantics
+          previousSemantics={previousSemantics}
+          semantics={semantics}
+        />
+      );
+
+      const rows = container.querySelectorAll('[data-diff-status]');
+
+      expect(
+        Array.from(rows).map((row) => row.getAttribute('data-diff-status'))
+      ).toEqual(['unchanged', 'removed', 'added']);
+      expect(screen.getByText('Old rule')).toHaveAttribute(
+        'data-testid',
+        'diff-removed'
+      );
+      expect(screen.getByText('Rule 2')).toHaveAttribute(
+        'data-testid',
+        'diff-added'
+      );
+
+      const [changedDescription] = screen.getAllByTestId('rich-text-preview');
+
+      expect(changedDescription).toHaveTextContent('data-testid="diff-added"');
+      expect(changedDescription).toHaveTextContent('stricter');
+    });
+
+    it('shows descriptions as they are when no previous version is given', () => {
+      render(<ContractSemantics semantics={mockSemantics} />);
+
+      expect(screen.getAllByTestId('rich-text-preview')[0]).toHaveTextContent(
+        'First semantic rule description'
+      );
+      expect(
+        screen.getAllByTestId('rich-text-preview')[0]
+      ).not.toHaveTextContent('diff-added');
+    });
+  });
 });

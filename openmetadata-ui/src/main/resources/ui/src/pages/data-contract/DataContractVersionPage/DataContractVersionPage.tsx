@@ -28,6 +28,7 @@ import { useNavigate } from 'react-router-dom';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import Loader from '../../../components/common/Loader/Loader';
 import ContractDetailSections from '../../../components/data-contract/ContractDetailSections/ContractDetailSections';
@@ -72,6 +73,8 @@ const DataContractVersionPage = () => {
     {} as EntityHistory
   );
   const [isVersionListLoading, setIsVersionListLoading] = useState(true);
+  const [hasLoadError, setHasLoadError] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
 
   const { hasViewAccess, isLoading: isPermissionLoading } =
     useEntityPermissions(ResourceEntity.DATA_CONTRACT, fqn, {
@@ -83,6 +86,7 @@ const DataContractVersionPage = () => {
 
     const fetchVersions = async () => {
       setIsVersionListLoading(true);
+      setHasLoadError(false);
       try {
         const latest = await getContract(fqn, { include: Include.All });
         const history = await getContractVersions(latest.id);
@@ -91,6 +95,9 @@ const DataContractVersionPage = () => {
           setVersionList(history);
         }
       } catch (error) {
+        if (!isStale) {
+          setHasLoadError(true);
+        }
         showErrorToast(error as AxiosError);
       } finally {
         if (!isStale) {
@@ -106,7 +113,7 @@ const DataContractVersionPage = () => {
     return () => {
       isStale = true;
     };
-  }, [fqn, hasViewAccess]);
+  }, [fqn, hasViewAccess, reloadCount]);
 
   const versions = useMemo(
     () => parseContractVersions(versionList),
@@ -148,9 +155,15 @@ const DataContractVersionPage = () => {
     [fqn, navigate]
   );
 
+  // Without a loaded contract the entity is unknown, so go back to wherever the user came from.
   const handleBack = useCallback(
-    () => navigate(entityContractPath),
+    () => (entityContractPath ? navigate(entityContractPath) : navigate(-1)),
     [entityContractPath, navigate]
+  );
+
+  const handleReload = useCallback(
+    () => setReloadCount((count) => count + 1),
+    []
   );
 
   const isValidationOnly = isValidationOnlyChange(current?.changeDescription);
@@ -162,7 +175,14 @@ const DataContractVersionPage = () => {
     if (!current) {
       return (
         <div className="tw:relative tw:min-h-90 tw:w-full">
-          <NoDataPlaceholder data-testid="contract-version-not-found" />
+          {hasLoadError ? (
+            <SomethingWentWrongPlaceholder
+              data-testid="contract-version-load-error"
+              onReload={handleReload}
+            />
+          ) : (
+            <NoDataPlaceholder data-testid="contract-version-not-found" />
+          )}
         </div>
       );
     }
