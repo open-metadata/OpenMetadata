@@ -3071,6 +3071,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
      */
     public void moveAndStore() {
       validateParent();
+      // The rules ran when the move was queued; a property declared since can break them.
+      propertyGuard.checkMove(
+          original, original.getFullyQualifiedName(), updated.getParent(), updated.getGlossary());
       flushInOneTransaction(
           () -> {
             changeDescription = new ChangeDescription().withPreviousVersion(original.getVersion());

@@ -34,6 +34,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
@@ -45,6 +46,7 @@ import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 
 /**
  * Write rules and resolution of glossary term properties, over the fixture of the design:
@@ -811,6 +813,28 @@ class GlossaryTermPropertiesIT {
       assertEquals(1, answer.getEffectiveProperties().size());
       assertTrue(scope.getInherited());
     }
+  }
+
+  @Test
+  void aMoveRunOnTheJobChecksThePropertyRulesAgainstTheStateItRunsIn(TestNamespace ns) {
+    Tree tree = tree(ns);
+    GlossaryTerm bare = term(tree.glossary(), null, "Bare", null, null);
+    GlossaryTermRepository repository =
+        (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM);
+    MoveGlossaryTermRequest request =
+        new MoveGlossaryTermRequest().withParent(bare.getEntityReference());
+
+    assertThrows(
+        RuntimeException.class,
+        () -> repository.moveGlossaryTerm(tree.phone().getId(), request, "admin"));
+
+    assertEquals(
+        tree.customer().getFullyQualifiedName(),
+        admin
+            .glossaryTerms()
+            .get(tree.phone().getId().toString(), "parent")
+            .getParent()
+            .getFullyQualifiedName());
   }
 
   private GlossaryTerm put(CreateGlossaryTerm request) {
