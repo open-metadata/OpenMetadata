@@ -330,6 +330,7 @@ describe('useWorkflowMode — role permissions', () => {
 
     act(() => result.current.enterEditMode());
 
+    expect(mockSetSearchParams).not.toHaveBeenCalled();
     expect(result.current.isViewMode).toBe(true);
     expect(result.current.isEditMode).toBe(false);
     expect(result.current.showEditButton).toBe(false);

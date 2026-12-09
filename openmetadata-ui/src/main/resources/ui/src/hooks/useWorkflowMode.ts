@@ -170,14 +170,17 @@ export const useWorkflowMode = (
   }, [initialMode]);
 
   const enterEditMode = useCallback(() => {
-    setInternalMode('edit');
-    setSearchParams((prev) => {
-      const newParams = new URLSearchParams(prev);
-      newParams.set('mode', 'edit');
+    // Without Edit the derived mode stays 'view', so keep ?mode=edit out of the URL too.
+    if (canEdit) {
+      setInternalMode('edit');
+      setSearchParams((prev) => {
+        const newParams = new URLSearchParams(prev);
+        newParams.set('mode', 'edit');
 
-      return newParams;
-    });
-  }, [setSearchParams]);
+        return newParams;
+      });
+    }
+  }, [canEdit, setSearchParams]);
 
   const enterViewMode = useCallback(() => {
     setInternalMode('view');
