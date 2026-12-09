@@ -182,6 +182,21 @@ public final class GlossaryTermPropertyGuard {
     }
   }
 
+  /** Whether no term at or below {@code glossaryFqn} has a definition or a value, deleted ones included. */
+  public boolean holdsNoTermProperties(final String glossaryFqn) {
+    final boolean[] found = {false};
+    scopes.scanBelow(
+        glossaryFqn,
+        page ->
+            found[0] |=
+                page.stream()
+                    .anyMatch(
+                        term ->
+                            !nullOrEmpty(term.getPropertyDefinitions())
+                                || !nullOrEmpty(term.getPropertyValues())));
+    return !found[0];
+  }
+
   /** Rule 4 for a CSV row, which is written without the updater. */
   public void requireValuesForImport(final GlossaryTerm row) {
     final Above above = scopes.above(row.getParent(), row.getGlossary());

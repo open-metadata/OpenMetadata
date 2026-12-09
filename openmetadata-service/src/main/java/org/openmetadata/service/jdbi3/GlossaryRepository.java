@@ -429,6 +429,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
     private Map<UUID, String> propertyCells = Map.of();
+    // True while no row of this import can have anything to keep or check; computed on the first
+    // row and dropped as soon as a row names a property.
+    private Boolean withoutProperties;
 
     GlossaryCsv(Glossary glossary, String user) {
       super(GLOSSARY_TERM, HEADERS, user);
@@ -506,11 +509,18 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
       if (processRecord) {
         try {
-          repository.applyPropertiesForImport(
-              glossaryTerm,
-              GlossaryTermPropertyCsv.parse(csvRecord.get(PROPERTIES_COLUMN)),
-              this::findPropertyReference,
-              ChangeActor.recorded(importedBy, ImpersonationContext.getImpersonatedBy()));
+          Map<String, List<String>> cell =
+              GlossaryTermPropertyCsv.parse(csvRecord.get(PROPERTIES_COLUMN));
+          if (!nullOrEmpty(cell)) {
+            withoutProperties = false;
+          }
+          if (!isWithoutProperties(repository)) {
+            repository.applyPropertiesForImport(
+                glossaryTerm,
+                cell,
+                this::findPropertyReference,
+                ChangeActor.recorded(importedBy, ImpersonationContext.getImpersonatedBy()));
+          }
         } catch (RuntimeException ex) {
           importFailure(printer, ex.getMessage(), csvRecord);
           processRecord = false;
@@ -521,6 +531,13 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
       }
+    }
+
+    private boolean isWithoutProperties(GlossaryTermRepository repository) {
+      if (withoutProperties == null) {
+        withoutProperties = repository.glossaryHoldsNoProperties(glossary.getEntityReference());
+      }
+      return withoutProperties;
     }
 
     // A term this import creates earlier is looked up by name before it is stored. In a real run it

@@ -1317,6 +1317,17 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   /**
+   * Whether neither the glossary nor any of its terms declares or holds a property. A row of an
+   * import into such a glossary that names no property needs none of the property work.
+   */
+  public boolean glossaryHoldsNoProperties(final EntityReference glossary) {
+    final Glossary stored =
+        Entity.getEntity(GLOSSARY, glossary.getId(), "propertyDefinitions", Include.ALL);
+    return nullOrEmpty(stored.getPropertyDefinitions())
+        && propertyGuard.holdsNoTermProperties(stored.getFullyQualifiedName());
+  }
+
+  /**
    * A CSV row carries no definitions, so an existing term keeps what it stores. Its values are the
    * stored ones with the properties the {@code properties} cell names set on top.
    */
