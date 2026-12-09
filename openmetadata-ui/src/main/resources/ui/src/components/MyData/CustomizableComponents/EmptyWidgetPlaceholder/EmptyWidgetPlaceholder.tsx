@@ -68,7 +68,7 @@ function EmptyWidgetPlaceholder({
             />
           </Box>
         )}
-        <div className="tw:relative tw:min-h-60 tw:flex-1">
+        <div className="tw:relative tw:flex-1">
           <CreatePlaceholder
             buttonId="add-widget-button"
             heading={t('label.widget')}
