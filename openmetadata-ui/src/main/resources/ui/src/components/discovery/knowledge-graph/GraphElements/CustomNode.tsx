@@ -23,7 +23,7 @@ import {
   CheckCircle,
   ChevronRight,
   Columns03,
-  Database01,
+  Database,
   Dataflow03,
   Globe01,
   Table,
@@ -85,7 +85,7 @@ export const getNodeTypeLabel = (type: string, t: (key: string) => string) => {
 };
 
 export const getNodeIcon = (type: string): typeof Table =>
-  NODE_ICONS[type.toLowerCase() as keyof typeof NODE_ICONS] ?? Database01;
+  NODE_ICONS[type.toLowerCase() as keyof typeof NODE_ICONS] ?? Database;
 
 const getNodeView = (nodeData: NodeData) => {
   const data = nodeData.data ?? {};
@@ -118,7 +118,10 @@ function CustomNode({
   const color = data.colorMain as string | undefined;
   const typeLabel = getNodeTypeLabel(type, t);
   const groupLabel = (bundled: GraphNodePresentation['members'] = []) => {
-    const predicate = normalizeRelationKey(presentation?.predicate ?? '');
+    // `predicate` is the translated label; `relationType` keeps the raw one.
+    const predicate = normalizeRelationKey(
+      presentation?.relationType ?? presentation?.predicate ?? ''
+    );
     // `follows` is the same relation read from the other end; whichever
     // direction formed the bundle, the card names the people following.
     if (['hasfollower', 'followedby', 'follows'].includes(predicate)) {

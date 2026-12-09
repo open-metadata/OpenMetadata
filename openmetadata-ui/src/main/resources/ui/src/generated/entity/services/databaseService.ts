@@ -218,6 +218,8 @@ export interface DatabaseConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -539,6 +541,9 @@ export interface Connection {
      *
      * ClickZetta workspace to ingest.
      *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
+     *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
      * select which Glue database to ingest.
@@ -835,6 +840,9 @@ export interface Connection {
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
      *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
+     *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
      * Ingestion attempts to scan all the databaseSchema.
@@ -964,6 +972,11 @@ export interface Connection {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      */
@@ -1123,6 +1136,10 @@ export interface Connection {
     salesforceApiVersion?: string;
     /**
      * Domain of Salesforce instance
+     *
+     * Your org's My Domain, without `.salesforce.com`, e.g. `mycompany.my` for
+     * `mycompany.my.salesforce.com`. The client-credentials flow works only on My Domain:
+     * Salesforce rejects `login` and `test`.
      */
     salesforceDomain?: string;
     /**
@@ -1213,6 +1230,14 @@ export interface Connection {
      */
     includeStreams?: boolean;
     /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
+    /**
      * Ingest transient tables alongside permanent ones.
      */
     includeTransientTables?: boolean;
@@ -1266,6 +1291,11 @@ export interface Connection {
      * Available sources to fetch files.
      */
     configSource?: DataLakeConfigurationSource;
+    /**
+     * Escape character for CSV and TSV files. Defaults to backslash. Set to an empty string for
+     * files that use doubled quotes and literal backslashes.
+     */
+    csvEscapeChar?: string;
     /**
      * Prefix of the data source.
      */
@@ -1596,10 +1626,22 @@ export interface AuthenticationType {
      */
     hostPort?: string;
     /**
+     * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
+     * is 'validate'.
+     */
+    sslConfig?: Config;
+    /**
      * Username for authenticating with Dremio Software. This user should have appropriate
      * permissions to access metadata.
      */
     username?: string;
+    /**
+     * How the certificate of the Dremio server is checked when Host and Port is an https URL.
+     * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
+     * it (self-signed certificate), 'validate' checks it against the CA Certificate of the SSL
+     * Config.
+     */
+    verifySSL?: VerifySSL;
     /**
      * PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page
      * in Microsoft Entra ID. It may be followed by its issuing certificate chain.
@@ -1856,6 +1898,56 @@ export interface GCPImpersonateServiceAccountValues {
 export enum CloudRegion {
     Eu = "EU",
     Us = "US",
+}
+
+/**
+ * SSL Configuration details for DB2 connection. Provide CA certificate for server
+ * validation, and optionally client certificate and key for mutual TLS authentication.
+ *
+ * Client SSL configuration
+ *
+ * SSL Configuration details.
+ *
+ * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
+ * client certificate, and private key for mutual TLS authentication.
+ *
+ * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
+ * is 'validate'.
+ *
+ * SSL Configuration details. Provide the CA certificate to validate the Informix server
+ * certificate. Paste the PEM content directly or upload the certificate file.
+ *
+ * OpenMetadata Client configured to validate SSL certificates.
+ */
+export interface Config {
+    /**
+     * The CA certificate used for SSL validation.
+     */
+    caCertificate?: string;
+    /**
+     * The SSL certificate used for client authentication.
+     */
+    sslCertificate?: string;
+    /**
+     * The private key associated with the SSL certificate.
+     */
+    sslKey?: string;
+}
+
+/**
+ * Client SSL verification.
+ *
+ * Client SSL verification. Make sure to configure the SSLConfig if enabled.
+ *
+ * How the certificate of the Dremio server is checked when Host and Port is an https URL.
+ * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
+ * it (self-signed certificate), 'validate' checks it against the CA Certificate of the SSL
+ * Config.
+ */
+export enum VerifySSL {
+    Ignore = "ignore",
+    NoSSL = "no-ssl",
+    Validate = "validate",
 }
 
 /**
@@ -2338,37 +2430,6 @@ export enum HiveMetastoreConnectionDetailsScheme {
 }
 
 /**
- * SSL Configuration details for DB2 connection. Provide CA certificate for server
- * validation, and optionally client certificate and key for mutual TLS authentication.
- *
- * Client SSL configuration
- *
- * SSL Configuration details.
- *
- * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
- * client certificate, and private key for mutual TLS authentication.
- *
- * SSL Configuration details. Provide the CA certificate to validate the Informix server
- * certificate. Paste the PEM content directly or upload the certificate file.
- *
- * OpenMetadata Client configured to validate SSL certificates.
- */
-export interface Config {
-    /**
-     * The CA certificate used for SSL validation.
-     */
-    caCertificate?: string;
-    /**
-     * The SSL certificate used for client authentication.
-     */
-    sslCertificate?: string;
-    /**
-     * The private key associated with the SSL certificate.
-     */
-    sslKey?: string;
-}
-
-/**
  * SSL Mode to connect to database.
  *
  * SSL Mode to connect to Informix. Use 'disable' for no SSL, 'require' for encrypted SSL
@@ -2469,6 +2530,7 @@ export enum ConfigScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -2551,6 +2613,7 @@ export enum ConfigType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",
@@ -2591,17 +2654,6 @@ export enum ConfigType {
     Trino = "Trino",
     UnityCatalog = "UnityCatalog",
     Vertica = "Vertica",
-}
-
-/**
- * Client SSL verification.
- *
- * Client SSL verification. Make sure to configure the SSLConfig if enabled.
- */
-export enum VerifySSL {
-    Ignore = "ignore",
-    NoSSL = "no-ssl",
-    Validate = "validate",
 }
 
 /**
@@ -2743,6 +2795,7 @@ export enum DatabaseServiceType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",

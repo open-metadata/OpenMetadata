@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -102,9 +103,13 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
       "domains,owners,reviewers,experts,extension,tags,followers,votes,certification,sla";
 
   private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+  // ODPS declares dates as ISO 8601 strings; Jackson's default epoch-millis output fails ODPS
+  // schema validation. Parsing keeps Jackson's default ISO reader so imported ODPS dates still
+  // load.
   private static final ObjectMapper YAML_MAPPER =
       new ObjectMapper(new YAMLFactory())
-          .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
+          .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
   public DataProductResource(Authorizer authorizer, Limits limits) {
     super(Entity.DATA_PRODUCT, authorizer, limits);

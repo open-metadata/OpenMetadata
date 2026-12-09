@@ -17,12 +17,11 @@ import {
   OwnerChip,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Minus } from '@openmetadata/ui-core-components/icons';
+import { Minus, Plus } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
 import {
   MAX_VISIBLE_OWNERS_FOR_FEED_CARD,
   MAX_VISIBLE_OWNERS_FOR_FEED_TAB,
@@ -30,9 +29,11 @@ import {
 import { EntityType } from '../../../../../enums/entity.enum';
 import { ActivityEvent } from '../../../../../generated/entity/activity/activityEvent';
 import { EntityReference } from '../../../../../generated/entity/type';
+import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { toOwnerRef } from '../../../../../utils/Owner/ownerConversionUtils';
 import UserPopOverCard from '../../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../../common/ProfilePicture/ProfilePicture';
+import { parseActivityValues } from '../../../../discovery/personal-space/InboxPage/inbox.utils';
 
 interface ActivityOwnersFeedProps {
   activity: ActivityEvent;
@@ -48,34 +49,10 @@ function ActivityOwnersFeed({
   const { t } = useTranslation();
 
   const { previousOwner, updatedOwner } = useMemo(() => {
-    let oldOwners: EntityReference[] = [];
-    let newOwners: EntityReference[] = [];
-
-    try {
-      if (activity.oldValue) {
-        const parsed = JSON.parse(activity.oldValue);
-        if (Array.isArray(parsed)) {
-          oldOwners = parsed;
-        } else if (parsed) {
-          oldOwners = [parsed];
-        }
-      }
-    } catch {
-      oldOwners = [];
-    }
-
-    try {
-      if (activity.newValue) {
-        const parsed = JSON.parse(activity.newValue);
-        if (Array.isArray(parsed)) {
-          newOwners = parsed;
-        } else if (parsed) {
-          newOwners = [parsed];
-        }
-      }
-    } catch {
-      newOwners = [];
-    }
+    const oldOwners =
+      parseActivityValues<EntityReference>(activity.oldValue) ?? [];
+    const newOwners =
+      parseActivityValues<EntityReference>(activity.newValue) ?? [];
 
     const oldOwnerIds = new Set(oldOwners.map((o) => o.id));
     const newOwnerIds = new Set(newOwners.map((o) => o.id));
@@ -116,7 +93,7 @@ function ActivityOwnersFeed({
                     width="24"
                   />
                   <Typography ellipsis className="owner-chip-text">
-                    {owner.displayName}
+                    {getEntityName(owner)}
                   </Typography>
                 </div>
               </UserPopOverCard>
@@ -164,7 +141,7 @@ function ActivityOwnersFeed({
         // gap-y: when the chips wrap under the label, keep them off it.
         <Box align="center" className="tw:gap-y-2" wrap="wrap">
           <Box align="center" className="tw:min-w-0" wrap="wrap">
-            <AddIcon className="text-success-hover" height={16} width={16} />
+            <Plus className="tw:text-fg-success-secondary" size={16} />
             <Typography className="owners-label">
               {t('label.owner-plural-with-colon')}
             </Typography>

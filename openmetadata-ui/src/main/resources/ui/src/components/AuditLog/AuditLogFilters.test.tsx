@@ -39,13 +39,16 @@ jest.mock('../common/DatePickerMenu/DatePickerMenu.component', () =>
     .mockImplementation(
       ({
         handleDateRangeChange,
+        placeholder,
       }: {
         handleDateRangeChange: (dateRange: DateRangeObject) => void;
+        placeholder?: string;
       }) => {
         capturedHandleDateRangeChange = handleDateRangeChange;
 
         return (
           <div data-testid="date-picker-menu">
+            <span data-testid="date-picker-placeholder">{placeholder}</span>
             <button
               data-testid="time-preset-trigger"
               onClick={() =>
@@ -177,6 +180,16 @@ describe('AuditLogFilters', () => {
     expect(screen.getByTestId('user-filter')).toBeInTheDocument();
     expect(screen.getByTestId('bot-filter')).toBeInTheDocument();
     expect(screen.getByTestId('entityType-filter')).toBeInTheDocument();
+  });
+
+  it('should label the time picker neutrally when no time filter is applied', async () => {
+    await act(async () => {
+      render(<AuditLogFilters {...defaultProps} />);
+    });
+
+    expect(screen.getByTestId('date-picker-placeholder')).toHaveTextContent(
+      'label.time'
+    );
   });
 
   it('should call onFiltersChange when a time preset is selected', async () => {

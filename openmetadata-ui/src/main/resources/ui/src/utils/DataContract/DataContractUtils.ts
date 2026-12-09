@@ -10,21 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  ContractAborted as ContractAbortedIcon,
+  ContractFailed as ContractFailedIcon,
+  ContractRunning as ContractRunningIcon,
+} from '@openmetadata/ui-core-components/icons';
 import { dump } from 'js-yaml';
 import { isEmpty, omit } from 'lodash';
 import { DateTime } from 'luxon';
-import { ReactComponent as ContractAbortedIcon } from '../../assets/svg/ic-contract-aborted.svg';
-import { ReactComponent as ContractFailedIcon } from '../../assets/svg/ic-contract-failed.svg';
-import { ReactComponent as ContractRunningIcon } from '../../assets/svg/ic-contract-running.svg';
 import { StatusType } from '../../components/common/StatusBadge/StatusBadge.interface';
 import { DataContractProcessedResultCharts } from '../../components/DataContract/ContractExecutionChart/ContractExecutionChart.interface';
-import {
-  EDataContractTab,
-  SEMANTIC_TAG_OPERATORS,
-} from '../../constants/DataContract.constants';
-import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
+import { EDataContractTab } from '../../constants/DataContract.constants';
 import { EntityType } from '../../enums/entity.enum';
-import { SearchIndex } from '../../enums/search.enum';
 import { TestCaseType } from '../../enums/TestSuite.enum';
 import {
   ContractExecutionStatus,
@@ -36,9 +33,6 @@ import {
 } from '../../generated/entity/datacontract/dataContractResult';
 import { customFormatDateTime, formatMonth } from '../date-time/DateTimeUtils';
 import i18n, { t } from '../i18next/LocalUtil';
-import jsonLogicSearchClassBase from '../JSONLogicSearchClassBase';
-import { withGlossaryTermField } from '../queryBuilderWidgets/glossaryTermQueryField';
-import { getTermQuery } from '../SearchPureUtils';
 
 export const semanticRuleValidator = (value?: string) =>
   isEmpty(value) || value === '""' || value === '{}'
@@ -226,95 +220,6 @@ export const getContractTabLabel = (tabKey: EDataContractTab): string => {
     default:
       return i18n.t('label.contract-detail-plural');
   }
-};
-
-export const getSematicRuleFields = () => {
-  const allFields = jsonLogicSearchClassBase.getCommonConfig();
-
-  const tagField = {
-    label: t('label.tag-plural'),
-    type: '!group',
-    mode: 'some',
-    defaultField: 'tagFQN',
-    subfields: {
-      tagFQN: {
-        label: 'Tags',
-        type: 'multiselect',
-        defaultOperator: 'array_contains',
-        mainWidgetProps: jsonLogicSearchClassBase.mainWidgetProps,
-        operators: SEMANTIC_TAG_OPERATORS,
-        fieldSettings: {
-          asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
-            searchIndex: SearchIndex.TAG,
-            fieldName: 'fullyQualifiedName',
-            fieldLabel: 'name',
-            queryFilter: getTermQuery({}, 'must_not', undefined, {
-              wildcardMustNotQueries: {
-                fullyQualifiedName: ['Certification.*', 'Tier.*'],
-              },
-            }),
-          }),
-          useAsyncSearch: true,
-        },
-      },
-    },
-  };
-
-  const glossaryTermField = {
-    label: t('label.glossary-term'),
-    type: '!group',
-    mode: 'some',
-    fieldName: 'tags',
-    defaultField: 'tagFQN',
-    subfields: {
-      tagFQN: {
-        label: 'Tags',
-        type: 'multiselect',
-        defaultOperator: 'array_contains',
-        mainWidgetProps: jsonLogicSearchClassBase.mainWidgetProps,
-        operators: SEMANTIC_TAG_OPERATORS,
-        fieldSettings: withGlossaryTermField({
-          asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
-            searchIndex: SearchIndex.GLOSSARY_TERM,
-            fieldName: 'fullyQualifiedName',
-            fieldLabel: 'name',
-          }),
-          useAsyncSearch: true,
-        }),
-      },
-    },
-  };
-
-  const tierField = {
-    label: t('label.tier'),
-    type: '!group',
-    mode: 'some',
-    fieldName: 'tags',
-    defaultField: 'tagFQN',
-    subfields: {
-      tagFQN: {
-        label: 'Tags',
-        type: 'multiselect',
-        defaultOperator: 'array_contains',
-        mainWidgetProps: jsonLogicSearchClassBase.mainWidgetProps,
-        operators: SEMANTIC_TAG_OPERATORS,
-        fieldSettings: {
-          asyncFetch: jsonLogicSearchClassBase.autoCompleteTier,
-          useAsyncSearch: true,
-        },
-      },
-    },
-  };
-
-  delete allFields[EntityReferenceFields.EXTENSION];
-  delete allFields[EntityReferenceFields.SERVICE];
-  delete allFields[EntityReferenceFields.NAME];
-
-  allFields[EntityReferenceFields.TAG] = tagField;
-  allFields[EntityReferenceFields.GLOSSARY_TERM] = glossaryTermField;
-  allFields[EntityReferenceFields.TIER] = tierField;
-
-  return allFields;
 };
 
 export const processContractExecutionData = (

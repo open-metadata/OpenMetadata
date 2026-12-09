@@ -19,7 +19,7 @@ Two layers of models:
   loosely-typed YAML structure.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Pagination
@@ -74,16 +74,19 @@ class OmniTopic(BaseModel):
     """
     A curated, queryable dataset within a model (analogous to a Looker explore).
 
-    ``base_schema``/``base_table`` are resolved from the topic's base view
-    ``sql_table_name`` and are used to build warehouse table lineage.
+    ``base_database``/``base_schema``/``base_table`` name the warehouse table, or
+    the semantic view, that the data model reads, for warehouse table lineage.
     """
 
     model_id: str
     model_name: str | None = None
     name: str
+    # Other names this data model answers to: the inline views its view file replaced.
+    aliases: list[str] = Field(default_factory=list)
     label: str | None = None
     description: str | None = None
     base_view: str | None = None
+    base_database: str | None = None
     base_schema: str | None = None
     base_table: str | None = None
     fields: list[OmniField] = Field(default_factory=list)
@@ -153,7 +156,7 @@ class OmniFolder(BaseModel):
 
 
 class OmniLabel(BaseModel):
-    """A document label. The documents API reports these as objects, not strings."""
+    """A document label. The documents API reports a label as an object or as a bare name."""
 
     name: str | None = None
     verified: bool | None = None
@@ -171,10 +174,18 @@ class OmniDocument(BaseModel):
     connectionId: str | None = None  # noqa: N815
     scope: str | None = None
     hasDashboard: bool | None = False  # noqa: N815
+    hasApp: bool | None = False  # noqa: N815
     url: str | None = None
     deleted: bool | None = False
     labels: list[OmniLabel] | None = Field(default_factory=list)
     updatedAt: str | None = None  # noqa: N815
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def _labels_from_names(cls, labels: object) -> object:
+        if not isinstance(labels, list):
+            return labels
+        return [{"name": label} if isinstance(label, str) else label for label in labels]
 
     @property
     def label_names(self) -> list[str]:

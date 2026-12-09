@@ -25,6 +25,12 @@ export interface OwnerChipProps {
   isCompactView?: boolean;
   ownerDisplayName?: Map<string, ReactNode>;
   className?: string;
+  /**
+   * Set false for a read-only preview (the entity hover card): owners render
+   * with no profile links, no owner hover card and no `+N` list, so nothing
+   * inside the preview opens another popover. @default true
+   */
+  interactive?: boolean;
 }
 
 export interface OwnerAvatarStackProps {
@@ -37,6 +43,12 @@ export interface OwnerAvatarStackProps {
   /** Show the "N Owners" title and per-group labels in the overflow popover
    * (default true). Set false for a bare list of avatars + names. */
   showOverflowHeadings?: boolean;
+  /**
+   * Set false for a read-only preview (the entity hover card): owners render
+   * with no profile links, no owner hover card and no `+N` list, so nothing
+   * inside the preview opens another popover. @default true
+   */
+  interactive?: boolean;
 }
 
 export type OwnerLabelVariant = 'subtle' | 'cell' | 'header';
@@ -87,5 +99,11 @@ export interface OwnerProps {
    * Rendered as the edit/add trigger when hasPermission is true.
    */
   selectorContent?: ReactNode;
+  /**
+   * Set false for a read-only preview (the entity hover card): owners render
+   * with no profile links, no owner hover card and no `+N` list, so nothing
+   * inside the preview opens another popover. @default true
+   */
+  interactive?: boolean;
   'data-testid'?: string;
 }

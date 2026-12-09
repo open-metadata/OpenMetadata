@@ -26,6 +26,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 
 import java.io.IOException;
@@ -172,6 +173,7 @@ class SearchRepositoryTest {
         .when(searchRepository.searchIndexFactory.getReindexFieldsFor(anyString()))
         .thenReturn(Set.of("name"));
     doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList());
+    doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList(), any());
     doNothing().when(searchRepository).updateEntitiesIndex(anyList());
 
     UUID survivorId = UUID.randomUUID();
@@ -207,6 +209,7 @@ class SearchRepositoryTest {
   @Test
   void updateEntitiesByReference_isNoOpForNullOrEmptyInput() {
     doCallRealMethod().when(searchRepository).updateEntitiesByReference(any());
+    doCallRealMethod().when(searchRepository).updateEntitiesByReference(any(), any());
 
     searchRepository.updateEntitiesByReference(null);
     searchRepository.updateEntitiesByReference(List.of());
@@ -221,6 +224,7 @@ class SearchRepositoryTest {
         .when(searchRepository.searchIndexFactory.getReindexFieldsFor(anyString()))
         .thenReturn(Set.of("name"));
     doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList());
+    doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList(), any());
     doNothing().when(searchRepository).updateEntitiesIndex(anyList());
 
     UUID id = UUID.randomUUID();
@@ -251,12 +255,45 @@ class SearchRepositoryTest {
   }
 
   @Test
+  void updateEntitiesByReference_loadsWithTheRequestedInclude() {
+    searchRepository.searchIndexFactory = mock(SearchIndexFactory.class);
+    lenient()
+        .when(searchRepository.searchIndexFactory.getReindexFieldsFor(anyString()))
+        .thenReturn(Set.of("name"));
+    doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList(), any());
+    doNothing().when(searchRepository).updateEntitiesIndex(anyList());
+
+    UUID id = UUID.randomUUID();
+    EntityRepository<?> tagRepository = mock(EntityRepository.class);
+    Fields fields = mock(Fields.class);
+    doReturn(fields).when(tagRepository).getOnlySupportedFields(anyString());
+    EntityInterface<?> softDeleted = mock(EntityInterface.class);
+    doReturn(List.of(softDeleted))
+        .when(tagRepository)
+        .get(isNull(), eq(List.of(id)), eq(fields), eq(ALL));
+
+    try (MockedStatic<Entity> entityStatic = mockStatic(Entity.class)) {
+      entityStatic.when(() -> Entity.getEntityRepository(Entity.TAG)).thenReturn(tagRepository);
+
+      // A rename rebuilds soft-deleted descendants too, so their documents keep the new FQN.
+      searchRepository.updateEntitiesByReference(
+          List.of(new EntityReference().withId(id).withType(Entity.TAG)), ALL);
+
+      @SuppressWarnings("unchecked")
+      ArgumentCaptor<List<EntityInterface<?>>> indexed = ArgumentCaptor.forClass(List.class);
+      verify(searchRepository).updateEntitiesIndex(indexed.capture());
+      assertEquals(List.of(softDeleted), indexed.getValue());
+    }
+  }
+
+  @Test
   void updateEntitiesByReference_loadsAndIndexesBoundedBatches() {
     searchRepository.searchIndexFactory = mock(SearchIndexFactory.class);
     lenient()
         .when(searchRepository.searchIndexFactory.getReindexFieldsFor(anyString()))
         .thenReturn(Set.of("name"));
     doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList());
+    doCallRealMethod().when(searchRepository).updateEntitiesByReference(anyList(), any());
     doNothing().when(searchRepository).updateEntitiesIndex(anyList());
 
     List<EntityReference> refs =

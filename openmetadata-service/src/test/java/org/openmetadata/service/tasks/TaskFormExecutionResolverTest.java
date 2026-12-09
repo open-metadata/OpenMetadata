@@ -66,7 +66,7 @@ class TaskFormExecutionResolverTest {
                       Entity.WORKFLOW_DEFINITION,
                       task.getWorkflowDefinitionId(),
                       "nodes",
-                      Include.NON_DELETED))
+                      Include.ALL))
           .thenReturn(entityWorkflow(SETS_STAGE_AFTER_APPROVAL));
 
       final TaskExecutionPlan plan = TaskFormExecutionResolver.resolveExecutionPlan(task);
@@ -94,7 +94,7 @@ class TaskFormExecutionResolverTest {
                       Entity.WORKFLOW_DEFINITION,
                       task.getWorkflowDefinitionId(),
                       "nodes",
-                      Include.NON_DELETED))
+                      Include.ALL))
           .thenReturn(entityWorkflow(APPROVAL_ONLY));
 
       final TaskExecutionPlan plan = TaskFormExecutionResolver.resolveExecutionPlan(task);
@@ -148,7 +148,7 @@ class TaskFormExecutionResolverTest {
                       Entity.WORKFLOW_DEFINITION,
                       task.getWorkflowDefinitionId(),
                       "nodes",
-                      Include.NON_DELETED))
+                      Include.ALL))
           .thenReturn(new WorkflowDefinition().withTrigger(new NoOpTriggerDefinition()));
 
       final TaskExecutionPlan plan = TaskFormExecutionResolver.resolveExecutionPlan(task);
@@ -321,7 +321,7 @@ class TaskFormExecutionResolverTest {
                       Entity.WORKFLOW_DEFINITION,
                       task.getWorkflowDefinitionId(),
                       "nodes",
-                      Include.NON_DELETED))
+                      Include.ALL))
           .thenReturn(entityWorkflow(SETS_STAGE_AFTER_APPROVAL));
 
       TaskExecutionPlan executionPlan = TaskFormExecutionResolver.resolveExecutionPlan(task);

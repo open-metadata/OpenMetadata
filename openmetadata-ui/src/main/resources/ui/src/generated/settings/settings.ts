@@ -48,6 +48,7 @@ export enum SettingType {
     OpenLineageSettings = "openLineageSettings",
     OpenMetadataBaseURLConfiguration = "openMetadataBaseUrlConfiguration",
     ProfilerConfiguration = "profilerConfiguration",
+    RbacPreferences = "rbacPreferences",
     SandboxModeEnabled = "sandboxModeEnabled",
     ScimConfiguration = "scimConfiguration",
     SearchSettings = "searchSettings",
@@ -123,6 +124,9 @@ export enum SettingType {
  * the stored setting lacks.
  *
  * Fingerprints of bundled resources successfully applied during server startup.
+ *
+ * Where roles and policies are enforced when metadata is returned, so users and bots
+ * receive only the assets they can view.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -600,6 +604,10 @@ export interface PipelineServiceClientConfiguration {
      */
     validityPeriod?: string;
     /**
+     * Architecture layers in order, from the layer data enters to the last one.
+     */
+    architectureLayers?: ArchitectureLayer[];
+    /**
      * DownStream Depth for Lineage.
      */
     downstreamDepth?: number;
@@ -685,6 +693,21 @@ export interface PipelineServiceClientConfiguration {
      */
     allowedOrigins?: string[];
     /**
+     * Exact HTTPS redirect host allowlist, case-insensitive. Empty allows any HTTPS host. No
+     * wildcards or suffix matching. Loopback and native redirects are controlled separately.
+     * Applies to new registration and new authorization flows.
+     */
+    allowedRedirectHosts?: string[];
+    /**
+     * Allow HTTP or HTTPS loopback callbacks for desktop clients.
+     */
+    allowLoopbackRedirects?: boolean;
+    /**
+     * Allow private-use URI scheme callbacks for native clients. Disable to require HTTPS or
+     * enabled loopback callbacks.
+     */
+    allowNativeRedirects?: boolean;
+    /**
      * Base URL for MCP OAuth endpoints. Used for OAuth metadata (issuer, endpoints). If not
      * set, falls back to system settings. For clustered deployments, set this to the
      * external-facing URL.
@@ -703,6 +726,15 @@ export interface PipelineServiceClientConfiguration {
      */
     disabledTools?: string[];
     /**
+     * Allow anonymous OAuth client registration. Disabling it stops new registrations but
+     * preserves existing clients and grants.
+     */
+    dynamicClientRegistrationEnabled?: boolean;
+    /**
+     * Distribution-specific MCP settings ignored by OpenMetadata.
+     */
+    extensions?: { [key: string]: any };
+    /**
      * Largest MCP tool response, in characters. Tools return fewer items to stay under it, so
      * it bounds how much of the MCP client's context one call can use. A saved change applies
      * right away on the server that handled the save; other servers in a cluster pick it up on
@@ -717,6 +749,12 @@ export interface PipelineServiceClientConfiguration {
      * Version of the MCP server, reported to clients in initialize. Applies after a restart.
      */
     mcpServerVersion?: string;
+    /**
+     * Allowlist of MCP tool names this server offers. An empty list offers every registered
+     * tool. Disabled tools and read-only mode still apply. Distributions may define additional
+     * values.
+     */
+    offeredTools?: string[];
     /**
      * Expected origin header URI for validation
      */
@@ -786,6 +824,10 @@ export interface PipelineServiceClientConfiguration {
      * Server version that produced these fingerprints.
      */
     serverVersion?: string;
+    /**
+     * One toggle per surface that returns metadata. A surface left out is not enforced.
+     */
+    policyEnforcement?: PolicyEnforcement;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -832,6 +874,34 @@ export interface AllowedFieldField {
      * Field name that can be used in searchFields
      */
     name: string;
+}
+
+/**
+ * An architecture layer, such as bronze, silver or gold. An asset belongs to the first
+ * layer, in layer order, that matches it: one of the layer's patterns matches its fully
+ * qualified name, or one of its tags is among the layer's tags. A layer sets patterns, tags
+ * or both. See
+ * ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
+ */
+export interface ArchitectureLayer {
+    /**
+     * Colour of the layer on the lineage canvas, as #rrggbb.
+     */
+    color?: string;
+    /**
+     * Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*`
+     * matches any run of characters, dots included; `?` matches one character.
+     */
+    fqnPatterns?: string[];
+    /**
+     * Name of the layer, unique among the layers.
+     */
+    name: string;
+    /**
+     * Fully qualified names of tags, such as `dbtTags.layer_raw`. An asset with any of them
+     * belongs to the layer.
+     */
+    tags?: string[];
 }
 
 /**
@@ -1807,7 +1877,10 @@ export interface Idp {
      */
     entityId: string;
     /**
-     * X509 Certificate
+     * IdP signing certificate(s): a PEM certificate or concatenated PEM bundle; a single base64
+     * DER certificate is also accepted. Saving requires at least one currently valid
+     * certificate. At runtime every configured certificate is trusted, including expired and
+     * future rollover ones, so remove a retired key explicitly.
      */
     idpX509Certificate?: string;
     /**
@@ -1849,7 +1922,8 @@ export interface Security {
      */
     signSpMetadata?: boolean;
     /**
-     * Only accept valid signed and encrypted assertions if the relevant flags are set
+     * Enable strict SAML protocol checks and the Want Messages Signed / Want Assertions Signed
+     * policies. Require Encrypted Assertions applies independently of strict mode.
      */
     strictMode?: boolean;
     /**
@@ -1861,7 +1935,9 @@ export interface Security {
      */
     validateXml?: boolean;
     /**
-     * SP requires the assertion received to be encrypted.
+     * Reject plaintext assertions even when Strict Mode is off. Optional and disabled by
+     * default. Requires an SP private key and matching certificate; configure token encryption
+     * at the IdP too. Providing an SP key alone does not require encryption.
      */
     wantAssertionEncrypted?: boolean;
     /**
@@ -2138,7 +2214,9 @@ export interface GlobalSettings {
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
@@ -2156,14 +2234,14 @@ export interface GlobalSettings {
      */
     highlightFields?: string[];
     /**
-     * Weight for BM25 keyword search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for BM25 keyword search in hybrid search (0.0-1.0)
      */
     keywordWeight?:     number;
     maxAggregateSize?:  number;
     maxAnalyzedOffset?: number;
     maxResultHits?:     number;
     /**
-     * Weight for semantic vector search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for semantic vector search in hybrid search (0.0-1.0)
      */
     semanticWeight?: number;
     /**
@@ -2262,6 +2340,7 @@ export interface HistoryCleanUpConfiguration {
  * Lineage Layers
  */
 export enum LineageLayer {
+    ArchitectureLayer = "ArchitectureLayer",
     ColumnLevelLineage = "ColumnLevelLineage",
     DataObservability = "DataObservability",
     EntityLineage = "EntityLineage",
@@ -2291,7 +2370,8 @@ export interface LogStorageConfiguration {
      */
     earlyFlushWatermarkBytes?: number;
     /**
-     * Enable it for pipelines deployed in the server
+     * Deprecated and ignored. Pipelines store their logs in S3 whenever the type is s3
+     * (ADR:2026-11-10-s3-log-storage-drives-streamable-logs).
      */
     enabled?: boolean;
     /**
@@ -2585,7 +2665,7 @@ export interface NaturalLanguageSearch {
      */
     hybridSearch?: HybridSearch;
     /**
-     * Weight for BM25 keyword search results in hybrid RRF pipeline (0.0-1.0)
+     * Weight for BM25 keyword search results in hybrid search (0.0-1.0)
      */
     keywordWeight?: number;
     /**
@@ -2603,7 +2683,7 @@ export interface NaturalLanguageSearch {
      */
     semanticSearchEnabled?: boolean;
     /**
-     * Weight for semantic vector search results in hybrid RRF pipeline (0.0-1.0)
+     * Weight for semantic vector search results in hybrid search (0.0-1.0)
      */
     semanticWeight?: number;
 }
@@ -2656,11 +2736,12 @@ export interface HybridSearch {
      */
     maxQueryTerms?: number;
     /**
-     * Pagination depth used by the hybrid query for RRF normalization.
+     * Number of documents each leg of a hybrid search retrieves before the legs are fused.
      */
     paginationDepth?: number;
     /**
-     * Name of the OpenSearch search pipeline used to normalize hybrid (BM25 + KNN) scores.
+     * Ignored. Hybrid search no longer uses an OpenSearch search pipeline; the key is kept so
+     * that configuration files that still set it keep loading.
      */
     searchPipeline?: string;
     /**
@@ -2857,6 +2938,46 @@ export interface PolicyAgentConfiguration {
 }
 
 /**
+ * One toggle per surface that returns metadata. A surface left out is not enforced.
+ */
+export interface PolicyEnforcement {
+    /**
+     * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+     * pushing the caller's policies down to Fuseki.
+     */
+    knowledgeGraph?: PolicyEnforcementToggle;
+    /**
+     * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+     * caller's policies. When off, each listed row is checked one at a time after the query.
+     */
+    listApis?: PolicyEnforcementToggle;
+    /**
+     * Filter search results, autocomplete and Explore by the caller's roles and policies
+     * (/api/v1/search/query, /api/v1/search/suggest).
+     */
+    search?: PolicyEnforcementToggle;
+}
+
+/**
+ * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+ * pushing the caller's policies down to Fuseki.
+ *
+ * Whether roles and policies are enforced on one surface.
+ *
+ * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+ * caller's policies. When off, each listed row is checked one at a time after the query.
+ *
+ * Filter search results, autocomplete and Explore by the caller's roles and policies
+ * (/api/v1/search/query, /api/v1/search/suggest).
+ */
+export interface PolicyEnforcementToggle {
+    /**
+     * Enforce the caller's roles and policies on this surface.
+     */
+    enabled: boolean;
+}
+
+/**
  * A SPARQL query saved by a user or curated as an installation query template.
  */
 export interface SavedSparqlQuery {
@@ -2876,6 +2997,11 @@ export interface SavedSparqlQuery {
      * Display name for the saved query.
      */
     name: string;
+    /**
+     * Ontology the query was saved in. Ontology Studio lists a query only in its own ontology;
+     * absent for a query saved outside one.
+     */
+    ontologyId?: string;
     /**
      * SPARQL query body.
      */

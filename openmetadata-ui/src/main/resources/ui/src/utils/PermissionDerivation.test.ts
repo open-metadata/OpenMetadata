@@ -61,6 +61,15 @@ describe('getDerivedPermissionFlags', () => {
     ).toBe(false);
   });
 
+  it('fails closed when the permission entry is missing', () => {
+    const flags = getDerivedPermissionFlags(undefined);
+
+    expect(flags.hasViewAccess).toBe(false);
+    expect(flags.canViewUsage).toBe(false);
+    expect(flags.canEditAll).toBe(false);
+    expect(flags.can(Operation.EditTags)).toBe(false);
+  });
+
   it('deleted=true switches off every edit flag but not view or delete', () => {
     const flags = getDerivedPermissionFlags(
       perms({

@@ -307,18 +307,19 @@ class RestSource(ApiServiceSource):
 
     def _generate_endpoint_url(self, collection: RESTCollection, endpoint: RESTEndpoint) -> AnyUrl | None:
         """generate endpoint url"""
+        fallback_url = self._get_fallback_url()
         try:
-            if not collection.url or not endpoint.operationId:
+            if not collection.url or collection.url == fallback_url or not endpoint.operationId:
                 logger.debug(
                     f"Could not generate endpoint url for {str(endpoint.name)},"  # noqa: RUF010
                     f" collection url: {str(collection.url)},"  # noqa: RUF010
                     f" endpoint operation id: {str(endpoint.operationId)}"  # noqa: RUF010
                 )
-                return self._get_fallback_url()
+                return fallback_url
             return AnyUrl(f"{str(collection.url)}/{endpoint.operationId}")  # noqa: RUF010
         except Exception as err:
             logger.warning(f"Error while generating collection url: {err}")
-        return self._get_fallback_url()
+        return fallback_url
 
     def _get_api_request_method(self, method_type: str) -> str | None:
         """fetch endpoint request method"""
@@ -332,7 +333,7 @@ class RestSource(ApiServiceSource):
         """fetch request schema - supports both OpenAPI 3.0 and Swagger 2.0"""
         try:
             # Try OpenAPI 3.0 format first (requestBody)
-            schema = info.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {})
+            schema = self._pick_media_type_schema(info.get("requestBody", {}).get("content"))
             schema_ref = schema.get("$ref")
             if not schema_ref and self._parse_openapi_type(schema.get("type")) == DataTypeTopic.ARRAY:
                 schema_ref = schema.get("items", {}).get("$ref")
@@ -544,10 +545,24 @@ class RestSource(ApiServiceSource):
             logger.warning(f"Error processing inline schema: {err}")
             return None
 
+    @staticmethod
+    def _pick_media_type_schema(content: dict | None) -> dict:
+        """
+        Pick the schema from an OpenAPI 3.0 `content` map. Prefer `application/json`,
+        then any JSON media type (`+json`, charset params), then any media type with a
+        schema, since springdoc labels response content `*/*` by default.
+        """
+        content = content or {}
+        json_types = [media_type for media_type in content if "json" in media_type.split(";")[0].lower()]
+        ordered = ["application/json", *json_types, *content]
+        return next(
+            (content[media_type]["schema"] for media_type in ordered if (content.get(media_type) or {}).get("schema")),
+            {},
+        )
+
     def _extract_schema_from_response(self, response: dict) -> dict:
         """Extract schema from a response object (supports both OpenAPI 3.0 and Swagger 2.0)"""
-        # OpenAPI 3.0: response.content.application/json.schema
-        schema = response.get("content", {}).get("application/json", {}).get("schema", {})
+        schema = self._pick_media_type_schema(response.get("content"))
         # Swagger 2.0: response.schema
         if not schema:
             schema = response.get("schema", {})

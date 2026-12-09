@@ -20,7 +20,6 @@ import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Layout } from 'react-grid-layout';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { ReactComponent as CuratedAssetsEmptyIcon } from '../../../../assets/svg/curated-assets-no-data-placeholder.svg';
 import { ReactComponent as CuratedAssetsNoDataIcon } from '../../../../assets/svg/curated-assets-not-found-placeholder.svg';
 import withSuspenseFallback from '../../../../components/AppRouter/withSuspenseFallback';
 import { CURATED_ASSETS_LIST } from '../../../../constants/AdvancedSearch.constants';
@@ -60,10 +59,7 @@ import { getEntityIcon } from '../../../../utils/LandingPageWidgetIconUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import CertificationTag from '../../../common/CertificationTag/CertificationTag';
-import {
-  AdvanceSearchProvider,
-  useAdvanceSearch,
-} from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
+import { AdvanceSearchProvider } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import WidgetEmptyState from '../Common/WidgetEmptyState/WidgetEmptyState';
 import WidgetFooter from '../Common/WidgetFooter/WidgetFooter';
 import WidgetHeader from '../Common/WidgetHeader/WidgetHeader';
@@ -98,7 +94,6 @@ const CuratedAssetsWidgetContent = ({
   const [selectedSortBy, setSelectedSortBy] = useState<string>(
     CURATED_ASSETS_SORT_BY_KEYS.LATEST
   );
-  const { config } = useAdvanceSearch();
 
   const curatedAssetsData = useMemo<WidgetConfig | null | undefined>(() => {
     return currentLayout?.find(
@@ -153,9 +148,8 @@ const CuratedAssetsWidgetContent = ({
     return getExploreURLForAdvancedFilter({
       queryFilter,
       selectedResource,
-      config,
     });
-  }, [queryFilter, config, selectedResource]);
+  }, [queryFilter, selectedResource]);
 
   // Helper function to expand 'all' selection to all individual entity types
   const getExpandedResourceList = useCallback((resources: Array<string>) => {
@@ -345,13 +339,7 @@ const CuratedAssetsWidgetContent = ({
         showActionButton
         actionButtonText={t('label.create')}
         description={t('message.no-curated-assets')}
-        icon={
-          <CuratedAssetsEmptyIcon
-            data-testid="curated-assets-empty-icon"
-            height={SIZE.MEDIUM}
-            width={SIZE.MEDIUM}
-          />
-        }
+        icon={<CuratedAssets data-testid="curated-assets-empty-icon" />}
         onActionClick={handleModalOpen}
       />
     ),

@@ -19,8 +19,12 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import org.apache.jena.query.Query;
+import org.apache.jena.query.QueryExecution;
 import org.apache.jena.rdf.model.Model;
 import org.openmetadata.service.rdf.RdfWriteMode;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Forwards the complete storage contract so decorators retain backend capabilities. */
 public abstract class ForwardingRdfStorage implements RdfStorageInterface {
@@ -76,6 +80,17 @@ public abstract class ForwardingRdfStorage implements RdfStorageInterface {
   @Override
   public String executeSparqlQuery(String query, String format) {
     return delegate().executeSparqlQuery(query, format);
+  }
+
+  @Override
+  public String executeSparqlQuery(String query, String format, AccessScope scope) {
+    return delegate().executeSparqlQuery(query, format, scope);
+  }
+
+  @Override
+  public void readQuery(
+      final Query query, final long timeoutMillis, final Consumer<QueryExecution> reader) {
+    delegate().readQuery(query, timeoutMillis, reader);
   }
 
   @Override

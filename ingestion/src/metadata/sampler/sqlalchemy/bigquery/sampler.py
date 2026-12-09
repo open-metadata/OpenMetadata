@@ -58,6 +58,7 @@ class BigQuerySampler(SQASampler):
         if hasattr(connection_config.credentials.gcpConfig, "projectId") and self.entity.database:  # pyright: ignore[reportAttributeAccessIssue]
             connection_config.credentials.gcpConfig.projectId = SingleProjectId(root=self.entity.database.name)  # pyright: ignore[reportAttributeAccessIssue]
             self.connection = get_ssl_connection(connection_config)
+            self._owns_connection = True
 
         self.session_factory = create_and_bind_thread_safe_session(self.connection)
 

@@ -52,7 +52,10 @@ class ImpersonationRestrictionFilterTest {
             "changeUserPassword",
             "getPersonalAccessToken",
             "revokePersonalAccessToken",
-            "createAccessToken");
+            "createAccessToken",
+            "listActiveSessions",
+            "revokeActiveSession",
+            "revokeActiveSessions");
 
     assertEquals(expected, identityEndpoints(UserResource.class));
   }

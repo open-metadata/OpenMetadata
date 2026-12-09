@@ -54,4 +54,17 @@ public abstract class EntityMasker {
       AuthenticationMechanism originalAuthenticationMechanism);
 
   public abstract Workflow unmaskWorkflow(Workflow workflow, Workflow originalWorkflow);
+
+  /**
+   * Refuses an encrypted value in a secret field of a connection that has nothing stored yet. Only
+   * the server encrypts secrets, so a new connection has no stored value one could match. The unmask
+   * methods run this check when they are given nothing stored, and otherwise check each field
+   * against the value stored for it.
+   */
+  public abstract void requireNoEncryptedSecrets(
+      Object connectionConfig, String connectionType, ServiceType serviceType);
+
+  public abstract void requireNoEncryptedSecrets(IngestionPipeline ingestionPipeline);
+
+  public abstract void requireNoEncryptedSecrets(Workflow workflow);
 }

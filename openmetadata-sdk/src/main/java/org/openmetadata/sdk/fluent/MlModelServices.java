@@ -177,12 +177,7 @@ public final class MlModelServices {
   public static List<MlModelService> createBatch(CreateMlModelService... requests) {
     List<MlModelService> results = new ArrayList<>();
     for (CreateMlModelService request : requests) {
-      try {
-        results.add(create(request));
-      } catch (Exception e) {
-        // TODO: Better error handling with BatchResult
-        throw new RuntimeException("Batch creation failed", e);
-      }
+      results.add(create(request));
     }
     return results;
   }

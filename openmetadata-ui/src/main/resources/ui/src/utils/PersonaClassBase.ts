@@ -10,37 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AppLayout as AppLayoutIcon } from '@openmetadata/ui-core-components/icons';
+import {
+  AssetsOwned,
+  Building01,
+  Building02,
+  GridView,
+  Home02,
+  Menu03,
+  Stars01,
+} from '@openmetadata/ui-core-components/icons';
 import { map, startCase } from 'lodash';
-import { ReactComponent as APICollectionIcon } from '../assets/svg/api-collection-colored.svg';
-import { ReactComponent as APIEndpointIcon } from '../assets/svg/api-endpoints-colored.svg';
-import { ReactComponent as ChartIcon } from '../assets/svg/chart-colored.svg';
-import { ReactComponent as ClassificationIcon } from '../assets/svg/classification-colored-new.svg';
-import { ReactComponent as DashboardIcon } from '../assets/svg/dashboard-colored-new.svg';
-import { ReactComponent as DashboardDataModelIcon } from '../assets/svg/dashboard-data-models-colored.svg';
-import { ReactComponent as DataAssetsIcon } from '../assets/svg/data-assets-colored-new.svg';
-import { ReactComponent as DataMarketplaceIcon } from '../assets/svg/data-marketplace-colored.svg';
-import { ReactComponent as DataProductIcon } from '../assets/svg/data-product-colored.svg';
-import { ReactComponent as DatabaseIcon } from '../assets/svg/database-colored-new.svg';
-import { ReactComponent as SchemaIcon } from '../assets/svg/database-schema-colored.svg';
-import { ReactComponent as DirectoryIcon } from '../assets/svg/directory-colored-new.svg';
-import { ReactComponent as DomainIcon } from '../assets/svg/domain-colored.svg';
-import { ReactComponent as FileIcon } from '../assets/svg/file-colored-new.svg';
-import { ReactComponent as GlossaryIcon } from '../assets/svg/glossary-term-colored-new.svg';
-import { ReactComponent as GovernIcon } from '../assets/svg/governance.svg';
-import { ReactComponent as HomepageIcon } from '../assets/svg/homepage.svg';
-import { ReactComponent as MessagingIcon } from '../assets/svg/messaging-colored-new.svg';
-import { ReactComponent as MetricIcon } from '../assets/svg/metric-colored-new.svg';
-import { ReactComponent as MlModelIcon } from '../assets/svg/ml-models-colored-new.svg';
-import { ReactComponent as NavigationIcon } from '../assets/svg/navigation.svg';
-import { ReactComponent as PipelineIcon } from '../assets/svg/pipelines-colored-new.svg';
-import { ReactComponent as SearchIndexIcon } from '../assets/svg/search-index-colored-new.svg';
-import { ReactComponent as SpreadsheetIcon } from '../assets/svg/spreadsheet-colored-new.svg';
-import { ReactComponent as StorageIcon } from '../assets/svg/storage-colored-new.svg';
-import { ReactComponent as StoredProcedureIcon } from '../assets/svg/stored-procedures-colored-new.svg';
-import { ReactComponent as TableIcon } from '../assets/svg/table-colored-new.svg';
-import { ReactComponent as TagIcon } from '../assets/svg/tags-colored.svg';
-import { ReactComponent as WorksheetIcon } from '../assets/svg/worksheet-colored-new.svg';
+import {
+  ENTITY_ICON_MAPPER,
+  getEntitySettingIcon,
+} from '../constants/Assets.constants';
+import { EntityType } from '../enums/entity.enum';
 import { PageType } from '../generated/system/ui/uiCustomization';
 import { SettingMenuItem } from './GlobalSettingsUtils';
 import i18n from './i18next/LocalUtil';
@@ -53,39 +37,51 @@ export type CustomizeIconKeys =
   | 'askCollateSidebar'
   | 'app-layout';
 
+const PAGE_ENTITY_TYPES: Record<PageType, string> = {
+  [PageType.APICollection]: EntityType.API_COLLECTION,
+  [PageType.APIEndpoint]: EntityType.API_ENDPOINT,
+  [PageType.Chart]: EntityType.CHART,
+  [PageType.Classification]: EntityType.CLASSIFICATION,
+  [PageType.Container]: EntityType.CONTAINER,
+  [PageType.Dashboard]: EntityType.DASHBOARD,
+  [PageType.DashboardDataModel]: EntityType.DASHBOARD_DATA_MODEL,
+  [PageType.DataMarketplace]: 'marketplace',
+  [PageType.DataProduct]: EntityType.DATA_PRODUCT,
+  [PageType.Database]: EntityType.DATABASE,
+  [PageType.DatabaseSchema]: EntityType.DATABASE_SCHEMA,
+  [PageType.Directory]: EntityType.DIRECTORY,
+  [PageType.Domain]: EntityType.DOMAIN,
+  [PageType.File]: EntityType.FILE,
+  [PageType.Glossary]: EntityType.GLOSSARY,
+  [PageType.GlossaryTerm]: EntityType.GLOSSARY_TERM,
+  [PageType.LandingPage]: 'default',
+  [PageType.Metric]: EntityType.METRIC,
+  [PageType.MlModel]: EntityType.MLMODEL,
+  [PageType.Pipeline]: EntityType.PIPELINE,
+  [PageType.SearchIndex]: EntityType.SEARCH_INDEX,
+  [PageType.Spreadsheet]: EntityType.SPREADSHEET,
+  [PageType.StoredProcedure]: EntityType.STORED_PROCEDURE,
+  [PageType.Table]: EntityType.TABLE,
+  [PageType.Tag]: EntityType.TAG,
+  [PageType.Topic]: EntityType.TOPIC,
+  [PageType.Worksheet]: EntityType.WORKSHEET,
+};
+
+// Same glyphs as the settings modal's persona customize grid (personaCategoryIcons.ts).
 const ENTITY_ICONS: Record<CustomizeIconKeys, SvgComponent> = {
-  [PageType.Table]: TableIcon,
-  [PageType.Chart]: ChartIcon,
-  [PageType.Container]: StorageIcon,
-  [PageType.Dashboard]: DashboardIcon,
-  [PageType.DashboardDataModel]: DashboardDataModelIcon,
-  [PageType.Database]: DatabaseIcon,
-  [PageType.DatabaseSchema]: SchemaIcon,
-  [PageType.Domain]: DomainIcon,
-  [PageType.Glossary]: GlossaryIcon,
-  [PageType.GlossaryTerm]: GlossaryIcon,
-  [PageType.Pipeline]: PipelineIcon,
-  [PageType.SearchIndex]: SearchIndexIcon,
-  [PageType.StoredProcedure]: StoredProcedureIcon,
-  [PageType.Topic]: MessagingIcon,
-  ['govern']: GovernIcon,
-  ['dataAssets']: DataAssetsIcon,
-  [PageType.LandingPage]: HomepageIcon,
-  ['navigation']: NavigationIcon,
-  ['askCollateSidebar']: NavigationIcon,
-  ['app-layout']: AppLayoutIcon,
-  [PageType.APICollection]: APICollectionIcon,
-  [PageType.APIEndpoint]: APIEndpointIcon,
-  [PageType.MlModel]: MlModelIcon,
-  [PageType.Metric]: MetricIcon,
-  [PageType.Directory]: DirectoryIcon,
-  [PageType.File]: FileIcon,
-  [PageType.Spreadsheet]: SpreadsheetIcon,
-  [PageType.Worksheet]: WorksheetIcon,
-  [PageType.Classification]: ClassificationIcon,
-  [PageType.Tag]: TagIcon,
-  [PageType.DataProduct]: DataProductIcon,
-  [PageType.DataMarketplace]: DataMarketplaceIcon,
+  ...(Object.fromEntries(
+    Object.entries(PAGE_ENTITY_TYPES).map(([pageType, entityType]) => [
+      pageType,
+      ENTITY_ICON_MAPPER[entityType].icon,
+    ])
+  ) as Record<PageType, SvgComponent>),
+  [PageType.LandingPage]: Home02,
+  [PageType.DataMarketplace]: Building02,
+  ['govern']: Building01,
+  ['dataAssets']: AssetsOwned,
+  ['navigation']: Menu03,
+  ['askCollateSidebar']: Stars01,
+  ['app-layout']: GridView,
 };
 
 class PersonaClassBase {
@@ -204,6 +200,7 @@ class PersonaClassBase {
       description: i18n.t('message.entity-customize-description', {
         entity: entityLabel,
       }),
+      ...getEntitySettingIcon(PAGE_ENTITY_TYPES[pageType]),
       icon: this.getEntityIcons()[pageType],
     };
   }

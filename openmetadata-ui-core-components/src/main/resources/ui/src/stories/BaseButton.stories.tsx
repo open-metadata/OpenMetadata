@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { ChevronDown, Edit01, Plus, Trash01, UploadCloud02 } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Button } from '../components/base/buttons/button';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
 
@@ -197,6 +197,19 @@ export const BoxedLink: StoryObj = {
       </Button>
       <Button color="primary" size="md">
         Create
+      </Button>
+    </div>
+  ),
+};
+
+export const Pill: StoryObj = {
+  render: () => (
+    <div className="tw:flex tw:items-center tw:gap-3 tw:rounded-full tw:border tw:border-utility-warning-300 tw:bg-utility-warning-50 tw:py-2 tw:pr-2 tw:pl-4">
+      <span className="tw:text-sm tw:font-semibold">
+        Priya Raman asked you to review v1.1.0
+      </span>
+      <Button pill color="secondary-warning-outline" size="sm">
+        Review
       </Button>
     </div>
   ),

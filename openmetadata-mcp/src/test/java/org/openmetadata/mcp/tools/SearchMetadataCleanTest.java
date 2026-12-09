@@ -54,6 +54,31 @@ class SearchMetadataCleanTest {
   }
 
   @Test
+  void aTableHitSaysWhenItsDataLastChangedAtTheSource() {
+    Map<String, Object> updated =
+        Map.of(
+            "timestamp",
+            1763489941262L,
+            "accessedBy",
+            Map.of("type", "user", "id", "u-1", "fullyQualifiedName", "bob"));
+    Map<String, Object> cleaned =
+        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", updated)));
+
+    assertEquals(
+        Map.of(
+            "updated",
+            Map.of(
+                "timestamp",
+                1763489941262L,
+                "utc",
+                "2025-11-18T18:19:01.262Z",
+                "accessedBy",
+                "bob")),
+        cleaned.get("lifeCycle"),
+        "an agent answers when the data last changed from this, and misreads raw epoch millis");
+  }
+
+  @Test
   void aRequestedMetricExpressionIsCappedLikeEveryMetricSummary() {
     String longSql = "SELECT " + "x".repeat(2000);
     Map<String, Object> cleaned =

@@ -20,12 +20,11 @@ import {
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../../constants/constants';
 import { CustomizeEntityType } from '../../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
@@ -34,9 +33,9 @@ import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
 import { useMetricLinkedAssets } from '../../../hooks/useMetricLinkedAssets';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreMetric } from '../../../rest/metricsAPI';
 import {
   checkIfExpandViewSupported,
@@ -45,11 +44,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import metricDetailsClassBase from '../../../utils/MetricEntityUtils/MetricDetailsClassBase';
 import { getMetricAssetSelectionQueryFilter } from '../../../utils/MetricEntityUtils/MetricPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -91,9 +85,8 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
 
   const { entityFqn: decodedMetricFqn } = useFqn({ type: EntityType.METRIC });
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.METRIC, decodedMetricFqn);
   const { customizedPage, isLoading } = useCustomPages(PageType.Metric);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
   const [isAssetModalOpen, setIsAssetModalOpen] = useState(false);
@@ -204,29 +197,6 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
     return onMetricUpdate(updatedMetricDetails, 'tags');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.METRIC, decodedMetricFqn, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedMetricFqn) {
-      fetchEntityTaskCountsInto(decodedMetricFqn, setFeedCount);
-    }
-  }, [decodedMetricFqn]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedMetricFqn) {
-      fetchEntityActivityCountInto(
-        EntityType.METRIC,
-        decodedMetricFqn,
-        setFeedCount
-      );
-    }
-  }, [decodedMetricFqn]);
-
   // A soft-deleted metric stays on this page, so it is shown as deleted as soon as the delete
   // job is accepted. If the job then fails, fetchMetricDetails restores the server's state.
   const afterDeleteAction = useCallback(
@@ -288,11 +258,6 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
     }
   }, [refreshAssets, activeTab, decodedMetricFqn]);
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [metricPermissions, decodedMetricFqn]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
     const tabs = metricDetailsClassBase.getMetricDetailPageTabs({
@@ -320,6 +285,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
       EntityTabs.OVERVIEW
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     metricDetails,
@@ -363,7 +329,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={onUpdateMetricDetails}
+            afterEntityUpdateAction={onUpdateMetricDetails}
             dataAsset={metricDetails}
             entityType={EntityType.METRIC}
             hardDeleteMessagePostFix={` ${t(
@@ -451,6 +417,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
       {isAssetModalOpen && (
         <AssetSelectionModal
           open
+          useQueryPost
           entityFqn={decodedMetricFqn}
           queryFilter={assetSelectionQueryFilter}
           type={AssetsOfEntity.METRIC}

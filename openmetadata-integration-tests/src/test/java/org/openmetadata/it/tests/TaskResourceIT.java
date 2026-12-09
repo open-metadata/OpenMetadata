@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -47,6 +49,8 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateAPICollection;
 import org.openmetadata.schema.api.data.CreateAPIEndpoint;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -63,6 +67,7 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.Bot;
+import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.APIEndpoint;
 import org.openmetadata.schema.entity.data.Container;
@@ -89,6 +94,7 @@ import org.openmetadata.schema.type.APIRequestMethod;
 import org.openmetadata.schema.type.APISchema;
 import org.openmetadata.schema.type.BulkTaskOperationParams;
 import org.openmetadata.schema.type.BulkTaskOperationResult;
+import org.openmetadata.schema.type.BulkTaskOperationResultItem;
 import org.openmetadata.schema.type.BulkTaskOperationType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -136,12 +142,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
   private static final String REQUESTED_DESCRIPTION = "Description requested by the creator";
 
-  private static String entityLink(String entityType, String entityFqn) {
+  static String entityLink(String entityType, String entityFqn) {
     return String.format("<#E::%s::%s>", entityType, entityFqn);
   }
 
   public TaskResourceIT() {
     supportsEntityStatus = false;
+    supportsRestore = false;
     supportsFollowers = false;
     supportsTags = true;
     supportsDomains = false;
@@ -699,6 +706,258 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertEquals(createdTask.getTaskId(), fetchedTask.getTaskId());
   }
 
+  @Test
+  void testEveryBuiltInCategoryCreatesAnOpenTask(TestNamespace ns) {
+    record Kind(TaskCategory category, TaskEntityType type, Object payload) {}
+    DataAccessRequestPayload darPayload =
+        new DataAccessRequestPayload()
+            .withAccessType(DataAccessType.FullAccess)
+            .withReason("integration-test")
+            .withExpirationDate(System.currentTimeMillis() + 14L * 24 * 60 * 60 * 1000);
+    List<Kind> kinds =
+        List.of(
+            new Kind(TaskCategory.Approval, TaskEntityType.GlossaryApproval, null),
+            new Kind(TaskCategory.DataAccess, TaskEntityType.DataAccessRequest, darPayload),
+            new Kind(TaskCategory.MetadataUpdate, TaskEntityType.DescriptionUpdate, null),
+            new Kind(TaskCategory.Incident, TaskEntityType.IncidentResolution, null),
+            new Kind(TaskCategory.Review, TaskEntityType.DataQualityReview, null));
+
+    for (Kind kind : kinds) {
+      Task task =
+          createEntity(
+              new CreateTask()
+                  .withName(ns.prefix("category-" + kind.category().value()))
+                  .withCategory(kind.category())
+                  .withType(kind.type())
+                  .withPayload(kind.payload()));
+
+      assertEquals(kind.category(), task.getCategory());
+      assertEquals(kind.type(), task.getType());
+      assertEquals(TaskEntityStatus.Open, task.getStatus());
+      assertTrue(task.getTaskId().matches("TASK-\\d+"), task.getTaskId());
+    }
+  }
+
+  @Test
+  void testEveryPriorityLevelIsKept(TestNamespace ns) {
+    for (TaskPriority priority : TaskPriority.values()) {
+      Task task =
+          createEntity(
+              new CreateTask()
+                  .withName(ns.prefix("priority-" + priority.value()))
+                  .withCategory(TaskCategory.MetadataUpdate)
+                  .withType(TaskEntityType.TierUpdate)
+                  .withPriority(priority));
+
+      assertEquals(priority, task.getPriority());
+      assertEquals(priority, getEntity(task.getId().toString()).getPriority());
+    }
+  }
+
+  @Test
+  void testTaskIdsIncreaseInCreationOrder(TestNamespace ns) {
+    Task first =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("sequence-1"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate));
+    Task second =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("sequence-2"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate));
+
+    assertTrue(
+        Long.parseLong(second.getTaskId().substring(5))
+            > Long.parseLong(first.getTaskId().substring(5)),
+        first.getTaskId() + " then " + second.getTaskId());
+  }
+
+  @Test
+  void testRejectingADataAccessRequestMarksItRejected(TestNamespace ns) {
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("dar-reject"))
+                .withCategory(TaskCategory.DataAccess)
+                .withType(TaskEntityType.DataAccessRequest)
+                .withPayload(
+                    new DataAccessRequestPayload()
+                        .withAccessType(DataAccessType.FullAccess)
+                        .withReason("integration-test")
+                        .withExpirationDate(
+                            System.currentTimeMillis() + 14L * 24 * 60 * 60 * 1000)));
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Insufficient justification provided"));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    assertEquals(
+        TaskEntityStatus.Rejected,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+  }
+
+  @Test
+  void testIncidentTaskIsReadByIdAndTaskIdUntilDeleted(TestNamespace ns) {
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("incident-crud"))
+                .withDescription("Initial description")
+                .withCategory(TaskCategory.Incident)
+                .withType(TaskEntityType.IncidentResolution)
+                .withPriority(TaskPriority.Low));
+    String id = task.getId().toString();
+
+    assertEquals("Initial description", task.getDescription());
+    assertEquals(task.getId(), getEntity(id).getId());
+    assertEquals(task.getId(), getEntityByName(task.getTaskId()).getId());
+
+    SdkClients.adminClient().tasks().delete(id);
+
+    assertThrows(ApiException.class, () -> getEntity(id));
+  }
+
+  @Test
+  void testResolvingAClosedTaskLeavesItCancelled(TestNamespace ns) {
+    Table table = createTableWithDomainAndOwners(ns, null, List.of());
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("closed-then-resolved"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Trying to resolve closed task")));
+    String id = task.getId().toString();
+    assertEquals(
+        TaskEntityStatus.Cancelled,
+        SdkClients.adminClient().tasks().close(id, "Closing for test").getStatus());
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .tasks()
+                .resolve(
+                    id,
+                    new ResolveTask()
+                        .withResolutionType(TaskResolutionType.Approved)
+                        .withNewValue("Trying to resolve closed task")));
+
+    assertEquals(TaskEntityStatus.Cancelled, getEntity(id).getStatus());
+    assertNotEquals(
+        "Trying to resolve closed task",
+        SdkClients.adminClient().tables().get(table.getId().toString()).getDescription());
+  }
+
+  @Test
+  void testOwnerAssigneeResolvesDescriptionTask(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("owner-resolves"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Description approved by owner")));
+
+    Task resolved =
+        SdkClients.user1Client()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue("Description approved by owner"));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(
+        "Description approved by owner",
+        SdkClients.adminClient().tables().get(table.getId().toString()).getDescription());
+  }
+
+  @Test
+  void testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask(TestNamespace ns) {
+    Table table = createTableWithDomainAndOwners(ns, null, List.of());
+    User assignee =
+        createUserDenied(
+            "noedit",
+            List.of(
+                org.openmetadata.schema.type.MetadataOperation.EDIT_ALL,
+                org.openmetadata.schema.type.MetadataOperation.EDIT_DESCRIPTION,
+                org.openmetadata.schema.type.MetadataOperation.EDIT_TAGS));
+    OpenMetadataClient client =
+        SdkClients.createClient(assignee.getEmail(), assignee.getEmail(), new String[] {});
+    String about = entityLink("table", table.getFullyQualifiedName());
+    Task descriptionTask =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("noedit-description"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(about)
+                .withAssignees(List.of(assignee.getName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Suggested description text")));
+    Task tagTask =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("noedit-tags"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate)
+                .withAbout(about)
+                .withAssignees(List.of(assignee.getName()))
+                .withPayload(
+                    Map.of(
+                        "tagsToAdd",
+                        List.of(
+                            new TagLabel()
+                                .withTagFQN("PII.Sensitive")
+                                .withSource(TagLabel.TagSource.CLASSIFICATION)
+                                .withLabelType(TagLabel.LabelType.MANUAL)
+                                .withState(TagLabel.State.CONFIRMED)),
+                        "operation",
+                        "Add",
+                        "currentTags",
+                        List.of())));
+
+    for (Task task : List.of(descriptionTask, tagTask)) {
+      assertThrows(
+          ForbiddenException.class,
+          () ->
+              client
+                  .tasks()
+                  .resolve(
+                      task.getId().toString(),
+                      new ResolveTask().withResolutionType(TaskResolutionType.Approved)),
+          task.getType() + " task");
+      assertEquals(TaskEntityStatus.Open, getEntity(task.getId().toString()).getStatus());
+    }
+  }
+
   // ==================== Permission Tests ====================
 
   @Test
@@ -1217,6 +1476,43 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testAssignedEndpointListsTasksAssignedToTheCallersTeam(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Task task =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("assigned-to-team"))
+                    .withCategory(TaskCategory.Approval)
+                    .withType(TaskEntityType.GlossaryApproval)
+                    .withAssignees(List.of(shared.TEAM11.getFullyQualifiedName())));
+
+    // USER1 is in TEAM11; USER2 is in TEAM21. A wide page, as other tests share both users.
+    Awaitility.await("TEAM11's task is assigned to its member")
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    SdkClients.user1Client()
+                        .tasks()
+                        .listAssigned(null, null, null, null, 1000)
+                        .getData()
+                        .stream()
+                        .anyMatch(t -> t.getId().equals(task.getId())),
+                    "a member of the assigned team should list the task as assigned"));
+    assertFalse(
+        SdkClients.user2Client()
+            .tasks()
+            .listAssigned(null, null, null, null, 1000)
+            .getData()
+            .stream()
+            .anyMatch(t -> t.getId().equals(task.getId())),
+        "a user outside the assigned team should not list the task as assigned");
+  }
+
+  @Test
   void testCreatedEndpointReturnsUserTasks(TestNamespace ns) {
     CreateTask request =
         new CreateTask()
@@ -1380,6 +1676,230 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertFalse(
         cancelledCreated.getData().stream().anyMatch(t -> t.getId().equals(openTask.getId())),
         "Cancelled created tasks should not include open task");
+  }
+
+  @Test
+  void testListReturnsEachTasksReviewersAndDomainsAsAGetByIdDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Domain domainA = createDomain(ns, "bulk-fields-domain-a");
+    Domain domainB = createDomain(ns, "bulk-fields-domain-b");
+    Table tableInDomainA =
+        createTableWithDomainAndOwners(ns, domainA.getEntityReference(), List.of(shared.USER1_REF));
+    Table tableInDomainB =
+        createTableWithDomainAndOwners(ns, domainB.getEntityReference(), List.of(shared.USER1_REF));
+    Task taskA =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-a", tableInDomainA)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(shared.USER2.getFullyQualifiedName())));
+    Task taskB =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-b", tableInDomainB)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(shared.USER3.getFullyQualifiedName())));
+    String goneName = "bulkgone" + UUID.randomUUID().toString().substring(0, 8);
+    User gone =
+        SdkClients.adminClient()
+            .users()
+            .create(new CreateUser().withName(goneName).withEmail(goneName + "@test.om.org"));
+    Task taskWithDeletedReviewer =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-gone", tableInDomainA)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(gone.getFullyQualifiedName())));
+    Task taskWithoutReviewer =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-none", tableInDomainB)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName())));
+    SdkClients.adminClient().users().delete(gone.getId());
+
+    ListResponse<Task> listed =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(
+                null,
+                "open",
+                domainA.getFullyQualifiedName() + "," + domainB.getFullyQualifiedName(),
+                "reviewers,domains");
+
+    Task listedA = taskIn(listed, taskA);
+    Task listedB = taskIn(listed, taskB);
+    Task listedGone = taskIn(listed, taskWithDeletedReviewer);
+    Task listedNone = taskIn(listed, taskWithoutReviewer);
+    assertEquals(
+        List.of(goneName),
+        listedGone.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(Boolean.TRUE),
+        listedGone.getReviewers().stream().map(EntityReference::getDeleted).toList());
+    assertEquals(List.of(), listedNone.getReviewers());
+    assertEquals(
+        List.of(shared.USER2.getName()),
+        listedA.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(domainA.getFullyQualifiedName()),
+        listedA.getDomains().stream().map(EntityReference::getFullyQualifiedName).toList());
+    assertEquals(
+        List.of(shared.USER3.getName()),
+        listedB.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(domainB.getFullyQualifiedName()),
+        listedB.getDomains().stream().map(EntityReference::getFullyQualifiedName).toList());
+    for (Task listedTask : List.of(listedA, listedB, listedGone, listedNone)) {
+      Task byId =
+          SdkClients.adminClient().tasks().get(listedTask.getId().toString(), "reviewers,domains");
+      assertEquals(
+          byId.getReviewers().stream().map(EntityReference::getName).toList(),
+          listedTask.getReviewers().stream().map(EntityReference::getName).toList());
+      assertEquals(
+          byId.getReviewers().stream().map(EntityReference::getDeleted).toList(),
+          listedTask.getReviewers().stream().map(EntityReference::getDeleted).toList());
+      assertEquals(
+          byId.getDomains().stream().map(EntityReference::getName).toList(),
+          listedTask.getDomains().stream().map(EntityReference::getName).toList());
+    }
+  }
+
+  @Test
+  void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    String assignee = shared.USER1.getFullyQualifiedName();
+    List<Domain> domains =
+        Stream.of("e", "d", "c", "b", "a")
+            .map(letter -> createDomain(ns, "order-" + letter))
+            .toList();
+    Domain firstDomain = domains.getFirst();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String aboutName = "orderabout" + suffix;
+    User about =
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(aboutName)
+                    .withEmail(aboutName + "@test.om.org")
+                    .withDomains(domains.stream().map(Domain::getFullyQualifiedName).toList()));
+    List<String> reviewersCreated =
+        Stream.of("f", "e", "d", "c", "b", "a")
+            .map(letter -> "orderrev" + letter + suffix)
+            .toList();
+    List<String> reviewersInOrder =
+        List.of(
+            "orderreva" + suffix,
+            "orderrevb" + suffix,
+            "orderrevc" + suffix,
+            "orderrevd" + suffix,
+            "orderreve" + suffix,
+            "orderrevf" + suffix);
+    for (String name : reviewersCreated) {
+      SdkClients.adminClient()
+          .users()
+          .create(new CreateUser().withName(name).withEmail(name + "@test.om.org"));
+    }
+    Table inDomainZ =
+        createTableWithDomainAndOwners(
+            ns, firstDomain.getEntityReference(), List.of(shared.USER1_REF));
+    Table withoutDomain = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    Task aboutUser =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-user", inDomainZ)
+                    .withAbout(entityLink("user", about.getFullyQualifiedName()))
+                    .withAssignees(List.of(assignee)));
+    Task twoReviewers =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-reviewers", inDomainZ)
+                    .withAssignees(List.of(assignee))
+                    .withReviewers(reviewersCreated));
+    Task noDomain =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-none", withoutDomain)
+                    .withAssignees(List.of(assignee)));
+    String filter =
+        domains.stream().map(Domain::getFullyQualifiedName).collect(Collectors.joining(","));
+
+    ListResponse<Task> assigned =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(null, "open", filter, "reviewers,domains", 1000);
+    ListResponse<Task> assignedUnfiltered =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(null, "open", null, "reviewers,domains", 1000);
+    ListResponse<Task> created =
+        SdkClients.adminClient()
+            .tasks()
+            .listCreated(null, "open", filter, "reviewers,domains", 1000);
+    ListResponse<Task> owned =
+        SdkClients.user1Client().tasks().listOwned(null, "open", filter, "reviewers,domains");
+
+    List<String> domainsOfUser = domains.reversed().stream().map(Domain::getName).toList();
+    for (ListResponse<Task> listed : List.of(assigned, created)) {
+      assertEquals(domainsOfUser, namesOf(taskIn(listed, aboutUser).getDomains()));
+      assertEquals(reviewersInOrder, namesOf(taskIn(listed, twoReviewers).getReviewers()));
+    }
+    assertEquals(reviewersInOrder, namesOf(taskIn(owned, twoReviewers).getReviewers()));
+    assertEquals(List.of(), taskIn(assignedUnfiltered, noDomain).getDomains());
+    assertEquals(List.of(), taskIn(assignedUnfiltered, noDomain).getReviewers());
+    for (Task listedTask :
+        List.of(
+            taskIn(assigned, aboutUser),
+            taskIn(assigned, twoReviewers),
+            taskIn(created, aboutUser),
+            taskIn(created, twoReviewers),
+            taskIn(assignedUnfiltered, noDomain))) {
+      Task byId =
+          SdkClients.adminClient().tasks().get(listedTask.getId().toString(), "reviewers,domains");
+      assertEquals(namesOf(byId.getDomains()), namesOf(listedTask.getDomains()));
+      assertEquals(namesOf(byId.getReviewers()), namesOf(listedTask.getReviewers()));
+    }
+    assertEquals(
+        domainsOfUser,
+        namesOf(
+            SdkClients.adminClient()
+                .tasks()
+                .get(aboutUser.getId().toString(), "domains")
+                .getDomains()));
+    ListResponse<Task> domainsOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", about.getFullyQualifiedName(), "fields", "domains"));
+    assertEquals(
+        List.of("order-a", "order-b", "order-c", "order-d", "order-e").stream()
+            .map(ns::prefix)
+            .toList(),
+        namesOf(taskIn(domainsOnly, aboutUser).getDomains()));
+    ListResponse<Task> reviewersOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", inDomainZ.getFullyQualifiedName(), "fields", "reviewers"));
+    assertEquals(reviewersInOrder, namesOf(taskIn(reviewersOnly, twoReviewers).getReviewers()));
+  }
+
+  private static List<String> namesOf(List<EntityReference> references) {
+    return references == null ? null : references.stream().map(EntityReference::getName).toList();
+  }
+
+  private static Task taskIn(ListResponse<Task> listed, Task wanted) {
+    return listed.getData().stream()
+        .filter(task -> task.getId().equals(wanted.getId()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("task " + wanted.getName() + " is not in the list"));
   }
 
   @Test
@@ -1721,6 +2241,65 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(
         blockedDomainFilter.getData().isEmpty(),
         "Domain-only user should not get tasks when filtering by an inaccessible domain");
+  }
+
+  @Test
+  void testAdminListsTasksAboutAssetsOfEveryDomain(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    for (String domainName : List.of("admin-tasks-a", "admin-tasks-b")) {
+      Domain domain = createDomain(ns, domainName);
+      Table table =
+          createTableWithDomainAndOwners(
+              ns, domain.getEntityReference(), List.of(shared.USER1_REF));
+      Task task = createTaskAboutTable(ns, domainName, table);
+
+      ListParams params = new ListParams();
+      params.addFilter("aboutEntity", table.getFullyQualifiedName());
+      assertTrue(
+          SdkClients.adminClient().tasks().list(params).getData().stream()
+              .anyMatch(t -> t.getId().equals(task.getId())),
+          "Admin should list the task about a table in " + domain.getName());
+    }
+  }
+
+  @Test
+  void testDomainOnlyUserWithoutDomainsCannotListRequestedDomainTasks(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Domain requestedDomain = createDomain(ns, "domain-only-requested");
+    Table requestedTable =
+        createTableWithDomainAndOwners(
+            ns, requestedDomain.getEntityReference(), List.of(shared.USER1_REF));
+    Task requestedTask = createTaskAboutTable(ns, "domain-only-requested", requestedTable);
+    OpenMetadataClient domainOnlyClient = createDomainOnlyTaskUserClient(ns, List.of());
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> domainOnlyClient.tasks().get(requestedTask.getId().toString()));
+
+    ListResponse<Task> unfilteredTasks =
+        domainOnlyClient
+            .tasks()
+            .listWithFilters(Map.of("limit", "1000", "fields", "domains,about"));
+    assertTrue(
+        unfilteredTasks.getData().isEmpty(),
+        "Domain-only user without domains should not list tasks");
+
+    ListResponse<Task> requestedDomainTasks =
+        domainOnlyClient
+            .tasks()
+            .listWithFilters(
+                Map.of(
+                    "limit",
+                    "1000",
+                    "domain",
+                    requestedDomain.getFullyQualifiedName(),
+                    "fields",
+                    "domains,about,payload,assignees,createdBy"));
+
+    assertTrue(
+        requestedDomainTasks.getData().isEmpty(),
+        "Requested domain must not replace the user's no-domain restriction");
+    assertEquals(0, requestedDomainTasks.getTotal());
   }
 
   @Test
@@ -2414,6 +2993,63 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testListPagesRecentTaskUpdates(TestNamespace ns) throws Exception {
+    final Domain domain = createDomain(ns, "task-update-order-domain");
+    final Table table = createTableWithDomainAndOwners(ns, domain.getEntityReference(), List.of());
+    final Task stale = createTaskWithDisplayName(ns, "stale", table, "Stale task");
+    final Task first = createTaskWithDisplayName(ns, "first", table, "Recent task first");
+    final Task second = createTaskWithDisplayName(ns, "second", table, "Recent task second");
+    for (Task task : List.of(stale, first, second)) {
+      awaitTaskReadyForWorkflowResolution(task.getId());
+    }
+    final long updatedSince =
+        SdkClients.adminClient().tasks().get(stale.getId().toString()).getUpdatedAt() + 1;
+    Task secondUpdated =
+        SdkClients.adminClient().tasks().addComment(second.getId().toString(), "Recent comment");
+    Task firstUpdated =
+        SdkClients.adminClient()
+            .tasks()
+            .addComment(first.getId().toString(), "New comment on older task");
+    List<UUID> expected =
+        List.of(firstUpdated, secondUpdated).stream()
+            .sorted(
+                Comparator.comparing(Task::getUpdatedAt)
+                    .thenComparing(task -> task.getId().toString())
+                    .reversed())
+            .map(Task::getId)
+            .toList();
+
+    for (String query : List.of("", "Recent task")) {
+      RequestOptions.Builder options =
+          RequestOptions.builder()
+              .queryParam("aboutEntity", table.getFullyQualifiedName())
+              .queryParam("sortBy", "updatedAt")
+              .queryParam("updatedSince", Long.toString(updatedSince))
+              .queryParam("limit", "1");
+      if (!query.isEmpty()) {
+        options.queryParam("q", query);
+      }
+      RequestOptions baseOptions = options.build();
+      JsonNode latest = taskListPage("/v1/tasks", baseOptions);
+      assertEquals(List.of(expected.getFirst()), pageIds(latest));
+      assertEquals(2, latest.path("paging").path("total").asInt());
+      JsonNode next =
+          taskListPage(
+              "/v1/tasks",
+              options.queryParam("after", latest.path("paging").path("after").asText()).build());
+      assertEquals(List.of(expected.getLast()), pageIds(next));
+      JsonNode back =
+          taskListPage(
+              "/v1/tasks",
+              RequestOptions.builder()
+                  .queryParams(baseOptions.getQueryParams())
+                  .queryParam("before", next.path("paging").path("before").asText())
+                  .build());
+      assertEquals(pageIds(latest), pageIds(back));
+    }
+  }
+
+  @Test
   void testListSearchPagesNewestFirstBothWays(TestNamespace ns) throws Exception {
     final Domain domain = createDomain(ns, "list-search-order-domain");
     final Table table = createTableWithDomainAndOwners(ns, domain.getEntityReference(), List.of());
@@ -2650,9 +3286,9 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
             () ->
                 SdkClients.adminClient()
                     .tasks()
-                    .create(tagTaskRequest(ns, "unknown-field", table, "columns.no_such_column")));
-    assertTrue(
-        unknownField.getMessage().contains("is not a tagged field"), unknownField.getMessage());
+                    .create(
+                        tagTaskRequest(ns, "unknown-field", table, "columns.no_such_column.tags")));
+    assertTrue(unknownField.getMessage().contains("names no field"), unknownField.getMessage());
 
     Task task =
         SdkClients.adminClient()
@@ -2674,8 +3310,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                     .resolve(
                         task.getId().toString(),
                         new ResolveTask().withResolutionType(TaskResolutionType.Approved)));
-    assertTrue(
-        removedField.getMessage().contains("is not a tagged field"), removedField.getMessage());
+    assertTrue(removedField.getMessage().contains("names no field"), removedField.getMessage());
     assertEquals(
         TaskEntityStatus.Open,
         SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
@@ -2689,6 +3324,216 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                     .withResolutionType(TaskResolutionType.Rejected)
                     .withComment("The column is gone"));
     assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+  }
+
+  /**
+   * The UI approves a TagUpdate with newValue set to the previewed final list (currentTags minus
+   * tagsToRemove plus tagsToAdd). A Replace inside a mutually exclusive classification must leave
+   * only the new tag on the column.
+   */
+  @Test
+  void testApproveColumnTagReplaceWithNewValueLeavesOnlyTheNewTag(TestNamespace ns) {
+    List<TagLabel> tags = createClassificationTags(ns, "replace-me", true, "a", "b");
+    TagLabel original = tags.get(0);
+    TagLabel replacement = tags.get(1);
+    Table table = createTableWithFirstColumnTags(ns, List.of(original));
+    String fieldPath = "columns.%s.tags".formatted(table.getColumns().get(0).getName());
+
+    Map<String, Object> payload =
+        tagUpdatePayload(
+            fieldPath, "Replace", List.of(original), List.of(replacement), List.of(original));
+    Task resolved = approveTagUpdateAsTheUiDoes(ns, "tag-replace", table, payload, replacement);
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(
+        List.of(replacement.getTagFQN()),
+        firstColumnTagFqns(table),
+        "Replace must swap the tag, not add next to it");
+  }
+
+  /**
+   * The column's tag was swapped for another tag of the same mutually exclusive classification
+   * after the task was filed. Approving the task applies the reviewer's tag in its place instead of
+   * failing on the conflict.
+   */
+  @Test
+  void testApproveColumnTagReplaceAfterAConcurrentSwapAppliesTheApprovedTag(TestNamespace ns) {
+    List<TagLabel> tags = createClassificationTags(ns, "swap-me", true, "a", "b", "c");
+    TagLabel original = tags.get(0);
+    TagLabel replacement = tags.get(1);
+    TagLabel swappedIn = tags.get(2);
+    Table table = createTableWithFirstColumnTags(ns, List.of(original));
+    String fieldPath = "columns.%s.tags".formatted(table.getColumns().get(0).getName());
+
+    Map<String, Object> payload =
+        tagUpdatePayload(
+            fieldPath, "Replace", List.of(original), List.of(replacement), List.of(original));
+    Task task = createTagUpdateTask(ns, "tag-swap", table, payload);
+    setFirstColumnTags(table, List.of(swappedIn));
+    Task resolved = resolveAsTheUiDoes(task, payload, replacement);
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(List.of(replacement.getTagFQN()), firstColumnTagFqns(table));
+  }
+
+  /**
+   * A Remove approved from the UI must drop the removed tag, and a tag added to the column after
+   * the task was filed is not the reviewer's to drop.
+   */
+  @Test
+  void testApproveColumnTagRemoveWithNewValueDropsOnlyTheRemovedTag(TestNamespace ns) {
+    List<TagLabel> tags = createClassificationTags(ns, "remove", false, "kept", "dropped", "later");
+    TagLabel kept = tags.get(0);
+    TagLabel dropped = tags.get(1);
+    TagLabel addedLater = tags.get(2);
+    Table table = createTableWithFirstColumnTags(ns, List.of(kept, dropped));
+    String fieldPath = "columns.%s.tags".formatted(table.getColumns().get(0).getName());
+
+    Map<String, Object> payload =
+        tagUpdatePayload(fieldPath, "Remove", List.of(kept, dropped), List.of(), List.of(dropped));
+    Task task = createTagUpdateTask(ns, "tag-remove", table, payload);
+    setFirstColumnTags(table, List.of(kept, dropped, addedLater));
+    Task resolved = resolveAsTheUiDoes(task, payload, kept);
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(
+        List.of(kept.getTagFQN(), addedLater.getTagFQN()),
+        firstColumnTagFqns(table),
+        "Remove must drop the removed tag and keep the tag added after the task");
+  }
+
+  /**
+   * A task filed through the API without a currentTags snapshot records nothing the reviewer saw,
+   * so resolving it with newValue adds the approved tags and leaves the column's other tags alone.
+   */
+  @Test
+  void testApproveColumnTagAddWithoutSnapshotKeepsTheColumnsOtherTags(TestNamespace ns) {
+    List<TagLabel> tags = createClassificationTags(ns, "no-snapshot", false, "x", "y", "z");
+    Table table = createTableWithFirstColumnTags(ns, List.of(tags.get(0), tags.get(1)));
+    String fieldPath = "columns.%s.tags".formatted(table.getColumns().get(0).getName());
+
+    Task task =
+        createTagUpdateTask(
+            ns,
+            "tag-no-snapshot",
+            table,
+            Map.of("fieldPath", fieldPath, "operation", "Add", "tagsToAdd", List.of(tags.get(2))));
+    Task resolved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(tags.get(2)))));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(
+        tags.stream().map(TagLabel::getTagFQN).sorted().toList(), firstColumnTagFqns(table));
+  }
+
+  private static List<TagLabel> createClassificationTags(
+      TestNamespace ns, String name, boolean mutuallyExclusive, String... tagNames) {
+    Classification classification =
+        SdkClients.adminClient()
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.prefix(name))
+                    .withDescription("TagUpdate resolution test classification")
+                    .withMutuallyExclusive(mutuallyExclusive));
+    return Arrays.stream(tagNames)
+        .map(
+            tagName ->
+                SdkClients.adminClient()
+                    .tags()
+                    .create(
+                        new CreateTag()
+                            .withName(tagName)
+                            .withDescription("TagUpdate resolution test tag")
+                            .withClassification(classification.getName())))
+        .map(
+            tag ->
+                new TagLabel()
+                    .withTagFQN(tag.getFullyQualifiedName())
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL)
+                    .withState(TagLabel.State.CONFIRMED))
+        .toList();
+  }
+
+  private static Table createTableWithFirstColumnTags(TestNamespace ns, List<TagLabel> tags) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createWithColumns(ns, schema.getFullyQualifiedName());
+    setFirstColumnTags(table, tags);
+    return table;
+  }
+
+  private static void setFirstColumnTags(Table table, List<TagLabel> tags) {
+    String patch =
+        "[{\"op\":\"add\",\"path\":\"/columns/0/tags\",\"value\":%s}]"
+            .formatted(JsonUtils.pojoToJson(tags));
+    SdkClients.adminClient().tables().patch(table.getId().toString(), JsonUtils.readTree(patch));
+  }
+
+  private static Map<String, Object> tagUpdatePayload(
+      String fieldPath,
+      String operation,
+      List<TagLabel> currentTags,
+      List<TagLabel> tagsToAdd,
+      List<TagLabel> tagsToRemove) {
+    return Map.of(
+        "fieldPath", fieldPath,
+        "operation", operation,
+        "currentTags", currentTags,
+        "tagsToAdd", tagsToAdd,
+        "tagsToRemove", tagsToRemove);
+  }
+
+  private static Task createTagUpdateTask(
+      TestNamespace ns, String name, Table table, Map<String, Object> payload) {
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(ns.prefix(name))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withPayload(payload));
+  }
+
+  private static Task approveTagUpdateAsTheUiDoes(
+      TestNamespace ns,
+      String name,
+      Table table,
+      Map<String, Object> payload,
+      TagLabel... finalTags) {
+    return resolveAsTheUiDoes(createTagUpdateTask(ns, name, table, payload), payload, finalTags);
+  }
+
+  // The UI resolves with the payload and newValue = the previewed final list
+  // (TaskFormSchemaUtils.mergeResolutionTags).
+  private static Task resolveAsTheUiDoes(
+      Task task, Map<String, Object> payload, TagLabel... finalTags) {
+    return SdkClients.adminClient()
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Approved)
+                .withNewValue(JsonUtils.pojoToJson(List.of(finalTags)))
+                .withPayload(JsonUtils.convertValue(payload, Payload.class)));
+  }
+
+  private static List<String> firstColumnTagFqns(Table table) {
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "columns,tags");
+    return listOrEmpty(updated.getColumns().get(0).getTags()).stream()
+        .map(TagLabel::getTagFQN)
+        .sorted()
+        .toList();
   }
 
   private static CreateTask tagTaskRequest(
@@ -3678,6 +4523,56 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   // ==================== TierUpdate Task Tests ====================
+
+  @Test
+  void testRejectTierUpdateTaskDoesNotApplyTier(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+
+    TierUpdatePayload payload =
+        new TierUpdatePayload()
+            .withNewTier(
+                new TagLabel()
+                    .withTagFQN("Tier.Tier2")
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL)
+                    .withState(TagLabel.State.CONFIRMED)
+                    .withName("Tier2"))
+            .withReason("Should not be applied");
+
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("tier-update-reject"))
+            .withDescription("Tier update to be rejected")
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.TierUpdate)
+            .withAbout(entityLink("table", table.getFullyQualifiedName()))
+            .withPayload(payload);
+
+    Task task = SdkClients.adminClient().tasks().create(request);
+    awaitTaskReadyForWorkflowResolution(task.getId());
+
+    Task resolvedTask =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Rejected - keep the current tier"));
+
+    assertEquals(TaskEntityStatus.Rejected, resolvedTask.getStatus());
+
+    Table updatedTable =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "tags");
+
+    assertFalse(
+        updatedTable.getTags() != null
+            && updatedTable.getTags().stream()
+                .anyMatch(tag -> "Tier.Tier2".equals(tag.getTagFQN())),
+        "Table should NOT have Tier2 after rejection: " + updatedTable.getTags());
+  }
 
   @Test
   void testResolveTierUpdateTaskReplacesTierAndRecordsChange(TestNamespace ns) {
@@ -4825,6 +5720,11 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
   private OpenMetadataClient createDomainOnlyTaskUserClient(
       TestNamespace ns, Domain allowedDomain) {
+    return createDomainOnlyTaskUserClient(ns, List.of(allowedDomain.getFullyQualifiedName()));
+  }
+
+  private OpenMetadataClient createDomainOnlyTaskUserClient(
+      TestNamespace ns, List<String> domains) {
     Role domainOnlyRole = SdkClients.adminClient().roles().getByName("DomainOnlyAccessRole");
     Role elevatedRole = getElevatedRoleForTaskTests();
     String userName = "domtask_" + UUID.randomUUID().toString().substring(0, 8);
@@ -4835,7 +5735,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
             .withName(userName)
             .withEmail(email)
             .withDescription("Domain-only task test user")
-            .withDomains(List.of(allowedDomain.getFullyQualifiedName()))
+            .withDomains(domains)
             .withRoles(List.of(domainOnlyRole.getId(), elevatedRole.getId()));
 
     SdkClients.adminClient().users().create(request);
@@ -4970,6 +5870,148 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "description");
     assertEquals(suggestedDescription, updatedTable.getDescription());
     assertOneUpdateBy("admin", "table", table.getFullyQualifiedName(), appliedAt);
+  }
+
+  @Test
+  void testApprovingAColumnTagSuggestionTagsTheColumn(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String column = table.getColumns().get(0).getName();
+
+    Task task =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/tasks",
+                Map.of(
+                    "name", ns.prefix("column-tag-suggestion"),
+                    "category", TaskCategory.MetadataUpdate.value(),
+                    "type", TaskEntityType.Suggestion.value(),
+                    "about", entityLink("table", table.getFullyQualifiedName()),
+                    "payload",
+                        Map.of(
+                            "source",
+                            "Agent",
+                            "suggestionType",
+                            "Tag",
+                            "fieldPath",
+                            "columns." + column + ".tags",
+                            "suggestedValue",
+                            "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\","
+                                + "\"labelType\":\"Generated\",\"state\":\"Suggested\"}]")),
+                Task.class);
+    awaitTaskReadyForWorkflowResolution(task.getId());
+
+    Task resolved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "columns,tags");
+    assertEquals(
+        List.of("PII.Sensitive"),
+        listOrEmpty(updated.getColumns().get(0).getTags()).stream()
+            .map(TagLabel::getTagFQN)
+            .toList());
+  }
+
+  @Test
+  void testApplySuggestionEndpointRefusesANonSuggestionTask(TestNamespace ns) {
+    Task task = createDescriptionUpdateTask(ns, "apply-non-suggestion");
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .getHttpClient()
+                .execute(
+                    HttpMethod.PUT,
+                    "/v1/tasks/" + task.getId() + "/suggestion/apply",
+                    null,
+                    Task.class));
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+  }
+
+  @Test
+  void testBulkAssignReplacesTheAssignees(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Task task = createDescriptionUpdateTask(ns, "bulk-assign");
+
+    BulkTaskOperationResult result =
+        runBulk(
+            new BulkTaskOperation()
+                .withTaskIds(List.of(task.getId().toString()))
+                .withOperation(BulkTaskOperationType.Assign)
+                .withParams(
+                    new BulkTaskOperationParams()
+                        .withAssignees(List.of(shared.USER2.getFullyQualifiedName()))));
+
+    assertEquals(1, result.getSuccessful());
+    assertEquals(0, result.getFailed());
+    Task reassigned = SdkClients.adminClient().tasks().get(task.getId().toString(), "assignees");
+    assertEquals(
+        List.of(shared.USER2.getName()),
+        reassigned.getAssignees().stream().map(EntityReference::getName).toList());
+  }
+
+  @Test
+  void testBulkOperationReportsEachTasksOutcome(TestNamespace ns) {
+    Task task = createDescriptionUpdateTask(ns, "bulk-partial");
+    awaitTaskReadyForWorkflowResolution(task.getId());
+    String missing = "00000000-0000-0000-0000-000000000000";
+
+    BulkTaskOperationResult result =
+        runBulk(
+            new BulkTaskOperation()
+                .withTaskIds(List.of(task.getId().toString(), missing))
+                .withOperation(BulkTaskOperationType.Approve));
+
+    assertEquals(2, result.getTotalRequested());
+    assertEquals(1, result.getSuccessful());
+    assertEquals(1, result.getFailed());
+    Map<String, BulkTaskOperationResultItem> byTask =
+        result.getResults().stream()
+            .collect(Collectors.toMap(BulkTaskOperationResultItem::getTaskId, item -> item));
+    assertEquals(
+        BulkTaskOperationResultItem.Status.SUCCESS,
+        byTask.get(task.getId().toString()).getStatus());
+    assertEquals(BulkTaskOperationResultItem.Status.FAILED, byTask.get(missing).getStatus());
+    assertNotNull(byTask.get(missing).getError());
+  }
+
+  /** A description update about a new table, assigned to shared user1. */
+  private Task createDescriptionUpdateTask(TestNamespace ns, String name) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(ns.prefix(name))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withAssignees(List.of(SharedEntities.get().USER1.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withNewDescription("Description from " + name)));
+  }
+
+  private static BulkTaskOperationResult runBulk(BulkTaskOperation operation) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.POST, "/v1/tasks/bulk", operation, BulkTaskOperationResult.class);
   }
 
   @Test
@@ -5422,6 +6464,14 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   private OpenMetadataClient createUserWithDenyCreateTask(String label) {
+    User user =
+        createUserDenied(
+            label, List.of(org.openmetadata.schema.type.MetadataOperation.CREATE_TASK));
+    return SdkClients.createClient(user.getEmail(), user.getEmail(), new String[] {});
+  }
+
+  private User createUserDenied(
+      String label, List<org.openmetadata.schema.type.MetadataOperation> operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String shortId = UUID.randomUUID().toString().substring(0, 8);
     String prefix = label + "_" + shortId;
@@ -5430,13 +6480,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         new org.openmetadata.schema.entity.policies.accessControl.Rule();
     denyRule.setName(prefix + "_deny");
     denyRule.setResources(List.of("All"));
-    denyRule.setOperations(List.of(org.openmetadata.schema.type.MetadataOperation.CREATE_TASK));
+    denyRule.setOperations(operations);
     denyRule.setEffect(org.openmetadata.schema.entity.policies.accessControl.Rule.Effect.DENY);
 
     org.openmetadata.schema.api.policies.CreatePolicy createPolicy =
         new org.openmetadata.schema.api.policies.CreatePolicy()
             .withName(prefix + "_policy")
-            .withDescription("Deny CreateTask for PUT-create IT")
+            .withDescription("Deny " + operations + " for task IT")
             .withRules(List.of(denyRule));
     org.openmetadata.schema.entity.policies.Policy policy = admin.policies().create(createPolicy);
 
@@ -5459,9 +6509,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     createUser.setName(userName);
     createUser.setEmail(userEmail);
     createUser.setTeams(List.of(team.getId()));
-    admin.users().create(createUser);
-
-    return SdkClients.createClient(userEmail, userEmail, new String[] {});
+    return admin.users().create(createUser);
   }
 
   // An approved task's change is the changed entity's own change event, recorded once and by the
@@ -5519,7 +6567,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertEquals(1, entries.size(), "audit log entries of " + entityFqn + ": " + entries);
   }
 
-  private void awaitTaskReadyForWorkflowResolution(UUID taskId) {
+  static void awaitTaskReadyForWorkflowResolution(UUID taskId) {
     Awaitility.await("task workflow materialization for " + taskId)
         .atMost(Duration.ofSeconds(20))
         .pollInterval(Duration.ofMillis(250))

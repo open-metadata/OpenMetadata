@@ -38,6 +38,9 @@ from metadata.generated.schema.entity.services.apiService import (
 from metadata.generated.schema.entity.services.connections.api.openAPISchemaS3 import (
     OpenAPISchemaS3,
 )
+from metadata.generated.schema.entity.services.connections.api.openAPISchemaURL import (
+    OpenAPISchemaURL,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -859,6 +862,16 @@ class TestRest:
         collection.url = None
         assert self.rest_source._generate_endpoint_url(collection, MOCK_SINGLE_ENDPOINT) is None
 
+    def test_endpoint_url_preserves_schema_url_without_documentation(self):
+        schema_url = AnyUrl("https://petstore3.swagger.io/api/v3/openapi.json")
+        connection = self.rest_source.config.serviceConnection.root.config
+        connection.docURL = None
+        connection.openAPISchemaConnection = OpenAPISchemaURL(openAPISchemaURL=schema_url)
+        collection = deepcopy(MOCK_SINGLE_COLLECTION)
+        collection.url = self.rest_source._generate_collection_url("store")
+
+        assert self.rest_source._generate_endpoint_url(collection, MOCK_SINGLE_ENDPOINT) == schema_url
+
     def test_url_helpers_recover_from_errors(self):
         with patch(
             "metadata.ingestion.source.api.rest.metadata.clean_uri",
@@ -1669,6 +1682,49 @@ class TestRest:
 
         assert result is not None
         assert len(result.schemaFields) == 1
+
+    @pytest.mark.parametrize(
+        "media_type",
+        ["*/*", "application/json;charset=UTF-8", "application/hal+json", "text/plain"],
+    )
+    def test_request_and_response_schema_non_json_media_types(self, media_type):
+        """springdoc emits `*/*` by default; other servers use +json or charset params"""
+        self.rest_source.json_response = {
+            "components": {"schemas": {"User": {"properties": {"id": {"type": "string"}}}}}
+        }
+        content = {media_type: {"schema": {"$ref": "#/components/schemas/User"}}}
+        info = {"requestBody": {"content": content}, "responses": {"200": {"content": content}}}
+
+        for result in (
+            self.rest_source._get_request_schema(info),
+            self.rest_source._get_response_schema(info),
+        ):
+            assert result is not None
+            assert [field.name.root for field in result.schemaFields] == ["id"]
+
+    def test_response_schema_prefers_json_over_other_media_types(self):
+        self.rest_source.json_response = {
+            "components": {
+                "schemas": {
+                    "Xml": {"properties": {"xml_field": {"type": "string"}}},
+                    "Json": {"properties": {"json_field": {"type": "string"}}},
+                }
+            }
+        }
+        info = {
+            "responses": {
+                "200": {
+                    "content": {
+                        "application/xml": {"schema": {"$ref": "#/components/schemas/Xml"}},
+                        "application/vnd.api+json": {"schema": {"$ref": "#/components/schemas/Json"}},
+                    }
+                }
+            }
+        }
+
+        result = self.rest_source._get_response_schema(info)
+
+        assert [field.name.root for field in result.schemaFields] == ["json_field"]
 
     def test_convert_parameter_array_no_item_type(self):
         """Test _convert_parameter_to_field handles array without item type"""

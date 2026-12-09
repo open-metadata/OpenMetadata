@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -24,6 +25,10 @@ import java.util.stream.Stream;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.riot.RDFParser;
+import org.apache.jena.vocabulary.OWL;
+import org.apache.jena.vocabulary.RDF;
+import org.apache.jena.vocabulary.RDFS;
+import org.apache.jena.vocabulary.SKOS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -128,6 +133,88 @@ class BundledOntologyPackImportTest {
         previewSkipped, summary.getSkippedStatements().getTotal(), packId + " preview skipped");
     assertFalse(summary.getItems().isEmpty(), packId + " items");
     assertFalse(preview.getChangeSet().getOperations().isEmpty(), packId + " operations");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("packs")
+  void everyDefinitionAPackInstallsStartsWithOneOfItsNamespaces(
+      final String packId, final int members, final int skipped, final int previewSkipped) {
+    final List<String> namespaces = namespacesOf(packId);
+    final var document = NativeOntologyRdfImporter.read(wholePack(packId));
+
+    final List<String> outside =
+        Stream.concat(
+                document.concepts().stream().map(concept -> concept.getIri().toString()),
+                document.properties().stream().map(property -> property.getIri().toString()))
+            .filter(iri -> namespaces.stream().noneMatch(iri::startsWith))
+            .limit(5)
+            .toList();
+
+    assertTrue(outside.isEmpty(), packId + " definitions outside " + namespaces + ": " + outside);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("packs")
+  void everyNamespaceOfAPackStartsAClassOrPropertyItDeclares(
+      final String packId, final int members, final int skipped, final int previewSkipped) {
+    final Model model = wholePack(packId);
+    final List<String> declared =
+        Stream.of(
+                OWL.Class,
+                RDFS.Class,
+                SKOS.Concept,
+                OWL.ObjectProperty,
+                OWL.DatatypeProperty,
+                OWL.AnnotationProperty,
+                RDF.Property)
+            .flatMap(type -> model.listSubjectsWithProperty(RDF.type, type).toList().stream())
+            .filter(subject -> subject.isURIResource())
+            .map(subject -> subject.getURI())
+            .toList();
+
+    for (final String namespace : namespacesOf(packId)) {
+      assertTrue(
+          declared.stream().anyMatch(iri -> iri.startsWith(namespace)),
+          packId + " lists " + namespace + " but declares nothing in it");
+    }
+  }
+
+  private List<String> namespacesOf(final String packId) {
+    final List<String> namespaces =
+        catalog.require(packId).getNamespaces().stream().map(URI::toString).sorted().toList();
+    assertFalse(namespaces.isEmpty(), packId + " namespaces");
+    return namespaces;
+  }
+
+  @Test
+  void aLibraryInstallNamesClassesAfterThePackAndKeepsThePublishersIriAndLabel() {
+    final var selected = loader.select(catalog, "gs1", List.of("gs1-voc"));
+    final var model = new OntologyPackModels(loader).load(selected.modules());
+    final var changeSet =
+        new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix("gs1"))
+            .previewUnbounded(
+                new NativeOntologyRdfImporter.Source(
+                    NativeOntologyImportFormat.fromValue(selected.format()),
+                    NativeOntologyRdfImporter.read(model)),
+                emptyTarget())
+            .getChangeSet();
+    model.close();
+
+    final var product =
+        changeSet.getOperations().stream()
+            .map(operation -> operation.getConcept())
+            .filter(concept -> concept != null)
+            .filter(
+                concept -> "https://ref.gs1.org/voc/Product".equals(concept.getIri().toString()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("gs1-Product", product.getName());
+    assertEquals("Product", product.getDisplayName());
+    assertTrue(
+        changeSet.getOperations().stream()
+            .map(operation -> operation.getConcept())
+            .filter(concept -> concept != null)
+            .allMatch(concept -> concept.getName().startsWith("gs1-")));
   }
 
   private static OntologyWorkingSnapshot.Snapshot emptyTarget() {

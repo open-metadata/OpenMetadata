@@ -21,10 +21,13 @@ import { AxiosError } from 'axios';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import CreatePlaceholder from '../../../../../../components/common/EmptyPlaceholder/CreatePlaceholder';
+import NoSearchResultsPlaceholder from '../../../../../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import Searchbar from '../../../../../../components/common/SearchBarComponent/SearchBar.component';
 import { LIST_PAGE_SIZE_OPTIONS } from '../../../../../../constants/constants';
 import { RelationshipType } from '../../../../../../generated/entity/data/relationshipType';
 import { usePageSizeState } from '../../../../../../hooks/paging/usePageSizeState';
 import { useAnchoredConfirm } from '../../../../../../hooks/popover/useAnchoredConfirm';
+import { filterRelationshipTypes } from '../../../../../../pages/GlossaryTermRelationSettings/RelationshipType.utils';
 import RelationshipTypeTable from '../../../../../../pages/GlossaryTermRelationSettings/RelationshipTypeTable';
 import { getRelationTypeUsageCounts } from '../../../../../../rest/glossaryAPI';
 import {
@@ -69,6 +72,7 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
   const [items, setItems] = useState<RelationshipType[]>([]);
   const [usageCounts, setUsageCounts] = useState<Record<string, number>>({});
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
   const [pageSize, setPageSize] = usePageSizeState();
   const {
     target: deleteTarget,
@@ -101,13 +105,23 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
     void fetchData();
   }, [fetchData]);
 
+  const filteredItems = useMemo(
+    () => filterRelationshipTypes(items, searchText),
+    [items, searchText]
+  );
+
   const visibleItems = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return items.slice(start, start + pageSize);
-  }, [currentPage, pageSize, items]);
+    return filteredItems.slice(start, start + pageSize);
+  }, [currentPage, pageSize, filteredItems]);
 
-  const totalPages = Math.max(Math.ceil(items.length / pageSize), 1);
+  const totalPages = Math.max(Math.ceil(filteredItems.length / pageSize), 1);
+
+  const handleSearch = useCallback((text: string) => {
+    setSearchText(text);
+    setCurrentPage(1);
+  }, []);
 
   /** Resolves `false` when the delete failed, keeping the confirmation open. */
   const handleDelete = async (relationshipType: RelationshipType) => {
@@ -115,8 +129,9 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
       await deleteRelationshipType(relationshipType.id, true);
       const updated = items.filter((item) => item.id !== relationshipType.id);
       setItems(updated);
+      const remaining = filterRelationshipTypes(updated, searchText).length;
       setCurrentPage((p) =>
-        Math.min(p, Math.max(Math.ceil(updated.length / pageSize), 1))
+        Math.min(p, Math.max(Math.ceil(remaining / pageSize), 1))
       );
       showSuccessToast(
         t('server.entity-deleted-success', { entity: t('label.relation-type') })
@@ -155,6 +170,14 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
       );
     }
 
+    if (filteredItems.length === 0) {
+      return (
+        <div className="tw:relative tw:min-h-60">
+          <NoSearchResultsPlaceholder />
+        </div>
+      );
+    }
+
     return (
       <div className="tw:pt-0.25">
         <RelationshipTypeTable
@@ -180,7 +203,7 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
             onConfirm={() => handleDelete(deleteTarget)}
           />
         )}
-        {shouldShowPager(items) ? (
+        {shouldShowPager(filteredItems) ? (
           <PaginationCardWithControls
             page={currentPage}
             pageSize={pageSize}
@@ -199,6 +222,20 @@ const GovernanceGlossaryList: FC<GovernanceGlossaryListProps> = ({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4 tw:p-8 tw:pt-0">
+      {items.length > 0 ? (
+        <Searchbar
+          removeMargin
+          showClearSearch
+          containerClassName="tw:w-full tw:max-w-86"
+          placeholder={t('label.search-entity', {
+            entity: t('label.glossary-term-relation-plural'),
+          })}
+          searchBarDataTestId="relation-type-search"
+          searchValue={searchText}
+          typingInterval={300}
+          onSearch={handleSearch}
+        />
+      ) : null}
       {renderContent()}
     </div>
   );

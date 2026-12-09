@@ -158,6 +158,7 @@ public class SessionService implements Managed {
     long now = System.currentTimeMillis();
     int sessionExpirySeconds = getSessionExpirySeconds();
     long expiresAt = now + TimeUnit.SECONDS.toMillis(sessionExpirySeconds);
+    SessionDeviceDetails device = SessionDeviceDetails.fromRequest(request);
     UserSession session =
         UserSession.builder()
             .id(SessionIdGenerator.newSessionId())
@@ -168,6 +169,8 @@ public class SessionService implements Managed {
             .username(user.getName())
             .email(user.getEmail())
             .omRefreshToken(encryptIfPresent(omRefreshToken))
+            .userAgent(device.userAgent())
+            .location(device.location())
             .version(0L)
             .createdAt(now)
             .updatedAt(now)
@@ -246,6 +249,7 @@ public class SessionService implements Managed {
     int sessionExpirySeconds = getSessionExpirySeconds();
     long expiresAt = now + TimeUnit.SECONDS.toMillis(sessionExpirySeconds);
     String newSessionId = SessionIdGenerator.newSessionId();
+    SessionDeviceDetails device = SessionDeviceDetails.fromRequest(request);
     UserSession.UserSessionBuilder activatedBuilder =
         UserSession.builder()
             .id(newSessionId)
@@ -257,6 +261,8 @@ public class SessionService implements Managed {
             .email(user.getEmail())
             .omRefreshToken(encryptIfPresent(omRefreshToken))
             .redirectUri(pendingSession.getRedirectUri())
+            .userAgent(device.userAgent())
+            .location(device.location())
             .lastAccessedAt(now)
             .createdAt(now)
             .updatedAt(now)
@@ -483,12 +489,13 @@ public class SessionService implements Managed {
     return Optional.empty();
   }
 
-  private boolean isFromAnotherProvider(UserSession session) {
-    return authConfig != null
-        && authConfig.getProvider() != null
-        && !nullOrEmpty(session.getProvider())
-        && !SessionProviders.isSameProvider(
-            session.getProvider(), authConfig.getProvider().value());
+  /**
+   * Judged against the configuration this server runs now, so a reload applies at the next check.
+   */
+  public boolean isFromAnotherProvider(UserSession session) {
+    AuthenticationConfiguration current = authConfig;
+    return current != null
+        && SessionProviders.isFromAnotherProvider(session.getProvider(), current.getProvider());
   }
 
   /**
@@ -765,6 +772,50 @@ public class SessionService implements Managed {
       }
     }
     return revoked;
+  }
+
+  /** The user's live sign-in sessions, most recently used first. MCP sessions are not listed. */
+  public List<UserSession> listActiveSessions(String userId) {
+    long now = now();
+    return findRevocableSessions(userId).stream()
+        .filter(session -> session.getType() == SessionType.AUTH && !session.isExpired(now))
+        .sorted(Comparator.comparing(SessionService::lastAccessedOrZero).reversed())
+        .toList();
+  }
+
+  /**
+   * Revokes one of the user's own live sessions, found by its {@link UserSession#publicHandle()}.
+   * Returns {@code false} when none of the user's sessions has that handle, so callers cannot tell a
+   * stranger's session from a missing one, or when the revoke did not take effect.
+   */
+  public boolean revokeUserSession(String userId, String publicHandle) {
+    Optional<UserSession> ownSession =
+        nullOrEmpty(publicHandle)
+            ? Optional.empty()
+            : listActiveSessions(userId).stream()
+                .filter(session -> publicHandle.equals(session.publicHandle()))
+                .findFirst();
+    return ownSession
+        .flatMap(session -> revokeSession(session.getId()))
+        .filter(SessionService::isTerminal)
+        .isPresent();
+  }
+
+  /** Signs the user out everywhere except {@code keepSessionId}, which may be null. */
+  public int revokeOtherSessions(String userId, String keepSessionId) {
+    int revoked = 0;
+    for (UserSession session : listActiveSessions(userId)) {
+      boolean isOther = !session.getId().equals(keepSessionId);
+      if (isOther
+          && revokeSession(session.getId()).filter(SessionService::isTerminal).isPresent()) {
+        revoked++;
+      }
+    }
+    return revoked;
+  }
+
+  private static long lastAccessedOrZero(UserSession session) {
+    return session.getLastAccessedAt() == null ? 0L : session.getLastAccessedAt();
   }
 
   /**

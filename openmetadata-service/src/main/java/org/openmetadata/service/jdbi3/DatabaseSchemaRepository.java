@@ -76,6 +76,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
+  private static final List<StoredParentReference<DatabaseSchema>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(DatabaseSchema::getDatabase, DatabaseSchema::setDatabase));
 
   public static final String DATABASE_SCHEMA_PROFILER_CONFIG_EXTENSION =
       "databaseSchema.databaseSchemaProfilerConfig";
@@ -114,6 +117,11 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<DatabaseSchema>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override

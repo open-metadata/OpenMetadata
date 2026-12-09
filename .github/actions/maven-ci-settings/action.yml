@@ -1,0 +1,40 @@
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+name: Use the CI Maven settings
+description: >
+  Points every later mvn call of the job at .github/maven/ci-settings.xml through MAVEN_ARGS:
+  Google's mirror of Central first and Central as the fallback, checksums verified, and backoff on
+  429 and 5xx. Both resolver spellings are given because the runner image decides the Maven
+  version. Artifacts record their origin in _ci.repositories instead of _remote.repositories, so a
+  cache this job saves stays usable by a job without these settings, such as a release branch's
+  (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle). The caller checks
+  out the repository first.
+
+runs:
+  using: composite
+  steps:
+    - name: Use the CI Maven settings
+      shell: bash
+      env:
+        SETTINGS: ${{ github.workspace }}/.github/maven/ci-settings.xml
+      run: |
+        test -s "$SETTINGS"
+        if [[ "${MAVEN_ARGS:-}" == *"-s $SETTINGS"* ]]; then
+          exit 0
+        fi
+        ci_args="-s $SETTINGS --strict-checksums"
+        ci_args+=" -Daether.connector.http.retryHandler.count=6"
+        ci_args+=" -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504"
+        ci_args+=" -Daether.transport.http.retryHandler.count=6"
+        ci_args+=" -Daether.transport.http.retryHandler.serviceUnavailable=429,500,502,503,504"
+        ci_args+=" -Daether.enhancedLocalRepository.trackingFilename=_ci.repositories"
+        echo "MAVEN_ARGS=${MAVEN_ARGS:+$MAVEN_ARGS }$ci_args" >> "$GITHUB_ENV"

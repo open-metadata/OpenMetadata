@@ -10,12 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { ReactNode } from 'react';
 import { ROUTES } from '../../../../constants/constants';
+import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import SystemAnnouncementFormPage from './SystemAnnouncementFormPage';
 
 const mockNavigate = jest.fn();
 let mockParams: { id?: string } = {};
+// Whether the blocker was armed on each render, in order.
+const mockBlockerArmed: boolean[] = [];
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -47,6 +51,33 @@ jest.mock('../../../../utils/platform/systemAnnouncements.utils', () => ({
 }));
 
 jest.mock(
+  '../../../../components/common/NavigationBlocker/NavigationBlocker',
+  () => ({
+    NavigationBlocker: ({
+      children,
+      enabled,
+      leaveTo,
+    }: {
+      children: ReactNode;
+      enabled: boolean;
+      leaveTo?: string;
+    }) => {
+      mockBlockerArmed.push(enabled);
+
+      return (
+        <div data-enabled={String(enabled)} data-testid="blocker">
+          {leaveTo}
+          {children}
+        </div>
+      );
+    },
+  })
+);
+
+const dirtyTheForm = () =>
+  act(() => usePersonalSpaceStore.getState().setExitGuard(() => true));
+
+jest.mock(
   '../../../../components/platform/settings/announcements/SystemAnnouncementFormLoader/SystemAnnouncementFormLoader',
   () => ({
     __esModule: true,
@@ -72,8 +103,10 @@ jest.mock(
 
 describe('SystemAnnouncementFormPage', () => {
   beforeEach(() => {
-    mockNavigate.mockClear();
+    mockNavigate.mockReset();
     mockParams = {};
+    mockBlockerArmed.length = 0;
+    usePersonalSpaceStore.getState().setExitGuard(null);
   });
 
   it.each([
@@ -89,20 +122,38 @@ describe('SystemAnnouncementFormPage', () => {
     expect(screen.getByTestId('loader')).toHaveTextContent(`${mode}:a1`);
   });
 
-  it('returns to the list on cancel and after a save', () => {
+  it('blocks leaving only while the form has unsaved changes', () => {
     render(<SystemAnnouncementFormPage mode="create" />);
+    const blocker = screen.getByTestId('blocker');
 
-    fireEvent.click(screen.getByText('cancel'));
-    fireEvent.click(screen.getByText('saved'));
+    expect(blocker).toHaveAttribute('data-enabled', 'false');
 
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-    expect(mockNavigate).toHaveBeenNthCalledWith(
-      1,
-      ROUTES.SETTINGS_ANNOUNCEMENTS
-    );
-    expect(mockNavigate).toHaveBeenNthCalledWith(
-      2,
-      ROUTES.SETTINGS_ANNOUNCEMENTS
-    );
+    dirtyTheForm();
+
+    expect(blocker).toHaveAttribute('data-enabled', 'true');
+    expect(blocker).toHaveTextContent(ROUTES.SETTINGS_ANNOUNCEMENTS);
+
+    act(() => usePersonalSpaceStore.getState().setExitGuard(null));
+
+    expect(blocker).toHaveAttribute('data-enabled', 'false');
   });
+
+  it.each(['cancel', 'saved'])(
+    'disarms the blocker before %s returns to the list',
+    (button) => {
+      // What the blocker looked like when the page navigated.
+      let armedAtNavigate: boolean | undefined;
+      mockNavigate.mockImplementation(() => {
+        armedAtNavigate = mockBlockerArmed.at(-1);
+      });
+      render(<SystemAnnouncementFormPage mode="create" />);
+      dirtyTheForm();
+
+      fireEvent.click(screen.getByText(button));
+
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(ROUTES.SETTINGS_ANNOUNCEMENTS);
+      expect(armedAtNavigate).toBe(false);
+    }
+  );
 });

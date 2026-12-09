@@ -75,6 +75,7 @@ import { ManageButtonItemLabel } from '../../../common/ManageButtonContentItem/M
 import TabsLabel from '../../../common/TabsLabel/TabsLabel.component';
 import ConfirmationModal from '../../../Modals/ConfirmationModal/ConfirmationModal';
 import PageLayoutV1 from '../../../PageLayoutV1/PageLayoutV1';
+import McpClientsTable from '../../../platform/settings/mcp/McpClientsTable/McpClientsTable';
 import { useApplicationsProvider } from '../ApplicationsProvider/ApplicationsProvider';
 import AppLiveIndexing from '../AppLiveIndexing/AppLiveIndexing.component';
 import AppLogo from '../AppLogo/AppLogo.component';
@@ -82,7 +83,6 @@ import AppRunsHistory from '../AppRunsHistory/AppRunsHistory.component';
 import AppSchedule from '../AppSchedule/AppSchedule.component';
 import { ApplicationTabs } from '../MarketPlaceAppDetails/MarketPlaceAppDetails.interface';
 import McpApplicationConfiguration from '../McpApplicationConfiguration/McpApplicationConfiguration';
-import './app-details.less';
 import { AppAction } from './AppDetails.interface';
 import applicationsClassBase from './ApplicationsClassBase';
 
@@ -94,15 +94,8 @@ import applicationsClassBase from './ApplicationsClassBase';
 const getShowMcpConfigTab = (
   appData: App | undefined,
   isAdminUser: boolean | undefined,
-  jsonSchema: RJSFSchema | undefined,
-  isRuntimeDisabled: boolean
-) =>
-  Boolean(
-    isMcpApplication(appData?.name) &&
-      isAdminUser &&
-      jsonSchema &&
-      !isRuntimeDisabled
-  );
+  jsonSchema: RJSFSchema | undefined
+) => Boolean(isMcpApplication(appData?.name) && isAdminUser && jsonSchema);
 
 const getShowAppConfigTab = (
   appData: App | undefined,
@@ -346,7 +339,7 @@ const AppDetails = () => {
   );
 
   const onAppScheduleSave = useCallback(
-    async (cron: string) => {
+    async (cron: string, timezone?: string) => {
       if (appData) {
         const updatedData = {
           ...appData,
@@ -355,6 +348,7 @@ const AppDetails = () => {
               ? ScheduleTimeline.None
               : ScheduleTimeline.Custom,
             ...(cron ? { cronExpression: cron } : {}),
+            ...(timezone ? { timezone } : {}),
           },
         };
 
@@ -425,8 +419,7 @@ const AppDetails = () => {
     const showMcpConfigTab = getShowMcpConfigTab(
       appData,
       isAdminUser,
-      jsonSchema,
-      isRuntimeDisabled
+      jsonSchema
     );
     const showAppConfigTab = getShowAppConfigTab(
       appData,
@@ -469,6 +462,25 @@ const AppDetails = () => {
               onConfigSave={onConfigSave}
             />
           ),
+        },
+      ];
+    };
+
+    const buildMcpClientsTab = () => {
+      if (!showMcpConfigTab) {
+        return [];
+      }
+
+      return [
+        {
+          label: (
+            <TabsLabel
+              id={ApplicationTabs.REGISTERED_CLIENTS}
+              name={t('label.mcp-registered-clients')}
+            />
+          ),
+          key: ApplicationTabs.REGISTERED_CLIENTS,
+          children: <McpClientsTable />,
         },
       ];
     };
@@ -556,6 +568,7 @@ const AppDetails = () => {
     return [
       ...buildScheduleTab(),
       ...buildConfigurationTab(),
+      ...buildMcpClientsTab(),
       ...buildRecentRunsTab(),
       ...buildLiveIndexingTab(),
     ];
@@ -608,7 +621,7 @@ const AppDetails = () => {
         title={runtimeDisabledReason}
         triggerClassName="tw:inline-flex">
         <div
-          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge"
+          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge tw:mx-0 tw:-mt-1 tw:mb-2 tw:w-max"
           data-testid="runtime-disabled-badge">
           <SlashCircle01 className="tw:flex tw:mr-1 tw:shrink-0" size={12} />
           {t('label.disabled')}
@@ -733,7 +746,7 @@ const AppDetails = () => {
           <Box
             inline
             align="center"
-            className="layout-space layout-space-horizontal app-details-header w-full"
+            className="layout-space layout-space-horizontal app-details-header w-full tw:*:last:w-full"
             gap={6}
             itemClassName="layout-space-item">
             <AppLogo appName={appData?.fullyQualifiedName ?? ''} />

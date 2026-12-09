@@ -11,10 +11,16 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import { sidebarClick } from '../../utils/sidebar';
+
+// Every test in this file now has a browser test, so the describe carries the tag.
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/explore/ExploreResilience.browser.test.tsx'
+);
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -26,7 +32,10 @@ const openExplore = async (page: Page) => {
 
 test.describe(
   'Explore - resilience and corner cases',
-  { tag: ['@Pages', '@Discovery'] },
+  {
+    tag: ['@Pages', '@Discovery', MIGRATED.tag],
+    annotation: MIGRATED.annotation,
+  },
   () => {
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);

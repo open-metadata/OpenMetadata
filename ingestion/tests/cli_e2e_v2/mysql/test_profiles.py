@@ -99,6 +99,12 @@ def test_profile_row_freshness(cli, mysql, mysql_profile_table):
 
     with mysql.source.admin_engine.begin() as connection:
         connection.execute(mysql_profile_table.insert(), {"id": 5, "score": 40})
+        # The profiler reads the row count from information_schema.TABLES, which MySQL caches
+        # for up to information_schema_stats_expiry (a day by default); ANALYZE refreshes it.
+        # The meta tests replay this scenario on SQLite, which has no ANALYZE TABLE.
+        if connection.dialect.name == "mysql":
+            table_name = connection.dialect.identifier_preparer.format_table(mysql_profile_table)
+            connection.exec_driver_sql(f"ANALYZE TABLE {table_name}").all()
     with mysql.source.admin_engine.connect() as connection:
         assert connection.execute(
             select(mysql_profile_table.c.score).order_by(mysql_profile_table.c.id)

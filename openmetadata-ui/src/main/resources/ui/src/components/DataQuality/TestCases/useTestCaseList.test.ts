@@ -13,11 +13,10 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { TEST_CASE_FILTERS } from '../../../constants/profiler.constant';
-import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import { DataQualityPageTabs } from '../../../enums/DataQuality.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { TestCase, TestCaseStatus } from '../../../generated/tests/testCase';
 import { Include } from '../../../generated/type/include';
-import { DataQualityPageTabs } from '../../../pages/DataQuality/DataQualityPage.interface';
 import { getListTestCaseBySearch } from '../../../rest/testAPI';
 import { TestCaseSearchParams } from '../DataQuality.interface';
 import { useTestCaseList, UseTestCaseListProps } from './useTestCaseList';
@@ -51,10 +50,6 @@ const buildProps = (
   form: { setFieldsValue: jest.fn(), resetFields: jest.fn() },
   getInitialOptions: jest.fn(),
   tab: DataQualityPageTabs.TEST_CASES,
-  testCasePermission: {
-    ViewAll: true,
-    ViewBasic: true,
-  } as unknown as OperationPermission,
   currentPage: 1,
   pageSize: 10,
   paging: { after: '', before: '', total: 0 },
@@ -97,7 +92,7 @@ describe('useTestCaseList', () => {
     expect(result.current.showPagination).toBe(true);
   });
 
-  it('should fetch test cases on mount with the pinned request payload when permission and tab match', async () => {
+  it('should fetch test cases on mount with the pinned request payload on the test-cases tab', async () => {
     renderList();
 
     await waitFor(() =>
@@ -165,17 +160,17 @@ describe('useTestCaseList', () => {
     );
   });
 
-  it('should not fetch and should stop loading when the view permission is missing', async () => {
-    const { result } = renderList({
-      testCasePermission: {
-        ViewAll: false,
-        ViewBasic: false,
-      } as unknown as OperationPermission,
+  it('should leave the list empty and stop loading when the list API refuses the caller', async () => {
+    (getListTestCaseBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
     });
+
+    const { result } = renderList();
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(getListTestCaseBySearch).not.toHaveBeenCalled();
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1);
+    expect(result.current.testCase).toEqual([]);
   });
 
   it('should not fetch and should stop loading when the tab is not the test-cases tab', async () => {
@@ -228,8 +223,8 @@ describe('useTestCaseList', () => {
     });
   });
 
-  it('should change the page and refetch for the requested page when the paging handler is called', async () => {
-    const { result, props } = renderList();
+  it('should change the page and fetch the requested page once the paging hook reports it', async () => {
+    const { result, props, rerender } = renderList();
 
     await waitFor(() =>
       expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1)
@@ -241,11 +236,16 @@ describe('useTestCaseList', () => {
 
     expect(props.handlePageChange).toHaveBeenCalledWith(3);
 
+    props.currentPage = 3;
+    rerender();
+
     await waitFor(() =>
       expect(getListTestCaseBySearch).toHaveBeenLastCalledWith(
         expect.objectContaining({ offset: 20 })
       )
     );
+
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(2);
   });
 
   it('should move to the previous page after removing the last row on a later page', async () => {
@@ -253,7 +253,7 @@ describe('useTestCaseList', () => {
       data: [{ id: 'only-row' }],
       paging: { total: 21 },
     });
-    const { result, props } = renderList({ currentPage: 3 });
+    const { result, props, rerender } = renderList({ currentPage: 3 });
 
     await waitFor(() => expect(result.current.testCase).toHaveLength(1));
     (getListTestCaseBySearch as jest.Mock).mockClear();
@@ -264,6 +264,9 @@ describe('useTestCaseList', () => {
 
     expect(props.handlePageChange).toHaveBeenCalledWith(2);
 
+    props.currentPage = 2;
+    rerender();
+
     await waitFor(() =>
       expect(getListTestCaseBySearch).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 10 })
@@ -271,8 +274,32 @@ describe('useTestCaseList', () => {
     );
   });
 
+  it('should refetch the page it stays on after removing one of several rows', async () => {
+    (getListTestCaseBySearch as jest.Mock).mockResolvedValue({
+      data: [{ id: 'row-1' }, { id: 'row-2' }],
+      paging: { total: 22 },
+    });
+    const { result, props } = renderList({ currentPage: 3 });
+
+    await waitFor(() => expect(result.current.testCase).toHaveLength(2));
+    (getListTestCaseBySearch as jest.Mock).mockClear();
+
+    act(() => {
+      result.current.handleAfterDeleteAction();
+    });
+
+    await waitFor(() =>
+      expect(getListTestCaseBySearch).toHaveBeenCalledWith(
+        expect.objectContaining({ offset: 20 })
+      )
+    );
+
+    expect(props.handlePageChange).not.toHaveBeenCalled();
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1);
+  });
+
   it('should persist the sort options across later fetches after sortTestCase', async () => {
-    const { result } = renderList();
+    const { result, props, rerender } = renderList();
 
     await waitFor(() =>
       expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1)
@@ -292,6 +319,8 @@ describe('useTestCaseList', () => {
     act(() => {
       result.current.pagingData.pagingHandler({ currentPage: 2 });
     });
+    props.currentPage = 2;
+    rerender();
 
     await waitFor(() =>
       expect(getListTestCaseBySearch).toHaveBeenLastCalledWith(

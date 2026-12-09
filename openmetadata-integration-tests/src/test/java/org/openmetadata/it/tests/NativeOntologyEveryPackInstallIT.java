@@ -41,6 +41,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
+import org.openmetadata.service.ontology.OntologyPackInstallations;
 import org.openmetadata.service.ontology.OntologyPackModels;
 import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
 import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
@@ -50,6 +51,10 @@ import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
  * Library UI does. Each pack must complete with the members the importer plans, and installing it
  * again must find nothing to apply. A {@code PACK_INSTALL} JSON line per pack records the sizes and
  * timings, and is appended to {@code -Dontology.packs.report} when set.
+ *
+ * <p>It runs in the global-state lane, not the parallel one: installing all packs takes 11 to 15
+ * minutes during which, being {@code @Isolated}, nothing else in a parallel fork runs, which pushed
+ * the parallel lane past its 65 minute budget.
  */
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
@@ -152,7 +157,9 @@ public class NativeOntologyEveryPackInstallIT extends BaseOntologyApprovalIT {
               .read(
                   ontology.getId(),
                   ignored -> {},
-                  working -> new NativeOntologyRdfImporter().reconcileUnbounded(model, working))
+                  working ->
+                      new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix(packId))
+                          .reconcileUnbounded(model, working))
               .getOperations();
       report.put(
           "plannedConcepts", countOf(operations, OntologyChangeOperationType.UPSERT_CONCEPT));

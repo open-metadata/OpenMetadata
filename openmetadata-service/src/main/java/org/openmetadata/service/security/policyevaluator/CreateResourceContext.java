@@ -15,13 +15,17 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Query;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
@@ -37,6 +41,7 @@ public class CreateResourceContext<T extends EntityInterface<?>>
   private final EntityRepository<T> entityRepository;
   private final T entity; // Entity being created
   private List<EntityInterface<?>> parentEntities;
+  private List<EntityReference> queryTableOwners;
   // Resolved on first use by a service condition; the flag is separate because "no service" is a
   // valid null result.
   private EntityInterface<?> serviceEntity;
@@ -71,7 +76,24 @@ public class CreateResourceContext<T extends EntityInterface<?>>
         owners = mergedInheritedEntityRefs(owners, parent.getOwners());
       }
     }
-    return owners;
+    return entity instanceof Query query
+        ? mergedInheritedEntityRefs(owners, getQueryTableOwners(query))
+        : owners;
+  }
+
+  /** Ownership rules may run repeatedly; resolve persisted table owners once per create context. */
+  private List<EntityReference> getQueryTableOwners(final Query query) {
+    if (queryTableOwners == null) {
+      final List<EntityReference> references =
+          listOrEmpty(query.getQueryUsedIn()).stream()
+              .filter(reference -> Entity.TABLE.equals(reference.getType()))
+              .toList();
+      final List<Table> tables =
+          Entity.getEntitiesForInheritance(references, Entity.FIELD_OWNERS, Include.NON_DELETED);
+      queryTableOwners =
+          tables.stream().flatMap(table -> listOrEmpty(table.getOwners()).stream()).toList();
+    }
+    return queryTableOwners;
   }
 
   @Override
@@ -96,7 +118,7 @@ public class CreateResourceContext<T extends EntityInterface<?>>
 
   @Override
   public List<EntityReference> getDomains() {
-    List<EntityReference> domains = new ArrayList<>();
+    List<EntityReference> domains = new ArrayList<>(governedEntityDomains());
 
     // Add assigned domains at the time of entity creation
     if (entity != null && !nullOrEmpty(entity.getDomains())) {
@@ -116,10 +138,11 @@ public class CreateResourceContext<T extends EntityInterface<?>>
 
   /**
    * The domains of the persisted parents the entity is created in. A parent that is itself a
-   * domain counts as its own domain, as {@link ResourceContext#getDomains()} has it.
+   * domain counts as its own domain, as {@link ResourceContext#getDomains()} has it, and a data
+   * contract is created in the entity it governs.
    */
   public List<EntityReference> getContainerDomains() {
-    List<EntityReference> domains = new ArrayList<>();
+    List<EntityReference> domains = new ArrayList<>(governedEntityDomains());
     for (EntityInterface<?> parent : listOrEmpty(parentEntities)) {
       EntityReference parentReference = parent.getEntityReference();
       if (parentReference != null && Entity.DOMAIN.equals(parentReference.getType())) {
@@ -129,6 +152,12 @@ public class CreateResourceContext<T extends EntityInterface<?>>
       }
     }
     return domains;
+  }
+
+  private List<EntityReference> governedEntityDomains() {
+    return Entity.DATA_CONTRACT.equals(resource) && entity != null
+        ? listOrEmpty(DataContractRepository.getGovernedEntityDomains((DataContract) entity))
+        : List.of();
   }
 
   /** The domains the create request names for the entity itself. */

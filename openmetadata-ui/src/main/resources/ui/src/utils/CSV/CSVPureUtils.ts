@@ -18,7 +18,10 @@ import type {
   ExtensionDataProps,
   ExtensionDataTypes,
 } from '../../components/Modals/ModalWithCustomProperty/ModalWithMarkdownEditor.interface';
-import { TABLE_TYPE_CUSTOM_PROPERTY } from '../../constants/CustomProperty.constants';
+import {
+  HYPERLINK_TYPE_CUSTOM_PROPERTY,
+  TABLE_TYPE_CUSTOM_PROPERTY,
+} from '../../constants/CustomProperty.constants';
 import { SEMICOLON_SPLITTER } from '../../constants/regex.constants';
 import { EntityType } from '../../enums/entity.enum';
 import {
@@ -27,6 +30,7 @@ import {
   EntityReference,
   Type,
 } from '../../generated/entity/type';
+import type { Hyperlink } from '../../generated/type/customProperties/complexTypes';
 import { removeOuterEscapes } from '../StringUtils';
 
 export const COLUMNS_WIDTH: Record<string, number> = {
@@ -182,6 +186,28 @@ export const getCsvGridRowHeight = (
   return baseRowHeight + (maxLines - 1) * CSV_CHIP_ROW_LINE_HEIGHT;
 };
 
+// A hyperlink cell is its URL, then optionally `|` and its display text, as the server writes and
+// reads it (ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text). A URL holds
+// no raw `|`, so the first one ends it.
+const parseHyperlinkCell = (value: string): Hyperlink => {
+  const separator = value.indexOf('|');
+  const url = (separator < 0 ? value : value.slice(0, separator)).trim();
+  const displayText = separator < 0 ? '' : value.slice(separator + 1);
+
+  return displayText.trim() ? { url, displayText } : { url };
+};
+
+// A string is already a cell: the bulk-edit editor keeps what is typed, so a typed `|` survives.
+export const formatHyperlinkCell = (value: ExtensionDataTypes) => {
+  if (isString(value)) {
+    return value;
+  }
+
+  const { url = '', displayText } = value as Hyperlink;
+
+  return displayText?.trim() ? `${url}|${displayText}` : url;
+};
+
 const convertCustomPropertyStringToValueExtensionBasedOnType = (
   value: string,
   customProperty?: CustomProperty
@@ -218,6 +244,9 @@ const convertCustomPropertyStringToValueExtensionBasedOnType = (
         return [value];
       }
     }
+
+    case HYPERLINK_TYPE_CUSTOM_PROPERTY:
+      return parseHyperlinkCell(value);
 
     case 'timeInterval': {
       const [start, end] = value.split(':');
@@ -259,6 +288,23 @@ const convertCustomPropertyStringToValueExtensionBasedOnType = (
   }
 };
 
+const formatTableCell = (tableTypeValue: TableTypePropertyValueType) => {
+  const columns = tableTypeValue?.columns ?? [];
+  const rows = tableTypeValue?.rows ?? [];
+
+  const rowStringList = rows.map((row) => {
+    return columns
+      .map((column) => {
+        const cellValue = row[column] ?? '';
+
+        return cellValue.includes(',') ? `"${cellValue}"` : cellValue;
+      })
+      .join(',');
+  });
+
+  return `${rowStringList.join('|')}`;
+};
+
 const convertCustomPropertyValueExtensionToStringBasedOnType = (
   value: ExtensionDataTypes,
   customProperty: CustomProperty
@@ -284,30 +330,17 @@ const convertCustomPropertyValueExtensionToStringBasedOnType = (
     case 'enum':
       return (value as unknown as string[]).map((item) => item).join('|');
 
+    case HYPERLINK_TYPE_CUSTOM_PROPERTY:
+      return formatHyperlinkCell(value);
+
     case 'timeInterval': {
       const interval = value as unknown as { start: string; end: string };
 
       return `${interval.start}:${interval.end}`;
     }
 
-    case TABLE_TYPE_CUSTOM_PROPERTY: {
-      const tableTypeValue = value as TableTypePropertyValueType;
-
-      const columns = tableTypeValue?.columns ?? [];
-      const rows = tableTypeValue?.rows ?? [];
-
-      const rowStringList = rows.map((row) => {
-        return columns
-          .map((column) => {
-            const cellValue = row[column] ?? '';
-
-            return cellValue.includes(',') ? `"${cellValue}"` : cellValue;
-          })
-          .join(',');
-      });
-
-      return `${rowStringList.join('|')}`;
-    }
+    case TABLE_TYPE_CUSTOM_PROPERTY:
+      return formatTableCell(value as TableTypePropertyValueType);
 
     default:
       return typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -424,9 +457,12 @@ export const convertEntityExtensionToCustomPropertyString = (
       const safeStringValue = String(stringValue);
 
       if (
-        ['markdown', 'sqlQuery', 'string'].includes(
-          customPropertiesMapByName[key]?.propertyType?.name ?? ''
-        ) &&
+        [
+          'markdown',
+          'sqlQuery',
+          'string',
+          HYPERLINK_TYPE_CUSTOM_PROPERTY,
+        ].includes(customPropertiesMapByName[key]?.propertyType?.name ?? '') &&
         hasSeparator
       ) {
         convertedString += `"${key}:${safeStringValue}"${endValue}`;

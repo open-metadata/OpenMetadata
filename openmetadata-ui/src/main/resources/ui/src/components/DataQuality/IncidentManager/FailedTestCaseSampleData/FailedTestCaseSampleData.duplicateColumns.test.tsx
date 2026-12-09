@@ -31,6 +31,7 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
 }));
 
 jest.mock('../../../../utils/PermissionsUtils', () => ({
+  ...jest.requireActual('../../../../utils/PermissionsUtils'),
   checkPermission: jest.fn().mockReturnValue(true),
 }));
 
@@ -128,5 +129,19 @@ describe('FailedTestCaseSampleData duplicate sample columns', () => {
     expect(screen.getByText('id-1')).toBeInTheDocument();
     expect(screen.getByText('id-1-dup')).toBeInTheDocument();
     expect(screen.getByText('closed-dup')).toBeInTheDocument();
+  });
+
+  // react-aria throws while building a table collection with no row header
+  // column, so the first sample column has to be one.
+  it('should mark the first sample column as the row header', async () => {
+    render(<FailedTestCaseSampleData testCaseData={mockTestCase} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('sample-data-table')).toBeInTheDocument()
+    );
+
+    expect(
+      screen.getAllByRole('rowheader').map((cell) => cell.textContent)
+    ).toEqual([SAMPLE_ROW[0]]);
   });
 });

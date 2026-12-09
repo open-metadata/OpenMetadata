@@ -32,6 +32,7 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DOMAIN_TYPE_DATA } from '../constants/Domain.constants';
+import { COMMON_RESIZABLE_PANEL_CONFIG } from '../constants/ResizablePanel.constants';
 import { AssetsOfEntity } from '../enums/Assets.enum';
 import { DetailPageWidgetKeys } from '../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
@@ -58,6 +59,12 @@ const CustomPropertyTable = withSuspenseFallback(
   props: CustomPropertyProps<T>
 ) => JSX.Element;
 
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const ActivityFeedTab = withSuspenseFallback(
   lazy(() =>
     import(
@@ -166,7 +173,7 @@ export const renderDomainLink = (
       arrow
       excludeTriggerFromTabOrder
       title={domainDisplayName ?? getEntityName(domain)}
-      triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
+      triggerClassName="tw:inline-flex tw:w-fit tw:min-w-0 tw:max-w-full">
       <Link
         className={classNames(
           'no-underline domain-link domain-link-text font-medium',
@@ -283,8 +290,10 @@ export const getDomainDetailTabs = ({
           },
           {
             label: (
-              <TabsLabel
+              <ActivityFeedTabLabel
                 count={feedCount?.totalCount ?? 0}
+                entityType={EntityType.DOMAIN}
+                fqn={domain.fullyQualifiedName}
                 id={EntityTabs.ACTIVITY_FEED}
                 isActive={activeTab === EntityTabs.ACTIVITY_FEED}
                 name={get(
@@ -297,8 +306,6 @@ export const getDomainDetailTabs = ({
             key: EntityTabs.ACTIVITY_FEED,
             children: (
               <ActivityFeedTab
-                refetchFeed
-                entityFeedTotalCount={feedCount?.totalCount ?? 0}
                 entityType={EntityType.DOMAIN}
                 feedCount={feedCount}
                 layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -352,8 +359,7 @@ export const getDomainDetailTabs = ({
                       handleClosePanel={() => setPreviewAsset(undefined)}
                     />
                   ),
-                  minWidth: 400,
-                  flex: 0.33,
+                  ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
                   className:
                     'entity-summary-resizable-right-panel-container domain-resizable-panel-container',
                 }}

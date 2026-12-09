@@ -27,6 +27,7 @@ import {
   ProviderType,
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { PipelineServiceClientResponse } from '../generated/entity/services/ingestionPipelines/pipelineServiceClientResponse';
+import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { IngestionPipelineLogByIdInterface } from '../interface/IngestionPipelineLogs.interface';
@@ -65,6 +66,7 @@ export const getIngestionPipelines = async (data: {
   serviceType?: string;
   limit?: number;
   applicationType?: PipelineType;
+  include?: Include;
   // Order by the effective display name (`displayName` falling back to `name`) — the value the
   // Name column renders — instead of the endpoint's default `name` order.
   sortField?: 'displayName';
@@ -159,10 +161,13 @@ export const getPipelineServiceHostIp = async () => {
 // is a no-op for a UUID and safely escapes an fqn's separators.
 export const getIngestionPipelineLogById = (
   idOrFqn: string,
-  after?: string
+  after?: string,
+  runId?: string
 ) => {
   return APIClient.get<IngestionPipelineLogByIdInterface>(
-    `/services/ingestionPipelines/logs/${getEncodedFqn(idOrFqn)}/last`,
+    `/services/ingestionPipelines/logs/${getEncodedFqn(idOrFqn)}/${
+      runId ? encodeURIComponent(runId) : 'last'
+    }`,
     {
       params: {
         after,

@@ -90,6 +90,7 @@ import type {
   ColumnType,
   FilterValue,
   SorterResult,
+  SortOrder,
   TableCurrentDataSource,
   TablePaginationConfig,
 } from './Table.interface';
@@ -403,22 +404,25 @@ const HeaderFilterTrigger = ({
 };
 
 /**
- * React Aria always opens a fresh sort on 'ascending'. AntD lets a column say
- * which way the first click should go via `sortDirections`, so honour the head
- * of that list when the sort moves to a different column.
+ * React Aria only flips a column between ascending and descending, so the
+ * table could never return to its original order. AntD walks the column's
+ * `sortDirections` (ascend → descend by default) and clears the sort once past
+ * the last entry; a column moving to a new sort starts at the head of the list.
  */
-const resolveSortDirection = <T,>(
+const getNextSortDirection = <T,>(
   column: ColumnType<T> | undefined,
-  isFirstClickOnColumn: boolean,
-  fallback: 'ascending' | 'descending' | null
+  current: 'ascending' | 'descending' | null
 ) => {
-  const preferred = column?.sortDirections?.[0];
+  const directions: SortOrder[] = column?.sortDirections ?? [
+    'ascend',
+    'descend',
+  ];
+  const currentOrder = current === 'descending' ? 'descend' : 'ascend';
+  const next = current
+    ? directions[directions.indexOf(currentOrder) + 1]
+    : directions[0];
 
-  if (!isFirstClickOnColumn || !preferred) {
-    return fallback;
-  }
-
-  return toAriaDirection(preferred);
+  return next ? toAriaDirection(next) : null;
 };
 
 /**
@@ -881,6 +885,7 @@ const TableV2 = <T extends object>(
     scroll,
     renderToolbar,
     fullWidthRowRender,
+    paddedEmptyState = true,
     'aria-label': ariaLabel = 'data-table',
     ...rest
   }: TableV2Props<T>,
@@ -1586,10 +1591,9 @@ const TableV2 = <T extends object>(
         | undefined;
       const reportedKey = columnKeys[clickedIndex] ?? '';
 
-      const newDirection = resolveSortDirection(
+      const newDirection = getNextSortDirection(
         clickedColumn,
-        sortState.columnKey !== newKey,
-        descriptor.direction ?? null
+        effectiveSort.columnKey === newKey ? effectiveSort.direction : null
       );
       setSortState({ columnKey: newKey, direction: newDirection });
 
@@ -1627,7 +1631,7 @@ const TableV2 = <T extends object>(
       filteredDataSource.length,
       internalCurrentPage,
       clientPagination,
-      sortState.columnKey,
+      effectiveSort,
       columnIds,
       columnKeys,
     ]
@@ -1700,6 +1704,9 @@ const TableV2 = <T extends object>(
    * child is resolved like any other row rather than being missed inside its
    * parent record, and two rows sharing a `rowKey` stay distinct — resolving by
    * key handed the call site both when only one was selected.
+   *
+   * Like AntD, a disabled row is reported only if the caller already had it
+   * selected: `'all'` would otherwise include every disabled row.
    */
   const handleSelectionChange = useCallback(
     (keys: AriaSelection) => {
@@ -1715,8 +1722,16 @@ const TableV2 = <T extends object>(
                 Boolean(entry)
               );
 
-      let selectedKeys: React.Key[] = selected.map(({ key }) => key);
-      const selectedRecords = selected.map(({ record }) => record);
+      const previouslySelected = new Set(
+        (rest.rowSelection.selectedRowKeys ?? []).map(String)
+      );
+      const selectedFiltered = selected.filter(
+        ({ id, key }) =>
+          !disabledRowKeys?.has(id) || previouslySelected.has(String(key))
+      );
+
+      let selectedKeys: React.Key[] = selectedFiltered.map(({ key }) => key);
+      const selectedRecords = selectedFiltered.map(({ record }) => record);
 
       // AntD's `preserveSelectedRowKeys` keeps rows selected on other pages.
       // React Aria's collection is only the current page, so onSelectionChange
@@ -1739,7 +1754,13 @@ const TableV2 = <T extends object>(
         type: selectionMode === 'single' ? 'single' : 'multiple',
       });
     },
-    [rest.rowSelection, rowEntries, rowEntryById, selectionMode]
+    [
+      rest.rowSelection,
+      rowEntries,
+      rowEntryById,
+      selectionMode,
+      disabledRowKeys,
+    ]
   );
 
   // ─── Render ───────────────────────────────────────────────────────────────
@@ -2031,7 +2052,11 @@ const TableV2 = <T extends object>(
                     // absolute/inset-0 and fills its nearest positioned
                     // ancestor); the padding is the placeholder's breathing
                     // room and belongs to whatever fills the slot.
-                    <div className="tw:relative tw:min-h-40 tw:py-8 tw:text-center tw:text-sm tw:text-fg-tertiary">
+                    <div
+                      className={classNames(
+                        'tw:relative tw:min-h-40 tw:text-center tw:text-sm tw:text-fg-tertiary',
+                        { 'tw:py-8': paddedEmptyState }
+                      )}>
                       {
                         // AntD fell back to its own <Empty> illustration, not
                         // bare text, so a table with no rows read as an empty

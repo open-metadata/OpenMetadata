@@ -26,6 +26,7 @@ import {
   Plus,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { sortBy } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -83,7 +84,10 @@ const TestSuitePipelineFormDrawer = withSuspenseFallback(
 );
 
 interface Props {
+  // Hosts own the outer spacing; the tab sets none of its own.
+  className?: string;
   testSuite: TableType['testSuite'] | TestSuite;
+  deleted?: boolean;
   showAddPipelineButton?: boolean;
   // Lets a host with its own add drawer (and toolbar button) take over Add.
   onAddPipeline?: () => void;
@@ -105,7 +109,9 @@ interface PipelineTableRow extends IngestionPipeline {
 }
 
 const TestSuitePipelineTab = ({
+  className,
   testSuite,
+  deleted,
   showAddPipelineButton = true,
   onAddPipeline,
   onPipelinesChange,
@@ -153,12 +159,13 @@ const TestSuitePipelineTab = ({
 
   const createPermission = useMemo(
     () =>
+      !deleted &&
       checkPermission(
         Operation.Create,
         ResourceEntity.INGESTION_PIPELINE,
         permissions
       ),
-    [permissions]
+    [deleted, permissions]
   );
 
   const handlePipelineIdToFetchStatus = useCallback((pipelineId?: string) => {
@@ -388,8 +395,8 @@ const TestSuitePipelineTab = ({
   }, [testSuitePipelines, ingestionPipelinePermissions]);
 
   const isAddPipelineButtonVisible = useMemo(
-    () => showAddPipelineButton && dataSource.length > 0,
-    [showAddPipelineButton, dataSource.length]
+    () => !deleted && showAddPipelineButton && dataSource.length > 0,
+    [deleted, showAddPipelineButton, dataSource.length]
   );
 
   const emptyPlaceholder = useMemo(
@@ -465,7 +472,7 @@ const TestSuitePipelineTab = ({
 
   return (
     <Box
-      className="test-suite-pipeline-tab tw:px-2 m-l-0 m-r-0 m-t-md m-b-md"
+      className={classNames('test-suite-pipeline-tab', className)}
       direction="col"
       gap={4}>
       {isAddPipelineButtonVisible && (

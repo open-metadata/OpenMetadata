@@ -26,8 +26,10 @@ from metadata.generated.schema.entity.teams.user import User
 from metadata.generated.schema.tests.testDefinition import EntityType
 from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.dbt.constants import (
+    DBT_SQL_LANGUAGE,
     NONE_KEYWORDS_LIST,
     CompiledQueriesEnum,
     DbtCommonEnum,
@@ -35,7 +37,7 @@ from metadata.ingestion.source.database.dbt.constants import (
     RawQueriesEnum,
 )
 from metadata.ingestion.source.database.dbt.models import SnapshotNodeLocation, UpstreamNode
-from metadata.utils import entity_link
+from metadata.utils import entity_link, fqn
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -671,25 +673,32 @@ def create_test_case_parameter_values(dbt_test):
 # actually exist in the table.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
+# A column identifier, optionally quoted, or a dotted path of them for nested fields. Unquoted
+# identifiers may contain $ and # (Snowflake, Postgres, Oracle); any other column_name, e.g.
+# CONCAT(a, b), a-b or CAST(x AS STRING), is a SQL expression the table cannot match.
+_COLUMN_REFERENCE_PATTERN = re.compile(r'(?:[\w$#]+|`[^`]+`|"[^"]+")(?:\.(?:[\w$#]+|`[^`]+`|"[^"]+"))*')
+
+# Backtick quoting (BigQuery, Databricks, MySQL) is SQL syntax that OpenMetadata does not store
+_BACKTICK_QUOTED_PATTERN = re.compile(r"`([^`]+)`")
+
+
+def _unquote_backticks(column_name: str) -> str:
+    """`limit` -> limit, keeping a name with a dot quoted ("a.b") so it is not read as a nested path.
+    Reserved characters such as `"` are encoded the way OpenMetadata stores the column name."""
+    return _BACKTICK_QUOTED_PATTERN.sub(lambda match: fqn.quote_name(replace_separators(match.group(1))), column_name)
+
 
 def get_manifest_column_name(manifest_node) -> str | None:
     column_name = getattr(manifest_node, "column_name", None)
-    if column_name:
-        return column_name
-    test_metadata = getattr(manifest_node, "test_metadata", None)
-    if not test_metadata:
-        return None
-    kwargs = getattr(test_metadata, "kwargs", None)
-    if isinstance(kwargs, dict):
-        col = kwargs.get("column_name")
-        # SQL expressions such as "date || '-' || order_id" contain characters
-        # that are banned in entityLink strings.  These are not valid column
-        # identifiers, so skip them to avoid a Pydantic ValidationError on
-        # CreateTestCaseRequest.entityLink.
-        if col and any(c in col for c in _ENTITY_LINK_FORBIDDEN_CHARS):
-            return None
-        return col
-    return None
+    if not column_name:
+        kwargs = getattr(getattr(manifest_node, "test_metadata", None), "kwargs", None)
+        column_name = kwargs.get("column_name") if isinstance(kwargs, dict) else None
+    if column_name and (
+        any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS)
+        or not _COLUMN_REFERENCE_PATTERN.fullmatch(column_name)
+    ):
+        column_name = None
+    return _unquote_backticks(column_name) if column_name else None
 
 
 def get_dbt_test_definition_name(manifest_node, entity_type: EntityType) -> str:
@@ -816,12 +825,20 @@ def _resolve_upstream_fqn(upstream_list, upstream_by_name, reference) -> str | N
     return resolved
 
 
-def _resolve_by_excluding_referenced_table(upstream_list, upstream_by_name, kwargs) -> str | None:
-    """Last resort for ``relationships`` tests: the ``to:`` upstream is the referenced
-    parent, so if removing it leaves exactly one candidate that must be the tested table."""
-    referenced_fqn = _resolve_upstream_fqn(upstream_list, upstream_by_name, kwargs.get("to"))
-    candidates = [fqn for fqn in upstream_list if fqn != referenced_fqn] if referenced_fqn else []
-    return candidates[0] if len(candidates) == 1 else None
+def _resolve_without_model(upstream_list, upstream_by_name, kwargs) -> str | None:
+    """Last resort when the tested model did not resolve.
+
+    The ``to:`` upstream of a ``relationships`` test is the referenced parent, never the tested
+    table, so it is excluded and only a single remaining candidate is trusted. None left means
+    the tested model's table is not in OpenMetadata; several left would be an arbitrary pick.
+    A ``to:`` that cannot be identified cannot be excluded, and dbt lists it first, so the
+    first-upstream fallback is kept only for tests without ``to:``.
+    """
+    if kwargs.get("to"):
+        referenced_fqn = _resolve_upstream_fqn(upstream_list, upstream_by_name, kwargs.get("to"))
+        candidates = [fqn for fqn in upstream_list if fqn != referenced_fqn]
+        return candidates[0] if referenced_fqn and len(candidates) == 1 else None
+    return upstream_list[0] if upstream_list else None
 
 
 def get_dbt_test_primary_table_fqn(dbt_test) -> str | None:
@@ -842,9 +859,7 @@ def get_dbt_test_primary_table_fqn(dbt_test) -> str | None:
 
     primary_table_fqn = _resolve_upstream_fqn(upstream_list, upstream_by_name, kwargs.get("model"))
     if not primary_table_fqn:
-        primary_table_fqn = _resolve_by_excluding_referenced_table(upstream_list, upstream_by_name, kwargs)
-    if not primary_table_fqn and upstream_list:
-        primary_table_fqn = upstream_list[0]
+        primary_table_fqn = _resolve_without_model(upstream_list, upstream_by_name, kwargs)
 
     return primary_table_fqn
 
@@ -869,6 +884,17 @@ def generate_entity_link(dbt_test):
     """
     primary_table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
     if not primary_table_fqn:
+        if dbt_test.get(DbtCommonEnum.UPSTREAM.value):
+            manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
+            model_reference = _extract_dbt_reference(_get_test_kwargs(manifest_node).get("model"))
+            logger.warning(
+                "Skipping dbt test [%s]: the table of its model [%s] could not be identified among"
+                " its upstreams %s in OpenMetadata (missing, filtered out, or ambiguous); it is"
+                " never attached to the table it references",
+                getattr(manifest_node, "name", None),
+                model_reference[1] if model_reference else None,
+                dbt_test.get(DbtCommonEnum.UPSTREAM.value),
+            )
         return []
 
     entity_link_str = entity_link.get_entity_link(
@@ -901,6 +927,15 @@ def get_dbt_raw_query(mnode) -> str | None:
         return mnode.raw_sql
     logger.debug(f"Unable to get DBT raw query for node - {mnode.name}")
     return None
+
+
+def is_dbt_sql_node(mnode: object) -> bool:
+    """
+    dbt writes a node's language from manifest v7 (dbt 1.3, which introduced Python models) and
+    never on seeds, so a node without one is SQL
+    """
+    language = getattr(mnode, "language", None)
+    return not language or str(language).lower() == DBT_SQL_LANGUAGE
 
 
 def check_or_create_test_suite(metadata: OpenMetadata, test_entity_link: str) -> TestSuite | EntityReference:

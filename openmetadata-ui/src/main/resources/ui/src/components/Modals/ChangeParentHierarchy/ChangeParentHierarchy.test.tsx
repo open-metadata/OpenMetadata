@@ -15,8 +15,15 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { PageType } from '../../../generated/system/ui/page';
 import { mockedGlossaryTerms } from '../../../mocks/Glossary.mock';
-import { moveGlossaryTerm } from '../../../rest/glossaryAPI';
-import ChangeParent from './ChangeParentHierarchy.component';
+import {
+  getGlossaryTermsById,
+  moveGlossaryTerm,
+} from '../../../rest/glossaryAPI';
+import { showInfoToast } from '../../../utils/ToastUtils';
+import ChangeParent, {
+  MOVE_POLL_INTERVAL_MS,
+  MOVE_POLL_MAX_ATTEMPTS,
+} from './ChangeParentHierarchy.component';
 
 const mockOnCancel = jest.fn();
 
@@ -52,6 +59,10 @@ jest.mock('../../../context/WebSocketProvider/WebSocketProvider', () => ({
 }));
 
 jest.mock('../../../rest/glossaryAPI', () => ({
+  getGlossaryTermsById: jest.fn().mockResolvedValue({
+    fullyQualifiedName: 'Glossary.term',
+    glossary: { id: 'glossary-id', type: 'glossary' },
+  }),
   moveGlossaryTerm: jest.fn().mockImplementation(() =>
     Promise.resolve({
       jobId: 'test-job-id',
@@ -85,12 +96,17 @@ jest.mock('../../common/GlossaryTermPicker/GlossaryTermPicker', () =>
   ))
 );
 
+jest.mock('../../../utils/RouterUtils', () => ({
+  getGlossaryPath: jest.fn((fqn: string) => `/glossary/${fqn}`),
+}));
+
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockImplementation((obj) => obj.name),
 }));
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
   showSuccessToast: jest.fn(),
 }));
 
@@ -210,5 +226,145 @@ describe('Test ChangeParentHierarchy modal component', () => {
     // The job runs on the server; the modal stays until its websocket update arrives.
     expect(mockOnCancel).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  describe('when the websocket completion event never arrives', () => {
+    const submitMove = async () => {
+      await act(async () => {
+        render(<ChangeParent {...mockProps} />);
+      });
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+    };
+
+    const advancePolls = async (polls: number) => {
+      for (let i = 0; i < polls; i++) {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(MOVE_POLL_INTERVAL_MS);
+        });
+      }
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('should finish the move once the term shows up under the new parent', async () => {
+      (getGlossaryTermsById as jest.Mock)
+        .mockResolvedValueOnce({
+          fullyQualifiedName: 'Glossary.term',
+          glossary: { id: 'glossary-id', type: 'glossary' },
+        })
+        .mockResolvedValueOnce({
+          fullyQualifiedName: 'Glossary.Parent.term',
+          parent: { id: 'parent-id', type: 'glossaryTerm' },
+          glossary: { id: 'glossary-id', type: 'glossary' },
+        });
+
+      await submitMove();
+      await advancePolls(1);
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await advancePolls(1);
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/glossary/Glossary.Parent.term'
+      );
+    });
+
+    it('should close with a refresh hint when the move outcome cannot be confirmed', async () => {
+      await submitMove();
+
+      expect(screen.getByTestId('save-button')).toHaveAttribute(
+        'data-loading',
+        'true'
+      );
+
+      await advancePolls(MOVE_POLL_MAX_ATTEMPTS);
+
+      expect(getGlossaryTermsById).toHaveBeenCalledTimes(
+        MOVE_POLL_MAX_ATTEMPTS
+      );
+      // The move may still be running, so the modal must not offer a second Save.
+      expect(showInfoToast).toHaveBeenCalledWith(
+        'message.please-refresh-the-page'
+      );
+      expect(mockOnCancel).toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('should ignore a poll that resolves after the move was settled and resubmitted', async () => {
+      let resolveStalePoll: (term: unknown) => void = jest.fn();
+      (getGlossaryTermsById as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStalePoll = resolve;
+          })
+      );
+      await submitMove();
+      await advancePolls(1);
+
+      const [, onMoveUpdate] = mockSocket.on.mock.calls.find(
+        ([channel]) => channel === 'moveGlossaryTermChannel'
+      ) as [string, (message: string) => void];
+      await act(async () => {
+        onMoveUpdate(
+          JSON.stringify({
+            jobId: 'test-job-id',
+            status: 'FAILED',
+            message: '',
+            error: 'move failed',
+          })
+        );
+      });
+      (moveGlossaryTerm as jest.Mock).mockResolvedValueOnce({
+        jobId: 'second-job-id',
+        message: 'Move operation started',
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+
+      // The first run's fetch lands after the resubmit; it must not settle the second move.
+      await act(async () => {
+        resolveStalePoll({
+          fullyQualifiedName: 'Glossary.Parent.term',
+          parent: { id: 'parent-id', type: 'glossaryTerm' },
+          glossary: { id: 'glossary-id', type: 'glossary' },
+        });
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(moveGlossaryTerm).toHaveBeenCalledTimes(2);
+    });
+
+    it('should stop polling once the websocket event arrives', async () => {
+      await submitMove();
+
+      const [, onMoveUpdate] = mockSocket.on.mock.calls.find(
+        ([channel]) => channel === 'moveGlossaryTermChannel'
+      ) as [string, (message: string) => void];
+      await act(async () => {
+        onMoveUpdate(
+          JSON.stringify({
+            jobId: 'test-job-id',
+            status: 'COMPLETED',
+            message: 'Move completed',
+            fullyQualifiedName: 'Glossary.Parent.term',
+          })
+        );
+      });
+      await advancePolls(MOVE_POLL_MAX_ATTEMPTS);
+
+      expect(getGlossaryTermsById).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -7,7 +7,6 @@ import static org.openmetadata.service.governance.workflows.WorkflowEventConsume
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -21,13 +20,12 @@ import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
 import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.TriggerEntityFilter;
-import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The active governance workflows that own an entity type's lifecycle stage. A workflow owns the
@@ -49,8 +47,8 @@ public final class EntityStatusWorkflows implements StageOwnership {
   private static final Set<String> STAGE_FIELD_NAMES = Set.of("status", Entity.FIELD_ENTITY_STATUS);
   private static final String FIELD_NAME_CONFIG = "fieldName";
 
-  // The active workflows that own a stage. A workflow change on this server invalidates it at
-  // once; the expiry bounds how long another server acts on a stale copy.
+  // The active workflows that own a stage. A workflow change on this server invalidates it once
+  // the change commits; the expiry bounds how long another server acts on a stale copy.
   private static final InvalidatingCache<List<WorkflowDefinition>> ACTIVE_STAGE_WORKFLOWS =
       new InvalidatingCache<>(
           Duration.ofSeconds(30), EntityStatusWorkflows::loadActiveStageWorkflows);
@@ -100,8 +98,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
         || GOVERNANCE_BOT.equals(entity.getImpersonatedBy());
   }
 
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits. Outside a transaction it clears at once.
   public static void invalidate() {
-    ACTIVE_STAGE_WORKFLOWS.invalidate();
+    PostCommitActionQueue.runOrDefer(ACTIVE_STAGE_WORKFLOWS::invalidate);
   }
 
   /**
@@ -217,19 +217,7 @@ public final class EntityStatusWorkflows implements StageOwnership {
   // read (a node type from another version) must not fail stage changes on every entity type. It
   // cannot be deployed here either, so skipping it leaves ownership unchanged.
   private static List<WorkflowDefinition> readableWorkflowDefinitions() {
-    WorkflowDefinitionRepository repository =
-        (WorkflowDefinitionRepository) Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION);
-    List<WorkflowDefinition> workflows = new ArrayList<>();
-    for (String json :
-        repository
-            .getDao()
-            .listAfter(new ListFilter(Include.NON_DELETED), Integer.MAX_VALUE, "", "")) {
-      try {
-        workflows.add(JsonUtils.readValue(json, WorkflowDefinition.class));
-      } catch (Exception e) {
-        LOG.error("Skipping unreadable workflow definition for lifecycle-stage ownership", e);
-      }
-    }
-    return workflows;
+    return ((WorkflowDefinitionRepository) Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+        .listReadable();
   }
 }

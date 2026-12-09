@@ -15,10 +15,12 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.CreateEntityProfile;
+import org.openmetadata.schema.entity.automations.WorkflowType;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.AnnouncementStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.RegexMode;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
@@ -28,6 +30,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.IncidentDateField;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -39,17 +42,21 @@ public class ListFilter extends Filter<ListFilter> {
   private static final Pattern ENTITY_TYPE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9]*");
 
   public static final String NULL_PARAM = "null";
+  public static final String QUERY_RUNNER_REQUESTER_ID = "queryRunnerRequesterId";
+  public static final String KEEPS_SYSTEM_PROVIDED = "domainKeepsSystemProvided";
 
   // Sort metadata is kept off the queryParams map on purpose: ListCountCache hashes queryParams, so
   // holding these as fields keeps the sorted and unsorted listings on a single count-cache entry.
   private String sortField;
   private String sortOrder;
   private String entityTableName;
+  private CallerScope accessScope = CallerScope.allRows();
 
   private static final String TASK_STATUS_GROUP_OPEN = "open";
   private static final String TASK_STATUS_GROUP_ACTIVE = "active";
   private static final String TASK_STATUS_GROUP_CLOSED = "closed";
   private static final String ONTOLOGY_AXIOM_TABLE = "ontology_axiom_entity";
+  private static final String ONTOLOGY_SHAPE_TABLE = "ontology_shape_entity";
   private static final String ONTOLOGY_CHANGE_SET_TABLE = "ontology_change_set_entity";
   private static final String ONTOLOGY_CONCEPT_TABLE = "ontology_concept_entity";
   private static final String ONTOLOGY_PROPERTY_TABLE = "ontology_property_entity";
@@ -92,6 +99,31 @@ public class ListFilter extends Filter<ListFilter> {
     this.sortField = sortField;
     this.sortOrder = sortOrder;
     return this;
+  }
+
+  /**
+   * Limits the rows to those the caller may read
+   * (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies).
+   */
+  public ListFilter withAccessScope(CallerScope accessScope) {
+    this.accessScope = accessScope;
+    return this;
+  }
+
+  /** Whether the rows depend on who lists them, beyond the query parameters. */
+  public boolean isScopedToCaller() {
+    return accessScope.filtersRows();
+  }
+
+  /**
+   * A copy without the query parameter {@code name}, for a query that applies it itself. The copy
+   * keeps the access scope, which a filter rebuilt from the parameters alone would drop.
+   */
+  public ListFilter copyWithoutQueryParam(String name) {
+    ListFilter copy = new ListFilter(include).withAccessScope(accessScope);
+    queryParams.forEach(copy::addQueryParam);
+    copy.removeQueryParam(name);
+    return copy;
   }
 
   public String getCondition(String tableName) {
@@ -142,6 +174,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getAssignee());
     conditions.add(getTaskReviewerOrAssigneeCondition());
     conditions.add(getTaskOntologyReviewCondition(tableName));
+    conditions.add(getTaskSuggestionTypeCondition(tableName));
     conditions.add(getCreatedByCondition());
     conditions.add(getUpdatedByCondition(tableName));
     conditions.add(getAboutEntityCondition());
@@ -152,6 +185,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getNotificationTemplateCondition());
     conditions.add(getApiCollectionCondition(tableName));
     conditions.add(getWorkflowDefinitionIdCondition());
+    conditions.add(getQueryRunnerRequesterCondition());
     conditions.add(getEntityLinkCondition());
     conditions.add(getEntityLinkHashCondition());
     conditions.add(getActiveCondition());
@@ -171,6 +205,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getTaskAboutServiceCondition());
     conditions.add(getTaskAccessTypeCondition());
     conditions.add(getTaskCreatedAtRangeCondition(tableName));
+    conditions.add(getTaskUpdatedSinceCondition(tableName));
     conditions.add(getTaskSearchCondition());
     conditions.add(getEntityStatusCondition(tableName));
     conditions.add(getServerIdCondition());
@@ -185,6 +220,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getOntologyChangeSetStateCondition(tableName));
     conditions.add(getMemorySourcedChangeSetCondition(tableName));
     conditions.add(getChangeSetOntologyCondition(tableName));
+    conditions.add(getAccessScopeCondition(tableName));
     String condition = addCondition(conditions);
     return condition.isEmpty() ? "WHERE TRUE" : "WHERE " + condition;
   }
@@ -194,6 +230,7 @@ public class ListFilter extends Filter<ListFilter> {
     if (!nullOrEmpty(ontologyId)
         && (tableMatches(tableName, ONTOLOGY_CONCEPT_TABLE)
             || tableMatches(tableName, ONTOLOGY_AXIOM_TABLE)
+            || tableMatches(tableName, ONTOLOGY_SHAPE_TABLE)
             || tableMatches(tableName, ONTOLOGY_PROPERTY_TABLE)
             || tableMatches(tableName, ONTOLOGY_RELEASE_TABLE))) {
       queryParams.put("ontologyIdParam", ontologyId);
@@ -463,6 +500,22 @@ public class ListFilter extends Filter<ListFilter> {
         Relationship.REVIEWS.ordinal());
   }
 
+  private String getTaskSuggestionTypeCondition(String tableName) {
+    String suggestionTypes = queryParams.get("suggestionType");
+    return nullOrEmpty(suggestionTypes)
+        ? ""
+        : suggestionTypeInCondition(tableName, suggestionTypes);
+  }
+
+  private String suggestionTypeInCondition(String tableName, String suggestionTypes) {
+    String json = qualifyColumn(tableName, "json");
+    String inCondition = buildIndexedBindParams("suggestionType", suggestionTypes);
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? String.format(
+            "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.payload.suggestionType')) IN (%s)", json, inCondition)
+        : String.format("%s->'payload'->>'suggestionType' IN (%s)", json, inCondition);
+  }
+
   private String getTaskOntologyReviewCondition(String tableName) {
     String ontologyId = queryParams.get("ontologyReviewOntologyId");
     if (nullOrEmpty(ontologyId)) {
@@ -601,6 +654,25 @@ public class ListFilter extends Filter<ListFilter> {
   private String getWorkflowDefinitionIdCondition() {
     String workflowDefinitionId = queryParams.get("workflowDefinitionId");
     return workflowDefinitionId == null ? "" : "workflowDefinitionId = :workflowDefinitionId";
+  }
+
+  /**
+   * Keeps only the query runner workflows the given user ran. A query runner workflow carries its
+   * requester's SQL, so it is read by that requester alone; a run without a recorded requester is
+   * left out. Workflows of other types are untouched.
+   */
+  private String getQueryRunnerRequesterCondition() {
+    final String requesterId = queryParams.get(QUERY_RUNNER_REQUESTER_ID);
+    if (requesterId == null) {
+      return "";
+    }
+    final String storedRequester =
+        Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+            ? "JSON_UNQUOTE(JSON_EXTRACT(json, '$.request.userId'))"
+            : "json->'request'->>'userId'";
+    return String.format(
+        "(workflowType <> '%s' OR %s = :%s)",
+        WorkflowType.QUERY_RUNNER.value(), storedRequester, QUERY_RUNNER_REQUESTER_ID);
   }
 
   private String getEntityLinkCondition() {
@@ -988,9 +1060,15 @@ public class ListFilter extends Filter<ListFilter> {
   // A test case is in the domain it has itself or, as is usual, the one its table has — which the
   // table may in turn inherit from its schema, database or service. Inherited domains are resolved
   // at read time and leave no relationship on the entity that inherits them, and a level inherits
-  // only when it has no domain of its own: the nearest level with one decides.
-  private static String testCaseInDomainCondition(String testCaseAlias, String domainParam) {
-    String inDomain = " AND " + DOMAIN_RELATION_ALIAS + ".fromId = :" + domainParam;
+  // only when it has no domain of its own: the nearest level with one decides. The param holds the
+  // domain and its sub-domains.
+  private String testCaseInDomainCondition(String testCaseAlias, String domainParam) {
+    String inDomain =
+        " AND "
+            + DOMAIN_RELATION_ALIAS
+            + ".fromId IN ("
+            + buildIndexedBindParams(domainParam, queryParams.get(domainParam))
+            + ")";
     List<UnaryOperator<String>> levels = testCaseDomainLevels(testCaseAlias);
     return IntStream.range(0, levels.size())
         .mapToObj(i -> nearestDomainLevel(levels.subList(0, i), levels.get(i), inDomain))
@@ -1083,6 +1161,11 @@ public class ListFilter extends Filter<ListFilter> {
     return dateField == null
         ? IncidentDateField.CREATED_AT.value()
         : IncidentDateField.fromValue(dateField).value();
+  }
+
+  /** Every override of {@link #getCondition(String)} must add this, or it lists unreadable rows. */
+  protected final String getAccessScopeCondition(String tableName) {
+    return accessScope.sqlCondition(tableName != null ? tableName : entityTableName);
   }
 
   public String getIncludeCondition(String tableName) {
@@ -1204,13 +1287,26 @@ public class ListFilter extends Filter<ListFilter> {
     String domainInClause = domainIdList(domainId.replace("'", ""));
 
     if (Boolean.TRUE.toString().equals(domainAccessControl)) {
-      return domainAccessCondition(entityIdColumn, domainInClause);
+      return orSystemProvided(domainAccessCondition(entityIdColumn, domainInClause), tableName);
     }
 
     return String.format(
         "(%s in (SELECT entity_relationship.toId FROM entity_relationship WHERE entity_relationship.fromEntity='domain'%s AND entity_relationship.fromId IN (%s) AND "
             + "relation=10))",
         entityIdColumn, domainEntityTypeCondition("entity_relationship"), domainInClause);
+  }
+
+  // Keeps system-provided rows too when the list asks (e.g. Tier and PII under any pick).
+  private String orSystemProvided(String condition, String tableName) {
+    if (!Boolean.parseBoolean(getQueryParam(KEEPS_SYSTEM_PROVIDED))) {
+      return condition;
+    }
+    String column = nullOrEmpty(tableName) ? "json" : tableName + ".json";
+    String provider =
+        Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+            ? String.format("JSON_UNQUOTE(JSON_EXTRACT(%s, '$.provider'))", column)
+            : String.format("%s->>'provider'", column);
+    return String.format("(%s OR %s = '%s')", condition, provider, ProviderType.SYSTEM.value());
   }
 
   // Keeps entities with no domain or with a listed one. Postgres hashes every domain link in the
@@ -1440,8 +1536,8 @@ public class ListFilter extends Filter<ListFilter> {
     String inCondition = buildIndexedBindParams(bindPrefix, hashCsv);
     String fqnHashColumn = nullOrEmpty(tableName) ? "fqnHash" : (tableName + ".fqnHash");
     return String.format(
-        "(EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = %s AND tu.source = %d AND tu.tagFQNHash IN (%s)))",
-        fqnHashColumn, source.ordinal(), inCondition);
+        "(EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = %s AND tu.source = %d AND tu.tagFQNHash IN (%s) AND tu.%s))",
+        fqnHashColumn, source.ordinal(), inCondition, CollectionDAO.TagUsageDAO.NOT_PENDING);
   }
 
   public String getApiCollectionCondition(String apiEndpoint) {
@@ -1952,6 +2048,15 @@ public class ListFilter extends Filter<ListFilter> {
       clauses.add(String.format("%s <= %s", column, Long.parseLong(end)));
     }
     return String.join(" AND ", clauses);
+  }
+
+  private String getTaskUpdatedSinceCondition(String tableName) {
+    String since = queryParams.get("taskUpdatedSince");
+    if (nullOrEmpty(since)) {
+      return "";
+    }
+    String column = tableName == null ? "updatedAt" : tableName + ".updatedAt";
+    return "%s >= %d".formatted(column, Long.parseLong(since));
   }
 
   private String getTaskApproverCondition() {

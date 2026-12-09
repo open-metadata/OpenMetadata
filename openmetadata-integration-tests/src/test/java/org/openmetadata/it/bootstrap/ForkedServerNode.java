@@ -79,14 +79,22 @@ public final class ForkedServerNode implements AutoCloseable {
             new Thread(() -> OPEN.forEach(ForkedServerNode::close), "forked-node-cleanup"));
   }
 
-  /** Per-node overrides of the {@code credentialVerification:} block, such as the sweep cadence. */
-  public record Settings(Map<String, String> credentialVerification) {
-    public static final Settings DEFAULT = new Settings(Map.of());
+  /**
+   * Per-node overrides: the {@code credentialVerification:} block, such as the sweep cadence, and
+   * the Fernet key list. A null {@code fernetKey} keeps the suite's own key.
+   */
+  public record Settings(Map<String, String> credentialVerification, String fernetKey) {
+    public static final Settings DEFAULT = new Settings(Map.of(), null);
 
     public Settings withCredentialVerification(String key, String value) {
       Map<String, String> merged = new TreeMap<>(credentialVerification);
       merged.put(key, value);
-      return new Settings(Map.copyOf(merged));
+      return new Settings(Map.copyOf(merged), fernetKey);
+    }
+
+    /** The node's {@code fernetConfiguration.fernetKey}: comma separated, the primary key first. */
+    public Settings withFernetKey(String keys) {
+      return new Settings(credentialVerification, keys);
     }
   }
 
@@ -137,19 +145,30 @@ public final class ForkedServerNode implements AutoCloseable {
   /** Stops the process, forcibly after {@value #FORCE_AFTER_SECONDS} s. Safe to call twice. */
   @Override
   public void close() {
-    if (!closed.compareAndSet(false, true)) {
-      return;
-    }
-    OPEN.remove(this);
-    process.destroy();
-    try {
-      if (!process.waitFor(FORCE_AFTER_SECONDS, SECONDS)) {
-        process.destroyForcibly().waitFor(FORCE_AFTER_SECONDS, SECONDS);
+    stopWithin(Duration.ofSeconds(FORCE_AFTER_SECONDS));
+  }
+
+  /**
+   * Asks the process to stop and reports whether it exited by itself within {@code grace}, for a
+   * test that reads what the server's shutdown hooks wrote. A process still alive after that is
+   * killed, and the answer is false: its hooks may not have run.
+   */
+  public boolean stopWithin(final Duration grace) {
+    boolean exitedByItself = !process.isAlive();
+    if (closed.compareAndSet(false, true)) {
+      OPEN.remove(this);
+      process.destroy();
+      try {
+        exitedByItself = process.waitFor(grace.toMillis(), MILLISECONDS);
+        if (!exitedByItself) {
+          process.destroyForcibly().waitFor(FORCE_AFTER_SECONDS, SECONDS);
+        }
+      } catch (InterruptedException interrupted) {
+        process.destroyForcibly();
+        Thread.currentThread().interrupt();
       }
-    } catch (InterruptedException interrupted) {
-      process.destroyForcibly();
-      Thread.currentThread().interrupt();
     }
+    return exitedByItself;
   }
 
   /** CPU time the node's process has used, for load reports. */
@@ -190,7 +209,8 @@ public final class ForkedServerNode implements AutoCloseable {
     Path baseYaml = Path.of(ResourceHelpers.resourceFilePath("openmetadata-secure-test.yaml"));
     try {
       String yaml =
-          ForkedServerConfig.render(baseYaml, suite, ports, settings.credentialVerification());
+          ForkedServerConfig.render(
+              baseYaml, suite, ports, settings.credentialVerification(), settings.fernetKey());
       return Files.writeString(ForkedJvm.logFile("forked-node-" + number + ".yaml"), yaml);
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);

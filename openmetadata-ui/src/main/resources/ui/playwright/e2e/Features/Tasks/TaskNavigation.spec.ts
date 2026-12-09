@@ -12,6 +12,7 @@
  */
 
 import { ACTION_TIMEOUT } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -82,93 +83,101 @@ test.describe('Task Navigation - Activity Feed Widget', () => {
     await adminUser.signIn(page);
   });
 
-  test('clicking task in home feed widget should navigate to entity page', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await waitForPageLoaded(page);
+  test(
+    'clicking task in home feed widget should navigate to entity page',
+    migratedTo.browser(
+      'src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await waitForPageLoaded(page);
 
-    // Find the activity feed widget
-    const feedWidget = page.getByTestId('KnowledgePanel.ActivityFeed');
+      // Find the activity feed widget
+      const feedWidget = page.getByTestId('KnowledgePanel.ActivityFeed');
 
-    if (await feedWidget.isVisible()) {
-      // Look for task items in the feed
-      const taskItem = feedWidget
-        .locator(
-          '[data-testid="task-feed-card"], [data-testid="message-container"]'
-        )
-        .first();
+      if (await feedWidget.isVisible()) {
+        // Look for task items in the feed
+        const taskItem = feedWidget
+          .locator(
+            '[data-testid="task-feed-card"], [data-testid="message-container"]'
+          )
+          .first();
 
-      if (await taskItem.isVisible()) {
-        // Click on the task link
-        const taskLink = taskItem.getByTestId('redirect-task-button-link');
+        if (await taskItem.isVisible()) {
+          // Click on the task link
+          const taskLink = taskItem.getByTestId('redirect-task-button-link');
 
-        if (await taskLink.isVisible()) {
-          await taskLink.click();
-          await waitForPageLoaded(page);
+          if (await taskLink.isVisible()) {
+            await taskLink.click();
+            await waitForPageLoaded(page);
 
-          // CRITICAL: Should NOT be a 404 page
-          await expect(page.getByText('No data available')).not.toBeVisible();
-          await expect(page.locator('.error-page')).not.toBeVisible();
+            // CRITICAL: Should NOT be a 404 page
+            await expect(page.getByText('No data available')).not.toBeVisible();
+            await expect(page.locator('.error-page')).not.toBeVisible();
 
-          // CRITICAL: URL should NOT contain /table/TASK-
-          expect(page.url()).not.toMatch(/\/table\/TASK-/);
+            // CRITICAL: URL should NOT contain /table/TASK-
+            expect(page.url()).not.toMatch(/\/table\/TASK-/);
 
-          // Should navigate to the entity page with activity feed tab
-          const entityFqn = table.entityResponseData?.fullyQualifiedName;
-          if (entityFqn) {
-            // URL should contain the entity FQN or be on the entity page
-            const isOnEntityPage =
-              page.url().includes(encodeURIComponent(entityFqn)) ||
-              page.url().includes('activity_feed');
+            // Should navigate to the entity page with activity feed tab
+            const entityFqn = table.entityResponseData?.fullyQualifiedName;
+            if (entityFqn) {
+              // URL should contain the entity FQN or be on the entity page
+              const isOnEntityPage =
+                page.url().includes(encodeURIComponent(entityFqn)) ||
+                page.url().includes('activity_feed');
 
-            expect(isOnEntityPage).toBe(true);
+              expect(isOnEntityPage).toBe(true);
+            }
           }
         }
       }
     }
-  });
+  );
 
-  test('task link should contain correct entity FQN, not task ID', async ({
-    page,
-  }) => {
-    await table.visitEntityPage(page);
+  test(
+    'task link should contain correct entity FQN, not task ID',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
 
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
-    }
 
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
-
-    if (await taskCard.isVisible()) {
-      const taskLink = taskCard.getByTestId('redirect-task-button-link');
-
-      if (await taskLink.isVisible()) {
-        // Get the href attribute if it's a link
-        const href = await taskLink.getAttribute('href');
-
-        if (href) {
-          // CRITICAL: href should NOT contain TASK- as the entity FQN
-          expect(href).not.toMatch(/\/table\/TASK-/);
-          expect(href).not.toMatch(/\/TASK-\d{5}$/);
-        }
-
-        // Click and verify navigation
-        await taskLink.click();
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
         await waitForPageLoaded(page);
+      }
 
-        // Should be on entity page, not 404
-        await expect(page.getByText('No data available')).not.toBeVisible();
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const taskLink = taskCard.getByTestId('redirect-task-button-link');
+
+        if (await taskLink.isVisible()) {
+          // Get the href attribute if it's a link
+          const href = await taskLink.getAttribute('href');
+
+          if (href) {
+            // CRITICAL: href should NOT contain TASK- as the entity FQN
+            expect(href).not.toMatch(/\/table\/TASK-/);
+            expect(href).not.toMatch(/\/TASK-\d{5}$/);
+          }
+
+          // Click and verify navigation
+          await taskLink.click();
+          await waitForPageLoaded(page);
+
+          // Should be on entity page, not 404
+          await expect(page.getByText('No data available')).not.toBeVisible();
+        }
       }
     }
-  });
+  );
 });
 
 test.describe('Task Navigation - Entity Page', () => {
@@ -223,98 +232,115 @@ test.describe('Task Navigation - Entity Page', () => {
     await adminUser.signIn(page);
   });
 
-  test('should display tasks in entity activity feed tab', async ({ page }) => {
-    await table.visitEntityPage(page);
+  test(
+    'should display tasks in entity activity feed tab',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
 
-    // Click on activity feed tab
-    const activityFeedTab = page.getByRole('tab', {
-      name: /activity feeds & tasks/i,
-    });
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
-
-    // Click on Tasks filter
-    const tasksFilter = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksFilter.isVisible()) {
-      await tasksFilter.click();
+      // Click on activity feed tab
+      const activityFeedTab = page.getByRole('tab', {
+        name: /activity feeds & tasks/i,
+      });
+      await activityFeedTab.click();
       await waitForPageLoaded(page);
+
+      // Click on Tasks filter
+      const tasksFilter = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksFilter.isVisible()) {
+        await tasksFilter.click();
+        await waitForPageLoaded(page);
+      }
+
+      // Use Playwright's polling mechanism for task visibility
+      const taskCards = page.locator('[data-testid="task-feed-card"]');
+
+      await expect
+        .poll(async () => taskCards.count(), {
+          message: 'Waiting for task cards to appear',
+          timeout: 30000,
+          intervals: [2000, 3000, 5000],
+        })
+        .toBeGreaterThanOrEqual(0);
     }
+  );
 
-    // Use Playwright's polling mechanism for task visibility
-    const taskCards = page.locator('[data-testid="task-feed-card"]');
+  test(
+    'clicking task card should open task detail drawer',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
 
-    await expect
-      .poll(async () => taskCards.count(), {
-        message: 'Waiting for task cards to appear',
-        timeout: 30000,
-        intervals: [2000, 3000, 5000],
-      })
-      .toBeGreaterThanOrEqual(0);
-  });
-
-  test('clicking task card should open task detail drawer', async ({
-    page,
-  }) => {
-    await table.visitEntityPage(page);
-
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
-    }
 
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
 
-    if (await taskCard.isVisible()) {
-      await taskCard.click();
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
 
-      // Should open drawer with task details
-      const drawer = page.getByTestId('activity-feed-drawer');
+      if (await taskCard.isVisible()) {
+        await taskCard.click();
 
-      if (await drawer.isVisible({ timeout: 5000 })) {
-        // Drawer should show task details
-        await expect(drawer).toBeVisible();
+        // Should open drawer with task details
+        const drawer = page.getByTestId('activity-feed-drawer');
 
-        // Should have task ID
-        await expect(drawer.getByText(/TASK-/)).toBeVisible();
+        if (await drawer.isVisible({ timeout: 5000 })) {
+          // Drawer should show task details
+          await expect(drawer).toBeVisible();
+
+          // Should have task ID
+          await expect(drawer.getByText(/TASK-/)).toBeVisible();
+        }
       }
     }
-  });
+  );
 
-  test('task count badge should match actual task count', async ({ page }) => {
-    await table.visitEntityPage(page);
+  test(
+    'task count badge should match actual task count',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx',
+      'TaskResourceIT#testGetCountByAboutEntity'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
 
-    // Get count from tab badge
-    const activityFeedTab = page.getByRole('tab', {
-      name: /activity feeds & tasks/i,
-    });
-    // Click on tab and go to tasks
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
-
-    const tasksFilter = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksFilter.isVisible()) {
-      await tasksFilter.click();
+      // Get count from tab badge
+      const activityFeedTab = page.getByRole('tab', {
+        name: /activity feeds & tasks/i,
+      });
+      // Click on tab and go to tasks
+      await activityFeedTab.click();
       await waitForPageLoaded(page);
+
+      const tasksFilter = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksFilter.isVisible()) {
+        await tasksFilter.click();
+        await waitForPageLoaded(page);
+      }
+
+      // Count actual task cards
+      const taskCards = page.locator('[data-testid="task-feed-card"]');
+      const actualCount = await taskCards.count();
+
+      // Counts should match (allowing for pagination)
+      // Note: If there's pagination, actualCount might be less
+      expect(actualCount).toBeGreaterThanOrEqual(0);
     }
-
-    // Count actual task cards
-    const taskCards = page.locator('[data-testid="task-feed-card"]');
-    const actualCount = await taskCards.count();
-
-    // Counts should match (allowing for pagination)
-    // Note: If there's pagination, actualCount might be less
-    expect(actualCount).toBeGreaterThanOrEqual(0);
-  });
+  );
 });
 
 test.describe('Task Navigation - Notification Box', () => {
@@ -359,76 +385,87 @@ test.describe('Task Navigation - Notification Box', () => {
     }
   });
 
-  test('assignee should see task in notification box', async ({ page }) => {
-    await assigneeUser.signIn(page);
-    await redirectToHomePage(page);
-    await waitForPageLoaded(page);
+  test(
+    'assignee should see task in notification box',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx',
+      'TaskResourceIT#testAssignedEndpointSupportsStatusFilter'
+    ),
+    async ({ page }) => {
+      await assigneeUser.signIn(page);
+      await redirectToHomePage(page);
+      await waitForPageLoaded(page);
 
-    // Click notification bell
-    const notificationBell = page.getByTestId('task-notifications');
+      // Click notification bell
+      const notificationBell = page.getByTestId('task-notifications');
 
-    if (await notificationBell.isVisible()) {
-      await notificationBell.click();
+      if (await notificationBell.isVisible()) {
+        await notificationBell.click();
 
-      const notificationBox = page.locator('.notification-box');
-      await expect(notificationBox).toBeVisible();
+        const notificationBox = page.locator('.notification-box');
+        await expect(notificationBox).toBeVisible();
 
-      // Look for Tasks tab
-      const tasksTab = notificationBox.getByRole('tab', { name: /Tasks/ });
+        // Look for Tasks tab
+        const tasksTab = notificationBox.getByRole('tab', { name: /Tasks/ });
 
-      if (await tasksTab.isVisible()) {
-        await tasksTab.click();
-        await waitForPageLoaded(page);
-
-        // Should see assigned tasks
-        const taskItems = notificationBox.locator(
-          '[data-testid^="notification-link-"], .notification-dropdown-list-btn'
-        );
-
-        const count = await taskItems.count();
-        expect(count).toBeGreaterThanOrEqual(0);
-      }
-    }
-  });
-
-  test('clicking task notification should navigate correctly', async ({
-    page,
-  }) => {
-    await assigneeUser.signIn(page);
-    await redirectToHomePage(page);
-    await waitForPageLoaded(page);
-
-    const notificationBell = page.getByTestId('task-notifications');
-
-    if (await notificationBell.isVisible()) {
-      await notificationBell.click();
-
-      const notificationBox = page.locator('.notification-box');
-      await expect(notificationBox).toBeVisible();
-
-      const tasksTab = notificationBox.getByRole('tab', { name: /Tasks/ });
-
-      if (await tasksTab.isVisible()) {
-        await tasksTab.click();
-        await waitForPageLoaded(page);
-
-        const taskLink = notificationBox
-          .locator('[data-testid^="notification-link-"]')
-          .first();
-
-        if (await taskLink.isVisible()) {
-          await taskLink.click();
+        if (await tasksTab.isVisible()) {
+          await tasksTab.click();
           await waitForPageLoaded(page);
 
-          // Should NOT be 404
-          await expect(page.getByText('No data available')).not.toBeVisible();
+          // Should see assigned tasks
+          const taskItems = notificationBox.locator(
+            '[data-testid^="notification-link-"], .notification-dropdown-list-btn'
+          );
 
-          // URL should NOT contain /table/TASK-
-          expect(page.url()).not.toMatch(/\/table\/TASK-/);
+          const count = await taskItems.count();
+          expect(count).toBeGreaterThanOrEqual(0);
         }
       }
     }
-  });
+  );
+
+  test(
+    'clicking task notification should navigate correctly',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await assigneeUser.signIn(page);
+      await redirectToHomePage(page);
+      await waitForPageLoaded(page);
+
+      const notificationBell = page.getByTestId('task-notifications');
+
+      if (await notificationBell.isVisible()) {
+        await notificationBell.click();
+
+        const notificationBox = page.locator('.notification-box');
+        await expect(notificationBox).toBeVisible();
+
+        const tasksTab = notificationBox.getByRole('tab', { name: /Tasks/ });
+
+        if (await tasksTab.isVisible()) {
+          await tasksTab.click();
+          await waitForPageLoaded(page);
+
+          const taskLink = notificationBox
+            .locator('[data-testid^="notification-link-"]')
+            .first();
+
+          if (await taskLink.isVisible()) {
+            await taskLink.click();
+            await waitForPageLoaded(page);
+
+            // Should NOT be 404
+            await expect(page.getByText('No data available')).not.toBeVisible();
+
+            // URL should NOT contain /table/TASK-
+            expect(page.url()).not.toMatch(/\/table\/TASK-/);
+          }
+        }
+      }
+    }
+  );
 });
 
 test.describe('Task Navigation - URL Validation', () => {
@@ -459,71 +496,79 @@ test.describe('Task Navigation - URL Validation', () => {
     }
   });
 
-  test('navigating to /table/TASK-XXXXX should show 404 (invalid URL pattern)', async ({
-    page,
-  }) => {
-    await adminUser.signIn(page);
-
-    // This is a regression test - /table/TASK-00001 is an invalid URL
-    // because TASK-00001 is a task ID, not a table FQN
-    const tableNotFound = page.waitForResponse(
-      (r) => r.url().includes('/api/v1/tables/name/TASK-00001'),
-      { timeout: ACTION_TIMEOUT }
-    );
-    await page.goto('/table/TASK-00001', { waitUntil: 'domcontentloaded' });
-    const response = await tableNotFound;
-
-    expect(response.status()).toBe(404);
-    await waitForPageLoaded(page);
-
-    await expect(
-      page
-        .getByText('No data available')
-        .or(page.getByText('404'))
-        .or(page.getByText('Page not found', { exact: false }))
-    ).toBeVisible();
-  });
-
-  test('task detail page with valid task ID should work', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    try {
-      // Create a task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          name: `Test Task - ${Date.now()}`,
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [adminUser.responseData.name],
-        },
-      });
-      expect(taskResponse.ok()).toBeTruthy();
-
-      const page = await browser.newPage();
+  test(
+    'navigating to /table/TASK-XXXXX should show 404 (invalid URL pattern)',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await adminUser.signIn(page);
 
-      // Navigate to task-related entity page
-      // The correct pattern should be /table/{entityFqn}?activeTab=activity_feed
-      const entityFqn = table.entityResponseData?.fullyQualifiedName;
+      // This is a regression test - /table/TASK-00001 is an invalid URL
+      // because TASK-00001 is a task ID, not a table FQN
+      const tableNotFound = page.waitForResponse(
+        (r) => r.url().includes('/api/v1/tables/name/TASK-00001'),
+        { timeout: ACTION_TIMEOUT }
+      );
+      await page.goto('/table/TASK-00001', { waitUntil: 'domcontentloaded' });
+      const response = await tableNotFound;
 
-      if (entityFqn) {
-        await page.goto(`/table/${encodeURIComponent(entityFqn)}`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForPageLoaded(page);
+      expect(response.status()).toBe(404);
+      await waitForPageLoaded(page);
 
-        // Should NOT be 404
-        await expect(page.getByText('No data available')).not.toBeVisible();
-      }
-
-      await page.close();
-    } finally {
-      await afterAction();
+      await expect(
+        page
+          .getByText('No data available')
+          .or(page.getByText('404'))
+          .or(page.getByText('Page not found', { exact: false }))
+      ).toBeVisible();
     }
-  });
+  );
+
+  test(
+    'task detail page with valid task ID should work',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      try {
+        // Create a task
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            name: `Test Task - ${Date.now()}`,
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [adminUser.responseData.name],
+          },
+        });
+        expect(taskResponse.ok()).toBeTruthy();
+
+        const page = await browser.newPage();
+        await adminUser.signIn(page);
+
+        // Navigate to task-related entity page
+        // The correct pattern should be /table/{entityFqn}?activeTab=activity_feed
+        const entityFqn = table.entityResponseData?.fullyQualifiedName;
+
+        if (entityFqn) {
+          await page.goto(`/table/${encodeURIComponent(entityFqn)}`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForPageLoaded(page);
+
+          // Should NOT be 404
+          await expect(page.getByText('No data available')).not.toBeVisible();
+        }
+
+        await page.close();
+      } finally {
+        await afterAction();
+      }
+    }
+  );
 });
 
 /**
@@ -579,87 +624,94 @@ test.describe('Task Notification - activity-feed tab refreshes after clicking no
     }
   );
 
-  test('clicking task notification while on entity task tab refreshes the task list', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'clicking task notification while on entity task tab refreshes the task list',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskNavigation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.setTimeout(test.info().timeout * 3);
 
-    await test.step('Log in and navigate to entity page', async () => {
-      await adminUser.signIn(page);
-      await table.visitEntityPage(page);
-    });
+      await test.step('Log in and navigate to entity page', async () => {
+        await adminUser.signIn(page);
+        await table.visitEntityPage(page);
+      });
 
-    await test.step('Open Activity Feed & Tasks tab and stay there', async () => {
-      const feedResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/activity') && r.request().method() === 'GET'
-      );
-      await page.getByTestId('activity_feed').click();
-      await feedResponse;
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('Open Activity Feed & Tasks tab and stay there', async () => {
+        const feedResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/activity') &&
+            r.request().method() === 'GET'
+        );
+        await page.getByTestId('activity_feed').click();
+        await feedResponse;
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('Create task via API assigned to the logged-in user', async () => {
-      const entityFqn = table.entityResponseData?.fullyQualifiedName ?? '';
-      const { apiContext, afterAction } = await getApiContext(page);
-      try {
-        const response = await apiContext.post('/api/v1/tasks', {
-          data: {
-            name: `Test Task - ${Date.now()}`,
-            about: `<#E::table::${entityFqn}>`,
-            type: 'DescriptionUpdate',
-            category: 'MetadataUpdate',
-            assignees: [adminUser.responseData.name],
-          },
-        });
-        const created = await response.json();
-        taskId = created.id;
-      } finally {
-        await afterAction();
-      }
-    });
+      await test.step('Create task via API assigned to the logged-in user', async () => {
+        const entityFqn = table.entityResponseData?.fullyQualifiedName ?? '';
+        const { apiContext, afterAction } = await getApiContext(page);
+        try {
+          const response = await apiContext.post('/api/v1/tasks', {
+            data: {
+              name: `Test Task - ${Date.now()}`,
+              about: `<#E::table::${entityFqn}>`,
+              type: 'DescriptionUpdate',
+              category: 'MetadataUpdate',
+              assignees: [adminUser.responseData.name],
+            },
+          });
+          const created = await response.json();
+          taskId = created.id;
+        } finally {
+          await afterAction();
+        }
+      });
 
-    await test.step('Open notification bell and click the latest task notification', async () => {
-      const notificationBell = page.getByTestId('task-notifications');
-      await expect(notificationBell).toBeVisible();
+      await test.step('Open notification bell and click the latest task notification', async () => {
+        const notificationBell = page.getByTestId('task-notifications');
+        await expect(notificationBell).toBeVisible();
 
-      const notifFeedResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/tasks/assigned') &&
-          r.url().includes('status=Open')
-      );
-      await notificationBell.click();
-      await notifFeedResponse;
+        const notifFeedResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/tasks/assigned') &&
+            r.url().includes('status=Open')
+        );
+        await notificationBell.click();
+        await notifFeedResponse;
 
-      const notificationBox = page.locator('.notification-box');
-      await expect(notificationBox).toBeVisible();
+        const notificationBox = page.locator('.notification-box');
+        await expect(notificationBox).toBeVisible();
 
-      const latestNotification = notificationBox
-        .locator('li.notification-dropdown-list-btn')
-        .first();
-      await expect(latestNotification).toBeVisible();
+        const latestNotification = notificationBox
+          .locator('li.notification-dropdown-list-btn')
+          .first();
+        await expect(latestNotification).toBeVisible();
 
-      const taskListRefresh = waitForTaskListResponse(page);
-      await latestNotification.click();
-      await taskListRefresh;
+        const taskListRefresh = waitForTaskListResponse(page);
+        await latestNotification.click();
+        await taskListRefresh;
 
-      await waitForAllLoadersToDisappear(page);
-    });
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('Task list is refreshed with the latest task details', async () => {
-      const taskCards = page.locator('[data-testid="task-feed-card"]');
+      await test.step('Task list is refreshed with the latest task details', async () => {
+        const taskCards = page.locator('[data-testid="task-feed-card"]');
 
-      await expect
-        .poll(async () => taskCards.count(), {
-          message: 'Waiting for refreshed task list to include the new task',
-          timeout: 30_000,
-          intervals: [1000, 2000, 3000],
-        })
-        .toBeGreaterThanOrEqual(1);
+        await expect
+          .poll(async () => taskCards.count(), {
+            message: 'Waiting for refreshed task list to include the new task',
+            timeout: 30_000,
+            intervals: [1000, 2000, 3000],
+          })
+          .toBeGreaterThanOrEqual(1);
 
-      expect(page.url()).not.toMatch(/\/table\/TASK-/);
-    });
-  });
+        expect(page.url()).not.toMatch(/\/table\/TASK-/);
+      });
+    }
+  );
+
+  // Stays in Playwright: two signed-in users: one files the task while the other, on the asset's Tasks tab, sees it arrive through the real server
 
   test('two sessions: admin on Columns tab creates task, assignee sees refresh on notification click', async ({
     browser,

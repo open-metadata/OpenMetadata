@@ -13,7 +13,11 @@
 import { useFieldDoc } from '@openmetadata/ui-core-components';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
-import { FormDrawerHintConfig, useFormDrawerWithHook } from './useFormDrawer';
+import {
+  FormDrawerHintConfig,
+  useFormDrawer,
+  useFormDrawerWithHook,
+} from './useFormDrawer';
 
 jest.mock('../../RichTextEditor/RichTextEditorPreviewerV1', () =>
   jest.fn(({ markdown }: { markdown: string }) => <div>{markdown}</div>)
@@ -89,7 +93,9 @@ describe('useFormDrawerWithHook', () => {
 
   it('animates the drawer width with the hint column, and only with formHint', async () => {
     const getPanel = () =>
-      screen.getByLabelText('name').closest('[style*="max-width"]');
+      screen
+        .getByLabelText('name')
+        .closest<HTMLElement>('[style*="--slideout-width"]');
     const getAnimated = () =>
       document.querySelectorAll(String.raw`.tw\:transition-\[max-width\]`);
 
@@ -101,6 +107,7 @@ describe('useFormDrawerWithHook', () => {
     });
 
     expect(getPanel()).toHaveClass('tw:transition-[max-width]');
+    expect(getPanel()?.style.getPropertyValue('--slideout-width')).toBe('80vw');
     expect([...getAnimated()]).toContain(getPanel());
 
     unmount();
@@ -111,8 +118,10 @@ describe('useFormDrawerWithHook', () => {
       jest.runAllTimers();
     });
 
-    // No formHint means no width to animate: no max-width style either.
-    expect(getPanel()).toBeNull();
+    // No formHint means no width to animate: the guide's 560px default applies.
+    expect(getPanel()?.style.getPropertyValue('--slideout-width')).toBe(
+      '560px'
+    );
     expect(getAnimated()).toHaveLength(0);
   });
 
@@ -159,5 +168,119 @@ describe('useFormDrawerWithHook', () => {
     });
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useFormDrawer close paths run onCancel', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const FormDrawerHarness = ({
+    onCancel,
+    defaultOpen = true,
+  }: {
+    onCancel?: () => void;
+    defaultOpen?: boolean;
+  }) => {
+    const { formDrawer, openDrawer } = useFormDrawer({
+      title: 'Edit',
+      testId: 'form-drawer',
+      defaultOpen,
+      form: <div data-testid="form-body" />,
+      onSubmit: jest.fn(),
+      onCancel,
+    });
+
+    return (
+      <>
+        <button data-testid="open-btn" onClick={openDrawer} />
+        {formDrawer}
+      </>
+    );
+  };
+
+  const closeIcon = () => screen.getByRole('button', { name: /close/i });
+
+  it('calls onCancel when the header close button is clicked', () => {
+    const onCancel = jest.fn();
+    render(<FormDrawerHarness onCancel={onCancel} />);
+
+    fireEvent.click(closeIcon());
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls onCancel when the Cancel button is clicked', () => {
+    const onCancel = jest.fn();
+    render(<FormDrawerHarness onCancel={onCancel} />);
+
+    fireEvent.click(screen.getByTestId('cancel-btn'));
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls onCancel when Escape dismisses the drawer', () => {
+    const onCancel = jest.fn();
+    render(<FormDrawerHarness onCancel={onCancel} />);
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call onCancel when opening the drawer', () => {
+    const onCancel = jest.fn();
+    render(<FormDrawerHarness defaultOpen={false} onCancel={onCancel} />);
+
+    fireEvent.click(screen.getByTestId('open-btn'));
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('useFormDrawerWithHook resets the form on every close', () => {
+  let formRef: ReturnType<typeof useForm<{ name: string }>>;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const ResetSpyHarness = ({ onCancel }: { onCancel?: () => void }) => {
+    const form = useForm<{ name: string }>();
+    formRef = form;
+    const { formDrawer } = useFormDrawerWithHook({
+      title: 'Add',
+      testId: 'reset-drawer',
+      hookForm: form,
+      form: <DocumentedField />,
+      open: true,
+      onCancel,
+      onSubmit: jest.fn(),
+    });
+
+    return formDrawer;
+  };
+
+  it('resets hookForm and calls onCancel on Escape dismissal', async () => {
+    const onCancel = jest.fn();
+    render(<ResetSpyHarness onCancel={onCancel} />);
+    await screen.findByTestId('reset-drawer');
+    const resetSpy = jest.spyOn(formRef, 'reset');
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets hookForm and calls onCancel on Cancel button (no double-fire)', async () => {
+    const onCancel = jest.fn();
+    render(<ResetSpyHarness onCancel={onCancel} />);
+    await screen.findByTestId('reset-drawer');
+    const resetSpy = jest.spyOn(formRef, 'reset');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cancel-btn'));
+    });
+
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

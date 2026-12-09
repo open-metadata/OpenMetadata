@@ -22,8 +22,23 @@ import i18n from '../utils/i18next/LocalUtil';
 export const TAB_GRID_MAX_COLUMNS = 8;
 export const GRID_ROW_HEIGHT = 100;
 export const GRID_VERTICAL_MARGIN = 16;
+// react-grid-layout rounds each item's `left` and `width` independently, so the
+// last column can land 1px past the container; 1px of horizontal padding pulls
+// the right edge in to `width - 1`, which the rounding can never exceed.
+export const TAB_GRID_PADDING: [number, number] = [1, 0];
+// Inset of a custom tab's widgets from its frame. react-grid-layout counts it
+// when it sizes the grid to its rows; CSS padding it does not, so the last row
+// would overflow the frame.
+export const CUSTOM_TAB_GRID_PADDING: [number, number] = [12, 12];
 
-export type GridSizes = keyof typeof WidgetWidths;
+export type GridSizes = keyof typeof WidgetWidths | 'full';
+
+export const GRID_SIZE_COLUMNS: Record<GridSizes, number> = {
+  small: WidgetWidths.small,
+  medium: WidgetWidths.medium,
+  large: WidgetWidths.large,
+  full: TAB_GRID_MAX_COLUMNS,
+};
 export interface CommonWidgetType {
   fullyQualifiedName: string;
   name: string;
@@ -74,7 +89,8 @@ export const OWNER_WIDGET: CommonWidgetType = {
 export const TERMS_TABLE_WIDGET: CommonWidgetType = {
   fullyQualifiedName: GlossaryTermDetailPageWidgetKeys.TERMS_TABLE,
   name: i18n.t('label.term-plural'),
-  data: { gridSizes: ['large'] },
+  // The table needs the whole tab row, like the built-in Glossary Terms tab.
+  data: { gridSizes: ['full'] },
 };
 
 export const REFERENCES_WIDGET: CommonWidgetType = {
@@ -117,7 +133,7 @@ export const DATA_PRODUCTS_WIDGET: CommonWidgetType = {
 
 export const KNOWLEDGE_ARTICLE_WIDGET = {
   fullyQualifiedName: DetailPageWidgetKeys.KNOWLEDGE_ARTICLE,
-  name: i18n.t('label.article-plural'),
+  name: i18n.t('label.context-center'),
   data: {
     gridSizes: ['large'] as GridSizes[],
   },

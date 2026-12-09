@@ -74,6 +74,7 @@ import {
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
+  getTaskEntityType,
   getTaskResolveBody,
   getTaskStatusIconClassName,
   isOntologyReviewTask,
@@ -85,6 +86,7 @@ import {
   CARD_CONTAINER_CLASS_NAME,
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
+import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
@@ -102,9 +104,6 @@ const getTaskRowGapClassName = (
 
 const getTaskStatusIcon = (status?: TaskEntityStatus) =>
   status === TaskEntityStatus.Open ? TotalOccurrences : SuccessfulTests;
-
-const getReplyCountLabelKey = (commentsCount: number) =>
-  commentsCount === 1 ? 'label.one-reply' : 'label.number-reply-plural';
 
 const getHasTaskEditAccess = ({
   isAdminUser,
@@ -159,7 +158,7 @@ const TaskFeedCardFromTask = ({
   const { currentUser } = useApplicationStore();
   const currentUserIds = useCurrentUserIds();
   const { isAdminUser } = useAuth();
-  const isTaskTags = isTagsTaskType(task.type);
+  const isTaskTags = isTagsTaskType(task);
   const isTaskDescription = isDescriptionTaskType(task.type);
   const taskDisplayId = useMemo(
     () => getTaskDisplayId(task.taskId),
@@ -176,7 +175,7 @@ const TaskFeedCardFromTask = ({
 
   const { entityType, entityFQN } = useMemo(
     () => ({
-      entityType: (task.about?.type as EntityType) ?? EntityType.TABLE,
+      entityType: getTaskEntityType(task) ?? EntityType.TABLE,
       entityFQN: task.about?.fullyQualifiedName ?? '',
     }),
     [task.about]
@@ -223,9 +222,16 @@ const TaskFeedCardFromTask = ({
               getTaskTypeMessageKey(task) ?? 'label.task'
             )} ${getNameFromFQN(entityFQN)} (${entityType})`}
             onClick={handleTaskLinkClick}>
-            <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
+            <Typography
+              className="m-r-xss task-details-id tw:text-link"
+              size="text-sm"
+              weight="regular">{`#${taskDisplayId} `}</Typography>
 
-            <Typography className="m-r-xss  m-r-xss task-details-entity-link">
+            <Typography
+              className="m-r-xss task-details-entity-link"
+              color="secondary"
+              size="text-sm"
+              weight="regular">
               {t(getTaskTypeMessageKey(task) ?? 'label.task')}
             </Typography>
 
@@ -237,7 +243,10 @@ const TaskFeedCardFromTask = ({
               {getNameFromFQN(entityFQN)}
             </Typography>
 
-            <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
+            <Typography
+              className="p-l-xss entity-type tw:text-link"
+              size="text-sm"
+              weight="semibold">{`(${entityType})`}</Typography>
           </Button>
         </EntityPopOverCard>
       ) : null,
@@ -293,7 +302,7 @@ const TaskFeedCardFromTask = ({
       );
       showSuccessToast(
         isTaskPendingFurtherApproval(updatedTask)
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
       onAfterClose?.();
@@ -397,9 +406,7 @@ const TaskFeedCardFromTask = ({
               color="link-gray"
               data-testid="replies-count"
               onPress={showReplies}>
-              {t(getReplyCountLabelKey(commentsCount), {
-                number: commentsCount,
-              })}
+              {getReplyCountLabel(commentsCount, t)}
             </Button>
           ) : null}
         </Box>

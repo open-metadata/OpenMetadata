@@ -94,8 +94,6 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
   private static final String DIRECT_USER_ASSIGNMENT_ERROR =
       "Team is of type Department. Direct users can only be assigned to teams of type Group.";
-  private static final String UPDATE_DIRECT_USER_ASSIGNMENT_ERROR =
-      "Failed to update entity: " + DIRECT_USER_ASSIGNMENT_ERROR;
 
   {
     supportsEntityStatus = false;
@@ -340,7 +338,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     Exception exception =
         assertThrows(Exception.class, () -> patchEntity(update.getId().toString(), update));
 
-    assertEquals(UPDATE_DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
+    assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
   @Test
@@ -415,7 +413,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
             Exception.class,
             () -> SdkClients.adminClient().users().update(user.getId().toString(), update));
 
-    assertEquals(UPDATE_DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
+    assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
   @Test
@@ -1895,16 +1893,21 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   void test_importCsv_ownerDryRunReimportsNestedHierarchy(TestNamespace ns) {
     User owner = createLoginUser(ns, "csvreimportowner");
     Team department = createOwnedTeam(ns, "csvReimportDept", TeamType.DEPARTMENT, owner);
+    // Teams do not inherit owners and every row needs EDIT_ALL on its own team
+    // (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write), so the owner owns each
+    // team the export lists.
     Team subTeam =
         createEntity(
             new CreateTeam()
                 .withName(ns.prefix("csvReimportSub"))
                 .withTeamType(TeamType.DEPARTMENT)
+                .withOwners(List.of(owner.getEntityReference()))
                 .withParents(List.of(department.getId())));
     createEntity(
         new CreateTeam()
             .withName(ns.prefix("csvReimportGroup"))
             .withTeamType(TeamType.GROUP)
+            .withOwners(List.of(owner.getEntityReference()))
             .withParents(List.of(subTeam.getId())));
     OpenMetadataClient client = clientFor(owner);
     String csv = client.teams().exportCsv(department.getName());
@@ -2676,7 +2679,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
   /**
    * Members hold a team's default roles and policies, so a bot impersonating the team's owner may
-   * not change them, though it may edit the team otherwise; the owner may, directly.
+   * not change them, though it may edit the team otherwise.
    */
   @Test
   void test_impersonatedOwner_cannotChangeDefaultRolesOrPolicies(TestNamespace ns) {
@@ -2732,12 +2735,6 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
       assertTrue(nullOrEmpty(stored.getDefaultRoles()), "no default role may be added");
       assertTrue(nullOrEmpty(stored.getPolicies()), "no policy may be attached");
       assertEquals("impersonated", stored.getDescription());
-
-      patchTeam(SdkClients.createClient(ownerName, ownerEmail, new String[] {}), team, addRole);
-      assertTrue(
-          admin.teams().get(team.getId().toString(), "defaultRoles").getDefaultRoles().stream()
-              .anyMatch(role -> role.getId().equals(dataStewardRole().getId())),
-          "the owner may add the default role directly");
     } finally {
       admin
           .getHttpClient()

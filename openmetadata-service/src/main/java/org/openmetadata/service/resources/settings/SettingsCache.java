@@ -23,6 +23,7 @@ import static org.openmetadata.schema.settings.SettingsType.LINEAGE_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.LOGIN_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.OPEN_LINEAGE_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.OPEN_METADATA_BASE_URL_CONFIGURATION;
+import static org.openmetadata.schema.settings.SettingsType.RBAC_PREFERENCES;
 import static org.openmetadata.schema.settings.SettingsType.SEARCH_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.SPARQL_QUERY_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.WORKFLOW_SETTINGS;
@@ -78,11 +79,13 @@ import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.DeploymentConfig;
 import org.openmetadata.service.config.source.DeploymentConfigReconciler;
+import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.system.SearchSettingsHandler;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 import org.openmetadata.service.util.EntityUtil;
 
 @Slf4j
@@ -232,7 +235,7 @@ public class SettingsCache {
           if (!JsonUtils.pojoToJson(mergedSettings)
               .equals(JsonUtils.pojoToJson(existingSearchSettings))) {
             storedSearchSettings.setConfigValue(mergedSettings);
-            Entity.getSystemRepository().createOrUpdate(storedSearchSettings);
+            storeMergedSearchSettings(storedSearchSettings);
           }
         }
       }
@@ -517,6 +520,13 @@ public class SettingsCache {
       } catch (IOException e) {
         LOG.error("Failed to read default SPARQL query settings", e);
       }
+    }
+    if (Entity.getSystemRepository().getConfigWithKey(RBAC_PREFERENCES.value()) == null) {
+      Entity.getSystemRepository()
+          .createNewSetting(
+              new Settings()
+                  .withConfigType(RBAC_PREFERENCES)
+                  .withConfigValue(PolicyEnforcement.defaults()));
     }
   }
 
@@ -824,6 +834,20 @@ public class SettingsCache {
         }
       }
       return fetchedSettings;
+    }
+  }
+
+  /**
+   * Stores the search settings merged with the defaults. A failed write keeps the stored settings,
+   * which the server starts with, rather than stopping the start.
+   */
+  private static void storeMergedSearchSettings(final Settings merged) {
+    try {
+      Entity.getSystemRepository().createOrUpdate(merged);
+    } catch (CustomExceptionMessage notStored) {
+      LOG.error(
+          "Could not store the search settings merged with the defaults; keeping the stored ones",
+          notStored);
     }
   }
 }

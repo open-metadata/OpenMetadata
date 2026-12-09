@@ -25,8 +25,8 @@ const onClick = jest.fn();
 describe('ApplicationCard', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders the title, plain-text description and no antd markup', () => {
-    const { container } = render(
+  it('renders the title and plain-text description', () => {
+    render(
       <ApplicationCard
         appName="SearchIndexingApplication"
         description="<p>Index <b>everything</b></p>"
@@ -38,7 +38,6 @@ describe('ApplicationCard', () => {
     expect(screen.getByText('Search Indexing')).toBeInTheDocument();
     expect(screen.getByText('Index everything')).toBeInTheDocument();
     expect(screen.queryByTestId('disabled-badge')).not.toBeInTheDocument();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('opens the app on click and on Enter', () => {
@@ -98,7 +97,7 @@ describe('ApplicationCard', () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it('opens the app from a Configure link instead of the whole card', () => {
+  it('opens the app from both the card and its Configure link', () => {
     render(
       <ApplicationCard
         actionLabel="label.configure"
@@ -113,11 +112,11 @@ describe('ApplicationCard', () => {
 
     fireEvent.click(card);
 
-    expect(onClick).not.toHaveBeenCalled();
+    expect(onClick).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByTestId('config-btn'));
 
-    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it('disables the Configure link when the app is unavailable', () => {

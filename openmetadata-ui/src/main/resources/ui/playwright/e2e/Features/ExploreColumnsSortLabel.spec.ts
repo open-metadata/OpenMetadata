@@ -11,9 +11,15 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+
+// Both tests now have a browser test, so the describe carries the tag.
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/explore/ExploreSort.browser.test.tsx'
+);
 
 // Regression for #32645: on the Columns Explore tab the default sort field
 // (totalVotes) is not a member of columnSortingFields. A search term forces the
@@ -22,7 +28,10 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 // search request and the dropdown label use a valid, matching Columns sort.
 test.describe(
   'Explore Columns sort dropdown label',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  {
+    tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, MIGRATED.tag],
+    annotation: MIGRATED.annotation,
+  },
   () => {
     test('should normalize an unsupported default sort to the Columns tab default', async ({
       browser,

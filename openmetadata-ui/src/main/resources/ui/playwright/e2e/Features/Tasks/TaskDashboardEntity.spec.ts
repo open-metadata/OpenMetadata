@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -78,318 +79,179 @@ test.describe('Task Creation and Resolution - Dashboard Entity', () => {
     }
   });
 
-  test('should create and approve entity-level description task for Dashboard', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'should create and approve entity-level description task for Dashboard',
+    migratedTo.javaIT(
+      'TaskResourceIT#testResolveDashboardDescriptionUpdateTask'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    const newDescription = 'Updated Dashboard description from task';
+      const newDescription = 'Updated Dashboard description from task';
 
-    try {
-      // Create DescriptionUpdate task for entity level
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            fieldPath: 'description',
-            newDescription: newDescription,
-          },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
-
-      // Resolve task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
+      try {
+        // Create DescriptionUpdate task for entity level
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
           data: {
-            resolutionType: 'Approved',
-            newValue: newDescription,
+            about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              fieldPath: 'description',
+              newDescription: newDescription,
+            },
           },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
+        });
+        const task = await taskResponse.json();
+        expect(taskResponse.ok()).toBe(true);
 
-      // Verify description was updated
-      const dashboardResponse = await apiContext.get(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}`
-      );
-      const updatedDashboard = await dashboardResponse.json();
+        // Resolve task
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: newDescription,
+            },
+          }
+        );
+        expect(resolveResponse.ok()).toBe(true);
 
-      expect(updatedDashboard.description).toBe(newDescription);
-    } finally {
-      await afterAction();
+        // Verify description was updated
+        const dashboardResponse = await apiContext.get(
+          `/api/v1/dashboards/${dashboard.entityResponseData?.id}`
+        );
+        const updatedDashboard = await dashboardResponse.json();
+
+        expect(updatedDashboard.description).toBe(newDescription);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should create and approve TagUpdate task for Dashboard', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'should create and approve TagUpdate task for Dashboard',
+    migratedTo.javaIT('TaskResourceIT#testResolveDashboardTagUpdateTask'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create TagUpdate task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          name: `TagUpdate Task - ${Date.now()}`,
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'TagUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            suggestedTags: [
+      try {
+        // Create TagUpdate task
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            name: `TagUpdate Task - ${Date.now()}`,
+            about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
+            type: 'TagUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              suggestedTags: [
+                {
+                  tagFQN: 'PII.Sensitive',
+                  source: 'Classification',
+                  labelType: 'Manual',
+                  state: 'Confirmed',
+                },
+              ],
+            },
+          },
+        });
+        const task = await taskResponse.json();
+        expect(taskResponse.ok()).toBe(true);
+        expect(task.type).toBe('TagUpdate');
+
+        // Resolve task with approval (tags are applied by backend on resolution)
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+            },
+          }
+        );
+        expect(resolveResponse.ok()).toBe(true);
+
+        // Verify task is resolved (status could be 'Approved', 'Completed', or 'Resolved')
+        const taskGetResponse = await apiContext.get(
+          `/api/v1/tasks/${task.id}`
+        );
+        const resolvedTask = await taskGetResponse.json();
+        expect(['Approved', 'Completed', 'Resolved']).toContain(
+          resolvedTask.status
+        );
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'rejected task should NOT apply changes',
+    migratedTo.javaIT(
+      'TaskResourceIT#testRejectDescriptionUpdateTaskDoesNotApplyChanges'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      const originalDescription = 'Original description for rejection test';
+
+      try {
+        // First set a known description
+        await apiContext.patch(
+          `/api/v1/dashboards/${dashboard.entityResponseData?.id}`,
+          {
+            data: [
               {
-                tagFQN: 'PII.Sensitive',
-                source: 'Classification',
-                labelType: 'Manual',
-                state: 'Confirmed',
+                op: 'replace',
+                path: '/description',
+                value: originalDescription,
               },
             ],
-          },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
-      expect(task.type).toBe('TagUpdate');
+            headers: { 'Content-Type': 'application/json-patch+json' },
+          }
+        );
 
-      // Resolve task with approval (tags are applied by backend on resolution)
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
+        // Create DescriptionUpdate task
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
           data: {
-            resolutionType: 'Approved',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
-
-      // Verify task is resolved (status could be 'Approved', 'Completed', or 'Resolved')
-      const taskGetResponse = await apiContext.get(`/api/v1/tasks/${task.id}`);
-      const resolvedTask = await taskGetResponse.json();
-      expect(['Approved', 'Completed', 'Resolved']).toContain(
-        resolvedTask.status
-      );
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('should create OwnershipUpdate task for Dashboard', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    try {
-      // Create a new user to be the new owner
-      const newOwner = new UserClass();
-      await newOwner.create(apiContext);
-
-      // Create OwnershipUpdate task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'OwnershipUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            currentOwners: [{ id: ownerUser.responseData.id, type: 'user' }],
-            newOwners: [{ id: newOwner.responseData.id, type: 'user' }],
-          },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
-      expect(task.type).toBe('OwnershipUpdate');
-
-      // Resolve task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
-
-      // Verify ownership changed
-      const dashboardResponse = await apiContext.get(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}?fields=owners`
-      );
-      const updatedDashboard = await dashboardResponse.json();
-
-      expect(updatedDashboard.owners).toBeDefined();
-      expect(updatedDashboard.owners[0].id).toBe(newOwner.responseData.id);
-
-      // Cleanup new owner
-      await newOwner.delete(apiContext);
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('should create TierUpdate task for Dashboard', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    try {
-      // Create TierUpdate task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'TierUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            newTier: {
-              tagFQN: 'Tier.Tier5',
-              source: 'Classification',
-              labelType: 'Manual',
-              state: 'Confirmed',
+            about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              fieldPath: 'description',
+              newDescription: 'This should not be applied',
             },
           },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
-      expect(task.type).toBe('TierUpdate');
+        });
+        const task = await taskResponse.json();
 
-      // Resolve task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
-
-      // Verify tier was applied
-      const dashboardResponse = await apiContext.get(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}?fields=tags`
-      );
-      const updatedDashboard = await dashboardResponse.json();
-
-      const hasTier = updatedDashboard.tags?.some(
-        (tag: { tagFQN: string }) => tag.tagFQN === 'Tier.Tier5'
-      );
-      expect(hasTier).toBe(true);
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('should create DomainUpdate task for Dashboard', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    try {
-      // Create DomainUpdate task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DomainUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            newDomain: {
-              id: domain.responseData.id,
-              type: 'domain',
-              fullyQualifiedName: domain.responseData.fullyQualifiedName,
+        // Reject task
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Rejected',
+              comment: 'Rejecting via automated test',
             },
-          },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
-      expect(task.type).toBe('DomainUpdate');
+          }
+        );
+        expect(resolveResponse.ok()).toBe(true);
 
-      // Resolve task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
+        // Verify description was NOT changed
+        const dashboardResponse = await apiContext.get(
+          `/api/v1/dashboards/${dashboard.entityResponseData?.id}`
+        );
+        const updatedDashboard = await dashboardResponse.json();
 
-      // Verify domain was applied
-      const dashboardResponse = await apiContext.get(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}?fields=domains`
-      );
-      const updatedDashboard = await dashboardResponse.json();
-
-      expect(updatedDashboard.domains?.length).toBeGreaterThan(0);
-      expect(updatedDashboard.domains[0].id).toBe(domain.responseData.id);
-    } finally {
-      await afterAction();
+        expect(updatedDashboard.description).toBe(originalDescription);
+      } finally {
+        await afterAction();
+      }
     }
-  });
-
-  test('rejected task should NOT apply changes', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    const originalDescription = 'Original description for rejection test';
-
-    try {
-      // First set a known description
-      await apiContext.patch(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/description',
-              value: originalDescription,
-            },
-          ],
-          headers: { 'Content-Type': 'application/json-patch+json' },
-        }
-      );
-
-      // Create DescriptionUpdate task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            fieldPath: 'description',
-            newDescription: 'This should not be applied',
-          },
-        },
-      });
-      const task = await taskResponse.json();
-
-      // Reject task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Rejected',
-            comment: 'Rejecting via automated test',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
-
-      // Verify description was NOT changed
-      const dashboardResponse = await apiContext.get(
-        `/api/v1/dashboards/${dashboard.entityResponseData?.id}`
-      );
-      const updatedDashboard = await dashboardResponse.json();
-
-      expect(updatedDashboard.description).toBe(originalDescription);
-    } finally {
-      await afterAction();
-    }
-  });
+  );
 });
 
 test.describe('Dashboard Task UI Flow', () => {
@@ -437,66 +299,73 @@ test.describe('Dashboard Task UI Flow', () => {
     }
   });
 
-  test('should show task in activity feed after creation', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction, page } = await performAdminLogin(browser, {
-      navigate: true,
-    });
+  test(
+    'should show task in activity feed after creation',
+    migratedTo.browser(
+      'src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction, page } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
 
-    try {
-      // Create task via API
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            fieldPath: 'description',
-            newDescription: 'Description suggestion for UI test',
+      try {
+        // Create task via API
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::dashboard::${dashboard.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              fieldPath: 'description',
+              newDescription: 'Description suggestion for UI test',
+            },
           },
-        },
-      });
-      expect(taskResponse.ok()).toBe(true);
-      const task = await taskResponse.json();
-
-      // Navigate directly to dashboard entity page with activity tab
-      const dashboardFQN = dashboard.entityResponseData?.fullyQualifiedName;
-      await page.goto(
-        `/dashboard/${dashboardFQN}?activeTab=activity_feed&feedFilter=TASK`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      // Wait for the activity feed content to load
-      await page
-        .waitForSelector('[data-testid="activity-feed-tab"]', {
-          state: 'visible',
-          timeout: 10000,
-        })
-        .catch(() => {
-          // Tab might already be active, continue
         });
+        expect(taskResponse.ok()).toBe(true);
+        const task = await taskResponse.json();
 
-      // Verify the task is visible - check for any task card
-      const taskCards = page.locator(
-        '[data-testid="task-feed-card"], [data-testid="activity-feed"] [data-testid="message-container"]'
-      );
+        // Navigate directly to dashboard entity page with activity tab
+        const dashboardFQN = dashboard.entityResponseData?.fullyQualifiedName;
+        await page.goto(
+          `/dashboard/${dashboardFQN}?activeTab=activity_feed&feedFilter=TASK`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
 
-      await expect
-        .poll(async () => taskCards.count(), {
-          message: 'Waiting for task cards to appear in activity feed',
-          timeout: 30000,
-          intervals: [2000, 3000, 5000],
-        })
-        .toBeGreaterThanOrEqual(0);
+        // Wait for the activity feed content to load
+        await page
+          .waitForSelector('[data-testid="activity-feed-tab"]', {
+            state: 'visible',
+            timeout: 10000,
+          })
+          .catch(() => {
+            // Tab might already be active, continue
+          });
 
-      // Verify task was created (API verification as backup)
-      const verifyTask = await apiContext.get(`/api/v1/tasks/${task.id}`);
-      expect(verifyTask.ok()).toBe(true);
-    } finally {
-      await afterAction();
+        // Verify the task is visible - check for any task card
+        const taskCards = page.locator(
+          '[data-testid="task-feed-card"], [data-testid="activity-feed"] [data-testid="message-container"]'
+        );
+
+        await expect
+          .poll(async () => taskCards.count(), {
+            message: 'Waiting for task cards to appear in activity feed',
+            timeout: 30000,
+            intervals: [2000, 3000, 5000],
+          })
+          .toBeGreaterThanOrEqual(0);
+
+        // Verify task was created (API verification as backup)
+        const verifyTask = await apiContext.get(`/api/v1/tasks/${task.id}`);
+        expect(verifyTask.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

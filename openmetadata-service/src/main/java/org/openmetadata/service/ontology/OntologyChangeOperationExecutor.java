@@ -38,6 +38,7 @@ import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
+import org.openmetadata.service.security.ImpersonationContext;
 
 public final class OntologyChangeOperationExecutor {
   private static final String TERM_EDIT_FIELDS = "conceptMappings";
@@ -92,7 +93,10 @@ public final class OntologyChangeOperationExecutor {
               UPSERT_PROPERTY,
               DELETE_PROPERTY,
               UPSERT_AXIOM,
-              DELETE_AXIOM -> nativeExecutor().execute(uriInfo, user, operation);
+              DELETE_AXIOM,
+              UPSERT_SHAPE -> nativeExecutor().execute(uriInfo, user, operation);
+          case UPSERT_BINDING -> throw new BadRequestException(
+              "A binding operation is written through the bindings of its class, as a caller");
         };
     return outcome;
   }
@@ -188,6 +192,13 @@ public final class OntologyChangeOperationExecutor {
   private OperationOutcome deleteRelationship(
       final UriInfo uriInfo, final String user, final OntologyChangeOperation operation) {
     final OntologyRelationship relationship = operation.getRelationship();
+    // The change-set operation names a single typed edge to delete, so the type must resolve like
+    // add/update do. validateRelationType rejects null/empty, unregistered, and soft-deleted
+    // names, turning a silent no-op (or, for a null name, an over-broad "delete all types") into an
+    // explicit FAILED operation result. The direct glossary REST route keeps its own null-means-
+    // all contract because it does not go through this executor.
+    final String relationType = relationship.getRelationshipType().getName();
+    termRepository.validateRelationType(relationType);
     final GlossaryTerm term =
         termRepository
             .removeTermRelation(
@@ -195,7 +206,7 @@ public final class OntologyChangeOperationExecutor {
                 user,
                 relationship.getFromTerm().getId(),
                 relationship.getToTerm().getId(),
-                relationship.getRelationshipType().getName())
+                relationType)
             .getEntity();
     return outcome(term);
   }
@@ -259,7 +270,10 @@ public final class OntologyChangeOperationExecutor {
     termRepository.prepareInternal(term, true);
     // A field-scoped update preserves relationships that this mapping edit did not load.
     return outcome(
-        termRepository.createOrUpdate(uriInfo, term, user, null, patchedFields).getEntity());
+        termRepository
+            .createOrUpdate(
+                uriInfo, term, user, ImpersonationContext.getImpersonatedBy(), patchedFields)
+            .getEntity());
   }
 
   private void prepareTerm(final GlossaryTerm term, final String user) {

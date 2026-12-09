@@ -80,8 +80,10 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
+import org.openmetadata.service.util.RestUtil.DeleteResponse;
 
 @Slf4j
 @Path("/v1/automations/workflows")
@@ -182,6 +184,10 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
     if (status != null) {
       filter.addQueryParam("workflowStatus", status);
     }
+    if (!isAdminOrBot(securityContext)) {
+      filter.addQueryParam(
+          ListFilter.QUERY_RUNNER_REQUESTER_ID, callerId(securityContext).toString());
+    }
     ResultList<Workflow> workflows =
         super.listInternal(
             uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
@@ -259,7 +265,9 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
           String includeRelations) {
     return decryptOrNullify(
         securityContext,
-        getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations));
+        requireReadable(
+            securityContext,
+            getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations)));
   }
 
   @GET
@@ -308,7 +316,10 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
           String includeRelations) {
     return decryptOrNullify(
         securityContext,
-        getByNameInternal(uriInfo, securityContext, name, fieldsParam, include, includeRelations));
+        requireReadable(
+            securityContext,
+            getByNameInternal(
+                uriInfo, securityContext, name, fieldsParam, include, includeRelations)));
   }
 
   @GET
@@ -428,6 +439,7 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
+    requireReadableStored(securityContext, id);
     Response response = patchInternal(uriInfo, securityContext, id, patch);
     return Response.fromResponse(response)
         .entity(decryptOrNullify(securityContext, (Workflow) response.getEntity()))
@@ -460,6 +472,7 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
+    requireReadable(securityContext, repository.findByName(fqn, Include.ALL));
     Response response = patchInternal(uriInfo, securityContext, fqn, patch);
     return Response.fromResponse(response)
         .entity(decryptOrNullify(securityContext, (Workflow) response.getEntity()))
@@ -485,6 +498,8 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       @Context SecurityContext securityContext,
       @Valid CreateWorkflow create) {
     Workflow workflow = mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    repository.setFullyQualifiedName(workflow);
+    requireReadableIfStored(securityContext, workflow.getFullyQualifiedName());
     workflow = unmask(securityContext, workflow);
     Response response = createOrUpdate(uriInfo, securityContext, workflow);
     return Response.fromResponse(response)
@@ -512,7 +527,11 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       @Parameter(description = "Id of the Workflow", schema = @Schema(type = "UUID"))
           @PathParam("id")
           UUID id) {
-    Response response = delete(uriInfo, securityContext, id, false, hardDelete);
+    final Workflow stored = requireReadable(securityContext, repository.find(id, Include.ALL));
+    Response response =
+        isRequester(securityContext, stored)
+            ? deleteOwnQueryRun(uriInfo, securityContext, stored, hardDelete)
+            : delete(uriInfo, securityContext, id, false, hardDelete);
     return Response.fromResponse(response)
         .entity(decryptOrNullify(securityContext, (Workflow) response.getEntity()))
         .build();
@@ -539,6 +558,7 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
           @PathParam("id")
           UUID id) {
 
+    requireReadableStored(securityContext, id);
     return deleteByIdAsync(uriInfo, securityContext, id, false, hardDelete);
   }
 
@@ -564,7 +584,12 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       @Parameter(description = "Name of the Workflow", schema = @Schema(type = "string"))
           @PathParam("name")
           String name) {
-    Response response = deleteByName(uriInfo, securityContext, name, false, hardDelete);
+    final Workflow stored =
+        requireReadable(securityContext, repository.findByName(name, Include.ALL));
+    Response response =
+        isRequester(securityContext, stored)
+            ? deleteOwnQueryRun(uriInfo, securityContext, stored, hardDelete)
+            : deleteByName(uriInfo, securityContext, name, false, hardDelete);
     return Response.fromResponse(response)
         .entity(decryptOrNullify(securityContext, (Workflow) response.getEntity()))
         .build();
@@ -589,6 +614,7 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Valid RestoreEntity restore) {
+    requireReadableStored(securityContext, restore.getId());
     Response response = restoreEntity(uriInfo, securityContext, restore.getId());
     return Response.fromResponse(response)
         .entity(decryptOrNullify(securityContext, (Workflow) response.getEntity()))
@@ -658,13 +684,84 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
    * requester may trigger it again. Admins and bots dispatch these on users' behalf.
    */
   private void authorizeQueryRunnerTrigger(SecurityContext securityContext, Workflow workflow) {
-    UUID callerId = DefaultAuthorizer.getSubjectContext(securityContext).user().getId();
-    boolean isRequester =
-        typedRequest(workflow) instanceof QueryRunnerRequest queryRequest
-            && callerId.equals(queryRequest.getUserId());
-    if (!isRequester) {
+    if (!isRequester(securityContext, workflow)) {
       authorizer.authorizeAdminOrBot(securityContext);
     }
+  }
+
+  /**
+   * A query runner workflow carries its requester's SQL, so only that requester, an admin or a bot
+   * may read it, as with its results. Every other workflow is readable as its policies decide.
+   */
+  private static Workflow requireReadable(SecurityContext securityContext, Workflow workflow) {
+    if (!isReadable(securityContext, workflow)) {
+      throw new AuthorizationException(
+          String.format(
+              "Query runner workflow [%s] is only available to the user who ran it",
+              workflow.getId()));
+    }
+    return workflow;
+  }
+
+  /**
+   * SQL Studio deletes a query run once its results are read or the query is stopped, as the user
+   * who ran it. That user holds no Delete on workflows unless they are an admin, so every other
+   * user's runs used to stay stored. The requester may therefore delete their own run; anyone else
+   * still needs Delete.
+   */
+  private Response deleteOwnQueryRun(
+      UriInfo uriInfo, SecurityContext securityContext, Workflow workflow, boolean hardDelete) {
+    final DeleteResponse<Workflow> response =
+        repository.delete(
+            securityContext.getUserPrincipal().getName(), workflow.getId(), false, hardDelete);
+    if (hardDelete) {
+      limits.invalidateCache(entityType);
+    }
+    addHref(uriInfo, response.entity());
+    return response.toResponse();
+  }
+
+  /**
+   * A write returns the workflow it changed, and a PATCH or PUT could rewrite its requester, so a
+   * query runner workflow is written only by those who may read it.
+   */
+  private void requireReadableStored(SecurityContext securityContext, UUID id) {
+    requireReadable(securityContext, repository.find(id, Include.ALL));
+  }
+
+  private void requireReadableIfStored(SecurityContext securityContext, String fqn) {
+    final Workflow stored = repository.findByNameOrNull(fqn, Include.ALL);
+    if (stored != null) {
+      requireReadable(securityContext, stored);
+    }
+  }
+
+  private static boolean isReadable(SecurityContext securityContext, Workflow workflow) {
+    return workflow.getWorkflowType() != WorkflowType.QUERY_RUNNER
+        || isAdminOrBot(securityContext)
+        || isRequester(securityContext, workflow);
+  }
+
+  /** The history listing leaves out other users' query runs instead of refusing the page. */
+  @Override
+  protected List<Workflow> retainReadableHistory(
+      SecurityContext securityContext, List<Workflow> snapshots) {
+    return snapshots.stream().filter(workflow -> isReadable(securityContext, workflow)).toList();
+  }
+
+  private static boolean isRequester(SecurityContext securityContext, Workflow workflow) {
+    return typedRequest(workflow) instanceof QueryRunnerRequest queryRequest
+        && callerId(securityContext).equals(queryRequest.getUserId());
+  }
+
+  /** Admins and bots dispatch and clean up every user's query runs. */
+  private static boolean isAdminOrBot(SecurityContext securityContext) {
+    final SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    return subject.isAdmin() || subject.isBot();
+  }
+
+  private static UUID callerId(SecurityContext securityContext) {
+    return DefaultAuthorizer.getSubjectContext(securityContext).user().getId();
   }
 
   private static AuthorizationException unauthorizableTrigger(Workflow workflow, String reason) {
@@ -728,7 +825,7 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       // in case of test connection type, we get the original connection values from the service
       // name
       originalWorkflow = buildFromOriginalServiceConnection(securityContext, workflow);
-      if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
+      if (originalWorkflow != null && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
         requireSecretsReenteredOnRetarget(workflow, originalWorkflow);
       }
     } else {
@@ -756,7 +853,8 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
 
   @Override
   protected Optional<UnaryOperator<Workflow>> snapshotRedaction(SecurityContext securityContext) {
-    return Optional.of(workflow -> decryptOrNullify(securityContext, workflow));
+    return Optional.of(
+        workflow -> decryptOrNullify(securityContext, requireReadable(securityContext, workflow)));
   }
 
   private Workflow decryptOrNullify(SecurityContext securityContext, Workflow workflow) {
@@ -784,14 +882,25 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
     return workflowDecrypted;
   }
 
+  /**
+   * The stored workflow, with the connection of the service its request names when that service
+   * has one. Null when neither is stored, so nothing the request sends counts as stored.
+   */
   private Workflow buildFromOriginalServiceConnection(
       SecurityContext securityContext, Workflow workflow) {
-    Workflow originalWorkflow =
+    Workflow storedWorkflow =
         repository.findByNameOrNull(workflow.getFullyQualifiedName(), Include.NON_DELETED);
-    if (originalWorkflow == null) {
-      originalWorkflow =
-          (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
-    }
+    Workflow originalWorkflow =
+        storedWorkflow == null
+            ? (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow)
+            : storedWorkflow;
+    boolean fromService = useStoredServiceConnection(securityContext, originalWorkflow);
+    return storedWorkflow == null && !fromService ? null : originalWorkflow;
+  }
+
+  private boolean useStoredServiceConnection(
+      SecurityContext securityContext, Workflow originalWorkflow) {
+    boolean used = false;
     if (originalWorkflow.getRequest()
         instanceof TestServiceConnectionRequest testServiceConnection) {
       EntityRepository<? extends EntityInterface<?>> serviceRepository =
@@ -809,8 +918,9 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
             new ResourceContext<>(serviceEntityType, originalService.getId(), null));
         testServiceConnection.setConnection(originalService.getConnection());
         originalWorkflow.setRequest(testServiceConnection);
+        used = true;
       }
     }
-    return originalWorkflow;
+    return used;
   }
 }

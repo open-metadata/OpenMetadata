@@ -1,0 +1,39 @@
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+name: Build backend image
+description: >-
+  Build the backend distribution and the `ci-backend:local` server image from the
+  checked-out revision. With `archive`, also save the image there so other jobs can
+  load it with `load-backend-image`. The caller checks out the repository, hydrates
+  Maven and sets up JDK 21 first.
+inputs:
+  maven-args:
+    description: Maven arguments that produce the backend distribution
+    default: -Dmaven.test.skip=true -DonlyBackend package -pl openmetadata-dist -am
+  archive:
+    description: File to save the image to; empty keeps it in this runner's Docker only
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Build the backend distribution
+      shell: bash
+      env:
+        BACKEND_MAVEN_ARGS: ${{ inputs.maven-args }}
+      run: |
+        read -r -a args <<< "$BACKEND_MAVEN_ARGS"
+        mvn "${args[@]}"
+    - name: Build the server image
+      shell: bash
+      env:
+        ARCHIVE: ${{ inputs.archive }}
+      run: bash .github/scripts/ci_backend_image.sh build "$ARCHIVE"

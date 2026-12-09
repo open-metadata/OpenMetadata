@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx } from '@/utils/cx';
 import { CSSProperties, FC, MouseEvent } from 'react';
 import { Tag01 } from '../../../icons/Tag01';
@@ -27,6 +28,12 @@ import { EntityTagProps } from './tag.types';
  * Default icon: Tag01 (classification). Color defaults to DEFAULT_TAG_COLOR. Tint colors
  * (border/background/text/close-icon) are computed in CSS via color-mix() off
  * the --tag-color custom property — see styles/globals.css.
+ *
+ * **What it is:** chips for OpenMetadata entities: `ClassificationTag`, `GlossaryTag`,
+ * `DomainTag`, `DataProductTag`, `MetricTag`, `AutoClassificationTag`.
+ *
+ * **Use for** showing the tags, glossary terms, domain and data products of an asset. **Don't**
+ * rebuild them from `Badge`.
  */
 export const ClassificationTag: FC<EntityTagProps> = ({
   label,
@@ -42,6 +49,7 @@ export const ClassificationTag: FC<EntityTagProps> = ({
   closeButtonTestId,
   ...otherProps
 }) => {
+  const { t } = useCoreTranslation();
   const resolvedColor = color ?? DEFAULT_TAG_COLOR;
   const tagColorStyle = { '--tag-color': resolvedColor } as CSSProperties;
 
@@ -80,6 +88,7 @@ export const ClassificationTag: FC<EntityTagProps> = ({
     return (
       <BadgeWithButton
         {...sharedProps}
+        buttonLabel={t('label.remove-entity', { entity: label })}
         buttonTestId={closeButtonTestId}
         className={cx(sharedProps.className, 'tag-tinted__close-icon')}
         isDisabled={disabled}

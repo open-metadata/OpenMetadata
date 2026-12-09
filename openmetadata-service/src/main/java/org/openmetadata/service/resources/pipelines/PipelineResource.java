@@ -728,6 +728,13 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @QueryParam("search")
           String search,
       @Parameter(
+              description =
+                  "Keep pipeline statuses with a task in one of these execution statuses, and narrow "
+                      + "their tasks to those. Supports multiple comma-separated values",
+              schema = @Schema(type = "string", example = "Failed,Skipped"))
+          @QueryParam("taskStatus")
+          String taskStatus,
+      @Parameter(
               description = "Filter pipeline statuses by minimum duration in milliseconds",
               schema = @Schema(type = "number"))
           @QueryParam("minDuration")
@@ -741,7 +748,17 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
     return repository.getPipelineStatuses(
-        fqn, startTs, endTs, limitParam, before, after, status, search, minDuration, maxDuration);
+        fqn,
+        startTs,
+        endTs,
+        limitParam,
+        before,
+        after,
+        status,
+        search,
+        taskStatus,
+        minDuration,
+        maxDuration);
   }
 
   @DELETE
@@ -958,7 +975,8 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = PipelineMetrics.class)))
+                    schema = @Schema(implementation = PipelineMetrics.class))),
+        @ApiResponse(responseCode = "403", description = "Caller is not allowed to view pipelines")
       })
   public Response getPipelineMetrics(
       @Context UriInfo uriInfo,
@@ -1005,21 +1023,11 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
 
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
-
-    try {
-      authorizer.authorize(securityContext, operationContext, getResourceContextByName(""));
-      PipelineMetrics metrics =
-          repository.getPipelineMetrics(
-              query, service, serviceType, status, domain, owner, tier, startTs, endTs);
-      return Response.ok(metrics).build();
-    } catch (Exception e) {
-      PipelineMetrics emptyMetrics =
-          new PipelineMetrics()
-              .withTotalPipelines(0)
-              .withDataAvailable(false)
-              .withErrorMessage(e.getMessage());
-      return Response.ok(emptyMetrics).build();
-    }
+    authorizer.authorize(securityContext, operationContext, getResourceContext());
+    PipelineMetrics metrics =
+        repository.getPipelineMetrics(
+            query, service, serviceType, status, domain, owner, tier, startTs, endTs);
+    return Response.ok(metrics).build();
   }
 
   @GET

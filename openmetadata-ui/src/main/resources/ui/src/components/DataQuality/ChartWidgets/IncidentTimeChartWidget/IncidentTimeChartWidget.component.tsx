@@ -20,13 +20,13 @@ import { convertMillisecondsToHumanReadableFormat } from '../../../../utils/date
 import { CustomAreaChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomAreaChart from '../../../Visualisations/Chart/CustomAreaChart.component';
 import { IncidentTimeChartWidgetProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 import { EMPTY_CHART_DATA } from '../ChartWidgets.constants';
 
 const IncidentTimeChartWidget = ({
   incidentMetricType,
   name,
   title,
+  description,
   chartFilter,
   height,
   redirectPath,
@@ -86,7 +86,9 @@ const IncidentTimeChartWidget = ({
       <Card
         className="custom-chart-background"
         data-testid={`incident-${incidentMetricType}-time-chart-widget`}>
-        <Skeleton height={120} width="100%" />
+        <Card.Content>
+          <Skeleton height={120} width="100%" />
+        </Card.Content>
       </Card>
     );
   }
@@ -95,25 +97,36 @@ const IncidentTimeChartWidget = ({
     <Card
       className="custom-chart-background"
       data-testid={`incident-${incidentMetricType}-time-chart-widget`}>
-      <div className="tw:mb-4">
-        <Typography as="p" className="text-sm font-semibold">
-          {title}
-        </Typography>
-      </div>
+      <Card.Content>
+        <div className="tw:mb-4">
+          <Typography as="p" className="text-sm font-semibold">
+            {title}
+          </Typography>
+        </div>
 
-      {isUndefined(redirectPath) ? (
-        avgTimeValue
-      ) : (
-        <Link to={redirectPath}>{avgTimeValue}</Link>
-      )}
+        {isUndefined(redirectPath) ? (
+          avgTimeValue
+        ) : (
+          <Link to={redirectPath}>{avgTimeValue}</Link>
+        )}
 
-      <CustomAreaChart
-        ariaLabel={title}
-        data={chartData}
-        height={height}
-        name={name}
-        valueFormatter={convertMillisecondsToHumanReadableFormat}
-      />
+        <CustomAreaChart
+          ariaLabel={title}
+          data={chartData}
+          height={height}
+          name={name}
+          valueFormatter={convertMillisecondsToHumanReadableFormat}
+        />
+        <div className="tw:mt-4">
+          <Typography
+            as="p"
+            color="secondary"
+            data-testid="widget-description"
+            size="text-xs">
+            {description}
+          </Typography>
+        </div>
+      </Card.Content>
     </Card>
   );
 };

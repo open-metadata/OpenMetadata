@@ -55,6 +55,22 @@ describe('UserTeamSelectableList with the real popover', () => {
     });
   });
 
+  it('should name the picker dialog after what it selects', async () => {
+    render(
+      <UserTeamSelectableList
+        hasPermission
+        label="Reviewers"
+        popoverProps={{ open: true }}
+        onUpdate={jest.fn()}>
+        <span>ReviewerCellValue</span>
+      </UserTeamSelectableList>
+    );
+
+    expect(
+      await screen.findByRole('dialog', { name: 'label.select-entity' })
+    ).toBeInTheDocument();
+  });
+
   it('should keep the picker closed when nothing asks for it to be open', async () => {
     render(
       <UserTeamSelectableList hasPermission onUpdate={jest.fn()}>

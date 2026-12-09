@@ -24,7 +24,7 @@ import copy
 import os
 import re
 import traceback
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import (
@@ -106,6 +106,7 @@ from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Diale
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -207,17 +208,18 @@ DATAMODEL_LINEAGE_SENTINEL = _EndOfExplores()
 
 
 class ExploreRef(NamedTuple):
-    """The only two fields view lineage needs off a `LookmlModelExplore`.
+    """The only fields view lineage needs off a `LookmlModelExplore`.
 
     Deferred lineage keeps one entry per (view, explore) pair until the flush. Holding the
     SDK object there would pin its whole fieldset — measured at ~250 KB per explore — for
     the length of the bulk stage, so a large instance would carry hundreds of MB it never
-    reads. Two strings cost ~200 B.
+    reads. A few strings cost ~200 B.
     """
 
-    # Optional to match the SDK, where both fields are `str | None`.
+    # Optional to match the SDK, where these fields are `str | None`.
     model_name: str | None
     name: str | None
+    project_name: str | None = None
 
 
 def clean_dashboard_name(name: str) -> str:
@@ -239,6 +241,20 @@ def find_derived_references(sql_query: str) -> list[str]:
         return []
     matches = re.findall(DERIVED_REFERENCES, sql_query)
     return matches  # noqa: RET504
+
+
+def compose_with_view_fields(
+    column_lineage: Iterable[tuple[str, str]], fields_by_column: Mapping[str, set[str]]
+) -> list[tuple[str, str]]:
+    """Turn `(source column, SQL output column)` pairs into `(source column, field)` pairs,
+    one for every LookML field reading that output column."""
+    return list(
+        dict.fromkeys(
+            (source_column, field_name)
+            for source_column, output_column in column_lineage
+            for field_name in sorted(fields_by_column.get(str(output_column).lower(), ()))
+        )
+    )
 
 
 class LookerSource(DashboardServiceSource):
@@ -277,7 +293,10 @@ class LookerSource(DashboardServiceSource):
         self._view_data_model: DashboardDataModel | None = None
 
         self._parsed_views: dict[str, str] | None = {}
-        self._unparsed_views: dict[str, str] | None = {}
+        self._unparsed_views: dict[str, str] = {}
+        # The views and data models each unparsed view's lineage goes to, once its references are
+        # parsed. A view used in several models waits once per model.
+        self._unparsed_view_targets: dict[str, list[tuple[LookMlView, DashboardDataModel | None]]] = {}
         self._derived_dependencies = nx.DiGraph()
 
         # Data models yielded by the bulk stage but not yet written by the sink. They are
@@ -351,13 +370,13 @@ class LookerSource(DashboardServiceSource):
                 single_repo_creds = copy.deepcopy(credentials)
                 single_repo_creds.repositoryName.root = repo_name_only
 
-                _clone_repo(
+                cloned = _clone_repo(
                     repo_name,
                     repo_path,
                     single_repo_creds,
                     overwrite=True,
                 )
-                repos.append(LookMLRepo(name=repo_name, path=repo_path))
+                repos.append(LookMLRepo(name=repo_name, path=repo_path, cloned=cloned))
         else:
             # For NoGitCredentials or other unsupported types
             raise ValueError(f"Unsupported credential type: {type(credentials)}")  # noqa: TRY004
@@ -412,6 +431,17 @@ class LookerSource(DashboardServiceSource):
         if self.service_connection.gitCredentials:
             credentials = self.service_connection.gitCredentials
             self._main_lookml_repos = self.__init_repo(credentials)
+            for repo in self._main_lookml_repos:
+                if not repo.cloned:
+                    self.datamodel_listing.mark_failed()
+                    self.status.failed(
+                        StackTraceError(
+                            name=repo.name,
+                            error=f"Could not clone LookML repository [{repo.name}]: its views are not ingested"
+                            " and no data model is marked deleted in this run.",
+                            stackTrace=None,
+                        )
+                    )
             if self._main_lookml_repos:
                 # Read manifest from the first repository (primary repository)
                 self._main__lookml_manifest = self.__read_manifest(credentials, self._main_lookml_repos[0])
@@ -838,6 +868,11 @@ class LookerSource(DashboardServiceSource):
             yield from self._add_standalone_view_lineage(view, project_name, model_name)
         self._pending_standalone_lineage = []
 
+        # A view handler can return before its own retry, e.g. for a view that resolves
+        # through a derived reference. Retry once more so no deferred view loses its lineage.
+        if self._unparsed_views:
+            yield from self.build_lineage_for_unparsed_views()
+
         # Last: metrics need the resolved data models, for `assets` and as their lineage source.
         yield from self._yield_datamodel_metrics()
 
@@ -1125,7 +1160,7 @@ class LookerSource(DashboardServiceSource):
                 self._pending_views.append((explore.project_name or "", view.name, datamodel_view_name))
                 self._processed_view_names.add(view.name)
                 self._pending_view_lineage.append(
-                    (view, ExploreRef(explore.model_name, explore.name), datamodel_view_name)
+                    (view, ExploreRef(explore.model_name, explore.name, explore.project_name), datamodel_view_name)
                 )
             else:
                 logger.warning(
@@ -1152,6 +1187,60 @@ class LookerSource(DashboardServiceSource):
             logger.warning(f"Something went wrong while replacing derived view references: {e}")
         return sql_query
 
+    def _resolve_view_reference(
+        self,
+        view_name: str,
+        sql_table_name: str,
+        project_name: str | None,
+        model_name: str | None,
+        explore_name: str | None = None,
+    ) -> tuple[str | None, str | None]:
+        """
+        Follow `sql_table_name: ${other_view.SQL_TABLE_NAME} ;;` to what the other view reads.
+
+        The referenced view is read from the LookML project rather than from what this run has
+        already processed, so the result doesn't depend on view order, and its `sql_table_name`
+        is rendered in this view's model and explore, since its Liquid may branch on them.
+        Returns `(table_name, derived_sql)`; both are None when the reference can't be resolved.
+        """
+        seen = {view_name}
+        while match := re.fullmatch(rf"\s*{DERIVED_REFERENCES}\s*", sql_table_name):
+            referenced_name = match.group(1)
+            project_parser = (self.parser or {}).get(project_name) if project_name else None
+            referenced = project_parser.find_view(ViewName(referenced_name)) if project_parser else None
+            if referenced is None or referenced_name in seen:
+                logger.warning(
+                    "View [%s] reads the table of view [%s], which can't be resolved. Skipping its lineage.",
+                    view_name,
+                    referenced_name,
+                )
+                return None, None
+            seen.add(referenced_name)
+            if referenced.sql_table_name:
+                sql_table_name = self._resolve_sql_table_name(
+                    referenced.sql_table_name,
+                    model_name,
+                    explore_name=explore_name,
+                    view_name=referenced_name,
+                )
+                continue
+            derived_sql = referenced.derived_table.sql if referenced.derived_table else None
+            if not derived_sql:
+                logger.warning("View [%s] has neither sql_table_name nor derived SQL.", referenced_name)
+                return None, None
+            derived_sql = self.replace_derived_references(
+                self._resolve_lookml_constants(derived_sql, strip_unresolved=False)
+            )
+            if find_derived_references(derived_sql):
+                logger.warning(
+                    "Not all references are replaced for view [%s] read by view [%s]. Skipping its lineage.",
+                    referenced_name,
+                    view_name,
+                )
+                return None, None
+            return None, derived_sql
+        return sql_table_name, None
+
     def build_lineage_for_unparsed_views(self) -> Iterable[Either[AddLineageRequest]]:
         """
         build lineage by parsing the unparsed views containing derived references
@@ -1159,8 +1248,8 @@ class LookerSource(DashboardServiceSource):
         try:
             # Doing a reversed topological sort to process the views in the right order
             for view_name in reversed(list(nx.topological_sort(self._derived_dependencies))):
-                if view_name in self._parsed_views:
-                    # Skip if already processed
+                if view_name in self._parsed_views or view_name not in self._unparsed_views:
+                    # Skip if already processed, or if it is a referenced view not seen yet
                     continue
                 sql_query = self.replace_derived_references(self._unparsed_views[view_name])
                 if view_references := find_derived_references(sql_query):
@@ -1169,7 +1258,15 @@ class LookerSource(DashboardServiceSource):
                     continue
                 self._parsed_views[view_name] = sql_query
                 del self._unparsed_views[view_name]
-                yield from self._build_lineage_for_view(view_name, sql_query)
+                targets = self._unparsed_view_targets.pop(view_name, [(None, self._view_data_model)])
+                # The lineage goes to each waiting view's data model, not to the one being processed now
+                current_data_model = self._view_data_model
+                try:
+                    for view, data_model in targets:
+                        self._view_data_model = data_model
+                        yield from self._build_lineage_for_view(view_name, sql_query, view)
+                finally:
+                    self._view_data_model = current_data_model
 
         except Exception as err:
             yield Either(
@@ -1179,6 +1276,14 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _defer_view(self, view: LookMlView, sql_query: str, view_references: list[str]) -> None:
+        """
+        Keep a view whose SQL reads views not parsed yet, to build its lineage once they are
+        """
+        self._add_dependency_edge(view.name, view_references)
+        self._unparsed_views[view.name] = sql_query
+        self._unparsed_view_targets.setdefault(view.name, []).append((view, self._view_data_model))
 
     def _add_dependency_edge(self, view_name: str, view_references: list[str]):
         """
@@ -1348,8 +1453,14 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(sql_table_name, model_name, view_name=view.name)
+                sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
+                sql_table_name, derived_sql = self._resolve_view_reference(
+                    view.name, sql_table_name, project_name, model_name
+                )
+                if derived_sql is not None:
+                    yield from self._build_lineage_for_view(view.name, derived_sql, view)
+                if sql_table_name is None:
+                    return
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
@@ -1375,21 +1486,22 @@ class LookerSource(DashboardServiceSource):
                 if find_derived_references(sql_query):
                     sql_query = self.replace_derived_references(sql_query)
                     if view_references := find_derived_references(sql_query):
-                        self._add_dependency_edge(view.name, view_references)
+                        self._defer_view(view, sql_query, view_references)
                         logger.warning(
                             f"Not all references are replaced for standalone view [{view.name}]. Parsing it later."
                         )
                         return
                 logger.debug(f"Processing standalone view [{view.name}] with SQL: \n[{sql_query}]")
-                yield from self._build_lineage_for_view(view.name, sql_query)
-                if self._unparsed_views:
-                    self.build_lineage_for_unparsed_views()
+                yield from self._build_lineage_for_view(view.name, sql_query, view)
+
+            if self._unparsed_views:
+                yield from self.build_lineage_for_unparsed_views()
 
         except Exception as err:
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error yielding lineage for standalone view [{view.name}]: {err}",
+                    error=f"Error yielding lineage for standalone view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
@@ -1471,13 +1583,23 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(
-                    sql_table_name,
+                sql_table_name = self._resolve_sql_table_name(
+                    view.sql_table_name,
                     explore.model_name,
                     explore_name=explore.name,
                     view_name=view.name,
                 )
+                sql_table_name, derived_sql = self._resolve_view_reference(
+                    view.name,
+                    sql_table_name,
+                    explore.project_name,
+                    explore.model_name,
+                    explore.name,
+                )
+                if derived_sql is not None:
+                    yield from self._build_lineage_for_view(view.name, derived_sql, view)
+                if sql_table_name is None:
+                    return
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
@@ -1505,27 +1627,52 @@ class LookerSource(DashboardServiceSource):
                     sql_query = self.replace_derived_references(sql_query)
                     # If we still have derived references, we cannot process the view
                     if view_references := find_derived_references(sql_query):
-                        self._add_dependency_edge(view.name, view_references)
+                        self._defer_view(view, sql_query, view_references)
                         logger.warning(f"Not all references are replaced for view [{view.name}]. Parsing it later.")
                         return
                 logger.debug(f"Processing view [{view.name}] with SQL: \n[{sql_query}]")
-                yield from self._build_lineage_for_view(view.name, sql_query)
-                if self._unparsed_views:
-                    self.build_lineage_for_unparsed_views()
+                yield from self._build_lineage_for_view(view.name, sql_query, view)
+
+            if self._unparsed_views:
+                yield from self.build_lineage_for_unparsed_views()
 
         except Exception as err:
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error to yield lineage details for view [{view.name}]: {err}",
+                    error=f"Error to yield lineage details for view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
 
-    def _build_lineage_for_view(self, view_name: str, sql_query: str) -> Iterable[Either[AddLineageRequest]]:
+    def _fields_by_table_column(self, view: LookMlView) -> dict[str, set[str]]:
+        """Map each column of the view's table, lower-cased, to the LookML fields reading it.
+
+        The data model's columns are the view's fields, so a table column reaches the data model
+        only through the fields reading it. A field whose SQL names no column keeps the match on
+        its own name: Looker reads a field without `sql` as `${TABLE}.<field>`.
+        ADR:2026-11-27-looker-view-column-lineage-reaches-the-fields-reading-each-column"""
+        column_lineage = self._extract_column_lineage(view)
+        mapped_fields = {field_name for _, field_name in column_lineage}
+        fields_by_column: dict[str, set[str]] = {}
+        for table_column, field_name in column_lineage:
+            fields_by_column.setdefault(table_column.lower(), set()).add(field_name)
+        for field in (*view.dimensions, *view.dimension_groups, *view.measures):
+            if field.name not in mapped_fields:
+                fields_by_column.setdefault(field.name.lower(), set()).add(field.name)
+        return fields_by_column
+
+    def _build_lineage_for_view(
+        self, view_name: str, sql_query: str, view: LookMlView | None = None
+    ) -> Iterable[Either[AddLineageRequest]]:
         """
         Parse the SQL query and build lineage for the view.
+
+        The SQL names the columns it outputs, but the data model is named after the LookML fields
+        of `view`, so each output column is carried to the fields reading it.
         """
+        # The field mapping only depends on the view definition, so resolve it once
+        fields_by_column = self._fields_by_table_column(view) if view is not None else None
         for db_service_prefix in self.get_db_service_prefixes() or []:
             db_service_name, *_ = self.parse_db_service_prefix(db_service_prefix)
             lineage_parser = LineageParser(
@@ -1559,6 +1706,8 @@ class LookerSource(DashboardServiceSource):
                                     ),
                                 )
                             )
+                    if fields_by_column is not None:
+                        column_lineage = compose_with_view_fields(column_lineage, fields_by_column)
                     yield from self.build_lineage_requests(
                         source=str(from_table_name),
                         db_service_prefix=db_service_prefix,
@@ -1720,17 +1869,38 @@ class LookerSource(DashboardServiceSource):
         # Match LookML constant syntax: @{constant_name} where names are ASCII alphanumeric + underscore
         resolved = re.sub(r"@\{([a-zA-Z0-9_]+)\}", replace_constant, text)
 
-        if strip_unresolved:
-            # Collapse consecutive dots left after stripping constants (e.g., "a..b" -> "a.b")
-            resolved = re.sub(r"\.{2,}", ".", resolved)
-            # Remove dots immediately after opening backtick (e.g., "`.table" -> "`table")
-            resolved = re.sub(r"(`)\.+", r"\1", resolved)
-            # Remove dots immediately before closing backtick (e.g., "table.`" -> "table`")
-            resolved = re.sub(r"\.+(`)", r"\1", resolved)
-            # Remove any remaining leading/trailing dots
-            resolved = resolved.strip(".")
+        return self._strip_dangling_dots(resolved) if strip_unresolved else resolved
 
-        return resolved
+    def _resolve_sql_table_name(
+        self,
+        sql_table_name: str,
+        model_name: str | None = None,
+        explore_name: str | None = None,
+        view_name: str | None = None,
+    ) -> str:
+        """Resolve constants and Liquid in a `sql_table_name`, then tidy the dots left behind.
+
+        A constant's value may itself be Liquid, e.g. a branch on `_user_attributes` that renders
+        empty outside Looker, so `@{dataset}.orders` only becomes `.orders` once rendered.
+        """
+        rendered = self._render_table_name(
+            self._resolve_lookml_constants(sql_table_name),
+            model_name,
+            explore_name=explore_name,
+            view_name=view_name,
+        )
+        return self._strip_dangling_dots(rendered)
+
+    @staticmethod
+    def _strip_dangling_dots(table_name: str) -> str:
+        """Drop the dots an empty constant leaves next to its neighbours: `.orders`, `ds..orders`,
+        `` `.orders` ``, `` ``.ds.orders ``. A backtick only counts as opening a quoted part at the
+        start or after a dot, so the dot in `` `proj`.ds `` stays."""
+        name = re.sub(r"(^|\.)``\.?", r"\1", table_name.strip())
+        name = re.sub(r"\.{2,}", ".", name)
+        name = re.sub(r"(^|\.)`\.+", r"\1`", name)
+        name = re.sub(r"\.+`($|\.)", r"`\1", name)
+        return name.strip(".")
 
     @staticmethod
     def _render_table_name(
@@ -1831,7 +2001,7 @@ class LookerSource(DashboardServiceSource):
 
         We build:
         - Explore (DataModel) -> Dashboard lineage
-        - Explore (DataModel) -> Chart lineage
+        - Explore (DataModel) -> Chart lineage, unless the pipeline disables direct chart lineage
 
         We look at:
         - chart.query
@@ -1863,6 +2033,9 @@ class LookerSource(DashboardServiceSource):
                             from_entity=cached_explore,
                             to_entity=dashboard_entity,
                         )
+
+            if not self.include_direct_chart_lineage:
+                return
 
             # Yield Explore -> Chart lineage
             for chart_id, explore_names in chart_explore_map.items():
@@ -2212,6 +2385,19 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        """
+        Views are only seen in the LookML repositories, so when one fails to clone every view it
+        holds goes unseen and would be deleted. Such a run deletes no data model.
+        See ADR:2026-12-07-a-looker-run-that-could-not-clone-every-repository-deletes-no-data-models.
+        """
+        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
+            logger.warning(
+                "A LookML repository could not be cloned, so data models missing from this run are not marked deleted."
+            )
+        else:
+            yield from super().mark_datamodels_as_deleted()
 
     def close(self):
         self.metadata.compute_percentile(Dashboard, self.today)
