@@ -57,7 +57,8 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
  * those exists only when Redis is configured, so without it the graph would simply go stale for
  * the TTL. The walk is cheap enough batched that the trade is not worth making here; the repeated
  * rule conditions that motivated it ({@code inAnyTeam}, {@code hasAnyRole}) are answered instead
- * from the per-user summary {@code SubjectCache} already keeps and already invalidates.
+ * from the per-user summary {@code SubjectCache} already keeps and already invalidates. The only
+ * reuse is {@link #walkingOnce}, which shares one walk across the lookups of a single load.
  */
 @Slf4j
 public final class TeamHierarchyResolver {
