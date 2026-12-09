@@ -13,6 +13,14 @@
 
   <properties>
     <unitTests.forkCount>1C</unitTests.forkCount>
+    <!--
+      Each fork gets a fixed heap. Without one every fork may grow to a quarter of the machine's
+      memory, and on a 16 GB, 4-vCPU CI runner the forks plus Maven and the TLC child JVM ran it out
+      of memory until GitHub lost the runner. JaCoCo's prepare-agent replaces the empty argLine.
+      ADR:2026-11-24-service-unit-tests-are-mock-only-and-run-in-parallel-forks
+    -->
+    <unitTests.maxHeap>1536m</unitTests.maxHeap>
+    <argLine/>
     <dropwizard.swagger.version>4.0.5-1</dropwizard.swagger.version>
     <azure-identity.version>1.19.0</azure-identity.version>
     <azure-kv.version>4.13.1</azure-kv.version>
@@ -1289,6 +1297,7 @@
           <!-- Separate JVMs, so the static Entity registry and per-fork test containers stay isolated. -->
           <forkCount>${unitTests.forkCount}</forkCount>
           <reuseForks>true</reuseForks>
+          <argLine>@{argLine} -Xmx${unitTests.maxHeap}</argLine>
           <!--
             Entity schema used only by SchemaFieldExtractorTest to prove that schema lookup follows
             the directory layout. Kept out of src/test/resources so that it stays out of the

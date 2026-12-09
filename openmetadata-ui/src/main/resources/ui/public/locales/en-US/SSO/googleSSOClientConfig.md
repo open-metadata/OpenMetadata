@@ -1,6 +1,8 @@
 
 Google Single Sign-On (SSO) enables users to log in with their Google Workspace accounts using OAuth 2.0 and OpenID Connect (OIDC).
 
+## Authentication Configuration
+
 $$section
 ### Provider Name $(id="providerName")
 
@@ -21,16 +23,7 @@ $$section
   - Choose **Public** for SPAs and mobile apps
   - Choose **Confidential** for backend services and web applications
   - Google typically uses **Confidential** client type
-$$
-
-$$section
-### Enable Self Signup $(id="selfSignup")
-
-- **Definition:** Allows users to automatically create accounts on first login.
-- **Options:** Enabled | Disabled
-- **Example:** Enabled
-- **Why it matters:** Controls whether new users can join automatically or need manual approval.
-- **Note:** Disable for stricter control over user access.
+  - It cannot be changed after the configuration is saved, so the edit form shows it read-only
 $$
 
 $$section
@@ -40,18 +33,6 @@ $$section
 - **Example:** 123456789012-abcdefghijklmnopqrstuvwxyz123456.apps.googleusercontent.com
 - **Why it matters:** Google uses this to identify your application during authentication.
 - **Note:** Found in Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client IDs
-$$
-
-$$section
-### Client Secret $(id="secretKey")
-
-- **Definition:** Secret key for confidential client authentication with Google.
-- **Example:** GOCSPX-abcdefghijklmnopqrstuvwxyz123456
-- **Why it matters:** Required for confidential clients to securely authenticate with Google.
-- **Note:**
-  - Generate in Google Cloud Console → APIs & Services → Credentials
-  - Store securely and rotate regularly
-  - Only shown for Confidential client type
 $$
 
 $$section
@@ -73,13 +54,15 @@ $$section
 $$
 
 $$section
-### Audience $(id="audience")
+### Enable Self Signup $(id="selfSignup")
 
-- **Definition:** Google OAuth 2.0 token endpoint URL for token validation.
-- **Default:** https://www.googleapis.com/oauth2/v4/token
-- **Example:** https://www.googleapis.com/oauth2/v4/token
-- **Why it matters:** Used to verify that tokens are intended for your application.
-- **Note:** Usually the default value is correct and doesn't need to be changed
+- **Definition:** Allows users to automatically create accounts on first login.
+- **Options:** Enabled | Disabled
+- **Example:** Enabled
+- **Why it matters:** Controls whether new users can join automatically or need manual approval.
+- **Note:**
+  - Disable for stricter control over user access.
+  - After the configuration is saved, change it with the **Enable Self Signup** switch on the **Overview** tab.
 $$
 
 $$section
@@ -101,86 +84,9 @@ $$section
 - **Note:** Usually auto-discovered from the discovery URI, rarely needs manual configuration
 $$
 
-$$section
-### Email Claim $(id="emailClaim")
-
-- **Definition:** Name of the JWT claim containing the user's email address.
-- **Default:** "email"
-- **Example:** email
-- **Why it matters:** Enables the simplified email-first identity flow. When configured, replaces the complex `jwtPrincipalClaims` resolution with a straightforward email-based lookup.
-- **Note:**
-  - When set, users are identified by email instead of username-based claim resolution
-  - Usernames are auto-generated from the email prefix (e.g., `john.doe@company.com` -> `john.doe`)
-  - If two users share the same email prefix across domains, a random suffix is appended (e.g., `john.doe_x7k2`)
-  - Falls back to legacy `jwtPrincipalClaims` flow if this claim is not found in the token
-$$
-
-$$section
-### Display Name Claim $(id="displayNameClaim")
-
-- **Definition:** Name of the JWT claim containing the user's display name.
-- **Default:** "name"
-- **Example:** name, given_name, displayName
-- **Why it matters:** Used to populate the user's display name in OpenMetadata when using the email-first flow.
-- **Note:** Only used when Email Claim is configured. Falls back to the email prefix if not found.
-$$
-
-$$section
-### JWT Principal Claims $(id="principals")
-
-> ⚠️ **CRITICAL WARNING**: Incorrect claims will **lock out ALL users including admins**!
-> - These claims MUST exist in JWT tokens from Google
-> - Order matters: first matching claim is used for user identification
-> - **Default values (email, preferred_username, sub) work for most Google configurations**
-> - Only change if you have custom claim requirements
-
-- **Definition:** JWT claims used to identify the user principal.
-- **Default:** ["email", "preferred_username", "sub"] (recommended)
-- **Example:** ["email", "sub", "preferred_username"]
-- **Why it matters:** Determines which claim from the JWT token identifies the user.
-- **Note:** Common claims: email (recommended), sub, preferred_username
-$$
-
-$$section
-### JWT Principal Claims Mapping $(id="jwtPrincipalClaimsMapping")
-
-- **Definition:** Maps JWT claims to OpenMetadata user attributes.
-- **Example:** ["email:email", "username:name"]
-- **Why it matters:** Controls how user information from Google maps to OpenMetadata user profiles.
-- **Note:** Format: "openmetadata_field:jwt_claim"
-- **Validation Requirements:**
-  - Both `username` and `email` mappings must be present when this field is used
-  - Only `username` and `email` keys are allowed; no other keys are permitted
-  - If validation fails, errors will be displayed on this specific field
-- **Important:** JWT Principal Claims Mapping is **rarely needed** for most Google SSO configurations. The default JWT Principal Claims (`email`, `preferred_username`, `sub`) handle user identification correctly. Only configure this if you have specific custom claim requirements.
-$$
-
-$$section
-### JWT Team Claim Mapping $(id="jwtTeamClaimMapping")
-
-- **Definition:** JWT claim or attribute containing team/department information for automatic team assignment.
-- **Example:** "department", "groups", or "organizationalUnit"
-- **Why it matters:** Automatically assigns users to existing OpenMetadata teams based on their Google Workspace attributes during login.
-- **How it works:**
-  - Extracts the value(s) from the specified JWT claim (e.g., if set to "department", reads user's department from Google)
-  - For array claims (like "groups"), processes all values in the array
-  - Matches the extracted value(s) against existing team names in OpenMetadata
-  - Assigns the user to all matching teams that are of type "Group"
-  - If a team doesn't exist or is not of type "Group", a warning is logged but authentication continues
-- **Google Workspace Configuration:**
-  - Common custom attributes can be configured in Google Admin Console
-  - For group-based teams, use "groups" claim (requires appropriate OAuth scopes)
-  - Custom schema attributes can be mapped to JWT claims
-- **Note:**
-  - The team must already exist in OpenMetadata for assignment to work
-  - Only teams of type "Group" can be auto-assigned (not "Organization" or "BusinessUnit" teams)
-  - Team names are case-sensitive and must match exactly
-  - Multiple team assignments are supported for array claims (e.g., "groups")
-
 ## OIDC Configuration (Confidential Client Only)
 
-These fields are only shown when Client Type is set to **Confidential**.
-$$
+These fields are only shown when Client Type is set to **Confidential**. OIDC Use Nonce, OIDC Disable PKCE, OIDC Max Clock Skew and OIDC Max Age are under **Advanced Config** in this card.
 
 $$section
 ### OIDC Client ID $(id="id")
@@ -226,6 +132,40 @@ $$section
 $$
 
 $$section
+### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
+
+- **Definition:** Method used to authenticate the client with Google.
+- **Default:** client_secret_post (automatically configured)
+- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Google OAuth.
+- **Note:** Shown read-only: the form sets it for this provider.
+$$
+
+$$section
+### OIDC Prompt $(id="prompt")
+
+- **Definition:** Controls Google's authentication prompts.
+- **Options:** none | login | consent | select_account
+- **Example:** select_account
+- **Why it matters:** Affects user experience during authentication.
+- **Note:**
+  - Leave empty (recommended): OpenMetadata sends `none` by itself when it re-authenticates a user in the background, so a value set here only changes interactive sign-ins.
+  - `login`: Always prompt for credentials
+  - `consent`: Prompt for permissions
+  - `select_account`: Show account picker
+  - `none`: Silent authentication (may fail if user isn't logged in)
+$$
+
+$$section
+### OIDC Session Expiry $(id="sessionExpiry")
+
+- **Definition:** How long (in seconds) user sessions remain valid.
+- **Default:** 604800 (7 days)
+- **Example:** 604800
+- **Why it matters:** Controls how often users need to re-authenticate.
+- **Note:** Only applies to confidential clients
+$$
+
+$$section
 ### OIDC Use Nonce $(id="useNonce")
 
 - **Definition:** Security feature to prevent replay attacks in OIDC flows.
@@ -255,38 +195,6 @@ $$section
 $$
 
 $$section
-### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
-
-- **Definition:** Method used to authenticate the client with Google.
-- **Default:** client_secret_post (automatically configured)
-- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Google OAuth.
-- **Note:** This field is hidden and automatically configured. Google supports both `client_secret_post` and `client_secret_basic`.
-$$
-
-$$section
-### OpenMetadata Access Token Validity $(id="tokenValidity")
-
-- **Definition:** How long (in seconds) the OpenMetadata access JWT remains valid.
-- **Default:** 3600 (1 hour)
-- **Minimum:** 1 second
-- **Example:** 3600 (1 hour)
-- **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
-- **Note:** This value is not inherited from the Google token lifetime, but while **End Session With Identity Provider** is on it is an upper bound: OpenMetadata tokens never outlive Google's access token, so each refresh can renew the Google tokens in time.
-$$
-
-$$section
-### OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"hd": "company.com", "prompt": "select_account"}
-- **Why it matters:** Allows customization of Google authentication behavior.
-- **Note:**
-  - `hd`: Hosted domain (restrict to specific Google Workspace domain)
-  - `prompt`: Controls authentication prompts
-  - `login_hint`: Pre-fill email address
-$$
-
-$$section
 ### OIDC Max Age $(id="maxAge")
 
 - **Definition:** Maximum authentication age (in seconds) before re-authentication is required.
@@ -297,43 +205,112 @@ $$section
   - `0` is treated as empty: it would make Google ask for credentials on every sign-in, including the silent re-authentication OpenMetadata performs when its own session ends. To force a fresh login every time, set **OIDC Prompt** to `login` instead.
 $$
 
-$$section
-### OIDC Prompt $(id="prompt")
+## Identity Configuration
 
-- **Definition:** Controls Google's authentication prompts.
-- **Options:** none | login | consent | select_account
-- **Example:** select_account
-- **Why it matters:** Affects user experience during authentication.
-- **Note:**
-  - Leave empty (recommended): OpenMetadata sends `none` by itself when it re-authenticates a user in the background, so a value set here only changes interactive sign-ins.
-  - `login`: Always prompt for credentials
-  - `consent`: Prompt for permissions
-  - `select_account`: Show account picker
-  - `none`: Silent authentication (may fail if user isn't logged in)
+$$section
+### JWT Principal Claims $(id="principals")
+
+> ⚠️ **CRITICAL WARNING**: Incorrect claims will **lock out ALL users including admins**!
+> - These claims MUST exist in JWT tokens from Google
+> - Order matters: first matching claim is used for user identification
+> - **Default values (email, preferred_username, sub) work for most Google configurations**
+> - Only change if you have custom claim requirements
+
+- **Definition:** JWT claims used to identify the user principal.
+- **Default:** ["email", "preferred_username", "sub"] (recommended)
+- **Example:** ["email", "sub", "preferred_username"]
+- **Why it matters:** Determines which claim from the JWT token identifies the user.
+- **Note:** Common claims: email (recommended), sub, preferred_username
 $$
 
 $$section
-### OIDC Session Expiry $(id="sessionExpiry")
+### JWT Principal Claims Mapping $(id="jwtPrincipalClaimsMapping")
 
-- **Definition:** How long (in seconds) user sessions remain valid.
-- **Default:** 604800 (7 days)
-- **Example:** 604800
-- **Why it matters:** Controls how often users need to re-authenticate.
-- **Note:** Only applies to confidential clients
+- **Definition:** Maps JWT claims to OpenMetadata user attributes.
+- **Example:** ["email:email", "username:name"]
+- **Why it matters:** Controls how user information from Google maps to OpenMetadata user profiles.
+- **Note:** Format: "openmetadata_field:jwt_claim"
+- **Validation Requirements:**
+  - Both `username` and `email` mappings must be present when this field is used
+  - Only `username` and `email` keys are allowed; no other keys are permitted
+  - If validation fails, errors will be displayed on this specific field
+- **Important:** JWT Principal Claims Mapping is **rarely needed** for most Google SSO configurations. The default JWT Principal Claims (`email`, `preferred_username`, `sub`) handle user identification correctly. Only configure this if you have specific custom claim requirements.
 $$
 
 $$section
-### End Session With Identity Provider $(id="endSessionWithProvider")
+### Email Claim $(id="emailClaim")
 
-- **Definition:** Ends the OpenMetadata session when Google stops renewing the user's tokens.
-- **Default:** Off
-- **Why it matters:** When on, OpenMetadata renews the Google tokens on Google's schedule while the user is active, and signs the user out once Google rejects its refresh token, for example after the token expires or is revoked, or the user is disabled. When off, a session lasts the configured session expiry whatever happens at Google.
+- **Definition:** Name of the JWT claim containing the user's email address.
+- **Default:** "email"
+- **Example:** email
+- **Why it matters:** Enables the simplified email-first identity flow. When configured, replaces the complex `jwtPrincipalClaims` resolution with a straightforward email-based lookup.
 - **Note:**
-  - Only applies to confidential clients
-  - While on, OpenMetadata access tokens never outlive Google's access tokens, so browsers refresh them more often.
+  - When set, users are identified by email instead of username-based claim resolution
+  - Usernames are auto-generated from the email prefix (e.g., `john.doe@company.com` -> `john.doe`)
+  - If two users share the same email prefix across domains, a random suffix is appended (e.g., `john.doe_x7k2`)
+  - Falls back to legacy `jwtPrincipalClaims` flow if this claim is not found in the token
+$$
+
+$$section
+### Display Name Claim $(id="displayNameClaim")
+
+- **Definition:** Name of the JWT claim containing the user's display name.
+- **Default:** "name"
+- **Example:** name, given_name, displayName
+- **Why it matters:** Used to populate the user's display name in OpenMetadata when using the email-first flow.
+- **Note:** Only used when Email Claim is configured. Falls back to the email prefix if not found.
+$$
+
+$$section
+### JWT Team Claim Mapping $(id="jwtTeamClaimMapping")
+
+- **Definition:** JWT claim or attribute containing team/department information for automatic team assignment.
+- **Example:** "department", "groups", or "organizationalUnit"
+- **Why it matters:** Automatically assigns users to existing OpenMetadata teams based on their Google Workspace attributes during login.
+- **How it works:**
+  - Extracts the value(s) from the specified JWT claim (e.g., if set to "department", reads user's department from Google)
+  - For array claims (like "groups"), processes all values in the array
+  - Matches the extracted value(s) against existing team names in OpenMetadata
+  - Assigns the user to all matching teams that are of type "Group"
+  - If a team doesn't exist or is not of type "Group", a warning is logged but authentication continues
+- **Google Workspace Configuration:**
+  - Common custom attributes can be configured in Google Admin Console
+  - For group-based teams, use "groups" claim (requires appropriate OAuth scopes)
+  - Custom schema attributes can be mapped to JWT claims
+- **Note:**
+  - The team must already exist in OpenMetadata for assignment to work
+  - Only teams of type "Group" can be auto-assigned (not "Organization" or "BusinessUnit" teams)
+  - Team names are case-sensitive and must match exactly
+  - Multiple team assignments are supported for array claims (e.g., "groups")
+$$
+
+## Sign-in and Session Settings
+
+$$section
+### Additional Trusted Redirect URIs $(id="additionalTrustedRedirectUris")
+
+- **Definition:** Extra redirect URIs the sign-in may return to, beyond the callback URL and OpenMetadata's own callbacks.
+- **Example:** ["https://<extension-id>.chromiumapp.org/callback"]
+- **Why it matters:** Lets other clients, such as a browser extension, complete the sign-in.
+- **Note:** Each entry must match the requested redirect URI exactly (scheme, host, port, path and query).
+$$
+
+$$section
+### Max Active Sessions Per User $(id="maxActiveSessionsPerUser")
+
+- **Definition:** Maximum number of active sessions a user can have.
+- **Default:** 5
+- **Why it matters:** When a user goes over the limit, OpenMetadata revokes their least recently used sessions.
+$$
+
+$$section
+### Enable Auto Redirect $(id="enableAutoRedirect")
+
+- **Definition:** Sends users from the OpenMetadata sign-in page straight to the identity provider.
+- **Default:** false
+$$
 
 ## Authorizer Configuration
-$$
 
 $$section
 ### Admin Emails $(id="adminEmails")
@@ -371,12 +348,37 @@ $$section
 $$
 
 $$section
+### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+
+- **Deprecated — has no effect.** Socket handshakes are always authenticated under every configuration; this setting is retained only for backward compatibility.
+- **Default:** false
+$$
+
+$$section
+### Use Roles From Provider $(id="useRolesFromProvider")
+
+- **Definition:** Takes each user's OpenMetadata roles from the `roles` claim of the identity provider's token at sign-in.
+- **Default:** false
+- **Why it matters:** Lets the identity provider manage roles in one place.
+- **Note:**
+  - The roles in the claim replace the user's roles, and a token without the claim removes them
+  - A provider role named `Admin` makes the user an admin; users listed in Admin Emails or Admin Principals stay admins without it
+$$
+
+## Legacy Configuration (Deprecated)
+
+These settings are marked **Deprecated** in the form. Prefer the settings above.
+
+$$section
 ### Admin Principals $(id="adminPrincipals")
 
-- **Definition:** List of user principals who will have admin access.
-- **Example:** ["admin", "superuser"]
+- **Definition:** List of usernames that get admin access. Prefer **Admin Emails**, which takes full email addresses.
+- **Example:** ["jane.doe", "john.smith"]
 - **Why it matters:** These users will have full administrative privileges in OpenMetadata.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Enter usernames, not email addresses. A username is usually the part of the email before the @ (`jane.doe@company.com` signs in as `jane.doe`).
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section
@@ -386,16 +388,6 @@ $$section
 - **Example:** company.com
 - **Why it matters:** Used to construct full user principals when only username is provided.
 - **Note:** Typically your organization's Google Workspace domain
-$$
-
-$$section
-### Enforce Principal Domain $(id="enforcePrincipalDomain")
-
-- **Definition:** Whether to enforce that all users belong to the principal domain.
-- **Default:** false
-- **Example:** true
-- **Why it matters:** Adds an extra layer of security by restricting access to users from specific domains.
-- **Note:** Useful when combined with Google Workspace `hd` parameter
 $$
 
 $$section
@@ -412,22 +404,29 @@ $$section
 $$
 
 $$section
-### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+### Enforce Principal Domain $(id="enforcePrincipalDomain")
 
-- **Deprecated — has no effect.** Socket handshakes are always authenticated under every configuration; this setting is retained only for backward compatibility.
+- **Definition:** Whether to enforce that all users belong to the principal domain.
 - **Default:** false
+- **Example:** true
+- **Why it matters:** Adds an extra layer of security by restricting access to users from specific domains.
+- **Note:** Useful when combined with Google Workspace `hd` parameter
+$$
+
+## Default Role for New Users
+
+$$section
+### Default OAuth Role $(id="defaultOAuthRole")
+
+- **Definition:** Role given to users who create their account through self signup.
+- **Why it matters:** Without it, those users start with no roles.
+$$
 
 ## Google Workspace Specific Configuration
 
 ### Domain Restriction
 
-To restrict access to users from a specific Google Workspace domain, add the `hd` (hosted domain) parameter to your OIDC Custom Parameters:
-
-```json
-{
-  "hd": "company.com"
-}
-```
+To let only users from your Google Workspace domains sign in, list the domains in **Allowed Email Domains**.
 
 ### Required API Scopes
 
@@ -440,4 +439,3 @@ Ensure the following Google APIs are enabled in your Google Cloud Console:
 ### Service Account (Optional)
 
 For advanced integrations, you may need to create a service account in Google Cloud Console with appropriate permissions for accessing Google Workspace data.
-$$

@@ -105,4 +105,33 @@ describe('Card.Header divider', () => {
 
     expect(screen.getByTestId('header')).not.toHaveClass('tw:border-b');
   });
+
+  it.each([
+    ['tile', 'tw:border-1', 'tw:after:outline-1'],
+    ['outlined', 'tw:border-2', undefined],
+    ['ghost', undefined, 'tw:after:outline-2'],
+  ] as const)(
+    'gives a selected %s card a 2px brand edge without changing its border width',
+    (variant, border, afterOutline) => {
+      render(
+        <Card isSelected data-testid="card" variant={variant}>
+          Content
+        </Card>
+      );
+
+      const card = screen.getByTestId('card');
+
+      expect(card).toHaveClass('tw:border-brand', 'tw:after:outline-brand');
+      if (border) {
+        expect(card).toHaveClass(border);
+      }
+      if (afterOutline) {
+        expect(card).toHaveClass(afterOutline);
+      } else {
+        expect(card.className).not.toMatch(/tw:after:outline-\d/);
+      }
+      // The root's outline stays the focus ring.
+      expect(card).not.toHaveClass('tw:outline-2');
+    }
+  );
 });

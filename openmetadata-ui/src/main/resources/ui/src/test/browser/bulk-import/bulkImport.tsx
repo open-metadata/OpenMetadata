@@ -11,9 +11,15 @@
  *  limitations under the License.
  */
 import { ToastProvider } from '@openmetadata/ui-core-components';
+import { ReactNode, useEffect } from 'react';
 import { Socket } from 'socket.io-client';
 import { expect } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
+import {
+  EntityExportModalProvider,
+  useEntityExportModalProvider,
+} from '../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
+import { SOCKET_EVENTS } from '../../../constants/constants';
 import { WebSocketContext } from '../../../context/WebSocketProvider/WebSocketProvider';
 import { CustomProperty } from '../../../generated/type/customProperty';
 import { setValue } from '../custom-properties/customPropertyEditors';
@@ -27,7 +33,9 @@ import {
 } from '../entity-matrix/entityMatrix';
 import {
   CsvImportServer,
+  FakePushSocket,
   ImportRequest,
+  PushSocket,
   RECURSIVE_HEADER,
   RowDetail,
   serveCsvImport,
@@ -43,6 +51,41 @@ import { scaled } from '../timeouts';
 type User = (typeof USERS)[number];
 type Term = (typeof GLOSSARY_TERMS)[number];
 type Domain = (typeof DOMAINS)[number];
+
+/**
+ * NavBar hands each export job frame to the export provider; renderApp mounts
+ * no NavBar, so this does it in its place.
+ */
+const CsvExportRelay = ({ socket }: { socket: PushSocket }) => {
+  const { onUpdateCSVExportJob } = useEntityExportModalProvider();
+
+  useEffect(() => {
+    const relay = (frame: string) => onUpdateCSVExportJob(JSON.parse(frame));
+    socket.on(SOCKET_EVENTS.CSV_EXPORT_CHANNEL, relay);
+
+    return () => socket.off(SOCKET_EVENTS.CSV_EXPORT_CHANNEL, relay);
+  }, [onUpdateCSVExportJob, socket]);
+
+  return null;
+};
+
+/**
+ * What the signed-in app puts around a page that exports or imports CSV: the
+ * push socket, the export provider (with its NavBar relay) and the toast host.
+ */
+export const withCsvJobs = (socket: FakePushSocket) => {
+  const context = { socket: socket as unknown as Socket };
+
+  return (app: ReactNode) => (
+    <WebSocketContext.Provider value={context}>
+      <EntityExportModalProvider>
+        <CsvExportRelay socket={socket} />
+        <ToastProvider />
+        {app}
+      </EntityExportModalProvider>
+    </WebSocketContext.Provider>
+  );
+};
 
 /**
  * Serves `config`'s page and the import API, opens the page as an admin and

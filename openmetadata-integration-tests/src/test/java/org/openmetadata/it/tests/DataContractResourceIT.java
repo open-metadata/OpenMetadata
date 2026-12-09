@@ -17,6 +17,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import jakarta.json.Json;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -45,6 +48,9 @@ import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.api.data.RefreshFrequency;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -72,6 +78,8 @@ import org.openmetadata.schema.entity.datacontract.odcs.ODCSSchemaElement;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSSlaProperty;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSTeam;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSTeamMember;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -114,6 +122,7 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSProfiles;
 import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
@@ -2250,7 +2259,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
           ObjectNode source =
               (ObjectNode)
                   new ODCSExportService(contract -> List.of())
-                      .export(fixture, version)
+                      .export(fixture, version, ODCSExportContext.EMPTY)
                       .requireValid();
           if (version.equals("v2.2.1"))
             ((ObjectNode) source.at("/dataset/0"))
@@ -2449,7 +2458,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                           .withMustBeGreaterThan(0.0)));
       ObjectNode invalid =
           (ObjectNode)
-              new ODCSExportService(contract -> List.of()).export(fixture, version).requireValid();
+              new ODCSExportService(contract -> List.of())
+                  .export(fixture, version, ODCSExportContext.EMPTY)
+                  .requireValid();
       invalid.remove("version");
       String content = new YAMLMapper().writeValueAsString(invalid);
       ContractValidation preview =
@@ -2514,7 +2525,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                           .withMustBeGreaterThan(0.0)));
       ObjectNode invalid =
           (ObjectNode)
-              new ODCSExportService(contract -> List.of()).export(fixture, version).requireValid();
+              new ODCSExportService(contract -> List.of())
+                  .export(fixture, version, ODCSExportContext.EMPTY)
+                  .requireValid();
       invalid.remove("schema");
       invalid
           .withArray("quality")
@@ -2713,7 +2726,9 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
       for (boolean yaml : List.of(false, true)) {
         ObjectNode source =
             (ObjectNode)
-                new ODCSExportService(ignored -> List.of()).export(fixture, version).requireValid();
+                new ODCSExportService(ignored -> List.of())
+                    .export(fixture, version, ODCSExportContext.EMPTY)
+                    .requireValid();
         ArrayNode columns = (ArrayNode) source.at("/dataset/0/columns");
         for (JsonNode column : columns) {
           if (column.path("logicalType").asText().equals("array")) {
@@ -10792,5 +10807,303 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         .getHttpClient()
         .execute(
             HttpMethod.PUT, "/v1/tables/" + table.getId() + "/tableProfile", profile, Table.class);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // ODCS export: dataProduct and domain come from the governed asset (#38981)
+  // ---------------------------------------------------------------------------------------------
+
+  private static final List<String> ODCS_EXPORT_VERSIONS = List.of("v3.1.0", "v3.0.2", "v2.2.2");
+
+  private record GovernedTable(
+      Domain domain, DataProduct product, DataContract productContract, Table table) {}
+
+  /** A table in one data product and domain whose approved contract has an SLA to inherit. */
+  private GovernedTable governedTable(TestNamespace ns, String tag) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("Marketing_" + tag))
+                    .withDescription("Marketing domain")
+                    .withDomainType(DomainType.AGGREGATE));
+    // Domain teardown also deletes its child data product.
+    ns.trackRoot(Entity.DOMAIN, domain);
+    DataProduct product =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("Sales_" + tag))
+                    .withDescription("Sales data product")
+                    .withDomains(List.of(domain.getFullyQualifiedName())));
+    DataContract productContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("sales_dp_contract_" + tag))
+                .withEntity(product.getEntityReference())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSla(hourlyRefresh(24)));
+    Table table = createTestTable(ns);
+    Table governed = client.tables().get(table.getId().toString(), "domains,dataProducts");
+    governed.setDomains(List.of(domain.getEntityReference()));
+    governed.setDataProducts(List.of(product.getEntityReference()));
+    governed = client.tables().update(table.getId().toString(), governed);
+    return new GovernedTable(domain, product, productContract, governed);
+  }
+
+  private DataContract ownContract(TestNamespace ns, Table table, String tag) {
+    return createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("orders_" + tag))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.APPROVED));
+  }
+
+  private static ContractSLA hourlyRefresh(int hours) {
+    return new ContractSLA()
+        .withRefreshFrequency(
+            new RefreshFrequency().withInterval(hours).withUnit(RefreshFrequency.Unit.HOUR));
+  }
+
+  private static List<String> odcsRoutes(DataContract contract, String version) {
+    String encodedFqn =
+        URLEncoder.encode(contract.getFullyQualifiedName(), StandardCharsets.UTF_8)
+            .replace("+", "%20");
+    String query = "?odcsVersion=" + version;
+    return List.of(
+        "/v1/dataContracts/" + contract.getId() + "/odcs" + query,
+        "/v1/dataContracts/" + contract.getId() + "/odcs/yaml" + query,
+        "/v1/dataContracts/name/" + encodedFqn + "/odcs" + query,
+        "/v1/dataContracts/name/" + encodedFqn + "/odcs/yaml" + query);
+  }
+
+  private static JsonNode exportOdcs(OpenMetadataClient client, String path) throws Exception {
+    String body = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
+    JsonNode document =
+        path.contains("/odcs/yaml") ? new YAMLMapper().readTree(body) : JsonUtils.readTree(body);
+    String version = path.substring(path.indexOf("odcsVersion=") + "odcsVersion=".length());
+    assertEquals(List.of(), ODCSProfiles.validate(version, document), path);
+    return document;
+  }
+
+  private static JsonNode exportOdcs(String path) throws Exception {
+    return exportOdcs(SdkClients.adminClient(), path);
+  }
+
+  private static DataContract importOdcs(EntityReference asset, JsonNode document, boolean yaml)
+      throws Exception {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("entityId", asset.getId().toString())
+            .queryParam("entityType", asset.getType())
+            .queryParam("createTestCases", "false")
+            .queryParam("mode", "merge")
+            .header("Content-Type", yaml ? "application/yaml" : "application/json")
+            .build();
+    String body = yaml ? new YAMLMapper().writeValueAsString(document) : document.toString();
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataContracts/odcs" + (yaml ? "/yaml" : ""),
+            body,
+            DataContract.class,
+            options);
+  }
+
+  private static String productLabel(JsonNode document, String version) {
+    return document.path(version.startsWith("v2") ? "quantumName" : "dataProduct").asText(null);
+  }
+
+  private static String domainLabel(JsonNode document, String version) {
+    return document.path(version.startsWith("v2") ? "datasetDomain" : "domain").asText(null);
+  }
+
+  private static void assertNoDataProductLabel(
+      JsonNode document, String version, DataContract contract, String path) {
+    if (version.startsWith("v2")) {
+      // v2.2 requires quantumName; the contract's own name stands in for a data product.
+      assertEquals(contract.getName(), productLabel(document, version), path);
+    } else {
+      assertNull(productLabel(document, version), path);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
+  void testODCSExportLabelsComeFromTheGovernedAsset(String version, TestNamespace ns)
+      throws Exception {
+    GovernedTable governed = governedTable(ns, "labels_" + version.replace(".", ""));
+    DataContract own = ownContract(ns, governed.table(), "labels_" + version.replace(".", ""));
+
+    for (String path : odcsRoutes(own, version)) {
+      JsonNode exported = exportOdcs(path);
+
+      assertEquals(governed.product().getName(), productLabel(exported, version), path);
+      assertEquals(governed.domain().getName(), domainLabel(exported, version), path);
+      assertFalse(exported.has("slaProperties"), "the export is the stored contract: " + path);
+    }
+  }
+
+  /**
+   * The export stays the stored contract, so importing it back never pins what the table inherits:
+   * after the data product's SLA changes, the table follows it.
+   */
+  @Test
+  void testODCSExportRoundTripKeepsInheritance(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "round_trip");
+    Table table = governed.table();
+    DataContract own = ownContract(ns, table, "round_trip");
+
+    for (boolean yaml : List.of(false, true)) {
+      String path = odcsRoutes(own, "v3.1.0").get(yaml ? 1 : 0);
+      importOdcs(table.getEntityReference(), exportOdcs(path), yaml);
+
+      assertNull(getEntity(own.getId().toString()).getSla(), path);
+    }
+
+    DataContract productContract = getEntity(governed.productContract().getId().toString());
+    productContract.setSla(hourlyRefresh(48));
+    patchEntity(productContract.getId().toString(), productContract);
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), Entity.TABLE);
+    assertEquals(48, effective.getSla().getRefreshFrequency().getInterval());
+    assertEquals(Boolean.TRUE, effective.getSla().getInherited());
+  }
+
+  /**
+   * Exports before #38981 wrote the table's FQN as dataProduct and service.database as domain.
+   * Importing such a file into a table with neither must not bring the labels back.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
+  void testODCSExportOmitsLabelsImportedFromAnOlderExport(String version, TestNamespace ns)
+      throws Exception {
+    Table table = createTestTable(ns);
+    String[] fqn = FullyQualifiedName.split(table.getFullyQualifiedName());
+    ObjectNode older = JsonUtils.getObjectNode();
+    older.put("apiVersion", "v3.1.0");
+    older.put("kind", "DataContract");
+    older.put("id", UUID.randomUUID().toString());
+    older.put("name", ns.prefix("older_export_" + version.replace(".", "")));
+    older.put("version", "1.0.0");
+    older.put("status", "active");
+    older.put("dataProduct", table.getFullyQualifiedName());
+    older.put("domain", fqn[0] + "." + fqn[1]);
+
+    DataContract imported = importOdcs(table.getEntityReference(), older, false);
+
+    for (String path : odcsRoutes(imported, version)) {
+      JsonNode exported = exportOdcs(path);
+
+      assertNull(domainLabel(exported, version), path);
+      assertNoDataProductLabel(exported, version, imported, path);
+    }
+  }
+
+  @Test
+  void testODCSExportOfADataProductContractNamesTheDataProduct(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "product");
+
+    for (String version : ODCS_EXPORT_VERSIONS) {
+      for (String path : odcsRoutes(governed.productContract(), version)) {
+        JsonNode exported = exportOdcs(path);
+
+        assertEquals(governed.product().getName(), productLabel(exported, version), path);
+        assertEquals(governed.domain().getName(), domainLabel(exported, version), path);
+      }
+    }
+  }
+
+  /** ODCS models dataProduct as one string, so several data products are joined in a fixed order. */
+  @Test
+  void testODCSExportOfATableInTwoDataProducts(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "two_products");
+    OpenMetadataClient client = SdkClients.adminClient();
+    DataProduct second =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("Analytics_two_products"))
+                    .withDescription("Second data product")
+                    .withDomains(List.of(governed.domain().getFullyQualifiedName())));
+    Table table = client.tables().get(governed.table().getId().toString(), "domains,dataProducts");
+    table.setDataProducts(
+        List.of(governed.product().getEntityReference(), second.getEntityReference()));
+    table = client.tables().update(table.getId().toString(), table);
+    DataContract own = ownContract(ns, table, "two_products");
+    String expected =
+        Stream.of(governed.product().getName(), second.getName())
+            .sorted()
+            .collect(Collectors.joining(", "));
+
+    JsonNode exported = exportOdcs(odcsRoutes(own, "v3.1.0").getFirst());
+
+    assertEquals(expected, exported.path("dataProduct").asText());
+  }
+
+  /** Other asset types export too; a container in no data product or domain has neither label. */
+  @Test
+  void testODCSExportOfAContainerContract(TestNamespace ns) throws Exception {
+    StorageService service = StorageServiceTestFactory.createS3(ns);
+    Container container =
+        SdkClients.adminClient()
+            .containers()
+            .create(
+                new CreateContainer()
+                    .withName(ns.prefix("odcs_container"))
+                    .withService(service.getFullyQualifiedName()));
+    DataContract contract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("odcs_container_contract"))
+                .withEntity(container.getEntityReference())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSla(hourlyRefresh(12)));
+
+    for (String version : ODCS_EXPORT_VERSIONS) {
+      String path = odcsRoutes(contract, version).getFirst();
+      JsonNode exported = exportOdcs(path);
+
+      assertEquals(12, exported.at("/slaProperties/0/value").asInt(), path);
+      assertNull(domainLabel(exported, version), path);
+      assertNoDataProductLabel(exported, version, contract, path);
+    }
+  }
+
+  /**
+   * Reading the contract is enough to export it. A caller who may not view the governed table gets
+   * the document without the table's data product and domain names instead of a 403.
+   */
+  @Test
+  void testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "authz");
+    DataContract own = ownContract(ns, governed.table(), "authz");
+    OpenMetadataClient viewer = userAllowedTo(ns, "odcs_viewer");
+    OpenMetadataClient tableDenied =
+        userAllowedTo(
+            ns,
+            "odcs_table_denied",
+            new Rule()
+                .withName("deny_table_view")
+                .withResources(List.of(Entity.TABLE))
+                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                .withEffect(Rule.Effect.DENY));
+
+    for (String path : odcsRoutes(own, "v3.1.0")) {
+      JsonNode visible = exportOdcs(viewer, path);
+      JsonNode hidden = exportOdcs(tableDenied, path);
+
+      assertEquals(governed.product().getName(), visible.path("dataProduct").asText(), path);
+      assertEquals(governed.domain().getName(), visible.path("domain").asText(), path);
+      assertFalse(hidden.has("dataProduct"), path);
+      assertFalse(hidden.has("domain"), path);
+      assertEquals(own.getId().toString(), hidden.path("id").asText(), path);
+    }
   }
 }

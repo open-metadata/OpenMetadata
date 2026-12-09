@@ -17,6 +17,7 @@ import type {
 } from '@react-awesome-query-builder/ui';
 import type { FC } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Collection, ListBoxLoadMoreItem } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_POPOVER_CLASS } from '../queryBuilder/types';
 
@@ -38,6 +39,33 @@ const toSelectItems = (
     label: v as string,
   }));
 };
+
+// The list on screen and the search it answers; a later page may only extend the list it continues.
+type AsyncResults = {
+  search: string;
+  items: SelectItemType[];
+  hasMore: boolean;
+};
+
+const renderSelectItem = (item: SelectItemType) => (
+  <Select.Item id={item.id} key={item.id}>
+    {item.label}
+  </Select.Item>
+);
+
+// A reopen goes back to the first page, which need not hold a value picked from a later page or a search. Without
+// the picked option in the list React Aria has no label for it, and its echo of the label is taken for a search.
+// A search shows only its matches, so the picked option joins the unfiltered list alone.
+const withPickedItem = (
+  { search, items }: AsyncResults,
+  picked: SelectItemType | null,
+  selectedKey: string | null
+): SelectItemType[] =>
+  search === '' &&
+  picked?.id === selectedKey &&
+  !items.some((item) => item.id === selectedKey)
+    ? [picked, ...items]
+    : items;
 
 // `tw:contents` keeps this wrapper out of layout entirely, so it is a test handle and nothing else.
 const VALUE_TEST_ID_WRAPPER = 'tw:contents';
@@ -63,18 +91,33 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       .includes(searchText.toLocaleLowerCase())
   );
   // Seed with the current value as a placeholder so the widget shows something while the async fetch is in-flight.
-  const [items, setItems] = useState<SelectItemType[]>(() => {
+  const [results, setResults] = useState<AsyncResults>(() => {
     if (staticItems.length > 0) {
-      return staticItems;
+      return { search: '', items: staticItems, hasMore: false };
     }
     if (value !== null && value !== undefined) {
-      return [{ id: String(value), label: String(value) }];
+      return {
+        search: '',
+        items: [{ id: String(value), label: String(value) }],
+        hasMore: false,
+      };
     }
 
-    return [];
+    return { search: '', items: [], hasMore: false };
   });
+  const { items } = results;
+  const [pickedItem, setPickedItem] = useState<SelectItemType | null>(() =>
+    value === null || value === undefined
+      ? null
+      : { id: String(value), label: String(value) }
+  );
   const requestIdRef = useRef(0);
-  const defaultOptionsRef = useRef<SelectItemType[]>(staticItems);
+  const isFetchingMoreRef = useRef(false);
+  const defaultOptionsRef = useRef<AsyncResults>({
+    search: '',
+    items: staticItems,
+    hasMore: false,
+  });
   const fieldKey = typeof field === 'string' ? field : JSON.stringify(field);
 
   const loadAsync = useCallback(
@@ -87,18 +130,47 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       const requestId = ++requestIdRef.current;
       const result = await asyncFetch(search);
       if (requestId === requestIdRef.current) {
-        const mapped = (result.values as ListItem[]).map((item) => ({
-          id: String(item.value),
-          label: String(item.title ?? item.value),
-        }));
+        const page = {
+          search,
+          items: toSelectItems(result.values),
+          hasMore: Boolean(result.hasMore),
+        };
         if (search === '') {
-          defaultOptionsRef.current = mapped;
+          defaultOptionsRef.current = page;
         }
-        setItems(mapped);
+        setResults(page);
       }
     },
     [asyncFetch]
   );
+
+  const loadMore = useCallback(async () => {
+    // React Aria calls this again whenever the list changes while the sentinel is in view, even mid-fetch.
+    if (!asyncFetch || !results.hasMore || isFetchingMoreRef.current) {
+      return;
+    }
+    isFetchingMoreRef.current = true;
+    const shown = results;
+    try {
+      const result = await asyncFetch(shown.search, shown.items.length);
+      // A search or a reopen may have replaced the list meanwhile; this page only continues the one it was asked for.
+      setResults((prev) =>
+        prev.items === shown.items
+          ? {
+              search: shown.search,
+              items: [...shown.items, ...toSelectItems(result.values)],
+              hasMore: Boolean(result.hasMore),
+            }
+          : prev
+      );
+    } catch {
+      setResults((prev) =>
+        prev.items === shown.items ? { ...prev, hasMore: false } : prev
+      );
+    } finally {
+      isFetchingMoreRef.current = false;
+    }
+  }, [asyncFetch, results]);
 
   useEffect(() => {
     if (isAsync) {
@@ -109,13 +181,16 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
   // The label React Aria puts in the input while a value is selected.
   const selectedKey =
     value === null || value === undefined ? null : String(value);
-  const labelItems = isAsync ? items : staticItems;
+  const asyncItems = withPickedItem(results, pickedItem, selectedKey);
+  const labelItems = isAsync ? asyncItems : staticItems;
   const selectedLabel =
     selectedKey === null
       ? undefined
       : labelItems.find((item) => item.id === selectedKey)?.label;
 
   if (isAsync || showSearch) {
+    const comboItems = isAsync ? asyncItems : filteredItems;
+
     return (
       <div
         className={VALUE_TEST_ID_WRAPPER}
@@ -127,7 +202,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
           allowsEmptyCollection
           aria-label={t('label.value')}
           isDisabled={readonly}
-          items={isAsync ? items : filteredItems}
+          items={comboItems}
           placeholder={placeholder}
           popoverClassName={QUERY_BUILDER_POPOVER_CLASS}
           // `null`, not `undefined`: `undefined` hands the selection to React Aria, and clearing the input then loops
@@ -153,23 +228,23 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
             } else if (
               isOpen &&
               isAsync &&
-              defaultOptionsRef.current.length > 0
+              defaultOptionsRef.current.items.length > 0
             ) {
               // Restore cached defaults immediately so the popup is not empty while the user types.
-              setItems(defaultOptionsRef.current);
+              setResults(defaultOptionsRef.current);
             }
           }}
           onSelectionChange={(key) => {
             if (!isAsync && key !== null) {
               setSearchText('');
             }
+            setPickedItem(
+              comboItems.find((item) => item.id === String(key)) ?? null
+            );
             setValue(key !== null ? String(key) : null);
           }}>
-          {(item) => (
-            <Select.Item id={item.id} key={item.id}>
-              {item.label}
-            </Select.Item>
-          )}
+          <Collection items={comboItems}>{renderSelectItem}</Collection>
+          <ListBoxLoadMoreItem onLoadMore={loadMore} />
         </Select.ComboBox>
       </div>
     );
@@ -190,11 +265,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
         onSelectionChange={(key) =>
           setValue(key !== null ? String(key) : null)
         }>
-        {(item) => (
-          <Select.Item id={item.id} key={item.id}>
-            {item.label}
-          </Select.Item>
-        )}
+        {renderSelectItem}
       </Select>
     </div>
   );

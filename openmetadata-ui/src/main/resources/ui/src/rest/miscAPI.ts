@@ -222,7 +222,8 @@ export const getAggregateFieldOptions = (
   sourceFields?: string,
   deleted = false,
   isNLPEnabled = false,
-  queryText?: string
+  queryText?: string,
+  size?: number
 ) => {
   // The server escapes Lucene regexp metacharacters in the inner term (see
   // SearchUtils.escapeLuceneRegexp / buildBestMatchIncludePatterns) so quick-filter
@@ -238,6 +239,7 @@ export const getAggregateFieldOptions = (
     sourceFields,
     deleted,
     ...(queryText ? { queryText } : {}),
+    ...(size ? { size } : {}),
   };
 
   return APIClient.get<SearchResponse<ExploreSearchIndex>>(

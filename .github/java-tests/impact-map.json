@@ -565,6 +565,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/scim/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/fernet/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/permissions/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/rbac/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/policies/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/bots/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/scim/**",

@@ -61,6 +61,8 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.api.configuration.LogoConfiguration;
 import org.openmetadata.api.configuration.ThemeConfiguration;
 import org.openmetadata.api.configuration.UiThemePreference;
@@ -71,7 +73,9 @@ import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -1609,6 +1613,7 @@ public class SystemResourceIT {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
   void test_resetSearchSettingsToDefault() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1625,7 +1630,9 @@ public class SystemResourceIT {
     SearchSettings searchConfig =
         MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
 
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
+    boolean searchEnforced =
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH);
+    searchConfig.getGlobalSettings().setEnableAccessControl(!searchEnforced);
     searchConfig.getGlobalSettings().setMaxAggregateSize(5000);
 
     AssetTypeConfiguration tableConfig =
@@ -1664,7 +1671,10 @@ public class SystemResourceIT {
     SearchSettings modifiedSearchConfig =
         MAPPER.convertValue(modifiedSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(true, modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertEquals(
+        searchEnforced,
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH));
     assertEquals(5000, modifiedSearchConfig.getGlobalSettings().getMaxAggregateSize());
 
     client
@@ -1688,7 +1698,7 @@ public class SystemResourceIT {
     SearchSettings resetSearchConfig =
         MAPPER.convertValue(resetSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(false, resetSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(resetSearchConfig.getGlobalSettings().getEnableAccessControl());
     assertEquals(10000, resetSearchConfig.getGlobalSettings().getMaxAggregateSize());
   }
 

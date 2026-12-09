@@ -12,6 +12,7 @@
  */
 import { expect } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { performAdminLogin } from '../../utils/admin';
@@ -68,38 +69,44 @@ test.describe(
       await afterAction();
     });
 
-    test('Announcements widget renders with active announcements', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Announcements widget renders with active announcements',
+      migratedTo.browser(
+        'src/test/browser/announcements/DataMarketplaceAnnouncements.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      await test.step('Navigate to marketplace', async () => {
-        await navigateToMarketplace(page);
-      });
+        await test.step('Navigate to marketplace', async () => {
+          await navigateToMarketplace(page);
+        });
 
-      await test.step('Verify announcements widget is visible', async () => {
-        await expect(page.getByTestId('announcements-widget-v2')).toBeVisible();
-      });
+        await test.step('Verify announcements widget is visible', async () => {
+          await expect(
+            page.getByTestId('announcements-widget-v2')
+          ).toBeVisible();
+        });
 
-      await test.step('Verify both announcements are reachable in the carousel', async () => {
-        const widget = page.getByTestId('announcements-widget-v2');
-        const banner = widget.getByTestId('announcement-banner');
-        const nextBtn = widget.getByTestId('announcement-next-btn');
-        const seenTitles: string[] = [];
+        await test.step('Verify both announcements are reachable in the carousel', async () => {
+          const widget = page.getByTestId('announcements-widget-v2');
+          const banner = widget.getByTestId('announcement-banner');
+          const nextBtn = widget.getByTestId('announcement-next-btn');
+          const seenTitles: string[] = [];
 
-        await expect(banner).toBeVisible();
-        seenTitles.push((await banner.getAttribute('aria-label')) ?? '');
-
-        while ((await nextBtn.isVisible()) && (await nextBtn.isEnabled())) {
-          const previous = seenTitles[seenTitles.length - 1];
-          await nextBtn.click();
-          await expect(banner).not.toHaveAttribute('aria-label', previous);
+          await expect(banner).toBeVisible();
           seenTitles.push((await banner.getAttribute('aria-label')) ?? '');
-        }
 
-        expect(seenTitles.join('|')).toContain('Domain Announcement');
-        expect(seenTitles.join('|')).toContain('Data Product Announcement');
-      });
-    });
+          while ((await nextBtn.isVisible()) && (await nextBtn.isEnabled())) {
+            const previous = seenTitles[seenTitles.length - 1];
+            await nextBtn.click();
+            await expect(banner).not.toHaveAttribute('aria-label', previous);
+            seenTitles.push((await banner.getAttribute('aria-label')) ?? '');
+          }
+
+          expect(seenTitles.join('|')).toContain('Domain Announcement');
+          expect(seenTitles.join('|')).toContain('Data Product Announcement');
+        });
+      }
+    );
   }
 );

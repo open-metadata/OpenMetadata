@@ -14,10 +14,8 @@
 import { ContextHoverCard } from '@openmetadata/ui-core-components';
 import { FC, HTMLAttributes, ReactNode } from 'react';
 import { useEntityHoverCard } from '../../../hooks/entity/useEntityHoverCard';
-import { getHoverCardFamily } from '../../../utils/entity/hover-card/hoverCard.utils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { EntityHoverCardBody } from '../../Entity/EntityHoverCardBody/EntityHoverCardBody';
-import { getHoverCardViewMoreHref } from './EntityPopOverCard.utils';
 
 interface Props extends HTMLAttributes<HTMLDivElement> {
   entityType: string;
@@ -30,7 +28,7 @@ export const PopoverContent: FC<{
   entityType: string;
   extraInfo?: ReactNode;
 }> = ({ entityFQN, entityType, extraInfo }) => {
-  const { view, isForbidden, isUnavailable } = useEntityHoverCard(
+  const { view, isForbidden, isUnavailable, viewMoreHref } = useEntityHoverCard(
     entityType,
     entityFQN
   );
@@ -41,7 +39,7 @@ export const PopoverContent: FC<{
       isForbidden={isForbidden}
       isUnavailable={isUnavailable}
       view={view}
-      viewMoreHref={getHoverCardViewMoreHref(entityType, entityFQN)}
+      viewMoreHref={viewMoreHref}
     />
   );
 };
@@ -52,8 +50,6 @@ const EntityPopOverCard: FC<Props> = ({
   entityFQN,
   extraInfo,
 }) => {
-  const config = entityUtilClassBase.getHoverCardConfig(entityType);
-
   return (
     <ContextHoverCard
       card={
@@ -63,8 +59,7 @@ const EntityPopOverCard: FC<Props> = ({
           extraInfo={extraInfo}
         />
       }
-      family={config?.family ?? getHoverCardFamily(entityType)}
-      tone={config?.tone}>
+      family={entityUtilClassBase.getHoverCardFamily(entityType)}>
       {children as ReactNode}
     </ContextHoverCard>
   );

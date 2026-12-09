@@ -2092,11 +2092,13 @@ test.describe('Glossary tests', () => {
           waitUntil: 'commit',
         });
         expect((await deniedResponse).status()).toBe(403);
-        await expect(dataConsumerPage).toHaveURL(/\/403$/);
-
+        // A refused glossary or term shows the page's empty state, not a permission screen.
+        await expect(
+          dataConsumerPage.getByText('No data available')
+        ).toBeVisible();
         await expect(
           dataConsumerPage.getByTestId('permission-error-placeholder')
-        ).toBeVisible();
+        ).toHaveCount(0);
       } finally {
         await consumerAfterAction();
         await cleanup(apiContext);
@@ -2147,11 +2149,13 @@ test.describe('Glossary tests', () => {
           waitUntil: 'commit',
         });
         expect((await deniedResponse).status()).toBe(403);
-        await expect(dataConsumerPage).toHaveURL(/\/403$/);
-
+        // A refused glossary or term shows the page's empty state, not a permission screen.
+        await expect(
+          dataConsumerPage.getByText('No data available')
+        ).toBeVisible();
         await expect(
           dataConsumerPage.getByTestId('permission-error-placeholder')
-        ).toBeVisible();
+        ).toHaveCount(0);
       } finally {
         await consumerAfterAction();
         await cleanup(apiContext);

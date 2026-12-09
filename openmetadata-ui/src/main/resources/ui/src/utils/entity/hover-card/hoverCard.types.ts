@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import type {
-  ContextCardFamily,
   ContextCardPill,
   ContextCardStatusType,
   ContextCardTone,
@@ -35,7 +34,7 @@ export interface HoverCardStrip {
 export interface HoverCardBadge {
   id: string;
   label: string;
-  color: 'blue' | 'gray';
+  color: 'blue' | 'gray' | 'success' | 'warning' | 'error';
 }
 
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
@@ -45,7 +44,7 @@ export type HoverCardRow =
       id: string;
       label: string;
       people: EntityReference[];
-      /** The owner row of a data asset stays and shows "—". */
+      /** The owner row of a data asset stays and shows "--". */
       showWhenEmpty?: boolean;
     }
   | {
@@ -59,6 +58,26 @@ export type HoverCardRow =
       id: string;
       label: string;
       domains: EntityReference[];
+    }
+  | {
+      kind: 'metrics';
+      id: string;
+      label: string;
+      metrics: EntityReference[];
+    }
+  | {
+      /** Plain name chips, such as a person's roles or persona. */
+      kind: 'refs';
+      id: string;
+      label: string;
+      refs: EntityReference[];
+    }
+  | {
+      /** A single value such as a storage path. Omit the row when there is no value. */
+      kind: 'text';
+      id: string;
+      label: string;
+      text: string;
     };
 
 /**
@@ -68,12 +87,24 @@ export type HoverCardRow =
 export interface HoverCardView {
   /** Picks the icon in the tile; the card component owns the type → icon map. */
   entityType: string;
+  /** A logo in the icon tile in place of the type glyph, such as a service's connector. */
+  iconSrc?: string;
+  /** A person's login: the card shows their avatar in place of the icon tile. */
+  avatarName?: string;
   typeLabel: string;
   title: string;
+  /** Beside the title, such as a user's "Admin". */
+  titleBadge?: HoverCardBadge;
   path: string[];
   status?: HoverCardStatus;
   description?: string;
   badges?: HoverCardBadge[];
+  /** Text beside the badges, such as an endpoint's path after its method. */
+  visualText?: string;
+  /** Tag chips beside the badges, such as a tag card's own chip in its colour. */
+  visualTags?: TagLabel[];
+  /** A one-line code preview, such as a query's SQL. */
+  code?: string;
   pills: ContextCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
@@ -103,10 +134,8 @@ export interface HoverCardLiveFact<E = unknown> {
   ) => Promise<HoverCardFactResult> | null;
 }
 
+/** The family colour is not here: see `EntityUtilClassBase.getHoverCardFamily`. */
 export interface HoverCardConfig<E = unknown> {
-  family: ContextCardFamily;
-  /** Only quality types set it: their wash follows the status. */
-  tone?: ContextCardTone;
   /** What the GET-by-FQN asks for. */
   fields: string;
   /**
