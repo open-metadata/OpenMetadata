@@ -90,10 +90,16 @@ jobs:
           FAILURES: ${{ needs.bundle-budget.outputs.failures }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          details="${FAILURES:-The build or the check failed before measuring; see the run.}"
+          if [ -n "$FAILURES" ]; then
+            headline="📦 *UI bundle budget* exceeded on \`${BRANCH_NAME}\`. A route, the bootstrap or a heavy-library allowlist moved past its budget; the chain names the import to make lazy. Fix before the next release."
+            details="$FAILURES"
+          else
+            headline="📦 *UI bundle budget* could not be measured on \`${BRANCH_NAME}\`: the build or the check failed first."
+            details='See the run.'
+          fi
           jq -n \
             --arg channel 'C03DGRKFH1D' \
-            --arg text "📦 *UI bundle budget* exceeded on \`${BRANCH_NAME}\`. A route, the bootstrap or a heavy-library allowlist moved past its budget; the chain names the import to make lazy. Fix before the next release.
+            --arg text "${headline}
           \`\`\`${details}\`\`\`
           Run: ${RUN_URL}" \
             '{channel: $channel, text: $text}' > slack.json
