@@ -14,10 +14,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { act, SVGProps } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { ROUTES } from '../../../../constants/constants';
 import { type UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
-import { ROUTES } from '../../../../constants/constants';
 import { governModule } from '../../../governance/govern/govern.module';
 import { OBSERVABILITY_ROUTES } from '../../../observability/observability.constants';
 import ObservabilityLayout from '../../../observability/ObservabilityLayout/ObservabilityLayout';
