@@ -326,11 +326,13 @@ describe('Impact analysis', () => {
         page.getByRole('menuitemradio', { name: 'Column Level' })
       );
       await applyFilter('Column', 'customer_id');
+
       await expect
         .poll(() => lastParam(directional, 'column_filter'))
         .toBe('columnName:customer_id');
 
       await userEvent.click(page.getByTestId('export-button'));
+
       await expect.poll(() => exports.length).toBe(1);
       expect(exports[0].pathname).toBe('/api/v1/lineage/exportAsync');
       expect(Object.fromEntries(exports[0].searchParams)).toMatchObject({
@@ -349,6 +351,7 @@ describe('Impact analysis', () => {
       await userEvent.click(
         page.getByRole('menuitemradio', { name: 'Table Level' })
       );
+
       await expect
         .poll(() => entityCount.length)
         .toBeGreaterThan(previousTableRequests);
@@ -356,7 +359,9 @@ describe('Impact analysis', () => {
       expect(JSON.parse(lastParam(entityCount, 'query_filter') ?? '')).toEqual(
         queryFilter
       );
+
       await userEvent.click(page.getByTestId('export-button'));
+
       await expect.poll(() => exports.length).toBe(2);
       expect(exports[1].pathname).toBe(
         '/api/v1/lineage/exportByEntityCountAsync'
