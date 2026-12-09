@@ -25,9 +25,10 @@ import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavigationItem } from '../../../../../../../generated/system/ui/uiCustomization';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
-  getSidebarSubNavNodes,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   moveSidebarNode,
   moveSidebarNodeToRoot,
@@ -81,6 +82,18 @@ const AiSidebarEditor = ({
     getSidebarHiddenKeys(items, storedNavigation)
   );
   const [isSaving, setIsSaving] = useState(false);
+  const subNavRows = useMemo(
+    () => getSidebarSubNavRows(items, subNavs),
+    [items, subNavs]
+  );
+  // Read once on mount, as the Tree reads defaultExpandedKeys.
+  const [defaultExpandedKeys] = useState(
+    () =>
+      new Set([
+        MORE_NAV_KEY,
+        ...getModulesWithHiddenSubItems(subNavRows, hiddenKeys),
+      ])
+  );
 
   const baseline = useMemo(
     () =>
@@ -190,9 +203,7 @@ const AiSidebarEditor = ({
     isSubNavRow = false
   ) => {
     const Icon = node.navIcon;
-    const subNavRows = isSubNavRow
-      ? []
-      : getSidebarSubNavNodes(items, subNavs, node.key);
+    const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
 
     return (
       <Tree.Item
@@ -210,7 +221,7 @@ const AiSidebarEditor = ({
               'tw:pl-16': depth > 2,
             }
           )}
-          hasChildItems={Boolean(node.children?.length || subNavRows.length)}>
+          hasChildItems={Boolean(node.children?.length || subRows.length)}>
           <Box
             align="center"
             className="tw:w-full tw:justify-between tw:group"
@@ -239,7 +250,7 @@ const AiSidebarEditor = ({
           </Box>
         </Tree.ItemContent>
         {node.children?.map((child) => renderNode(child, depth + 1))}
-        {subNavRows.map((row) => renderNode(row, depth + 1, true))}
+        {subRows.map((row) => renderNode(row, depth + 1, true))}
       </Tree.Item>
     );
   };
@@ -252,7 +263,7 @@ const AiSidebarEditor = ({
       <Tree
         aria-label={t('label.app-mode-sidebar')}
         className="tw:gap-0"
-        defaultExpandedKeys={new Set([MORE_NAV_KEY])}
+        defaultExpandedKeys={defaultExpandedKeys}
         selectionMode="none"
         onItemMove={handleItemMove}
         onItemRootDrop={handleItemRootDrop}>

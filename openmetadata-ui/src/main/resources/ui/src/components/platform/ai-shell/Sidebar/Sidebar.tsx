@@ -30,7 +30,7 @@ import {
 import Rail, { RailItem } from './Rail';
 import './sidebar.less';
 import {
-  applySubNavEntryPaths,
+  applySubNavVisibility,
   filterSubNavConfig,
 } from './sidebarCustomization';
 import SubPanel from './SubPanel';
@@ -58,7 +58,7 @@ const Sidebar: React.FC = () => {
     useCustomizedMainNav(mainNavItems);
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
   const mainNavNodes = useMemo(
-    () => applySubNavEntryPaths(customizedNodes, subNavs, hiddenSubNavIds),
+    () => applySubNavVisibility(customizedNodes, subNavs, hiddenSubNavIds),
     [customizedNodes, subNavs, hiddenSubNavIds]
   );
 

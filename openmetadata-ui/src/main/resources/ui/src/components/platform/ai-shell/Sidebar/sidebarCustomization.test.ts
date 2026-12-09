@@ -19,7 +19,7 @@ import {
 } from './navConfig';
 import {
   applySidebarCustomization,
-  applySubNavEntryPaths,
+  applySubNavVisibility,
   filterSubNavConfig,
   getDefaultSidebarNavigation,
   getHiddenSubNavItemIds,
@@ -199,6 +199,22 @@ describe('filterSubNavConfig', () => {
     ]);
   });
 
+  it('drops a section the persona emptied', () => {
+    const sectioned: SubNavConfig = {
+      ...config,
+      sections: [
+        { headerKey: 'label.glossary', items: [config.sections[0].items[0]] },
+        { headerKey: 'label.tags', items: [config.sections[0].items[1]] },
+      ],
+    };
+
+    expect(
+      filterSubNavConfig(sectioned, new Set(['govern.glossary'])).sections.map(
+        (section) => section.headerKey
+      )
+    ).toEqual(['label.tags']);
+  });
+
   it('drops items the persona hid', () => {
     expect(
       keysOf(filterSubNavConfig(config, new Set(['govern.tags'])))
@@ -206,7 +222,7 @@ describe('filterSubNavConfig', () => {
   });
 });
 
-describe('applySubNavEntryPaths', () => {
+describe('applySubNavVisibility', () => {
   const govern: MainNavItem = {
     key: 'govern',
     icon: Icon,
@@ -244,25 +260,31 @@ describe('applySubNavEntryPaths', () => {
 
     expect(
       entryPaths(
-        applySubNavEntryPaths(nodes, subNavs, new Set(['govern.glossary']))
+        applySubNavVisibility(nodes, subNavs, new Set(['govern.glossary']))
       )
     ).toEqual(['/tags', '/tags']);
   });
 
-  it('keeps the default entry when it is visible, or when nothing else is', () => {
+  it('keeps the default entry when it is visible', () => {
     const nodes: MainNavNode[] = [{ type: 'item', item: govern }];
 
     expect(
-      entryPaths(applySubNavEntryPaths(nodes, subNavs, new Set()))
+      entryPaths(applySubNavVisibility(nodes, subNavs, new Set()))
     ).toEqual(['/glossary']);
+  });
+
+  it('drops a module whose every sub-item is hidden, at the top level and under More', () => {
+    const nodes: MainNavNode[] = [
+      { type: 'item', item: govern },
+      { type: 'more', children: [govern] },
+    ];
+
     expect(
-      entryPaths(
-        applySubNavEntryPaths(
-          nodes,
-          subNavs,
-          new Set(['govern.glossary', 'govern.tags'])
-        )
+      applySubNavVisibility(
+        nodes,
+        subNavs,
+        new Set(['govern.glossary', 'govern.tags'])
       )
-    ).toEqual(['/glossary']);
+    ).toEqual([{ type: 'more', children: [] }]);
   });
 });

@@ -18,9 +18,10 @@ import {
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
 import { NavigationItem } from '../../generated/system/ui/uiCustomization';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
-  getSidebarSubNavNodes,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   isValidSidebarTree,
   moveSidebarNode,
@@ -168,10 +169,17 @@ const more = (children: SidebarTreeNode[]): SidebarTreeNode => ({
 
 describe('sub-nav items', () => {
   it('lists a module sub-nav items as rows keyed by sub-nav and item key', () => {
-    expect(
-      getSidebarSubNavNodes(itemsWithSubNav, SUB_NAVS, 'b').map((n) => n.key)
-    ).toEqual(['b-nav.x', 'b-nav.y']);
-    expect(getSidebarSubNavNodes(itemsWithSubNav, SUB_NAVS, 'a')).toEqual([]);
+    const rows = getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS);
+
+    expect(rows.get('b')?.map((n) => n.key)).toEqual(['b-nav.x', 'b-nav.y']);
+    expect(rows.get('a')).toEqual([]);
+  });
+
+  it('names the modules that have a hidden sub-item', () => {
+    const rows = getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS);
+
+    expect(getModulesWithHiddenSubItems(rows, ['b-nav.y'])).toEqual(['b']);
+    expect(getModulesWithHiddenSubItems(rows, ['a'])).toEqual([]);
   });
 
   it('stores sub-items as children of their module, also when the module sits under More', () => {

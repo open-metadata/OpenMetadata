@@ -252,6 +252,75 @@ describe('AiSidebarEditor', () => {
     expect(onDocumentSaved).toHaveBeenCalledWith(document);
   });
 
+  const governModuleWithSubNav = () =>
+    buildModule({
+      id: 'govern',
+      labelKey: 'label.governance',
+      subNav: {
+        key: 'govern',
+        titleKey: 'label.governance',
+        rootPath: '/glossary',
+        sections: [
+          {
+            items: [
+              {
+                key: 'glossary',
+                labelKey: 'label.glossary',
+                path: '/glossary',
+              },
+              {
+                key: 'workflows',
+                labelKey: 'label.workflow-plural',
+                path: '/workflows',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+  it('opens a module expanded when one of its sub-items is hidden', () => {
+    leftSidebarClassBase.setAppModeModules([governModuleWithSubNav()]);
+    renderEditor(
+      buildDocument({
+        data: {
+          [APP_MODE_SIDEBAR_CUSTOMIZATION_KEY]: [
+            {
+              id: 'govern',
+              pageId: 'govern',
+              title: 'label.governance',
+              isHidden: false,
+              children: [
+                {
+                  id: 'govern.workflows',
+                  pageId: 'govern.workflows',
+                  title: 'label.workflow-plural',
+                  isHidden: true,
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+
+    expect(
+      screen.getByRole('switch', { name: 'label.workflow-plural' })
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole('switch', { name: 'label.glossary' })
+    ).toBeChecked();
+  });
+
+  it('keeps a module collapsed when none of its sub-items is hidden', () => {
+    leftSidebarClassBase.setAppModeModules([governModuleWithSubNav()]);
+    renderEditor();
+
+    expect(
+      screen.queryByRole('switch', { name: 'label.workflow-plural' })
+    ).toBeNull();
+  });
+
   it('hides a single sub-nav item without hiding its module', async () => {
     leftSidebarClassBase.setAppModeModules([
       buildModule({

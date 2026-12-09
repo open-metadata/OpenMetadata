@@ -194,19 +194,36 @@ const subNavItemsFor = (
 };
 
 /**
- * Visibility-only editor rows for a module's sub-nav items. They are not part
- * of the draggable tree: sub-items keep the order their module defines.
+ * Visibility-only editor rows for each module's sub-nav items, keyed by module.
+ * They are not part of the draggable tree: sub-items keep the order their
+ * module defines. Built once per item list, not per rendered row.
  */
-export const getSidebarSubNavNodes = (
+export const getSidebarSubNavRows = (
   items: MainNavItem[],
-  subNavs: Record<string, SubNavConfig>,
-  moduleKey: string
-): SidebarTreeNode[] =>
-  subNavItemsFor(itemsByKey(items).get(moduleKey), subNavs).map((subItem) => ({
-    key: subItem.id,
-    title: i18n.t(subItem.labelKey) as string,
-    navIcon: subItem.icon,
-  }));
+  subNavs: Record<string, SubNavConfig>
+): Map<string, SidebarTreeNode[]> =>
+  new Map(
+    items.map((item) => [
+      item.key,
+      subNavItemsFor(item, subNavs).map((subItem) => ({
+        key: subItem.id,
+        title: i18n.t(subItem.labelKey) as string,
+        navIcon: subItem.icon,
+      })),
+    ])
+  );
+
+/**
+ * Modules with a hidden sub-item, which the editor opens expanded so the hide
+ * is visible without hunting for it.
+ */
+export const getModulesWithHiddenSubItems = (
+  subNavRows: Map<string, SidebarTreeNode[]>,
+  hiddenKeys: string[]
+): string[] =>
+  [...subNavRows].flatMap(([moduleKey, rows]) =>
+    rows.some((row) => hiddenKeys.includes(row.key)) ? [moduleKey] : []
+  );
 
 /**
  * Serializes the editor tree back to the persisted NavigationItem list,

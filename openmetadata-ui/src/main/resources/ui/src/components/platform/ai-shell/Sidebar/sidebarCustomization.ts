@@ -193,67 +193,80 @@ export const getHiddenSubNavItemIds = (
 };
 
 /**
- * Drops the sub-nav items a persona hid. Sections keep their header even when emptied, matching the
- * permission filter in `SubPanel`.
+ * Drops the sub-nav items a persona hid, and any section left without items so
+ * no header shows over an empty list.
  */
 export const filterSubNavConfig = (
   config: SubNavConfig,
   hiddenIds: Set<string>
 ): SubNavConfig => ({
   ...config,
-  sections: config.sections.map((section) => ({
-    ...section,
-    items: section.items.filter(
-      (item) => !hiddenIds.has(getSubNavItemId(config.key, item.key))
-    ),
-  })),
+  sections: config.sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !hiddenIds.has(getSubNavItemId(config.key, item.key))
+      ),
+    }))
+    .filter((section) => section.items.length > 0),
 });
 
-const withEntryPath = (
+const pathsOf = (config: SubNavConfig) =>
+  config.sections.flatMap((section) =>
+    section.items.flatMap((subItem) => (subItem.path ? [subItem.path] : []))
+  );
+
+const withVisibleSubNav = (
   item: MainNavItem,
   subNavs: Record<string, SubNavConfig>,
   hiddenIds: Set<string>
-): MainNavItem => {
+): MainNavItem[] => {
   const subNav = item.subNav ? subNavs[item.subNav] : undefined;
   if (!subNav) {
-    return item;
+    return [item];
   }
 
-  const pathsOf = (config: SubNavConfig) =>
-    config.sections.flatMap((section) =>
-      section.items.flatMap((subItem) => (subItem.path ? [subItem.path] : []))
-    );
+  const allPaths = pathsOf(subNav);
   const visiblePaths = pathsOf(filterSubNavConfig(subNav, hiddenIds));
+  if (allPaths.length && !visiblePaths.length) {
+    return [];
+  }
+
   const defaultPath = item.action.path;
   const isDefaultHidden =
-    pathsOf(subNav).includes(defaultPath) &&
-    !visiblePaths.includes(defaultPath);
+    allPaths.includes(defaultPath) && !visiblePaths.includes(defaultPath);
 
-  return isDefaultHidden && visiblePaths.length
-    ? { ...item, action: { kind: 'navigate', path: visiblePaths[0] } }
-    : item;
+  return [
+    isDefaultHidden
+      ? { ...item, action: { kind: 'navigate', path: visiblePaths[0] } }
+      : item,
+  ];
 };
 
 /**
- * Points a module's entry at its first visible sub-item when the sub-item it
- * normally opens (Governance → Glossary) is hidden by the persona, so the main
- * nav never lands on a page the sub-menu no longer lists.
+ * Applies the persona's sub-menu hides to the main nav: a module whose every
+ * sub-item is hidden is dropped, and a module whose default sub-item
+ * (Governance → Glossary) is hidden opens its first visible one instead, so the
+ * main nav never lands on a page the sub-menu no longer lists
+ * (ADR:2026-12-09-persona-sub-menu-hides-are-stored-as-module-children).
  */
-export const applySubNavEntryPaths = (
+export const applySubNavVisibility = (
   nodes: MainNavNode[],
   subNavs: Record<string, SubNavConfig>,
   hiddenIds: Set<string>
 ): MainNavNode[] =>
-  nodes.map((node) =>
+  nodes.flatMap((node): MainNavNode[] =>
     node.type === 'item'
-      ? {
-          ...node,
-          item: withEntryPath(node.item, subNavs, hiddenIds),
-        }
-      : {
-          ...node,
-          children: node.children.map((item) =>
-            withEntryPath(item, subNavs, hiddenIds)
-          ),
-        }
+      ? withVisibleSubNav(node.item, subNavs, hiddenIds).map((item) => ({
+          type: 'item',
+          item,
+        }))
+      : [
+          {
+            ...node,
+            children: node.children.flatMap((item) =>
+              withVisibleSubNav(item, subNavs, hiddenIds)
+            ),
+          },
+        ]
   );

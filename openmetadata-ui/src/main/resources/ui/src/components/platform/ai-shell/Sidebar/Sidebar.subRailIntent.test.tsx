@@ -432,4 +432,27 @@ describe('Sidebar sub-menu visibility', () => {
       ROUTES.ONTOLOGY_EXPLORER
     );
   });
+
+  it('drops Governance from the main nav when the persona hid every sub-item', () => {
+    mockHiddenSubNavIds = new Set(
+      governModule.subNav?.sections.flatMap((section) =>
+        section.items.map((item) => `govern.${item.key}`)
+      )
+    );
+    mockNodes = [
+      {
+        type: 'item',
+        item: {
+          key: 'govern',
+          icon: governModule.icon as NonNullable<AppModule['icon']>,
+          labelKey: governModule.labelKey,
+          action: { kind: 'navigate', path: governModule.defaultPath },
+          subNav: 'govern',
+        },
+      },
+    ];
+    renderGovern();
+
+    expect(screen.queryByTestId('main-nav-govern')).toBeNull();
+  });
 });
