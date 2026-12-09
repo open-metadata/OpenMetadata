@@ -41,6 +41,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.awaitility.Awaitility;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.bootstrap.SharedEntities;
@@ -114,6 +116,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableExecutionSource;
@@ -134,8 +137,10 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.dqtests.TestCaseResource;
 import org.openmetadata.service.security.mask.PIIMasker;
+import org.openmetadata.service.util.EntityETag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -5245,6 +5250,309 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     assertEquals(List.of("ID", "NAME [MASKED]"), masked.getColumns());
     assertEquals(List.of("1", PIIMasker.MASKED_VALUE), masked.getRows().getFirst());
+  }
+
+  @Test
+  void test_failedRowsCurrentColumnsAndNameReuse(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");
+    table.getColumns().get(1).setTags(failedRowsSensitiveTags());
+    admin.tables().update(table.getId().toString(), table);
+    TableData data =
+        new TableData()
+            .withColumns(List.of("id", "name", "extra_column"))
+            .withRows(List.of(List.of("1", "synthetic-private", "extra")));
+    FailedSampleFixture fixture = failedSampleFixture(ns, table, data);
+    assertEquals(
+        List.of("1", PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE),
+        fixture
+            .reader()
+            .testCases()
+            .getFailedRowsSample(fixture.testCase().getId().toString())
+            .getRows()
+            .getFirst());
+    Table current = admin.tables().get(table.getId().toString(), "columns,tags");
+    current.setColumns(List.of(current.getColumns().getFirst()));
+    admin.tables().update(current.getId().toString(), current);
+    assertEquals(
+        List.of("1", PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE),
+        fixture
+            .reader()
+            .testCases()
+            .getFailedRowsSample(fixture.testCase().getId().toString())
+            .getRows()
+            .getFirst());
+    current = admin.tables().get(table.getId().toString(), "columns,tags");
+    current.getColumns().add(new Column().withName("name").withDataType(ColumnDataType.STRING));
+    admin.tables().update(current.getId().toString(), current);
+    assertEquals(
+        List.of("1", "synthetic-private", PIIMasker.MASKED_VALUE),
+        fixture
+            .reader()
+            .testCases()
+            .getFailedRowsSample(fixture.testCase().getId().toString())
+            .getRows()
+            .getFirst());
+    assertEquals(
+        data, admin.testCases().getFailedRowsSample(fixture.testCase().getId().toString()));
+  }
+
+  @Test
+  void test_failedRowsPlainRemoval(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");
+    TableData data =
+        new TableData()
+            .withColumns(List.of("id", "name"))
+            .withRows(List.of(List.of("1", "ordinary")));
+    FailedSampleFixture fixture = failedSampleFixture(ns, table, data);
+    assertEquals(
+        data,
+        fixture.reader().testCases().getFailedRowsSample(fixture.testCase().getId().toString()));
+    table.setColumns(List.of(table.getColumns().getFirst()));
+    admin.tables().update(table.getId().toString(), table);
+    assertEquals(
+        List.of("1", PIIMasker.MASKED_VALUE),
+        fixture
+            .reader()
+            .testCases()
+            .getFailedRowsSample(fixture.testCase().getId().toString())
+            .getRows()
+            .getFirst());
+    assertEquals(
+        data, admin.testCases().getFailedRowsSample(fixture.testCase().getId().toString()));
+  }
+
+  @Test
+  void test_failedRowsCustomSqlUsesCurrentColumnNames(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");
+    table.getColumns().get(1).setTags(failedRowsSensitiveTags());
+    admin.tables().update(table.getId().toString(), table);
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("sql_sample"))
+            .forTable(table)
+            .testDefinition("tableCustomSQLQuery")
+            .parameter("sqlExpression", "SELECT name AS id, name, 1 AS diagnostic FROM synthetic")
+            .create();
+    addTestCaseResult(admin, testCase, TestCaseStatus.Failed, 1L);
+    TableData data =
+        new TableData()
+            .withColumns(List.of("id", "name", "diagnostic"))
+            .withRows(List.of(List.of("aliased-value", "private", "constant")));
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataQuality/testCases/" + testCase.getId() + "/failedRowsSample?validate=false",
+            data,
+            TestCase.class);
+    User reader = UserTestFactory.createUser(ns, "sql_sample_reader");
+    OpenMetadataClient restricted =
+        SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
+    assertEquals(
+        List.of("aliased-value", PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE),
+        restricted
+            .testCases()
+            .getFailedRowsSample(testCase.getId().toString())
+            .getRows()
+            .getFirst());
+    assertEquals(data, admin.testCases().getFailedRowsSample(testCase.getId().toString()));
+  }
+
+  @Test
+  void test_failedRowsTableDiffChecksBothTables(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table left = createTable(ns);
+    Table right = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");
+    right.getColumns().get(1).setTags(failedRowsSensitiveTags());
+    admin.tables().update(right.getId().toString(), right);
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("diff_sample"))
+            .forTable(left)
+            .testDefinition("tableDiff")
+            .parameter("table2", right.getFullyQualifiedName())
+            .parameter("keyColumns", "[\"id\"]")
+            .create();
+    addTestCaseResult(admin, testCase, TestCaseStatus.Failed, 1L);
+    TableData data =
+        new TableData()
+            .withColumns(List.of("diffType", "id", "name"))
+            .withRows(
+                List.of(
+                    List.of("+", "1", "synthetic-private"), List.of("-", "2", "synthetic-other")));
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataQuality/testCases/" + testCase.getId() + "/failedRowsSample?validate=false",
+            data,
+            TestCase.class);
+    User reader = UserTestFactory.createUser(ns, "diff_sample_reader");
+    OpenMetadataClient restricted =
+        SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
+    TableData sample = restricted.testCases().getFailedRowsSample(testCase.getId().toString());
+    assertEquals(List.of("diffType", "id", "name [MASKED]"), sample.getColumns());
+    assertEquals(
+        List.of(
+            List.of("+", "1", PIIMasker.MASKED_VALUE), List.of("-", "2", PIIMasker.MASKED_VALUE)),
+        sample.getRows());
+    assertEquals(data, admin.testCases().getFailedRowsSample(testCase.getId().toString()));
+    admin.tables().delete(right.getId().toString());
+    assertEquals(
+        List.of(PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE),
+        restricted
+            .testCases()
+            .getFailedRowsSample(testCase.getId().toString())
+            .getRows()
+            .getFirst());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = TransactionIsolationLevel.class,
+      names = {"READ_COMMITTED", "REPEATABLE_READ", "SERIALIZABLE"})
+  void test_failedRowsRestrictedReadHonorsCallerIsolation(
+      TransactionIsolationLevel isolation, TestNamespace ns) {
+    TableData original = idSample();
+    FailedSampleFixture fixture = failedSampleFixture(ns, createTable(ns), original);
+    TestCaseRepository repository =
+        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    TableData restricted =
+        repository
+            .getDaoCollection()
+            .withHandle(
+                handle ->
+                    handle.inTransaction(
+                        isolation, ignored -> repository.getSampleData(fixture.testCase(), false)));
+    assertEquals(
+        isolation == TransactionIsolationLevel.READ_COMMITTED ? PIIMasker.MASKED_VALUE : "1",
+        restricted.getRows().getFirst().getFirst());
+    assertEquals(
+        original,
+        repository
+            .getDaoCollection()
+            .withHandle(
+                handle ->
+                    handle.inTransaction(
+                        isolation, ignored -> repository.getSampleData(fixture.testCase(), true))));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void test_failedRowsMissingDefinitionMasksEveryValue(
+      boolean danglingRelationship, TestNamespace ns) {
+    TableData original =
+        new TableData()
+            .withColumns(List.of("id", "diffType"))
+            .withRows(List.of(List.of("synthetic-saved-value", "+")));
+    FailedSampleFixture fixture = failedSampleFixture(ns, createTable(ns), original);
+    TestCase testCase = fixture.testCase();
+    TestCaseRepository repository =
+        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    var relationships = repository.getDaoCollection().relationshipDAO();
+    relationships.deleteTo(
+        testCase.getId(),
+        Entity.TEST_CASE,
+        Relationship.CONTAINS.ordinal(),
+        Entity.TEST_DEFINITION);
+    try {
+      if (danglingRelationship) {
+        relationships.insert(
+            UUID.randomUUID(),
+            testCase.getId(),
+            Entity.TEST_DEFINITION,
+            Entity.TEST_CASE,
+            Relationship.CONTAINS.ordinal());
+      }
+      TableData restricted = repository.getSampleData(testCase, false);
+      assertEquals(List.of("id [MASKED]", "diffType [MASKED]"), restricted.getColumns());
+      assertEquals(
+          List.of(List.of(PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE)), restricted.getRows());
+      assertEquals(original, repository.getSampleData(testCase, true));
+    } finally {
+      relationships.deleteTo(
+          testCase.getId(),
+          Entity.TEST_CASE,
+          Relationship.CONTAINS.ordinal(),
+          Entity.TEST_DEFINITION);
+      relationships.insert(
+          testCase.getTestDefinition().getId(),
+          testCase.getId(),
+          Entity.TEST_DEFINITION,
+          Entity.TEST_CASE,
+          Relationship.CONTAINS.ordinal());
+    }
+  }
+
+  private List<TagLabel> failedRowsSensitiveTags() {
+    return List.of(
+        new TagLabel()
+            .withTagFQN(PIIMasker.SENSITIVE_PII_TAG)
+            .withSource(TagLabel.TagSource.CLASSIFICATION));
+  }
+
+  @Test
+  void test_failedRowsDatatypeChangeUsesCurrentClassification(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");
+    table.getColumns().get(1).setTags(failedRowsSensitiveTags());
+    admin.tables().update(table.getId().toString(), table);
+    FailedSampleFixture fixture =
+        failedSampleFixture(
+            ns,
+            table,
+            new TableData().withColumns(List.of("name")).withRows(List.of(List.of("synthetic"))));
+    Table current = admin.tables().get(table.getId().toString(), "columns,tags");
+    current.getColumns().get(1).setDataType(ColumnDataType.TEXT);
+    current.getColumns().get(1).setDataTypeDisplay("text");
+    admin.tables().update(current.getId().toString(), current);
+    current = admin.tables().get(table.getId().toString(), "columns,tags");
+    admin
+        .tables()
+        .patch(
+            current.getId(),
+            JsonUtils.readTree("[{\"op\":\"replace\",\"path\":\"/columns/1/tags\",\"value\":[]}]"),
+            EntityETag.generateWeakETag(current));
+    Table plain = admin.tables().get(table.getId().toString(), "columns,tags");
+    assertFalse(
+        plain.getColumns().get(1).getTags().stream()
+            .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())));
+    assertEquals(
+        "synthetic",
+        fixture
+            .reader()
+            .testCases()
+            .getFailedRowsSample(fixture.testCase().getId().toString())
+            .getRows()
+            .getFirst()
+            .getFirst());
+  }
+
+  private record FailedSampleFixture(TestCase testCase, OpenMetadataClient reader) {}
+
+  private FailedSampleFixture failedSampleFixture(TestNamespace ns, Table table, TableData data) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("failed_sample_" + ns.uniqueShortId()))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    addTestCaseResult(admin, testCase, TestCaseStatus.Failed, 1L);
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataQuality/testCases/" + testCase.getId() + "/failedRowsSample?validate=false",
+            data,
+            TestCase.class);
+    User reader = UserTestFactory.createUser(ns, "failed_sample_reader");
+    return new FailedSampleFixture(
+        testCase, SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {}));
   }
 
   private Table createTableWithName(TestNamespace ns, String nameSuffix) {

@@ -329,6 +329,41 @@ public interface ClassificationTagDAOs {
     }
 
     @SqlQuery(
+        "SELECT targetFQNHash, source, tagFQN, labelType, state, reason, appliedAt, appliedBy, metadata "
+            + "FROM tag_usage WHERE targetfqnhash_lower LIKE LOWER(:prefix) AND "
+            + NOT_PENDING
+            + " ORDER BY targetFQNHash, tagFQN")
+    @UseRowMapper(TagLabelWithFQNHashMapper.class)
+    List<TagLabelWithFQNHash> getPolicyTagsByPrefix(@Bind("prefix") String prefix);
+
+    /** Load policy labels without certification presentation filters. */
+    default Map<String, List<TagLabel>> getPolicyTags(String tableFqn) {
+      return policyLabels(
+          getPolicyTagsByPrefix(FullyQualifiedName.buildHash(tableFqn) + "%"), false);
+    }
+
+    /** Errors must propagate: missing derived evidence cannot establish declassification. */
+    default Map<String, List<TagLabel>> getPolicyDerivedTags(List<String> glossaryTermFqns) {
+      return policyLabels(getTagsInternalBatch(glossaryTermFqns), true);
+    }
+
+    private static Map<String, List<TagLabel>> policyLabels(
+        List<TagLabelWithFQNHash> usages, boolean derived) {
+      Map<String, List<TagLabel>> result = new LinkedHashMap<>();
+      for (TagLabelWithFQNHash usage : usages) {
+        TagLabel label = usage.toTagLabel();
+        label.setSource(TagLabel.TagSource.values()[usage.getSource()]);
+        label.setLabelType(
+            derived
+                ? TagLabel.LabelType.DERIVED
+                : TagLabel.LabelType.values()[usage.getLabelType()]);
+        label.setState(TagLabel.State.values()[usage.getState()]);
+        result.computeIfAbsent(usage.getTargetFQNHash(), ignored -> new ArrayList<>()).add(label);
+      }
+      return result;
+    }
+
+    @SqlQuery(
         "SELECT source, tagFQN,  labelType, state, reason, appliedAt, appliedBy, metadata FROM tag_usage WHERE targetFQNHash = :targetFQNHash AND "
             + NOT_PENDING
             + " ORDER BY tagFQN")
