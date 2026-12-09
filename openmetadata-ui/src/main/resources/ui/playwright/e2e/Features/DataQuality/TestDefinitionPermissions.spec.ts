@@ -215,28 +215,32 @@ test.describe(
   'Test Definition Permissions - View Only User',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should allow viewing test definitions but not create, edit, or delete', async ({
-      viewOnlyPage,
-    }) => {
-      await redirectToHomePage(viewOnlyPage);
+    test(
+      'should allow viewing test definitions but not create, edit, or delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await redirectToHomePage(viewOnlyPage);
 
-      // Navigate to Test Library
-      await viewOnlyPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await viewOnlyPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await viewOnlyPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await viewOnlyPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        viewOnlyPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          viewOnlyPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      await actionNotAllowed(viewOnlyPage);
-    });
+        await actionNotAllowed(viewOnlyPage);
+      }
+    );
   }
 );
 
@@ -244,28 +248,32 @@ test.describe(
   'Test Definition Permissions - Data Consumer',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
-    test('should allow viewing test definitions but not create, edit, or delete', async ({
-      dataConsumerPage,
-    }) => {
-      await redirectToHomePage(dataConsumerPage);
+    test(
+      'should allow viewing test definitions but not create, edit, or delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
 
-      // Navigate to Test Library
-      await dataConsumerPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await dataConsumerPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await dataConsumerPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await dataConsumerPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        dataConsumerPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          dataConsumerPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      await actionNotAllowed(dataConsumerPage);
-    });
+        await actionNotAllowed(dataConsumerPage);
+      }
+    );
   }
 );
 
@@ -314,119 +322,127 @@ test.describe(
       await afterAction();
     });
 
-    test('should allow viewing and editing but not creating or deleting test definitions', async ({
-      dataStewardPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
+    test(
+      'should allow viewing and editing but not creating or deleting test definitions',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ dataStewardPage }) => {
+        await redirectToHomePage(dataStewardPage);
 
-      // Navigate to Test Library
-      await dataStewardPage.goto('/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
+        // Navigate to Test Library
+        await dataStewardPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
 
-      // Wait for table to load
-      await dataStewardPage
-        .getByTestId('test-definition-table')
-        .waitFor({ state: 'visible' });
+        // Wait for table to load
+        await dataStewardPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
 
-      // Verify user can view the table
-      await expect(
-        dataStewardPage.getByTestId('test-definition-table')
-      ).toBeVisible();
+        // Verify user can view the table
+        await expect(
+          dataStewardPage.getByTestId('test-definition-table')
+        ).toBeVisible();
 
-      // Data Steward should NOT have Create permission
-      const addButton = dataStewardPage.getByTestId(
-        'add-test-definition-button'
-      );
+        // Data Steward should NOT have Create permission
+        const addButton = dataStewardPage.getByTestId(
+          'add-test-definition-button'
+        );
 
-      await expect(addButton).not.toBeVisible();
+        await expect(addButton).not.toBeVisible();
 
-      // Data Steward should be able to toggle enabled/disabled switches (EditAll permission)
-      const stewardSwitch = dataStewardPage.getByTestId(
-        `enable-switch-${stewardDefinitionName}`
-      );
+        // Data Steward should be able to toggle enabled/disabled switches (EditAll permission)
+        const stewardSwitch = dataStewardPage.getByTestId(
+          `enable-switch-${stewardDefinitionName}`
+        );
 
-      await expect(stewardSwitch.getByRole('switch')).toBeEnabled();
+        await expect(stewardSwitch.getByRole('switch')).toBeEnabled();
 
-      // Wait for API call
-      const response = dataStewardPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
-          response.request().method() === 'PATCH'
-      );
+        // Wait for API call
+        const response = dataStewardPage.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
+            response.request().method() === 'PATCH'
+        );
 
-      // Try to toggle the switch
-      await stewardSwitch.click();
-      await response;
+        // Try to toggle the switch
+        await stewardSwitch.click();
+        await response;
 
-      // Verify switch state changed
-      await expect(stewardSwitch.getByRole('switch')).not.toBeChecked();
+        // Verify switch state changed
+        await expect(stewardSwitch.getByRole('switch')).not.toBeChecked();
 
-      const response2 = dataStewardPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
-          response.request().method() === 'PATCH'
-      );
-      // Toggle back to original state
-      await stewardSwitch.click();
-      await response2;
+        const response2 = dataStewardPage.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions/') &&
+            response.request().method() === 'PATCH'
+        );
+        // Toggle back to original state
+        await stewardSwitch.click();
+        await response2;
 
-      await expect(stewardSwitch.getByRole('switch')).toBeChecked();
+        await expect(stewardSwitch.getByRole('switch')).toBeChecked();
 
-      // Data Steward should NOT see delete buttons (no Delete permission)
-      await expect(
-        dataStewardPage.getByTestId(
-          `delete-test-definition-${stewardDefinitionName}`
-        )
-      ).toBeDisabled();
-    });
-
-    test('should be able to edit only the dimension of system test definitions', async ({
-      dataStewardPage,
-    }) => {
-      await redirectToHomePage(dataStewardPage);
-
-      const systemTestDef = await findSystemTestDefinition(dataStewardPage);
-
-      if (!systemTestDef) {
-        throw new Error('System test definition not found');
+        // Data Steward should NOT see delete buttons (no Delete permission)
+        await expect(
+          dataStewardPage.getByTestId(
+            `delete-test-definition-${stewardDefinitionName}`
+          )
+        ).toBeDisabled();
       }
+    );
 
-      // The form opens for a system test definition because its data quality dimension can be
-      // reclassified; every other field in it stays read-only.
-      const editButton = dataStewardPage.getByTestId(
-        `edit-test-definition-${systemTestDef.name}`
-      );
+    test(
+      'should be able to edit only the dimension of system test definitions',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryForm.browser.test.tsx'
+      ),
+      async ({ dataStewardPage }) => {
+        await redirectToHomePage(dataStewardPage);
 
-      await expect(editButton).toBeEnabled();
+        const systemTestDef = await findSystemTestDefinition(dataStewardPage);
 
-      // An enabled edit button on its own says nothing about what the form lets through, so
-      // open it and check that a field other than the dimension is still read-only.
-      await editButton.click();
-      await dataStewardPage
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
+        if (!systemTestDef) {
+          throw new Error('System test definition not found');
+        }
 
-      await expect(
-        dataStewardPage.locator('[id="root/entityType"]')
-      ).toBeDisabled();
-      await expect(
-        dataStewardPage.getByTestId('data-quality-dimension')
-      ).not.toBeDisabled();
+        // The form opens for a system test definition because its data quality dimension can be
+        // reclassified; every other field in it stays read-only.
+        const editButton = dataStewardPage.getByTestId(
+          `edit-test-definition-${systemTestDef.name}`
+        );
 
-      await dataStewardPage.getByRole('button', { name: /Cancel/i }).click();
-      await expect(
-        dataStewardPage.getByTestId('test-definition-form-body')
-      ).not.toBeVisible();
+        await expect(editButton).toBeEnabled();
 
-      // Verify enabled switch exists and can be toggled
-      const enabledSwitch = dataStewardPage.getByTestId(
-        `enable-switch-${systemTestDef.name}`
-      );
+        // An enabled edit button on its own says nothing about what the form lets through, so
+        // open it and check that a field other than the dimension is still read-only.
+        await editButton.click();
+        await dataStewardPage
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
 
-      await expect(enabledSwitch).toBeVisible();
-      await expect(enabledSwitch.getByRole('switch')).toBeEnabled();
-    });
+        await expect(
+          dataStewardPage.locator('[id="root/entityType"]')
+        ).toBeDisabled();
+        await expect(
+          dataStewardPage.getByTestId('data-quality-dimension')
+        ).not.toBeDisabled();
+
+        await dataStewardPage.getByRole('button', { name: /Cancel/i }).click();
+        await expect(
+          dataStewardPage.getByTestId('test-definition-form-body')
+        ).not.toBeVisible();
+
+        // Verify enabled switch exists and can be toggled
+        const enabledSwitch = dataStewardPage.getByTestId(
+          `enable-switch-${systemTestDef.name}`
+        );
+
+        await expect(enabledSwitch).toBeVisible();
+        await expect(enabledSwitch.getByRole('switch')).toBeEnabled();
+      }
+    );
   }
 );
 

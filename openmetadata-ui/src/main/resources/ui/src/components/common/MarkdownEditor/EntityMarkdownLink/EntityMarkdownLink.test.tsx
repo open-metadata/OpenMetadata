@@ -299,6 +299,25 @@ describe('EntityMarkdownLink', () => {
     expect(link).not.toHaveAttribute('target');
   });
 
+  it.each([
+    ['#testDefinition/columnValuesToBeBetween', 'Between'],
+    [
+      '#testCaseResolutionStatus/7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0440',
+      'Incident',
+    ],
+    ['#dataInsightCustomChart/assets_with_owners', 'Owner coverage'],
+  ])(
+    'keeps the hover card but no link for %s, a type with no page',
+    (href, text) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>{text}</EntityMarkdownLink>
+      );
+
+      expect(screen.getByTestId('entity-popover-card')).toHaveTextContent(text);
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    }
+  );
+
   it('should render regular link for unknown entity type', () => {
     renderWithRouter(
       <EntityMarkdownLink href="#unknowntype/some.entity">
@@ -310,6 +329,46 @@ describe('EntityMarkdownLink', () => {
 
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute('href', '#unknowntype/some.entity');
+  });
+
+  describe('link protocols', () => {
+    it.each([
+      'javascript:alert(1)',
+      'JavaScript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+    ])('drops the href for %s', (href) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>Unsafe</EntityMarkdownLink>
+      );
+
+      expect(screen.getByText('Unsafe')).toHaveAttribute('href', '');
+    });
+
+    it.each(['mailto:user@example.com', '/settings/members', '#section'])(
+      'keeps the href for %s',
+      (href) => {
+        renderWithRouter(
+          <EntityMarkdownLink href={href}>Safe</EntityMarkdownLink>
+        );
+
+        expect(screen.getByText('Safe')).toHaveAttribute('href', href);
+      }
+    );
+
+    it('opens an https link in a new tab', () => {
+      renderWithRouter(
+        <EntityMarkdownLink href="https://docs.open-metadata.org">
+          Docs
+        </EntityMarkdownLink>
+      );
+
+      const link = screen.getByText('Docs');
+
+      expect(link).toHaveAttribute('href', 'https://docs.open-metadata.org');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
   });
 
   describe('ingestionPipeline entity links', () => {

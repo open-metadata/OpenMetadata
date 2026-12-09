@@ -32,9 +32,11 @@ import {
 import {
   PanelEntity,
   PANEL_ENTITIES,
+  serveLineageTab,
 } from '../explore-right-panel/exploreRightPanel.contract';
+import { serveEntity } from '../fixtures/entityPage';
 import { ADMIN } from '../fixtures/personas';
-import { worker } from '../msw';
+import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -319,7 +321,8 @@ describe('Classification page', suiteTimeout(150_000), () => {
   describe('usage counts', () => {
     const USED = tagOf(FIRST, 'PwUsedTag', 12);
     const UNUSED = tagOf(FIRST, 'PwUnusedTag', 13);
-    const TABLE = PANEL_ENTITIES.Table.make() as PanelEntity;
+    const TABLE_CONFIG = PANEL_ENTITIES.Table;
+    const TABLE = TABLE_CONFIG.make() as PanelEntity;
     const TABLE_HIT = { ...TABLE, entityType: 'table' };
 
     /** The `all` index's terms aggregation over the tags asked for. */
@@ -378,6 +381,16 @@ describe('Classification page', suiteTimeout(150_000), () => {
     test('the usage count opens the tag’s assets', async () => {
       await openUsage();
       serveTagPage(USED, FIRST, ADMIN, [TABLE_HIT]);
+      // The Assets tab previews its first hit on load (AssetsTabs selects
+      // `hits[0]`), so the summary panel fetches the table behind the card.
+      serveEntity<PanelEntity>(TABLE_CONFIG.endpoint, TABLE);
+      TABLE_CONFIG.serveSchema?.();
+      serveLineageTab(TABLE_HIT);
+      worker.use(
+        http.get('/api/v1/dataQuality/testCases/testCaseIncidentStatus', () =>
+          HttpResponse.json(EMPTY_LIST)
+        )
+      );
       await networkIdle();
 
       await userEvent.click(page.getByTestId(`usage-count-${USED.name}`));

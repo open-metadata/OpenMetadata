@@ -1,0 +1,87 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { renderHook, waitFor } from '@testing-library/react';
+import { getLimitConfig } from '../rest/limitsAPI';
+import { getSettingsByType } from '../rest/settingConfigAPI';
+import { useAppConfigurations } from './useAppConfigurations';
+
+const mockSetAppPreferences = jest.fn();
+const mockSetConfig = jest.fn();
+const mockSetSavedLineageConfig = jest.fn();
+let mockUserId: string | undefined;
+
+jest.mock('./useApplicationStore', () => ({
+  useApplicationStore: jest.fn((selector) =>
+    selector({
+      currentUser: mockUserId ? { id: mockUserId } : undefined,
+      setAppPreferences: mockSetAppPreferences,
+    })
+  ),
+}));
+
+jest.mock('../context/LimitsProvider/useLimitsStore', () => ({
+  useLimitStore: jest.fn(() => ({ setConfig: mockSetConfig })),
+}));
+
+jest.mock('./useLineageStore', () => ({
+  useLineageStore: jest.fn(() => ({
+    setSavedLineageConfig: mockSetSavedLineageConfig,
+  })),
+}));
+
+jest.mock('../rest/limitsAPI', () => ({
+  getLimitConfig: jest.fn(),
+}));
+
+jest.mock('../rest/settingConfigAPI', () => ({
+  getSettingsByType: jest.fn(),
+}));
+
+const LINEAGE_SETTINGS = {
+  upstreamDepth: 2,
+  downstreamDepth: 3,
+  architectureLayers: [{ name: 'bronze', fqnPatterns: ['*.bronze.*'] }],
+};
+
+describe('useAppConfigurations', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUserId = 'user-1';
+    (getLimitConfig as jest.Mock).mockResolvedValue({ enable: false });
+    (getSettingsByType as jest.Mock).mockResolvedValue(LINEAGE_SETTINGS);
+  });
+
+  it('loads lineage settings into app preferences once the user is known', async () => {
+    renderHook(() => useAppConfigurations());
+
+    await waitFor(() =>
+      expect(mockSetAppPreferences).toHaveBeenCalledWith({
+        lineageConfig: LINEAGE_SETTINGS,
+      })
+    );
+
+    expect(mockSetConfig).toHaveBeenCalledWith({ enable: false });
+    expect(mockSetSavedLineageConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ upstreamDepth: 2, downstreamDepth: 3 })
+    );
+  });
+
+  it('waits for the user before loading', () => {
+    mockUserId = undefined;
+
+    renderHook(() => useAppConfigurations());
+
+    expect(getSettingsByType).not.toHaveBeenCalled();
+    expect(getLimitConfig).not.toHaveBeenCalled();
+  });
+});
