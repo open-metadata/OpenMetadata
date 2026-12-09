@@ -37,10 +37,10 @@ public class TimescaleConnectionClassConverter extends ClassConverter {
     TimescaleConnection timescaleConnection =
         (TimescaleConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(timescaleConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", timescaleConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(timescaleConnection::setAuthType);
 
-    tryToConvert(timescaleConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", timescaleConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(timescaleConnection::setSslConfig);
 
     return timescaleConnection;

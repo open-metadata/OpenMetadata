@@ -134,7 +134,7 @@ const EntityNameModal = <T extends EntityName>({
       style={{ zIndex: 'var(--om-z-modal)' }}
       onOpenChange={(isOpen) => !isOpen && onCancel()}>
       <Modal>
-        <Dialog data-testid="entity-name-modal" width={520}>
+        <Dialog aria-label={title} data-testid="entity-name-modal" width={520}>
           <Dialog.Header>
             <Typography
               as="h3"

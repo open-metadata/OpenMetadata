@@ -560,7 +560,7 @@ describe('Test GlossaryTermTab component', () => {
         within(screen.getByTestId('glossary-row-0')).getByTestId(
           'proposal-status-badge'
         )
-      ).toHaveTextContent('label.proposed-by-ai');
+      ).toHaveTextContent('label.ai-agent');
       expect(
         within(screen.getByTestId('glossary-row-0')).queryByTestId(
           `${aiDraft.fullyQualifiedName}-status`
@@ -584,12 +584,12 @@ describe('Test GlossaryTermTab component', () => {
       expect(proposedRow).toHaveClass('glossary-person-proposal-row');
 
       const workflowTrigger = within(proposedRow).getByRole('button', {
-        name: /label.proposed-by-name/,
+        name: /label\.proposed-by-proposer/,
       });
 
       expect(
         within(workflowTrigger).getByTestId('proposal-status-badge')
-      ).toHaveTextContent('label.proposed-by-name');
+      ).toHaveTextContent('label.proposed-by-proposer');
       expect(
         within(proposedRow).queryByText('Draft', { exact: true })
       ).not.toBeInTheDocument();
@@ -1279,7 +1279,9 @@ describe('Test GlossaryTermTab component', () => {
         );
       });
 
-      expect(mockShowSuccessToast).toHaveBeenCalledWith('Vote recorded.');
+      expect(mockShowSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded'
+      );
       expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
     });
 

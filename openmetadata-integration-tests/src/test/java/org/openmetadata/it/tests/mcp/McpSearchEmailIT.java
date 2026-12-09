@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.it.util.OssTestServer;
 
 /**
- * search_metadata answers through the same search as the REST API, so a user's email reaches only
- * admins and bots (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
+ * search_metadata answers through the same search as the REST API, so any caller may find a user by
+ * email but its value reaches only admins and bots
+ * (ADR:2026-12-04-every-caller-searches-user-email).
  */
 public class McpSearchEmailIT extends McpTestBase {
   private static final String EMAIL_DOMAIN = "@test.openmetadata.org";
@@ -27,7 +28,7 @@ public class McpSearchEmailIT extends McpTestBase {
   }
 
   @Test
-  void searchMetadataReturnsAUsersEmailOnlyToAdmins() throws Exception {
+  void searchMetadataFindsAUserByEmailButReturnsTheEmailOnlyToAdmins() throws Exception {
     Assumptions.assumeTrue(
         !OssTestServer.isExternalMode(),
         "Signs the caller's token with the harness key, which a deployed cluster rejects");
@@ -53,6 +54,13 @@ public class McpSearchEmailIT extends McpTestBase {
 
       String restricted = resultText(executeMcpRequest(search, "Bearer " + tokenFor(caller)));
       assertThat(restricted).contains(listed).doesNotContain(listed + EMAIL_DOMAIN);
+
+      Map<String, Object> byEmail =
+          McpTestUtils.createToolCallRequest(
+              "search_metadata",
+              Map.of("query", listed + EMAIL_DOMAIN, "entityType", "user", "size", 5));
+      String foundByEmail = resultText(executeMcpRequest(byEmail, "Bearer " + tokenFor(caller)));
+      assertThat(foundByEmail).contains(listed);
     } finally {
       for (String userId : userIds) {
         deleteResponse("users/" + userId + "?hardDelete=true");

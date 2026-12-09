@@ -2,7 +2,8 @@
 set -euo pipefail
 
 operation="$1"
-archive="$2"
+# Optional for build: without it the image stays in this runner's Docker.
+archive="${2:-}"
 image='ci-backend:local'
 revision="$(git rev-parse HEAD)"
 
@@ -10,9 +11,15 @@ case "$operation" in
   build)
     docker build -f docker/development/Dockerfile \
       --label "org.openmetadata.ci.revision=$revision" -t "$image" .
-    docker save "$image" | zstd -T0 -3 -o "$archive"
+    if [[ -n "$archive" ]]; then
+      docker save "$image" | zstd -T0 -3 -o "$archive"
+    fi
     ;;
   load)
+    if [[ -z "$archive" ]]; then
+      echo 'Usage: ci_backend_image.sh load ARCHIVE' >&2
+      exit 2
+    fi
     zstd -dc "$archive" | docker load
     actual_revision="$(docker image inspect "$image" --format '{{index .Config.Labels "org.openmetadata.ci.revision"}}')"
     if [[ "$actual_revision" != "$revision" ]]; then
@@ -30,7 +37,7 @@ case "$operation" in
     rm -f "$archive"
     ;;
   *)
-    echo 'Usage: ci_backend_image.sh build|load ARCHIVE' >&2
+    echo 'Usage: ci_backend_image.sh build [ARCHIVE] | load ARCHIVE' >&2
     exit 2
     ;;
 esac

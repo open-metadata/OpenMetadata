@@ -11,21 +11,23 @@
  *  limitations under the License.
  */
 import {
-  Avatar,
+  Badge,
   Box,
   Button,
-  ProgressBarBase,
+  Card,
   TextArea,
   Typography,
+  UserBadge,
 } from '@openmetadata/ui-core-components';
-import { Check } from '@openmetadata/ui-core-components/icons';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import { EntityStatus } from '../../../../generated/entity/data/glossaryTerm';
-import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
@@ -38,99 +40,56 @@ import {
   getProposalAuthor,
 } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import AgentBadge from '../../../common/AgentBadge/AgentBadge';
+import ProposalEvidence from './ProposalEvidence';
 
-/** Heads a proposed term's own page, which already shows its name and definition. */
+/** A compact banner atop a proposed term's Overview; the agent's reasons open on demand. */
 export interface ProposalCardProps {
   proposal: GlossaryProposal;
   canDecide: boolean;
   onDecide: (decision: ProposalDecision, comment?: string) => Promise<void>;
 }
 
+/** The request author's id and login, which the user card needs; nothing without both. */
+const toUserReference = (ref?: { id?: string; name?: string }) =>
+  ref?.id && ref.name ? { id: ref.id, name: ref.name } : undefined;
+
 const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
   const { t } = useTranslation();
-  const author = getProposalAuthor(proposal) ?? '';
+  const isAi = proposal.source === 'ai';
+  const confidence = isAi
+    ? getConfidencePercent(proposal.derivation)
+    : undefined;
 
   return (
-    <Box align="center" gap={2} wrap="wrap">
-      {proposal.source === 'ai' ? (
-        <AgentBadge
-          name={proposal.derivation?.evidence?.agent ?? t('label.ai-agent')}
-        />
-      ) : (
-        <Box align="center" className="tw:min-w-0" gap={2}>
-          <Avatar
-            alt={author}
-            initials={author.charAt(0).toUpperCase()}
-            size="xs"
-          />
-          <Typography
-            className="tw:min-w-0 tw:wrap-anywhere"
-            size="text-xs"
-            weight="semibold">
-            {author}
-          </Typography>
-        </Box>
+    <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
+      <UserBadge
+        data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
+        name={
+          isAi
+            ? proposal.derivation?.evidence?.agent || t('label.ai-agent')
+            : getProposalAuthor(proposal) || t('label.unknown')
+        }
+        user={
+          isAi ? undefined : toUserReference(proposal.approvalTask?.createdBy)
+        }
+        variant={isAi ? 'agent' : 'person'}
+      />
+      {confidence !== undefined && (
+        <Badge
+          color="purple"
+          data-testid="proposal-confidence"
+          size="sm"
+          type="pill-color">
+          {t('label.percent-confidence', { percent: confidence })}
+        </Badge>
       )}
-      <span className="tw:text-xs tw:whitespace-nowrap tw:text-tertiary">
+      <Typography
+        className="tw:whitespace-nowrap"
+        color="secondary"
+        size="text-xs">
         {getShortRelativeTime(proposal.term.updatedAt)}
-      </span>
+      </Typography>
     </Box>
-  );
-};
-
-const AgentEvidence = ({ proposal }: { proposal: GlossaryProposal }) => {
-  const { t } = useTranslation();
-  const { derivation } = proposal;
-  const confidence = getConfidencePercent(derivation);
-  if (!derivation) {
-    return null;
-  }
-
-  return (
-    <div
-      className="tw:rounded-lg tw:border tw:border-utility-purple-100 tw:bg-utility-purple-50 tw:px-3 tw:py-2.5"
-      data-testid="proposal-evidence">
-      <Box direction="col" gap={2}>
-        {confidence !== undefined && (
-          <Box align="center" gap={2} wrap="wrap">
-            <Typography
-              className="tw:shrink-0"
-              color="secondary"
-              size="text-xs">
-              {t('label.confidence')}
-            </Typography>
-            <ProgressBarBase
-              aria-label={t('label.confidence')}
-              className="tw:min-w-8 tw:flex-1"
-              color="var(--tw-color-utility-purple-500)"
-              value={confidence}
-            />
-            <span className="tw:text-xs tw:font-semibold tw:text-utility-purple-700">
-              {`${confidence}%`}
-            </span>
-          </Box>
-        )}
-        <Typography color="secondary" size="text-xs" weight="semibold">
-          {t('message.why-the-agent-suggested-this')}
-        </Typography>
-        <ul className="tw:m-0 tw:list-disc tw:pl-4 tw:text-xs tw:break-words tw:text-secondary tw:marker:text-utility-purple-500">
-          {(derivation.evidence?.reasons ?? []).map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-          <li>
-            {t('message.derived-from-memory')}{' '}
-            <Link
-              data-testid="proposal-source-memory"
-              to={`${contextCenterClassBase.getMemoriesListPath()}?memory=${encodeURIComponent(
-                derivation.memory.name ?? ''
-              )}`}>
-              {getEntityName(derivation.memory)}
-            </Link>
-          </li>
-        </ul>
-      </Box>
-    </div>
   );
 };
 
@@ -155,7 +114,7 @@ const ProposalActions = ({ onDecide }: Pick<ProposalCardProps, 'onDecide'>) => {
 
   if (isAskingWhy) {
     return (
-      <Box direction="col" gap={2}>
+      <Box className="tw:w-full" direction="col" gap={2}>
         <TextArea
           isRequired
           data-testid="proposal-rejection-reason"
@@ -217,47 +176,89 @@ const DecidersNote = ({ proposal }: { proposal: GlossaryProposal }) => {
   const deciders = getDeciders(proposal);
 
   return (
-    <div className="tw:rounded-lg tw:bg-secondary tw:px-2.5 tw:py-2">
-      <span className="tw:text-xs tw:text-tertiary">
-        {deciders.length > 0
-          ? t('message.waiting-on-deciders', {
-              names: deciders
-                .map((decider) => getEntityName(decider))
-                .join(', '),
-            })
-          : t('message.waiting-for-approval-request')}
-      </span>
-    </div>
+    <Typography color="secondary" size="text-xs">
+      {deciders.length > 0
+        ? t('message.waiting-on-deciders', {
+            names: deciders.map((decider) => getEntityName(decider)).join(', '),
+          })
+        : t('message.waiting-for-approval-request')}
+    </Typography>
+  );
+};
+
+/** An agent's evidence stays behind its toggle; the review rule shows with it, or alone when there is none. */
+const ProposalDetails = ({
+  derivation,
+  isAi,
+  isEvidenceOpen,
+}: {
+  derivation?: GlossaryProposal['derivation'];
+  isAi: boolean;
+  isEvidenceOpen: boolean;
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {derivation && isEvidenceOpen && (
+        <ProposalEvidence compact derivation={derivation} />
+      )}
+      {(!derivation || isEvidenceOpen) && (
+        <Typography color="secondary" size="text-xs">
+          {isAi
+            ? t('message.ai-proposal-rule')
+            : t('message.person-proposal-rule')}
+        </Typography>
+      )}
+    </>
   );
 };
 
 const ProposalCard = ({ proposal, canDecide, onDecide }: ProposalCardProps) => {
   const { t } = useTranslation();
+  const [isEvidenceOpen, setIsEvidenceOpen] = useState(false);
   const isAi = proposal.source === 'ai';
+  const { derivation } = proposal;
+  const hasEvidence = isAi && derivation;
 
   return (
-    <section
+    <Card
       aria-label={getEntityName(proposal.term)}
-      className={classNames(
-        'tw:rounded-xl tw:border tw:bg-surface tw:p-3.5 tw:shadow-md',
-        isAi ? 'tw:border-utility-purple-400' : 'tw:border-utility-warning-400'
-      )}
-      data-testid="proposal-card-expanded">
-      <Box direction="col" gap={3}>
-        <ProposedBy proposal={proposal} />
-        {isAi && <AgentEvidence proposal={proposal} />}
-        <span className="tw:text-xs tw:text-tertiary">
-          {isAi
-            ? t('message.ai-proposal-rule')
-            : t('message.person-proposal-rule')}
-        </span>
-        {canDecide ? (
-          <ProposalActions onDecide={onDecide} />
-        ) : (
-          <DecidersNote proposal={proposal} />
-        )}
-      </Box>
-    </section>
+      color={isAi ? 'brandOutlined' : 'warning'}
+      data-testid="proposal-card-expanded"
+      role="region"
+      size="sm">
+      <Card.Content>
+        <Box direction="col" gap={2}>
+          <Box align="center" gap={3} justify="between" wrap="wrap">
+            <Box align="center" className="tw:min-w-0" gap={2} wrap="wrap">
+              <ProposedBy proposal={proposal} />
+              {hasEvidence && (
+                <Button
+                  aria-expanded={isEvidenceOpen}
+                  color="link-color"
+                  data-testid="toggle-proposal-evidence"
+                  iconTrailing={isEvidenceOpen ? ChevronUp : ChevronDown}
+                  size="sm"
+                  onPress={() => setIsEvidenceOpen((isOpen) => !isOpen)}>
+                  {t('message.why-the-agent-suggested-this')}
+                </Button>
+              )}
+            </Box>
+            {canDecide ? (
+              <ProposalActions onDecide={onDecide} />
+            ) : (
+              <DecidersNote proposal={proposal} />
+            )}
+          </Box>
+          <ProposalDetails
+            derivation={hasEvidence ? derivation : undefined}
+            isAi={isAi}
+            isEvidenceOpen={isEvidenceOpen}
+          />
+        </Box>
+      </Card.Content>
+    </Card>
   );
 };
 

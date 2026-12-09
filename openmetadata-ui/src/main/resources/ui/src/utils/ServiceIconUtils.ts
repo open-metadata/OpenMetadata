@@ -11,6 +11,25 @@
  *  limitations under the License.
  */
 
+import databasedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-database.svg';
+import customdrivedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-drive.svg';
+import mlmodeldefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-model.svg';
+import searchdefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-search.svg';
+import storagedefault from '@openmetadata/ui-core-components/svg/icons-custom/custom-storage.svg';
+import dashboarddefault from '@openmetadata/ui-core-components/svg/icons-custom/default-dashboard.svg';
+import pipelinedefault from '@openmetadata/ui-core-components/svg/icons-custom/default-pipeline.svg';
+import defaultservice from '@openmetadata/ui-core-components/svg/icons-custom/default-service-icon.svg';
+import topicdefault from '@openmetadata/ui-core-components/svg/icons-custom/default-topic.svg';
+import elasticsearch from '@openmetadata/ui-core-components/svg/icons-custom/elasticsearch.svg';
+import openMetadataLogo from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
+import opensearch from '@openmetadata/ui-core-components/svg/icons-custom/open-search.svg';
+import googledrive from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-google-drive.svg';
+import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-mlflow.svg';
+import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
+import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
+import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
+import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
+import teradata from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
 import athena from '../assets/img/service-icon-athena.webp';
 import azuresql from '../assets/img/service-icon-azuresql.webp';
 import bigtable from '../assets/img/service-icon-bigtable.webp';
@@ -27,6 +46,7 @@ import datalake from '../assets/img/service-icon-datalake.webp';
 import doris from '../assets/img/service-icon-doris.webp';
 import dremio from '../assets/img/service-icon-dremio.webp';
 import druid from '../assets/img/service-icon-druid.webp';
+import duckdb from '../assets/img/service-icon-duckdb.svg';
 import dynamodb from '../assets/img/service-icon-dynamodb.webp';
 import exasol from '../assets/img/service-icon-exasol.webp';
 import glue from '../assets/img/service-icon-glue.webp';
@@ -59,14 +79,12 @@ import timescale from '../assets/img/service-icon-timescale.svg';
 import trino from '../assets/img/service-icon-trino.webp';
 import unitycatalog from '../assets/img/service-icon-unitycatalog.svg';
 import vertica from '../assets/img/service-icon-vertica.webp';
-import teradata from '../assets/svg/teradata.svg';
 
 // Messaging services
 import kafka from '../assets/img/service-icon-kafka.svg';
 import kinesis from '../assets/img/service-icon-kinesis.webp';
 import nats from '../assets/img/service-icon-nats.png';
 import redpanda from '../assets/img/service-icon-redpanda.webp';
-import pubsub from '../assets/svg/service-icon-pubsub.svg';
 
 // Dashboard services
 import domo from '../assets/img/service-icon-domo.svg';
@@ -85,7 +103,6 @@ import sigma from '../assets/img/service-icon-sigma.svg';
 import ssrs from '../assets/img/service-icon-ssrs.svg';
 import superset from '../assets/img/service-icon-superset.webp';
 import tableau from '../assets/img/service-icon-tableau.webp';
-import rill from '../assets/svg/service-icon-rill.svg';
 
 // Pipeline services
 import airbyte from '../assets/img/Airbyte.webp';
@@ -103,7 +120,6 @@ import spline from '../assets/img/service-icon-spline.webp';
 // ML Model services
 import sagemaker from '../assets/img/service-icon-sagemaker.webp';
 import scikit from '../assets/img/service-icon-scikit.webp';
-import mlflow from '../assets/svg/service-icon-mlflow.svg';
 
 // Storage services
 import amazons3 from '../assets/img/service-icon-amazon-s3.svg';
@@ -111,8 +127,6 @@ import gcs from '../assets/img/service-icon-gcs.webp';
 
 // Search services
 import solr from '../assets/img/service-icon-solr.svg';
-import elasticsearch from '../assets/svg/elasticsearch.svg';
-import opensearch from '../assets/svg/open-search.svg';
 
 // Metadata services
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
@@ -120,27 +134,12 @@ import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.svg';
 
 // Drive services
-import googledrive from '../assets/svg/service-icon-google-drive.svg';
-import sftp from '../assets/svg/service-icon-sftp.svg';
 
 // Default icons
 import drivedefault from '../assets/img/service-icon-drive-default.svg';
 import securitydefault from '../assets/img/service-icon-security-default.svg';
 import synapse from '../assets/img/service-icon-synapse.webp';
-import dashboarddefault from '../assets/svg/dashboard.svg';
-import defaultservice from '../assets/svg/default-service-icon.svg';
-import databasedefault from '../assets/svg/ic-custom-database.svg';
-import customdrivedefault from '../assets/svg/ic-custom-drive.svg';
-import mlmodeldefault from '../assets/svg/ic-custom-model.svg';
-import searchdefault from '../assets/svg/ic-custom-search.svg';
-import storagedefault from '../assets/svg/ic-custom-storage.svg';
-import restservice from '../assets/svg/ic-service-rest-api.svg';
-import openMetadataLogo from '../assets/svg/logo-monogram.svg';
-import pipelinedefault from '../assets/svg/pipeline.svg';
-import topicdefault from '../assets/svg/topic.svg';
 import brandClassBase from './BrandData/BrandClassBase';
-
-const { src: LogoSrc } = brandClassBase.getMonogram();
 
 const SERVICE_ICON_LOADERS: Record<string, string> = {
   // Database services
@@ -172,6 +171,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   dremio: dremio,
   starrocks: starrocks,
   druid: druid,
+  duckdb: duckdb,
   dynamodb: dynamodb,
   singlestore: singlestore,
   salesforce: salesforce,
@@ -297,15 +297,14 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   securityservice: securitydefault,
   restservice: restservice,
   // Dynamic logo based on build
-  logo: LogoSrc,
+  logo: brandClassBase.getMonogram().src,
   synapse: synapse,
 };
 
 export const getServiceIcon = (iconKey: string): string => {
   const normalizedKey = iconKey.toLowerCase().replaceAll(/[_-]/g, '');
-  const icon = SERVICE_ICON_LOADERS[normalizedKey];
 
-  return icon;
+  return SERVICE_ICON_LOADERS[normalizedKey];
 };
 
 // No connector logo needs a dark-mode invert any more: Kafka and Power BI, the only monochrome

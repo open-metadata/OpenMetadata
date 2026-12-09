@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -41,7 +42,10 @@ import org.openmetadata.schema.dataInsight.custom.SummaryChartMetric;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.dataInsight.DataInsightChartQuery;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.testcontainers.containers.GenericContainer;
@@ -139,6 +143,16 @@ class DataAssetChartScopeIT {
   private static final HttpClient HTTP = HttpClient.newHttpClient();
 
   private static OpenSearchClient osClient;
+
+  private static DataInsightCustomChartResultList chart(DataInsightCustomChart chart, boolean live)
+      throws IOException {
+    return osClient
+        .searchEngine()
+        .execute(
+            new ReadOperation.DataInsightChart(DataInsightChartQuery.of(chart, START, END, live)),
+            ReadPolicy.UNRESTRICTED);
+  }
+
   private static String baseUrl;
   private static SearchRepository previousSearchRepository;
 
@@ -184,10 +198,8 @@ class DataAssetChartScopeIT {
 
   @Test
   void summaryCardCountsOnlyWhatTheBreakdownCharts() throws Exception {
-    double cardTotal =
-        onlyCount(osClient.buildDIChart(totalDataAssetsSummaryCard(), START, END, false));
-    List<DataInsightCustomChartResult> breakdown =
-        osClient.buildDIChart(totalDataAssets(), START, END, false).getResults();
+    double cardTotal = onlyCount(chart(totalDataAssetsSummaryCard(), false));
+    List<DataInsightCustomChartResult> breakdown = chart(totalDataAssets(), false).getResults();
 
     double breakdownTotal =
         breakdown.stream().mapToDouble(DataInsightCustomChartResult::getCount).sum();
@@ -205,7 +217,7 @@ class DataAssetChartScopeIT {
   @Test
   void breakdownOmitsGovernanceArtifacts() throws Exception {
     Set<String> groups =
-        osClient.buildDIChart(totalDataAssets(), START, END, false).getResults().stream()
+        chart(totalDataAssets(), false).getResults().stream()
             .map(DataInsightCustomChartResult::getGroup)
             .collect(Collectors.toSet());
 
@@ -214,8 +226,7 @@ class DataAssetChartScopeIT {
 
   @Test
   void liveChartCountsTestCasesPerTable() throws Exception {
-    List<DataInsightCustomChartResult> perTable =
-        osClient.buildDIChart(testCasesByTable(), START, END, true).getResults();
+    List<DataInsightCustomChartResult> perTable = chart(testCasesByTable(), true).getResults();
 
     Map<String, Double> countsByTable =
         perTable.stream()
@@ -229,7 +240,7 @@ class DataAssetChartScopeIT {
   @Test
   void shareOfTablesWithoutTestsMatchesTheSeededDataset() throws Exception {
     List<DataInsightCustomChartResult> results =
-        osClient.buildDIChart(tablesWithoutTestsShare(), START, END, true).getResults();
+        chart(tablesWithoutTestsShare(), true).getResults();
     assertEquals(1, results.size(), "Tables and test cases of one service must share its bucket");
     double share = results.getFirst().getCount();
 

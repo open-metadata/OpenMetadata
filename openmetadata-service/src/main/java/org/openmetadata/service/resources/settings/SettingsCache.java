@@ -23,6 +23,7 @@ import static org.openmetadata.schema.settings.SettingsType.LINEAGE_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.LOGIN_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.OPEN_LINEAGE_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.OPEN_METADATA_BASE_URL_CONFIGURATION;
+import static org.openmetadata.schema.settings.SettingsType.RBAC_PREFERENCES;
 import static org.openmetadata.schema.settings.SettingsType.SEARCH_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.SPARQL_QUERY_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.WORKFLOW_SETTINGS;
@@ -84,6 +85,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.system.SearchSettingsHandler;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 import org.openmetadata.service.util.EntityUtil;
 
 @Slf4j
@@ -518,6 +520,13 @@ public class SettingsCache {
       } catch (IOException e) {
         LOG.error("Failed to read default SPARQL query settings", e);
       }
+    }
+    if (Entity.getSystemRepository().getConfigWithKey(RBAC_PREFERENCES.value()) == null) {
+      Entity.getSystemRepository()
+          .createNewSetting(
+              new Settings()
+                  .withConfigType(RBAC_PREFERENCES)
+                  .withConfigValue(PolicyEnforcement.defaults()));
     }
   }
 

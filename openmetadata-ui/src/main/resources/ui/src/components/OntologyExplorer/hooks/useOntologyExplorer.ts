@@ -143,6 +143,7 @@ interface OntologyModelLoadResult {
   graphData: OntologyGraphData | null;
   glossaries: Glossary[];
   isGlossaryListComplete: boolean;
+  metrics: Metric[];
 }
 
 interface DataModeLoadResult {
@@ -414,6 +415,9 @@ export function useOntologyExplorer({
   const graphDataRef = useRef<OntologyGraphData | null>(null);
   const explorationModeRef = useRef<ExplorationMode>('model');
   const filterFetchedGlossariesRef = useRef<Set<string>>(new Set());
+  // Metrics are only projected onto terms already in the graph, so every later
+  // model-graph expansion must re-run the projection with the same list.
+  const metricsRef = useRef<Metric[]>([]);
 
   // Saves the model-mode graph when global data mode overwrites graphData so
   // it can be restored when the user switches back to model mode.
@@ -858,6 +862,7 @@ export function useOntologyExplorer({
         graphData: mergeMetricsIntoGraph(model, metrics, t),
         glossaries: glossaryResult.glossaries,
         isGlossaryListComplete: glossaryResult.complete,
+        metrics,
       } satisfies OntologyModelLoadResult;
     },
     [
@@ -872,6 +877,7 @@ export function useOntologyExplorer({
   const commitOntologyModel = useCallback((result: OntologyModelLoadResult) => {
     setGlossaries(result.glossaries);
     setGlossaryListComplete(result.isGlossaryListComplete);
+    metricsRef.current = result.metrics;
     setDataSource('database');
     filterFetchedGlossariesRef.current = new Set();
     setAssetGraphData(null);
@@ -969,14 +975,20 @@ export function useOntologyExplorer({
           unloaded.map((id) => fetchGraphDataFromDatabase(id))
         );
         unloaded.forEach((id) => filterFetchedGlossariesRef.current.add(id));
-        mergeGraphResults(results);
+        setGraphData((prev) =>
+          mergeMetricsIntoGraph(
+            mergeIncomingGraphResults(prev, results),
+            metricsRef.current,
+            t
+          )
+        );
       } catch {
         // keep existing graph on error
       } finally {
         setLoading(false);
       }
     },
-    [fetchGraphDataFromDatabase, mergeGraphResults]
+    [fetchGraphDataFromDatabase, t]
   );
 
   // --- Effects ---
@@ -1440,7 +1452,13 @@ export function useOntologyExplorer({
     loadNextTermPage()
       .then((terms) => {
         const newPageData = buildGraphFromAllTermsCb(terms, glossaries);
-        setGraphData((prev) => mergeLoadMorePage(prev, newPageData));
+        setGraphData((prev) =>
+          mergeMetricsIntoGraph(
+            mergeLoadMorePage(prev, newPageData),
+            metricsRef.current,
+            t
+          )
+        );
       })
       .catch(() => {})
       .finally(() => {
@@ -1457,6 +1475,7 @@ export function useOntologyExplorer({
     buildGraphFromAllTermsCb,
     glossaries,
     performDataModeLoadMore,
+    t,
   ]);
 
   const handleLoadMore = useCallback(() => {

@@ -127,6 +127,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Cache Maven dependencies
         uses: actions/cache@v6
         with:
@@ -324,7 +327,7 @@ jobs:
       # the channel to ignore the alert.
       - name: Slack notification
         if: ${{ failure() && github.event_name != 'pull_request' && env.SLACK_JAVA_PLAYWRIGHT_URL != '' }}
-        uses: slackapi/slack-github-action@v4.0.0
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           webhook: ${{ env.SLACK_JAVA_PLAYWRIGHT_URL }}
           webhook-type: incoming-webhook
@@ -366,6 +369,9 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
 
       - name: Cache Maven dependencies
         uses: actions/cache@v6
@@ -424,7 +430,7 @@ jobs:
       # the channel to ignore the alert.
       - name: Slack notification
         if: ${{ failure() && github.event_name != 'pull_request' && env.SLACK_JAVA_PLAYWRIGHT_URL != '' }}
-        uses: slackapi/slack-github-action@v4.0.0
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           webhook: ${{ env.SLACK_JAVA_PLAYWRIGHT_URL }}
           webhook-type: incoming-webhook

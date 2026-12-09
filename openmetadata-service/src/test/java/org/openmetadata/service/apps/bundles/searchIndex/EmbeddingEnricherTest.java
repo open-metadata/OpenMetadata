@@ -43,6 +43,7 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StatsResult;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -309,6 +310,24 @@ class EmbeddingEnricherTest {
   }
 
   @Test
+  void theSummaryNamesTheMissesOfAPartitionThatStoppedBeforeItsRetry() {
+    ListAppender<ILoggingEvent> log = captureLogsOf(EmbeddingEnricher.class, MissedChunks.class);
+    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false);
+
+    enricher.enrich(
+        table,
+        ENTITY_JSON,
+        Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+        tracker,
+        recreateRun());
+    enricher.logMissedChunksSummary();
+
+    String summary = atLeast(log, Level.WARN).getFirst().getFormattedMessage();
+    assertTrue(summary.contains("the retry recovered 0. 0 count as vector failures"), summary);
+    assertTrue(summary.contains("1 were not retried"), summary);
+  }
+
+  @Test
   void aMissedChunkWriteIsRetriedOnceAndCountsOneSuccessWhenItRecovers() {
     when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false, true);
     theRetryReadsTheTable();
@@ -380,6 +399,66 @@ class EmbeddingEnricherTest {
     enricher.retryMissedChunks(tracker);
 
     entityEmbeddingWrittenTo(STAGED_INDEX);
+    assertVectorStats(1, 0);
+  }
+
+  /**
+   * The reindex reads soft-deleted entities too, but a soft-deleted entity has no chunks: the
+   * promotion check would delete them from the generation anyway. So none is embedded, its stored
+   * embedding is not even looked up, and the provider is not called for it.
+   */
+  @Test
+  void aSoftDeletedEntityIsIndexedWithoutAnEmbeddingOrChunksAndCostsNoProviderCall() {
+    table.withDeleted(true);
+
+    Map<String, JsonNode> reusable =
+        enricher.reusableEmbeddings(List.of(table), INDEX, recreateOf(Entity.TABLE));
+    String enriched = enricher.enrich(table, ENTITY_JSON, reusable, tracker, recreateRun());
+    enricher.retryMissedChunks(tracker);
+
+    assertSame(ENTITY_JSON, enriched);
+    assertEquals(0, embeddings.calls.get(), "no provider call for a soft-deleted entity");
+    verify(vectorService, never()).getExistingEmbeddingsBatch(any(), any());
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    verify(vectorService, never()).writeEntityChunks(any(), any(), any());
+    assertVectorStats(0, 0);
+    verifyNoInteractions(tracker);
+  }
+
+  @Test
+  void aSoftDeletedEntityWithAStoredEmbeddingGetsNoChunkBackfill() {
+    table.withDeleted(true);
+
+    String enriched =
+        enricher.enrich(
+            table,
+            ENTITY_JSON,
+            Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+            tracker,
+            recreateRun());
+
+    assertSame(ENTITY_JSON, enriched);
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    assertVectorStats(0, 0);
+  }
+
+  /** An entity soft-deleted between its miss and the retry needs no chunks either. */
+  @Test
+  void aMissOfAnEntitySoftDeletedBeforeTheRetryIsNotEmbeddedAgain() {
+    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false);
+    entities
+        .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.NON_DELETED)))
+        .thenThrow(EntityNotFoundException.byId(tableId));
+
+    enricher.enrich(
+        table,
+        ENTITY_JSON,
+        Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+        tracker,
+        recreateRun());
+    enricher.retryMissedChunks(tracker);
+
+    verify(vectorService, times(1)).backfillEntityChunks(any(), any());
     assertVectorStats(1, 0);
   }
 

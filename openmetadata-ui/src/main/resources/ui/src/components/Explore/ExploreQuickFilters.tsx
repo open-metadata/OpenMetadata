@@ -48,7 +48,7 @@ import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
-import { useAdvanceSearch } from './AdvanceSearchProvider/AdvanceSearchProvider.component';
+import { useAdvanceSearch } from './AdvanceSearchProvider/useAdvanceSearch';
 import { ExploreQuickFiltersProps } from './ExploreQuickFilters.interface';
 
 const ENTITY_TYPE_FILTER_KEYS: ReadonlySet<string> = new Set([

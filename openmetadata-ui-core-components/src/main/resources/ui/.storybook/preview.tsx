@@ -20,7 +20,7 @@ import '@fontsource/inter/900.css';
 import { useEffect } from 'react';
 import { HelmetProvider } from 'react-helmet-async';
 import { I18nextProvider } from 'react-i18next';
-import type { Preview, StoryFn, StoryContext } from '@storybook/react';
+import type { Preview, StoryFn, StoryContext } from '@storybook/react-vite';
 import { CORE_LOCALES } from '../src/locale';
 import '../src/styles/storybook.css';
 import i18n from './i18n';
@@ -105,7 +105,6 @@ const preview: Preview = {
     theme: {
       name: 'Theme',
       description: 'Light / Dark / Side-by-side',
-      defaultValue: 'light',
       toolbar: {
         icon: 'circlehollow',
         items: [
@@ -119,7 +118,6 @@ const preview: Preview = {
     locale: {
       name: 'Locale',
       description: 'i18n language for library strings',
-      defaultValue: 'en-US',
       toolbar: {
         icon: 'globe',
         items: CORE_LOCALES.map((code) => ({
@@ -152,6 +150,7 @@ const preview: Preview = {
       );
     },
   ],
+  initialGlobals: { theme: 'light', locale: 'en-US' },
 };
 
 export default preview;

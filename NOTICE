@@ -6,7 +6,7 @@ This distribution bundles the following third-party work, used only by the
 integration-test suite and not shipped in any runtime artifact:
 
   openmetadata-integration-tests/src/test/resources/opensearch-plugins/
-    opensearch-analysis-ik-3.4.0.zip
+    opensearch-analysis-ik-3.10.1.zip
 
   IK Analysis plugin for OpenSearch
   Copyright the analysis-ik contributors

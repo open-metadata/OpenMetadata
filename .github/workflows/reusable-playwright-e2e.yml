@@ -54,6 +54,14 @@ on:
         required: false
         type: boolean
         default: true
+      selection_mode:
+        description: >-
+          `shadow` runs the complete suite on merge_group and records the
+          computed plan beside it; `enforce` runs the plan. Other events are
+          unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+        required: false
+        type: string
+        default: shadow
       protocol:
         description: Application protocol used by Playwright (http | h2).
         required: false
@@ -535,6 +543,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        if: ${{ env.SKIP_UI_BUILD != 'true' }}
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Restore Maven Dependencies
         if: ${{ env.SKIP_UI_BUILD != 'true' }}
         uses: actions/cache/restore@v6
@@ -582,33 +594,49 @@ jobs:
 
       - name: Get all changed files
         id: all-changes
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          # merge_group plans from the candidate diff, base_sha..head.
+          base_sha: ${{ github.event.merge_group.base_sha }}
 
-      - name: Select PR coverage
+      - name: Select Playwright coverage
         id: select
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
+          SELECTION_MODE: ${{ inputs.selection_mode }}
         run: |
-          mkdir -p "$RUNNER_TEMP/playwright-selection"
+          out="$RUNNER_TEMP/playwright-selection"
+          mkdir -p "$out"
           # shellcheck disable=SC2086
-          printf '%s\n' $ALL_FILES > "$RUNNER_TEMP/playwright-selection/changed-files.txt"
+          printf '%s\n' $ALL_FILES > "$out/changed-files.txt"
+          python3 .github/scripts/generate_playwright_impact_map.py \
+            --output "$out/impact-map.generated.json"
           python3 .github/scripts/select_playwright_tests.py \
             --event-name "${{ github.event_name }}" \
-            --changed-files "$RUNNER_TEMP/playwright-selection/changed-files.txt" \
+            --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
+            --generated-impact-map "$out/impact-map.generated.json" \
             --full-suite "${{ inputs.full_suite }}" \
-            --output "$RUNNER_TEMP/playwright-selection/selection.json" \
+            --selection-mode "$SELECTION_MODE" \
+            --output "$out/selection.json" \
+            --plan-output "$out/plan.json" \
+            --summary-output "$out/plan.md" \
             --github-output "$GITHUB_OUTPUT"
-          jq '{mode, reason, selected: (.selectors | length)}' \
-            "$RUNNER_TEMP/playwright-selection/selection.json"
+          cat "$out/plan.md" >> "$GITHUB_STEP_SUMMARY"
+          jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
+      # selection.json is what runs; plan.json is the computed plan (they differ
+      # only for merge_group in shadow mode); the generated map is kept for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
           name: playwright-selection
-          path: ${{ runner.temp }}/playwright-selection/selection.json
-          retention-days: 1
+          path: |
+            ${{ runner.temp }}/playwright-selection/selection.json
+            ${{ runner.temp }}/playwright-selection/plan.json
+            ${{ runner.temp }}/playwright-selection/impact-map.generated.json
+          retention-days: 7
 
   plan-playwright:
     # Planning reads no build output, so it runs alongside `build` instead of
@@ -633,7 +661,7 @@ jobs:
           path: ${{ runner.temp }}/playwright-selection
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -656,19 +684,19 @@ jobs:
       - name: Restore yarn package cache
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
           restore-keys: |
-            yarn-pkg-cache-${{ runner.os }}-
+            yarn4-pkg-cache-${{ runner.os }}-
 
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
           corepack enable
           # Retry transient registry failures (5xx on tarball fetches) —
-          # yarn v1 does not retry HTTP errors on its own.
+          # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -757,7 +785,7 @@ jobs:
           mkdir -p "$core_output/node_modules" "$core_output/dist" "$core_output/vite-temp"
           # Dependency installation can execute repository-controlled package-manager
           # configuration even with lifecycle scripts disabled. Keep it off the runner.
-          # Retry transient registry failures — yarn v1 does not retry HTTP errors.
+          # Retry transient registry failures — Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
             docker run --rm --read-only \
               --cap-drop ALL --security-opt no-new-privileges \
@@ -766,9 +794,11 @@ jobs:
               --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace,readonly" \
               --mount "type=bind,source=$core_output/node_modules,target=/workspace/$core_dir/node_modules" \
               --workdir "/workspace/$core_dir" \
+              --env YARN_GLOBAL_FOLDER=/tmp/yarn-cache \
+              --env YARN_INSTALL_STATE_PATH=/tmp/install-state.gz \
+              --env YARN_HTTP_TIMEOUT=100000 \
               "node:$(sed 's/^v//' "$GITHUB_WORKSPACE/openmetadata-ui/src/main/resources/ui/.nvmrc")-bookworm-slim" \
-              yarn --ignore-scripts --frozen-lockfile --cache-folder /tmp/yarn-cache \
-                --network-timeout 100000 && break
+              yarn install --immutable --mode=skip-build && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -1093,7 +1123,7 @@ jobs:
 
       - name: Setup Node.js for fixture state
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -1103,10 +1133,10 @@ jobs:
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
           restore-keys: |
-            yarn-pkg-cache-${{ runner.os }}-
+            yarn4-pkg-cache-${{ runner.os }}-
 
       - name: Install fixture-state dependencies
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
@@ -1114,7 +1144,7 @@ jobs:
         run: |
           corepack enable
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -1151,7 +1181,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -1660,7 +1690,7 @@ jobs:
 
       - name: Setup Node.js
         id: setup-node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
 
@@ -1678,10 +1708,10 @@ jobs:
       - name: Restore yarn package cache
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
           restore-keys: |
-            yarn-pkg-cache-${{ runner.os }}-
+            yarn4-pkg-cache-${{ runner.os }}-
 
       - name: Install dependencies
         id: install-dependencies
@@ -1689,7 +1719,7 @@ jobs:
         run: |
           corepack enable
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -1720,7 +1750,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ matrix.lane != 'visual' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -2297,7 +2327,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -2315,17 +2345,17 @@ jobs:
       - name: Restore yarn package cache
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/yarn
-          key: yarn-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+          path: ~/.yarn/berry/cache
+          key: yarn4-pkg-cache-${{ runner.os }}-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
           restore-keys: |
-            yarn-pkg-cache-${{ runner.os }}-
+            yarn4-pkg-cache-${{ runner.os }}-
 
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
           corepack enable
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1

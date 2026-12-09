@@ -73,6 +73,7 @@ import {
 } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
@@ -80,11 +81,11 @@ import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import '../../MyData/Widgets/FeedsWidget/feeds-widget.less';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useLoadMoreWhenInView } from '../ActivityFeedProvider/useFeedLists';
 import './activity-feed-tab.less';
 import {
   ActivityFeedLayoutType,
@@ -96,6 +97,7 @@ import {
   TaskFilterBarProps,
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
+import { useActivityFeedTabLists } from './useActivityFeedTabLists';
 
 const ActivityFeedEntityTab = withSuspenseFallback(
   lazy(() => import('../../activity-feed/ActivityFeed/ActivityFeedEntityTab'))
@@ -107,11 +109,6 @@ const TaskTabNew = withSuspenseFallback(
     }))
   )
 );
-
-const componentsVisibility = {
-  showThreadIcon: false,
-  showRepliesContainer: true,
-};
 
 /**
  * The three task-count scopes: my own profile counts every task visible to me,
@@ -383,22 +380,18 @@ const ActivityFeedTabList = ({
 
   return (
     <ActivityFeedListV1New
-      hidePopover
       activeFeedId={selectedActivity?.id ?? selectedThread?.id}
       activityList={isAllTab ? activityEvents : undefined}
-      componentsVisibility={componentsVisibility}
       emptyPlaceholderDescription={emptyPlaceholderDescription}
       emptyPlaceholderText={emptyPlaceholderText}
       feedList={entityThread}
       handlePanelResize={onPanelResize}
       isForFeedTab={false}
-      isFullWidth={isFullWidth}
       isLoading={isReplacingList || (isAllTab && Boolean(isActivityLoading))}
       selectedActivity={selectedActivity}
       selectedThread={selectedThread}
       showThread={false}
       onActivityClick={onActivityClick}
-      onAfterClose={onAfterClose}
       onFeedClick={onFeedClick}
     />
   );
@@ -485,6 +478,7 @@ const ActivityFeedTabRightPanel = ({
 };
 
 const ClassicActivityFeedTab = ({
+  bordered = true,
   owners = [],
   columns,
   entityType,
@@ -525,19 +519,11 @@ const ClassicActivityFeedTab = ({
     loading: false,
     data: FEED_COUNT_INITIAL_DATA,
   });
-  const [isFirstLoad, setIsFirstLoad] = useState<boolean>(true);
   const processedRefreshKeyRef = useRef<number | undefined>(undefined);
 
   const {
     selectedThread,
     setActiveThread,
-    entityThread,
-    getFeedData,
-    getTaskData,
-    loading,
-    listError,
-    entityPaging,
-    tasks,
     selectedTask,
     setActiveTask,
     activityEvents,
@@ -547,7 +533,6 @@ const ClassicActivityFeedTab = ({
     userId,
     selectedActivity,
     setActiveActivity,
-    refreshActivityFeed,
   } = useActivityFeedProvider();
 
   const isUserEntity = useMemo(
@@ -556,7 +541,7 @@ const ClassicActivityFeedTab = ({
   );
 
   const entityTypeTask = useMemo(
-    () => (selectedTask?.about?.type as EntityType) ?? EntityType.TABLE,
+    () => (selectedTask && getTaskEntityType(selectedTask)) ?? EntityType.TABLE,
     [selectedTask]
   );
 
@@ -585,7 +570,6 @@ const ClassicActivityFeedTab = ({
       if (subTab === activeTab) {
         return;
       }
-      setIsFirstLoad(true);
       navigate(
         entityUtilClassBase.getEntityLink(
           entityType,
@@ -595,7 +579,6 @@ const ClassicActivityFeedTab = ({
         ),
         { replace: true }
       );
-      refreshActivityFeed([]);
       setActiveThread();
       setActiveTask();
       setActiveActivity(undefined);
@@ -606,7 +589,6 @@ const ClassicActivityFeedTab = ({
       entityType,
       fqn,
       navigate,
-      refreshActivityFeed,
       setActiveThread,
       setActiveTask,
       setActiveActivity,
@@ -722,53 +704,22 @@ const ClassicActivityFeedTab = ({
       : filter;
   }, [activeTab, isAdminUser, currentUser, fqn, isUserEntity]);
 
-  const handleFeedFetchFromFeedList = useCallback(
-    (after?: string) => {
-      // Only a "load more" page keeps the current list on screen. A first-page
-      // refetch replaces it, so the in-list loader has to be switched back ON —
-      // once pagination has cleared this flag, `isFirstLoad && loading` is false
-      // and the cleared list renders the empty placeholder next to the spinner.
-      setIsFirstLoad(!after);
-      if (isTaskActiveTab) {
-        getTaskData(feedFilter, after, entityType, fqn, taskFilter);
-      } else {
-        getFeedData(feedFilter, after, entityType, fqn);
-      }
-    },
-    [
-      isTaskActiveTab,
-      feedFilter,
-      entityType,
-      fqn,
-      taskFilter,
-      getFeedData,
-      getTaskData,
-    ]
-  );
-
-  useEffect(() => {
-    if (fqn) {
-      // Every dep here identifies a different query, so this is always a
-      // first-page fetch that replaces the list — sub-tab (via feedFilter), task
-      // filter, entity or domain. The loader has to be on for the window where
-      // the provider has cleared the rows but the response has not landed.
-      setIsFirstLoad(true);
-      if (isTaskActiveTab) {
-        getTaskData(feedFilter, undefined, entityType, fqn, taskFilter);
-      } else {
-        getFeedData(feedFilter, undefined, entityType, fqn);
-      }
-    }
-  }, [
-    feedFilter,
-    fqn,
-    activeDomain,
+  const { taskList, conversationList, activeList } = useActivityFeedTabLists({
+    isTaskTab: isTaskActiveTab,
+    filterType: feedFilter,
     entityType,
-    taskFilter,
-    getFeedData,
-    getTaskData,
-    isTaskActiveTab,
-  ]);
+    fqn,
+    taskStatusGroup: taskFilter,
+    profileUserId: userId,
+  });
+  const { items: tasks } = taskList;
+  const { items: entityThread } = conversationList;
+  const { isBusy: loading, error: listError } = activeList;
+  const { refetch: refetchTasks } = taskList;
+  // Only a "load more" page keeps the current rows on screen, with its loader
+  // below them; a first page shows the loader in the list.
+  const isFirstLoad = !activeList.isFetchingMore;
+  useLoadMoreWhenInView(activeList, isInView);
 
   useEffect(() => {
     // Activity events only render on the ALL tab; skip the fetch on Tasks/Mentions.
@@ -800,17 +751,12 @@ const ClassicActivityFeedTab = ({
       isTaskActiveTab
     ) {
       processedRefreshKeyRef.current = refreshKey;
-      // Goes through handleFeedFetchFromFeedList rather than calling getTaskData
-      // directly so this first-page refetch switches the in-list loader back on.
-      // Without it, a notification click that arrives after the user has
-      // paginated leaves isFirstLoad false while the provider empties the rows,
-      // so the list renders its "no tasks" placeholder beside the spinner.
-      handleFeedFetchFromFeedList();
+      refetchTasks();
       navigate('.', { replace: true, state: {} });
     }
   }, [
     fqn,
-    handleFeedFetchFromFeedList,
+    refetchTasks,
     isTaskActiveTab,
     location.key,
     location.state,
@@ -867,12 +813,6 @@ const ClassicActivityFeedTab = ({
     [setActiveActivity, setActiveThread, selectedActivity]
   );
 
-  useEffect(() => {
-    if (fqn && isInView && entityPaging.after && !loading) {
-      handleFeedFetchFromFeedList(entityPaging.after);
-    }
-  }, [entityPaging, loading, isInView, fqn, handleFeedFetchFromFeedList]);
-
   const loader = useMemo(
     () => (loading ? <Loader className="aspect-square" /> : null),
     [loading]
@@ -883,16 +823,15 @@ const ClassicActivityFeedTab = ({
     [selectedThread, selectedTask, selectedActivity]
   );
 
-  // The fetch effect above already refires on `taskFilter`; calling getTaskData
-  // here as well fired two identical requests per filter click.
+  // The task list query is keyed by `taskFilter`, so changing it is the fetch.
   const handleUpdateTaskFilter = useCallback((filter: TaskStatusGroup) => {
     setTaskFilter(filter);
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
-    handleFeedFetchFromFeedList();
+    refetchTasks();
     fetchFeedsCount();
-  }, [handleFeedFetchFromFeedList, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount]);
   const taskFilterOptions = useMemo(
     () => [
       {
@@ -1079,11 +1018,6 @@ const ClassicActivityFeedTab = ({
             showActivityFeedEditor
             showThread
             feed={selectedThread}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
           />
         </div>
       );
@@ -1093,15 +1027,7 @@ const ClassicActivityFeedTab = ({
       // Activities are read-only change events — no comment editor / replies.
       return (
         <div id="activity-panel">
-          <FeedPanelBodyV1New
-            isOpenInDrawer
-            activity={selectedActivity}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
-          />
+          <FeedPanelBodyV1New isOpenInDrawer activity={selectedActivity} />
         </div>
       );
     }
@@ -1123,6 +1049,7 @@ const ClassicActivityFeedTab = ({
   return (
     <div
       className={classNames('activity-feed-tab', {
+        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
         'two-panel-layout-container':
           layoutType === ActivityFeedLayoutType.TWO_PANEL,
       })}>
@@ -1154,7 +1081,7 @@ const ClassicActivityFeedTab = ({
           <ActivityFeedListError
             error={listError as AxiosError}
             isTaskList={isTaskActiveTab}
-            onRetry={() => handleFeedFetchFromFeedList()}
+            onRetry={activeList.refetch}
           />
         ) : (
           <ActivityFeedTabList

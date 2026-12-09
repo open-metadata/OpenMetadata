@@ -1,0 +1,65 @@
+{
+  "$id": "https://open-metadata.org/schema/auth/activeSession.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActiveSession",
+  "description": "A signed-in session of the current user, shown so the user can recognise and revoke it.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.auth.ActiveSession",
+  "definitions": {
+    "deviceType": {
+      "description": "Kind of device a session signed in from, read from its User-Agent. Laptops and desktops send the same User-Agent, so every non-mobile device is a desktop.",
+      "javaType": "org.openmetadata.schema.auth.SessionDeviceType",
+      "type": "string",
+      "enum": ["Desktop", "Mobile"]
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Opaque handle of the session, used to revoke it. Never the session cookie.",
+      "type": "string"
+    },
+    "provider": {
+      "description": "Authentication provider the session signed in with.",
+      "type": "string"
+    },
+    "createdAt": {
+      "description": "When the session signed in.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "lastAccessedAt": {
+      "description": "When the session was last used. Updated at most every few minutes.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "expiresAt": {
+      "description": "When the session expires.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "userAgent": {
+      "description": "User-Agent of the browser or client that signed in.",
+      "type": "string"
+    },
+    "browser": {
+      "description": "Browser name read from the User-Agent, e.g. Chrome. Absent when not recognised.",
+      "type": "string"
+    },
+    "os": {
+      "description": "Operating system read from the User-Agent, e.g. macOS. Absent when not recognised.",
+      "type": "string"
+    },
+    "deviceType": {
+      "description": "Kind of device the session signed in from.",
+      "$ref": "#/definitions/deviceType"
+    },
+    "location": {
+      "description": "Approximate location of the sign-in.",
+      "$ref": "./sessionLocation.json"
+    },
+    "current": {
+      "description": "True for the session that made this request.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": ["id"],
+  "additionalProperties": false
+}

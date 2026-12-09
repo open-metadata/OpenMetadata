@@ -32,7 +32,6 @@ import org.openmetadata.schema.api.events.NotificationTemplateRenderResponse;
 import org.openmetadata.schema.api.events.NotificationTemplateValidationRequest;
 import org.openmetadata.schema.api.events.NotificationTemplateValidationResponse;
 import org.openmetadata.schema.entity.events.NotificationTemplate;
-import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -143,10 +142,6 @@ class NotificationTemplateSandboxIT {
 
   private static void assertBadRequest(ThrowingRequest request) {
     OpenMetadataException rejected = assertThrows(OpenMetadataException.class, request::run);
-    int status =
-        rejected.getCause() instanceof InvalidRequestException cause
-            ? cause.getStatusCode()
-            : rejected.getStatusCode();
-    assertEquals(400, status, rejected.getMessage());
+    assertEquals(400, rejected.getStatusCode(), rejected.getMessage());
   }
 }

@@ -32,7 +32,7 @@ public class ClickzettaConnectionClassConverter extends ClassConverter {
     ClickzettaConnection clickzettaConnection =
         (ClickzettaConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(clickzettaConnection.getAuthType(), AUTH_SOURCE_CLASSES)
+    tryToConvert("authType", clickzettaConnection.getAuthType(), AUTH_SOURCE_CLASSES)
         .ifPresent(clickzettaConnection::setAuthType);
 
     return clickzettaConnection;

@@ -19,6 +19,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TERM_ADMIN } from '../../../../../../constants/constants';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
 import type { User } from '../../../../../../generated/entity/teams/user';
 import type { EntityReference } from '../../../../../../generated/entity/type';
@@ -80,16 +81,22 @@ export const EntityLinksCell: FC<{
     return <>{emptyLabel}</>;
   }
 
-  const renderItem = (item: EntityReference) => (
-    <ProfileHashLink
-      className="tw:block tw:max-w-full tw:truncate"
-      key={item.id}
-      target={targetFn(item.fullyQualifiedName ?? item.name ?? '')}
-      title={getEntityName(item)}
-      onNavigate={goTo}>
-      {getEntityName(item)}
-    </ProfileHashLink>
-  );
+  // The synthetic Admin role has no role page to link to.
+  const renderItem = (item: EntityReference) =>
+    item.id === TERM_ADMIN ? (
+      <Typography className="tw:block tw:max-w-full tw:truncate" key={item.id}>
+        {getEntityName(item)}
+      </Typography>
+    ) : (
+      <ProfileHashLink
+        className="tw:block tw:max-w-full tw:truncate"
+        key={item.id}
+        target={targetFn(item.fullyQualifiedName ?? item.name ?? '')}
+        title={getEntityName(item)}
+        onNavigate={goTo}>
+        {getEntityName(item)}
+      </ProfileHashLink>
+    );
 
   return (
     <Box

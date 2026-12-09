@@ -12,6 +12,7 @@
  */
 import { Request, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { expect, test } from '../../support/fixtures/userPages';
@@ -128,114 +129,132 @@ test.describe(
       }
     });
 
-    test('switching from page three shows the next domain first page and preserves page size', async ({
-      adminPage,
-    }) => {
-      await adminPage.setViewportSize({ width: 1920, height: 1080 });
-      await adminPage.goto(
-        `/domain?q=${prefix}&domainType.keyword=Aggregate&pageSize=25&paginationTest=retained`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await adminPage.getByRole('radio', { name: 'tree', exact: true }).check();
-      await adminPage
-        .getByRole('row', { name: source.data.displayName, exact: true })
-        .click();
-      await expect(
-        adminPage.getByTestId('entity-header-display-name')
-      ).toHaveText(source.data.displayName);
-      await adminPage.getByTestId('assets').click();
-
-      await test.step('Page through the source domain data products', async () => {
-        const firstPage = adminPage.waitForResponse(productResponse(source, 0));
-        await adminPage.getByTestId('data_products').click();
-        expect((await firstPage).status()).toBe(200);
-        await expect(adminPage.getByTestId('page-indicator')).toContainText(
-          'Page 1 of 3'
+    test(
+      'switching from page three shows the next domain first page and preserves page size',
+      migratedTo.browser(
+        'src/test/browser/domains/DomainDataProductsPagination.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        await adminPage.setViewportSize({ width: 1920, height: 1080 });
+        await adminPage.goto(
+          `/domain?q=${prefix}&domainType.keyword=Aggregate&pageSize=25&paginationTest=retained`,
+          { waitUntil: 'domcontentloaded' }
         );
-        for (const from of [25, 50]) {
-          const nextPage = adminPage.waitForResponse(
-            productResponse(source, from)
-          );
-          await clickIgnoringToasts(adminPage.getByTestId('next'));
-          expect((await nextPage).status()).toBe(200);
-        }
-        await expect(adminPage.getByTestId('page-indicator')).toContainText(
-          'Page 3 of 3'
-        );
-        await expect(adminPage).toHaveURL(/currentPage=3/);
-      });
+        await adminPage
+          .getByRole('radio', { name: 'tree', exact: true })
+          .check();
+        await adminPage
+          .getByRole('row', { name: source.data.displayName, exact: true })
+          .click();
+        await expect(
+          adminPage.getByTestId('entity-header-display-name')
+        ).toHaveText(source.data.displayName);
+        await adminPage.getByTestId('assets').click();
 
-      await test.step('Switch domains and verify the first page from the real search API', async () => {
-        const destinationRequests: Request[] = [];
-        const recordRequest = (request: Request) => {
-          if (isProductPage(request, destination))
-            destinationRequests.push(request);
-        };
-        adminPage.on('request', recordRequest);
-        try {
-          await adminPage
-            .getByRole('row', {
-              name: destination.data.displayName,
-              exact: true,
-            })
-            .click();
-          await expect(
-            adminPage.getByTestId('entity-header-display-name')
-          ).toHaveText(destination.data.displayName);
-          await adminPage.getByTestId('assets').click();
+        await test.step('Page through the source domain data products', async () => {
           const firstPage = adminPage.waitForResponse(
-            productResponse(destination, 0)
+            productResponse(source, 0)
           );
           await adminPage.getByTestId('data_products').click();
           expect((await firstPage).status()).toBe(200);
-          await waitForAllLoadersToDisappear(adminPage);
-          await expect(
-            adminPage.getByTestId(`explore-card-${prefix}_destination_product`)
-          ).toBeVisible();
           await expect(adminPage.getByTestId('page-indicator')).toContainText(
-            'Page 1 of 1'
+            'Page 1 of 3'
           );
-          await expect(adminPage.getByTestId('previous')).toBeDisabled();
-          await expect(
-            adminPage.getByTestId('page-size-selection-dropdown')
-          ).toHaveText('25 / Page');
-          expect(destinationRequests.length).toBeGreaterThan(0);
-          expect(
-            destinationRequests.every(
-              (request) =>
-                new URL(request.url()).searchParams.get('from') === '0'
-            )
-          ).toBe(true);
-          const url = new URL(adminPage.url());
-          expect(url.searchParams.get('currentPage')).toBeNull();
-          expect(url.searchParams.get('pageSize')).toBe('25');
-          expect(url.searchParams.get('q')).toBe(prefix);
-          expect(url.searchParams.get('domainType.keyword')).toBe('Aggregate');
-          expect(url.searchParams.get('paginationTest')).toBe('retained');
-        } finally {
-          adminPage.off('request', recordRequest);
-        }
-      });
-    });
+          for (const from of [25, 50]) {
+            const nextPage = adminPage.waitForResponse(
+              productResponse(source, from)
+            );
+            await clickIgnoringToasts(adminPage.getByTestId('next'));
+            expect((await nextPage).status()).toBe(200);
+          }
+          await expect(adminPage.getByTestId('page-indicator')).toContainText(
+            'Page 3 of 3'
+          );
+          await expect(adminPage).toHaveURL(/currentPage=3/);
+        });
 
-    test('a standalone domain details link retains its requested third page', async ({
-      adminPage,
-    }) => {
-      const pageThree = adminPage.waitForResponse(productResponse(source, 50));
-      await adminPage.goto(
-        `/domain/${encodeURIComponent(
-          source.responseData.fullyQualifiedName ?? source.data.name
-        )}/data_products?currentPage=3&pageSize=25`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      expect((await pageThree).status()).toBe(200);
-      await expect(adminPage.getByTestId('page-indicator')).toContainText(
-        'Page 3 of 3'
-      );
-      await expect(
-        adminPage.getByTestId('page-size-selection-dropdown')
-      ).toHaveText('25 / Page');
-      await expect(adminPage).toHaveURL(/currentPage=3/);
-    });
+        await test.step('Switch domains and verify the first page from the real search API', async () => {
+          const destinationRequests: Request[] = [];
+          const recordRequest = (request: Request) => {
+            if (isProductPage(request, destination))
+              destinationRequests.push(request);
+          };
+          adminPage.on('request', recordRequest);
+          try {
+            await adminPage
+              .getByRole('row', {
+                name: destination.data.displayName,
+                exact: true,
+              })
+              .click();
+            await expect(
+              adminPage.getByTestId('entity-header-display-name')
+            ).toHaveText(destination.data.displayName);
+            await adminPage.getByTestId('assets').click();
+            const firstPage = adminPage.waitForResponse(
+              productResponse(destination, 0)
+            );
+            await adminPage.getByTestId('data_products').click();
+            expect((await firstPage).status()).toBe(200);
+            await waitForAllLoadersToDisappear(adminPage);
+            await expect(
+              adminPage.getByTestId(
+                `explore-card-${prefix}_destination_product`
+              )
+            ).toBeVisible();
+            await expect(adminPage.getByTestId('page-indicator')).toContainText(
+              'Page 1 of 1'
+            );
+            await expect(adminPage.getByTestId('previous')).toBeDisabled();
+            await expect(
+              adminPage.getByTestId('page-size-selection-dropdown')
+            ).toHaveText('25 / Page');
+            expect(destinationRequests.length).toBeGreaterThan(0);
+            expect(
+              destinationRequests.every(
+                (request) =>
+                  new URL(request.url()).searchParams.get('from') === '0'
+              )
+            ).toBe(true);
+            const url = new URL(adminPage.url());
+            expect(url.searchParams.get('currentPage')).toBeNull();
+            expect(url.searchParams.get('pageSize')).toBe('25');
+            expect(url.searchParams.get('q')).toBe(prefix);
+            expect(url.searchParams.get('domainType.keyword')).toBe(
+              'Aggregate'
+            );
+            expect(url.searchParams.get('paginationTest')).toBe('retained');
+          } finally {
+            adminPage.off('request', recordRequest);
+          }
+        });
+      }
+    );
+
+    test(
+      'a standalone domain details link retains its requested third page',
+      migratedTo.browser(
+        'src/test/browser/domains/DomainDataProductsPagination.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        const pageThree = adminPage.waitForResponse(
+          productResponse(source, 50)
+        );
+        await adminPage.goto(
+          `/domain/${encodeURIComponent(
+            source.responseData.fullyQualifiedName ?? source.data.name
+          )}/data_products?currentPage=3&pageSize=25`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        expect((await pageThree).status()).toBe(200);
+        await expect(adminPage.getByTestId('page-indicator')).toContainText(
+          'Page 3 of 3'
+        );
+        await expect(
+          adminPage.getByTestId('page-size-selection-dropdown')
+        ).toHaveText('25 / Page');
+        await expect(adminPage).toHaveURL(/currentPage=3/);
+      }
+    );
   }
 );

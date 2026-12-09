@@ -128,8 +128,6 @@ export const getDataBaseSchemaPageBaseTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DATABASE_SCHEMA}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

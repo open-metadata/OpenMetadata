@@ -36,7 +36,17 @@ jest.mock('./IncidentGroups/IncidentGroupsView', () =>
 );
 
 jest.mock('./IncidentManagerPageWidgets', () =>
-  jest.fn().mockImplementation(() => <div data-testid="incident-widgets" />)
+  jest
+    .fn()
+    .mockImplementation(
+      ({ startTs, endTs }: { startTs?: number; endTs?: number }) => (
+        <div
+          data-end-ts={String(endTs)}
+          data-start-ts={String(startTs)}
+          data-testid="incident-widgets"
+        />
+      )
+    )
 );
 
 jest.mock('../../Learning/LearningIcon/LearningIcon.component', () => ({
@@ -57,9 +67,9 @@ const withTestCasePermission = (canView?: boolean, canEditStatus = false) =>
     },
   });
 
-const renderPage = () =>
+const renderPage = (search = '') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[`/incident-manager${search}`]}>
       <IncidentManagerPage />
     </MemoryRouter>
   );
@@ -75,6 +85,26 @@ describe('IncidentManagerPage (app mode)', () => {
 
     expect(screen.getByTestId('incident-widgets')).toBeInTheDocument();
     expect(screen.getByTestId('incident-groups-view')).toBeInTheDocument();
+  });
+
+  it('should give the widgets the date range from the URL', () => {
+    renderPage(
+      '?startTs=1729468800000&endTs=1729555199999&dateField=updatedAt'
+    );
+
+    const widgets = screen.getByTestId('incident-widgets');
+
+    expect(widgets).toHaveAttribute('data-start-ts', '1729468800000');
+    expect(widgets).toHaveAttribute('data-end-ts', '1729555199999');
+  });
+
+  it('should leave the widgets on their default range without a URL range', () => {
+    renderPage();
+
+    const widgets = screen.getByTestId('incident-widgets');
+
+    expect(widgets).toHaveAttribute('data-start-ts', 'undefined');
+    expect(widgets).toHaveAttribute('data-end-ts', 'undefined');
   });
 
   it('should offer the bulk actions only to who may change incident statuses', () => {

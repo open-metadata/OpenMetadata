@@ -13,8 +13,14 @@
 
 package org.openmetadata.service.util;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Function;
+import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
+import org.openmetadata.schema.type.Status;
 
 public final class PipelineStatusUtils {
 
@@ -29,5 +35,33 @@ public final class PipelineStatusUtils {
 
   public static boolean isTerminalState(PipelineStatusType state) {
     return state != null && TERMINAL_STATES.contains(state);
+  }
+
+  /**
+   * Wall-clock time the execution finished, from the run's or its tasks' start and end times; empty
+   * when none is set. {@code PipelineStatus.timestamp} is not read: it is a connector-defined
+   * execution key, such as Airflow's logical date.
+   */
+  public static OptionalLong effectiveExecutionTime(PipelineStatus status) {
+    final OptionalLong executionTime;
+    if (isSet(status.getEndTime())) {
+      executionTime = OptionalLong.of(status.getEndTime());
+    } else {
+      final OptionalLong taskEnd = maxTaskTime(status, Status::getEndTime);
+      executionTime = taskEnd.isPresent() ? taskEnd : maxTaskTime(status, Status::getStartTime);
+    }
+    return executionTime;
+  }
+
+  private static OptionalLong maxTaskTime(PipelineStatus status, Function<Status, Long> extractor) {
+    return listOrEmpty(status.getTaskStatus()).stream()
+        .map(extractor)
+        .filter(PipelineStatusUtils::isSet)
+        .mapToLong(Long::longValue)
+        .max();
+  }
+
+  private static boolean isSet(Long time) {
+    return time != null && time > 0;
   }
 }

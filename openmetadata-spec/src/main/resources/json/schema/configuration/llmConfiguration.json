@@ -54,7 +54,7 @@
           "description": "AWS credentials configuration for Bedrock service.",
           "$ref": "../security/credentials/awsBaseConfig.json"
         },
-        "modelId": { "type": "string", "default": "anthropic.claude-3-5-sonnet-20240620-v1:0" },
+        "modelId": { "type": "string", "default": "eu.anthropic.claude-haiku-5-5" },
         "temperature": { "type": "number", "default": 0.0 },
         "maxTokens": { "type": "integer", "default": 4096 },
         "timeoutSeconds": { "type": "integer", "default": 60 }
@@ -82,6 +82,11 @@
       "properties": {
         "apiKey": { "type": "string", "mask": true },
         "modelId": { "type": "string", "default": "gemini-2.5-flash" },
+        "vertexProject": {
+          "description": "Google Cloud project for Vertex AI embedding requests. When set, Google embeddings use Vertex AI with Application Default Credentials; chat continues to use the Gemini API.",
+          "type": "string"
+        },
+        "vertexLocation": { "description": "Google Cloud location for Vertex AI embedding requests.", "type": "string", "default": "us-central1" },
         "endpoint": { "type": "string" },
         "temperature": { "type": "number", "default": 0.0 },
         "maxTokens": { "type": "integer", "default": 4096 },
@@ -94,7 +99,7 @@
       "javaType": "org.openmetadata.schema.configuration.LLMAnthropicConfig",
       "properties": {
         "apiKey": { "type": "string", "mask": true },
-        "modelId": { "type": "string", "default": "claude-3-5-sonnet-20240620" },
+        "modelId": { "type": "string", "default": "claude-sonnet-5-5" },
         "baseUrl": { "type": "string", "default": "https://api.anthropic.com" },
         "temperature": { "type": "number", "default": 0.0 },
         "maxTokens": { "type": "integer", "default": 4096 },
@@ -132,6 +137,10 @@
           "type": "object",
           "javaType": "org.openmetadata.schema.configuration.LLMOpenAIEmbeddingConfig",
           "properties": {
+            "deploymentName": {
+              "type": "string",
+              "description": "Azure OpenAI deployment for embeddings. Setting it requires llmConfiguration.openai.endpoint. When unset, uses the deploymentName from llmConfiguration.openai."
+            },
             "embeddingModelId": { "type": "string", "default": "text-embedding-3-small" },
             "embeddingDimension": { "type": "integer", "default": 1536 }
           },

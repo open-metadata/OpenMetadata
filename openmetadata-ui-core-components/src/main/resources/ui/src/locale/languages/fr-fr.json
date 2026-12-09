@@ -13,6 +13,7 @@
     "current-page": "Page actuelle",
     "date-range-picker": "Sélecteur de plage de dates",
     "delete": "Supprimer",
+    "deleted": "Supprimé",
     "edit": "Modifier",
     "edit-assignees": "Modifier les assignés",
     "expand-navigation-menu": "Développer le menu de navigation",
@@ -20,6 +21,7 @@
     "hidden-breadcrumbs": "Fil d'Ariane masqué",
     "inherited": "Hérité",
     "loading": "Chargement…",
+    "next": "Suivant",
     "next-page": "Aller à la page suivante",
     "no-data-found": "Aucune donnée trouvée",
     "none-selected": "Aucun sélectionné",
@@ -29,6 +31,7 @@
     "page": "Page",
     "pagination": "Pagination",
     "pagination-navigation": "Navigation de pagination",
+    "previous": "Précédent",
     "previous-page": "Aller à la page précédente",
     "records": "Enregistrements",
     "remove": "Retirer",
@@ -43,6 +46,10 @@
     "show-count-more": "Afficher {{count}} de plus",
     "show-hidden-breadcrumbs": "Afficher le fil d'Ariane masqué",
     "today": "Aujourd'hui",
-    "tree-select": "Sélection arborescente"
+    "tree-select": "Sélection arborescente",
+    "view-more": "Voir plus"
+  },
+  "message": {
+    "no-access-to-asset": "Vous n'avez pas accès à cette ressource"
   }
 }

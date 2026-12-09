@@ -27,13 +27,13 @@
       "recognizers": [
         {
           "name": "DateRecognizer",
-          "displayName": "Date Recognizer",
-          "description": "Recognize date using regex.",
+          "displayName": "Personal Date Recognizer",
+          "description": "Recognize actual dates with personal-date context.",
           "enabled": true,
           "isSystemDefault": true,
           "recognizerConfig": {
             "type": "predefined",
-            "name": "DateRecognizer"
+            "name": "PersonalDateRecognizer"
           },
           "confidenceThreshold": 0.6,
           "target": "content"
@@ -81,7 +81,6 @@
             "type": "predefined",
             "name": "SpacyRecognizer",
             "supportedEntities": [
-              "DATE_TIME",
               "NRP",
               "LOCATION"
             ],

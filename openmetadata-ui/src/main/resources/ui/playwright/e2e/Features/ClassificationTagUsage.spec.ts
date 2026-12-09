@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
@@ -98,58 +99,72 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('shows how many assets carry each tag without opening them', async ({
-      page,
-    }) => {
-      await classification.visitPage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      const usedCount = page.getByTestId(`usage-count-${usedTag.data.name}`);
-
-      await expect
-        .poll(async () => Number(await usedCount.textContent()))
-        .toBeGreaterThanOrEqual(USED_TAG_MIN_COUNT);
-      await expect(usedCount).toHaveAttribute('href', /.+/);
-
-      const unusedCount = page.getByTestId(
-        `usage-count-${unusedTag.data.name}`
-      );
-
-      await expect(unusedCount).toHaveText('0');
-      await expect(unusedCount).not.toHaveAttribute('href');
-    });
-
-    test('opens the tagged assets from the usage count', async ({ page }) => {
-      await test.step('Open the classification', async () => {
+    test(
+      'shows how many assets carry each tag without opening them',
+      migratedTo.split(
+        'src/test/browser/tags/ClassificationPage.browser.test.tsx',
+        'TagResourceIT#aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag'
+      ),
+      async ({ page }) => {
         await classification.visitPage(page);
         await waitForAllLoadersToDisappear(page);
-      });
 
-      await test.step('Follow the count through to the assets', async () => {
-        const usageCount = page.getByTestId(`usage-count-${usedTag.data.name}`);
+        const usedCount = page.getByTestId(`usage-count-${usedTag.data.name}`);
 
         await expect
-          .poll(async () => Number(await usageCount.textContent()))
+          .poll(async () => Number(await usedCount.textContent()))
           .toBeGreaterThanOrEqual(USED_TAG_MIN_COUNT);
-        await usageCount.click();
+        await expect(usedCount).toHaveAttribute('href', /.+/);
 
-        await expect(
-          page.getByTestId(
-            `table-data-card_${table.entityResponseData.fullyQualifiedName}`
-          )
-        ).toBeVisible({ timeout: ACTION_TIMEOUT });
+        const unusedCount = page.getByTestId(
+          `usage-count-${unusedTag.data.name}`
+        );
 
-        await expect
-          .poll(async () =>
-            Number(
-              await page
-                .getByTestId('assets')
-                .getByTestId('count')
-                .textContent()
+        await expect(unusedCount).toHaveText('0');
+        await expect(unusedCount).not.toHaveAttribute('href');
+      }
+    );
+
+    test(
+      'opens the tagged assets from the usage count',
+      migratedTo.split(
+        'src/test/browser/tags/ClassificationPage.browser.test.tsx',
+        'TagResourceIT#aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag'
+      ),
+      async ({ page }) => {
+        await test.step('Open the classification', async () => {
+          await classification.visitPage(page);
+          await waitForAllLoadersToDisappear(page);
+        });
+
+        await test.step('Follow the count through to the assets', async () => {
+          const usageCount = page.getByTestId(
+            `usage-count-${usedTag.data.name}`
+          );
+
+          await expect
+            .poll(async () => Number(await usageCount.textContent()))
+            .toBeGreaterThanOrEqual(USED_TAG_MIN_COUNT);
+          await usageCount.click();
+
+          await expect(
+            page.getByTestId(
+              `table-data-card_${table.entityResponseData.fullyQualifiedName}`
             )
-          )
-          .toBeGreaterThanOrEqual(USED_TAG_MIN_COUNT);
-      });
-    });
+          ).toBeVisible({ timeout: ACTION_TIMEOUT });
+
+          await expect
+            .poll(async () =>
+              Number(
+                await page
+                  .getByTestId('assets')
+                  .getByTestId('count')
+                  .textContent()
+              )
+            )
+            .toBeGreaterThanOrEqual(USED_TAG_MIN_COUNT);
+        });
+      }
+    );
   }
 );

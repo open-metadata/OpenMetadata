@@ -48,6 +48,8 @@ import {
   getTaskTransitionUiSchema,
   hasRequiredTaskFormFields,
   hasTaskFormFields,
+  isTransitionCommentMissing,
+  isTransitionCommentRequired,
   shouldRequireTaskResolutionValue,
   __resetTaskFormSchemaCache,
 } from './TaskFormSchemaUtils';
@@ -1158,6 +1160,55 @@ describe('Suggestion form schema resolution', () => {
           limit: 1,
         },
       });
+    });
+  });
+
+  describe('transition comments', () => {
+    const SCHEMA: TaskFormSchema = {
+      name: 'CustomTask',
+      taskType: TaskEntityType.CustomTask,
+      taskCategory: TaskCategory.Custom,
+      formSchema: { type: 'object', properties: {} },
+      transitionForms: { close: { requiresComment: true } },
+    };
+    const REJECT = { id: 'reject', requiresComment: true };
+
+    it('needs a comment when the transition or its form says so', () => {
+      expect(isTransitionCommentRequired(undefined, REJECT)).toBe(true);
+      expect(isTransitionCommentRequired(SCHEMA, { id: 'close' })).toBe(true);
+      expect(isTransitionCommentRequired(SCHEMA, { id: 'approve' })).toBe(
+        false
+      );
+    });
+
+    it.each([
+      ['no comment', {}],
+      ['an empty comment', { comment: '' }],
+      ['an emptied editor', { comment: '<p></p>' }],
+      ['only whitespace', { comment: '<p>   </p>' }],
+    ])('treats %s as missing', (_, payload) => {
+      expect(isTransitionCommentMissing(undefined, REJECT, payload)).toBe(true);
+    });
+
+    it.each([
+      ['text', { comment: '<p>Not a real change</p>' }],
+      [
+        'a mention alone',
+        {
+          comment:
+            '<p><span data-type="mention" data-id="u1">@alice</span></p>',
+        },
+      ],
+    ])('accepts %s', (_, payload) => {
+      expect(isTransitionCommentMissing(undefined, REJECT, payload)).toBe(
+        false
+      );
+    });
+
+    it('never asks for a comment a transition does not need', () => {
+      expect(
+        isTransitionCommentMissing(SCHEMA, { id: 'approve' }, { comment: '' })
+      ).toBe(false);
     });
   });
 });

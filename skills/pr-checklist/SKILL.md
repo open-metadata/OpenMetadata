@@ -37,7 +37,7 @@ Every PR must address each section below. Skip with an explicit "Not applicable 
 1. **Linked issue** — `Fixes #<issue-number>` (GitHub auto-links). No issue → open one first. A test fix needs none (see Step 2).
 2. **Type of change** — exactly one box checked.
 3. **High-level design** — required for large PRs (new features, refactors, breaking changes, >5 files); skip for small bug fixes.
-4. **Tests** — use cases covered, unit tests + coverage %, backend integration tests, ingestion integration tests, Playwright (UI) tests, manual test steps.
+4. **Tests** — which test layer each new check uses and why (a new Playwright test names what no cheaper layer catches), use cases covered, unit tests + coverage %, backend integration tests, ingestion integration tests, Playwright (UI) tests, manual test steps.
 5. **UI screen recording** — when creating a PR for a UI feature or feature task with UI impact, run the PR build in Docker with sample data and embed a verified GitHub-hosted video in the description. Use [ui-pr-recording](../ui-pr-recording/SKILL.md); other changes may explain N/A.
 6. **Checklist** — every box either checked or explicitly N/A.
 
@@ -237,7 +237,8 @@ For a verified local recording, include its evidence and a reference on its own 
   openmetadata-nightly) PR too, link each PR from the other's description; each lists the tests run
   in its own repo.
 - **Record the self-review.** Check the template's self-review box, and under it write the SHA from
-  Step 1b and each 🔴 you answered instead of fixing, one line each with the reason.
+  Step 1b, the review's Placement, Trade-off and Recommendation lines, and each 🔴 you answered
+  instead of fixing, one line each with the reason.
 
 ### Step 7 — Create or update the PR
 
@@ -312,7 +313,7 @@ the gate explicitly allows a draft with its remaining work stated:
 - Schema change without `make generate` → models out of sync
 - Backend API change without integration test in `openmetadata-integration-tests/`
 - Integration tests "covered by CI": PR CI no longer runs them; the merge queue is their first run
-- New UI feature without Playwright spec
+- New UI page behaviour without a browser test, or a changed cross-feature journey without a Playwright spec
 - Bug fix without a regression test that fails before the fix
 - Large refactor with `N/A` in the design section — push back and ask for the design
 - Coverage % copied from unrelated evidence — reuse applicable evidence or run the affected check

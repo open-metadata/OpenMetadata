@@ -971,3 +971,94 @@ describe('getFieldPathLabel', () => {
     });
   });
 });
+
+describe('getTaskDetailDescriptor for an approval request', () => {
+  const approvalTask = (payload: Record<string, unknown>) =>
+    buildTask({
+      type: TaskType.RequestApproval,
+      category: TaskCategory.Approval,
+      description: 'Approval required for Loan Agreement',
+      payload,
+    } as unknown as Partial<Task>);
+
+  // Before this, the inbox showed an approval's context and nothing it changes.
+  it('lists each proposed field as a change beside the context', () => {
+    const descriptor = getTaskDetailDescriptor(
+      approvalTask({
+        proposedChanges: {
+          description: {
+            removed: ['Old **text**'],
+            added: ['<p>Old <strong>text</strong>. Test change</p>'],
+          },
+          'extension.reviewNotes': {
+            removed: ['<p>Reviewed by <strong>finance</strong></p>'],
+            added: ['<p>Reviewed by the lead</p>'],
+          },
+          displayName: { removed: ['Orders'], added: ['# of Orders'] },
+          owners: { removed: ['Data Team'], added: ['Data Platform'] },
+        },
+      }),
+      t
+    );
+
+    expect(descriptor.proposedChanges).toEqual([
+      expect.objectContaining({
+        label: 'label.description',
+        before: ['Old **text**'],
+        after: ['<p>Old <strong>text</strong>. Test change</p>'],
+        isText: true,
+      }),
+      expect.objectContaining({
+        before: ['<p>Reviewed by <strong>finance</strong></p>'],
+        after: ['<p>Reviewed by the lead</p>'],
+        isText: true,
+      }),
+      expect.objectContaining({
+        before: ['Orders'],
+        after: ['# of Orders'],
+        isText: false,
+      }),
+      expect.objectContaining({
+        before: ['Data Team'],
+        after: ['Data Platform'],
+        isText: false,
+      }),
+    ]);
+    expect(descriptor.callout).toEqual({
+      label: 'label.context',
+      text: 'Approval required for Loan Agreement',
+    });
+  });
+
+  // A text card shows one value a side, so several values read as chips, each as its text.
+  it('lists a field with several rich values as chips of readable text', () => {
+    const [change] =
+      getTaskDetailDescriptor(
+        approvalTask({
+          proposedChanges: {
+            'extension.notes': {
+              removed: [],
+              added: [
+                '<p>Reviewed by <strong>finance</strong></p>',
+                '# of Orders',
+              ],
+            },
+          },
+        }),
+        t
+      ).proposedChanges ?? [];
+
+    expect(change).toMatchObject({
+      before: [],
+      after: ['Reviewed by finance', '# of Orders'],
+      isText: false,
+    });
+  });
+
+  // A lifecycle or change-request approval carries no field edits.
+  it('lists no changes when the approval proposes none', () => {
+    expect(
+      getTaskDetailDescriptor(approvalTask({}), t).proposedChanges
+    ).toEqual([]);
+  });
+});

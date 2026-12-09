@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
@@ -29,69 +30,80 @@ test.describe('Glossary P2 Tests', () => {
   });
 
   // W-S01: New term starts as Draft (no reviewers)
-  test('should create term with Draft status when no reviewers', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
+  test(
+    'should create term with Draft status when no reviewers',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx',
+      'GlossaryTermResourceIT#test_glossaryTermStatus'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const glossary = new Glossary();
 
-    try {
-      await glossary.create(apiContext);
+      try {
+        await glossary.create(apiContext);
 
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+        await selectActiveGlossary(page, glossary.data.displayName);
 
-      const response = await createGlossaryTermFromForm(page, {
-        name: `DraftTerm_${Date.now()}`,
-        description: 'Test term for draft status',
-      });
-      const termData = await response.json();
+        const response = await createGlossaryTermFromForm(page, {
+          name: `DraftTerm_${Date.now()}`,
+          description: 'Test term for draft status',
+        });
+        const termData = await response.json();
 
-      // Terms carry their status in `entityStatus`; with no reviewers it may auto-approve.
-      expect(['Draft', 'Approved']).toContain(termData.entityStatus);
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
+        // Terms carry their status in `entityStatus`; with no reviewers it may auto-approve.
+        expect(['Draft', 'Approved']).toContain(termData.entityStatus);
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // TBL-C06: Custom property columns visible
-  test('should show column settings with custom properties option', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
+  test(
+    'should show column settings with custom properties option',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const glossary = new Glossary();
+      const glossaryTerm = new GlossaryTerm(glossary);
 
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
+      try {
+        await glossary.create(apiContext);
+        await glossaryTerm.create(apiContext);
 
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+        await selectActiveGlossary(page, glossary.data.displayName);
 
-      // Look for column settings button
-      const columnSettingsBtn = page.getByTestId('column-settings-btn');
-
-      if (
-        await columnSettingsBtn.isVisible({ timeout: 3000 }).catch(() => false)
-      ) {
-        await columnSettingsBtn.click();
-
-        // Verify column settings modal/dropdown appears
-        const columnSettings = page.getByTestId('column-settings');
+        // Look for column settings button
+        const columnSettingsBtn = page.getByTestId('column-settings-btn');
 
         if (
-          await columnSettings.isVisible({ timeout: 2000 }).catch(() => false)
+          await columnSettingsBtn
+            .isVisible({ timeout: 3000 })
+            .catch(() => false)
         ) {
-          await expect(columnSettings).toBeVisible();
+          await columnSettingsBtn.click();
+
+          // Verify column settings modal/dropdown appears
+          const columnSettings = page.getByTestId('column-settings');
+
+          if (
+            await columnSettings.isVisible({ timeout: 2000 }).catch(() => false)
+          ) {
+            await expect(columnSettings).toBeVisible();
+          }
         }
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
       }
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 });

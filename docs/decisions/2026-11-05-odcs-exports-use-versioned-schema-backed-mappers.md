@@ -1,9 +1,9 @@
 # ODCS exports use versioned schema-backed mappers
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-05 (initial) · v2 2026-11-05 (centralized schema provenance and attribution) · v3 2026-11-05 (published historical export profiles) · v4 2026-11-05 (shared build-time model schemas) · v5 2026-11-05 (caller-owned generation workspaces)
+- **Revisions:** v1 2026-11-05 (initial) · v2 2026-11-05 (centralized schema provenance and attribution) · v3 2026-11-05 (published historical export profiles) · v4 2026-11-05 (shared build-time model schemas) · v5 2026-11-05 (caller-owned generation workspaces) · v6 2026-12-04 (dynamic OpenMetadata rules)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** ODCSNativeExportTest, ODCSNativeCustomPropertiesTest, ODCSExportServiceTest, scripts/tests/test_generate_odcs_export_models.py, scripts/tests/test_prepare_model_schemas.py
+- **Guard:** ODCSNativeExportTest, ODCSNativeCustomPropertiesTest, ODCSExportServiceTest, ODCSTestCaseExporterTest, ODCSQualityRuleImporterTest, scripts/tests/test_generate_odcs_export_models.py, scripts/tests/test_prepare_model_schemas.py
 - **Related:** [PR #36877](https://github.com/open-metadata/OpenMetadata/pull/36877), ADR:2026-11-04-odcs-native-exports-follow-published-schema, ADR:2026-11-04-odcs-preserves-unmapped-fields-as-generic-json
 
 ## Context
@@ -129,3 +129,16 @@ location in v4. The helper moves to `openmetadata-spec/scripts/prepare_model_sch
 requires an explicit output directory, and remains one implementation used by all three languages.
 Maven retains its own target directory; Python and TypeScript own temporary workspaces. Existing
 ingestion image copy instructions include the helper, so both CI Dockerfiles match the base branch.
+
+## Amendment — dynamic OpenMetadata rules (v6)
+
+The `openmetadata` custom rule implementation is `{name, testDefinition, parameterValues,
+useDynamicAssertion?}`. `useDynamicAssertion` is written only when true, so a static test's rule is
+unchanged; a file without it imports as a static test, and an older OpenMetadata ignores the field
+and imports the test as static. A test case created from an imported rule exports as that stored
+rule. Any other dynamic test exports as an `openmetadata` rule, whatever parameters it stores: its
+bounds are computed at run time, so stored ones are ignored and a library rule would bring them back
+as static limits. A static `tableRowCountToBeBetween` test with neither bound has no library form
+either and exports as an `openmetadata` rule with no `metric`; a bounded static one stays a
+`rowCount` rule. Import links an existing test case it does not own only when its definition,
+parameters and dynamic assertion all match the rule.

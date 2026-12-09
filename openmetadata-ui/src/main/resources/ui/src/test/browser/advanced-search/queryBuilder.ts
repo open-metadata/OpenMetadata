@@ -20,10 +20,11 @@ import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import { EntityStatus } from '../../../generated/entity/data/searchIndex';
+import { User } from '../../../generated/entity/teams/user';
 import '../entity-matrix/entityMatrix';
-import { SearchCorpus, serveSearch } from '../fixtures/search';
+import { SearchCorpus, serveSearch, TermsBucket } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 export const modal = () => page.getByTestId('advanced-search-modal');
@@ -49,12 +50,20 @@ export const openAdvancedSearch = async () => {
 const isOpen = (input: Locator) =>
   input.element().getAttribute('aria-expanded') === 'true';
 
-/** One attempt of `pickOption`: choose `label`, then leave the box. */
+/** The modal's title: clicking it commits a combobox and closes its popup. */
+const modalTitle = () =>
+  modal().getByRole('heading', { includeHidden: true }).first();
+
+/**
+ * One attempt of `pickOption`: choose `label`, then leave the box. Returns
+ * false when the popup never opened, so nothing was picked.
+ */
 const chooseOption = async (
   control: Locator,
   label: string,
-  filter: boolean
-) => {
+  filter: boolean,
+  leave: () => Locator
+): Promise<boolean> => {
   const input = control.getByRole('combobox');
 
   if (filter) {
@@ -66,7 +75,16 @@ const chooseOption = async (
   // open; unlike the "Show options" toggle it can never close it.
   await userEvent.keyboard('{ArrowDown}');
 
-  await expect.poll(() => isOpen(input)).toBe(true);
+  // A popup that never opens is a missed pick: report it, so pickOption
+  // retries instead of failing here. Leave the box first so it reverts to its
+  // committed value; typed filter text is not a pick.
+  try {
+    await expect.poll(() => isOpen(input)).toBe(true);
+  } catch {
+    await userEvent.click(leave());
+
+    return false;
+  }
 
   // Resolved at click time, so a popup that re-opens mid-click is followed.
   await userEvent.click(page.getByRole('option', { name: label, exact: true }));
@@ -74,11 +92,11 @@ const chooseOption = async (
   // Leave the box (click the dialog title): it then commits, showing the
   // option the rule holds rather than the text typed to filter the list, and
   // its popup can no longer cover the next control.
-  await userEvent.click(
-    modal().getByRole('heading', { includeHidden: true }).first()
-  );
+  await userEvent.click(leave());
 
   await expect.poll(() => isOpen(input)).toBe(false);
+
+  return true;
 };
 
 /**
@@ -95,13 +113,20 @@ const chooseOption = async (
 export const pickOption = async (
   control: Locator,
   label: string,
-  { filter = true }: { filter?: boolean } = {}
+  {
+    filter = true,
+    leave = modalTitle,
+  }: {
+    filter?: boolean;
+    /** Somewhere outside the box to click; the modal's title by default. */
+    leave?: () => Locator;
+  } = {}
 ) => {
   const input = control.getByRole('combobox');
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await chooseOption(control, label, filter);
-    if ((input.element() as HTMLInputElement).value === label) {
+    const picked = await chooseOption(control, label, filter, leave);
+    if (picked && (input.element() as HTMLInputElement).value === label) {
       break;
     }
   }
@@ -144,11 +169,20 @@ export const pickOperator = (index: number, operator: string) =>
     }
   );
 
+/** A quick filter option: its key, doc count and the `_source` its label is read from. */
+export interface FieldBucket {
+  key: string;
+  count?: number;
+  source?: Record<string, unknown>;
+}
+
 export interface Explore {
   /** Every search the page sent, in order. */
   searches: URLSearchParams[];
   /** Every aggregate (value suggestion) request, in order. */
   aggregates: URLSearchParams[];
+  /** Every tab count (`/search/entityTypeCounts`) request, in order. */
+  counts: URLSearchParams[];
 }
 
 /**
@@ -158,17 +192,61 @@ export interface Explore {
  * draws on the same values, so a test picks distinct ones per field) and the
  * custom property summary (`customProperties`). Explore opens its first
  * result in the summary panel, so the panel's reads are served too.
+ *
+ * With a search term Explore also asks for every tab's count: `counts` gives
+ * the doc count per entity type, and `beforeCounts` runs before each answer
+ * (await in it to hold the answer back; return false to fail it with a 503).
+ * The open tab's badge shows its own results' total, so a test keeps that
+ * tab's corpus the size of its count.
+ *
+ * `buckets` gives a field its own options instead of `values`: each with its
+ * doc count and the `_source` its `top_hits` carries, which is where the
+ * quick filters read an option's label (original casing). `aggregations`
+ * answers the terms aggregations of every `/search/query` (Explore's tree and
+ * its counts) and of the tree's `POST /search/aggregate` (the service level).
  */
 export const serveExplore = ({
   corpus = {},
   values = [],
   customProperties = {},
+  counts = {},
+  beforeCounts,
+  suggestFrom,
+  buckets = {},
+  aggregations,
+  applyQueryFilter,
 }: {
   corpus?: SearchCorpus;
   values?: string[];
+  /** Suggest `values` only to a request for this index and field. */
+  suggestFrom?: { index: string; field: string };
   customProperties?: Record<string, unknown[]>;
+  counts?: Record<string, number>;
+  beforeCounts?: () => boolean | Promise<boolean>;
+  buckets?: Record<string, FieldBucket[]>;
+  aggregations?: (params: URLSearchParams) => Record<string, TermsBucket[]>;
+  /** Narrow search hits by each request's `query_filter` (see `serveSearch`). */
+  applyQueryFilter?: boolean;
 } = {}): Explore => {
-  const explore: Explore = { searches: serveSearch(corpus), aggregates: [] };
+  const explore: Explore = {
+    searches: serveSearch(corpus, aggregations, { applyQueryFilter }),
+    aggregates: [],
+    counts: [],
+  };
+  const termsOf = (field: string, include: RegExp, suggests: boolean) =>
+    buckets[field]
+      ? buckets[field]
+          .filter(({ key }) => include.test(key))
+          .map(({ key, count = 1, source }) => ({
+            key,
+            doc_count: count,
+            ...(source && {
+              'top_hits#top': { hits: { hits: [{ _source: source }] } },
+            }),
+          }))
+      : values
+          .filter((key) => suggests && include.test(key))
+          .map((key) => ({ key, doc_count: 1 }));
 
   worker.use(
     http.get('/api/v1/search/aggregate', ({ request }) => {
@@ -176,16 +254,55 @@ export const serveExplore = ({
       explore.aggregates.push(params);
       const field = params.get('field') ?? '';
       const include = new RegExp(`^${params.get('value') ?? '.*'}$`, 'i');
+      const suggests =
+        !suggestFrom ||
+        (params.get('index') === suggestFrom.index &&
+          field === suggestFrom.field);
+
+      return HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
+          [`sterms#${field}`]: { buckets: termsOf(field, include, suggests) },
+        },
+      });
+    }),
+    // The tree's service level: the field and its filter come in the body.
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.json()) as Record<string, string>;
+      const params = new URLSearchParams(body);
+      explore.aggregates.push(params);
+      const field = body.fieldName ?? '';
 
       return HttpResponse.json({
         hits: { total: { value: 0 }, hits: [] },
         aggregations: {
           [`sterms#${field}`]: {
-            buckets: values
-              .filter((key) => include.test(key))
-              .map((key) => ({ key, doc_count: 1 })),
+            buckets: aggregations?.(params)[field] ?? [],
           },
         },
+      });
+    }),
+    http.get('/api/v1/search/entityTypeCounts', async ({ request }) => {
+      explore.counts.push(new URL(request.url).searchParams);
+      if (beforeCounts && !(await beforeCounts())) {
+        return HttpResponse.json(
+          { code: 503, message: 'Count unavailable' },
+          { status: 503 }
+        );
+      }
+      const buckets = Object.entries(counts).map(([key, docCount]) => ({
+        key,
+        doc_count: docCount,
+      }));
+
+      return HttpResponse.json({
+        hits: {
+          total: {
+            value: buckets.reduce((sum, { doc_count }) => sum + doc_count, 0),
+          },
+          hits: [],
+        },
+        aggregations: { 'sterms#entityType': { buckets } },
       });
     }),
     http.get('/api/v1/metadata/types/customProperties', () =>
@@ -216,9 +333,6 @@ export const serveExplore = ({
     http.get('/api/v1/lineage/getPaginationInfo', () =>
       HttpResponse.json({ upstreamDepthInfo: [], downstreamDepthInfo: [] })
     ),
-    http.get('/api/v1/dataQuality/testCases', () =>
-      HttpResponse.json(EMPTY_LIST)
-    ),
     http.get('/api/v1/dataQuality/testCases/testCaseIncidentStatus', () =>
       HttpResponse.json(EMPTY_LIST)
     )
@@ -228,8 +342,12 @@ export const serveExplore = ({
 };
 
 /** Opens Explore (all data assets) and waits for its toolbar. */
-export const openExplore = async (url = '/explore') => {
-  const screen = await renderApp(url);
+export const openExplore = async (
+  url = '/explore',
+  user?: User,
+  options?: RenderAppOptions
+) => {
+  const screen = await renderApp(url, user, options);
 
   await expect
     .element(page.getByRole('button', { name: 'Tools' }), {
@@ -249,6 +367,21 @@ const pickSuggestion = async (scope: Locator, value: string) => {
   await userEvent.fill(input, value);
 
   await expect.poll(() => isOpen(input)).toBe(true);
+  // The list is filtered 300 ms after typing and shrinks around the option;
+  // a click before then lands on an option that is still moving.
+  await expect
+    .poll(() => {
+      const keys = page
+        .getByRole('option')
+        .elements()
+        .map((option) => option.dataset.key?.toLowerCase() ?? '');
+
+      return (
+        keys.length > 0 &&
+        keys.every((key) => key.includes(value.toLowerCase()))
+      );
+    })
+    .toBe(true);
 
   await userEvent.click(page.getByCSS(`[role="option"][data-key="${value}"]`), {
     timeout: 10_000,
@@ -305,7 +438,7 @@ export const queryFilterOf = (search: URLSearchParams) =>
   JSON.parse(search.get('query_filter') ?? '{}');
 
 /** A results search (not a count): the one whose filter the results follow. */
-const isResultsSearch = (search: URLSearchParams) =>
+export const isResultsSearch = (search: URLSearchParams) =>
   search.get('size') !== '0' && search.has('query_filter');
 
 /**

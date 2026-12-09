@@ -33,6 +33,15 @@ describe('AutoClassificationTag', () => {
     expect(container.querySelector('svg')).toBeInTheDocument();
   });
 
+  it('should mark the label and icon with tag-color-text so the dark-mode lift applies', () => {
+    const { container } = render(
+      <AutoClassificationTag label="PII.Sensitive" />
+    );
+
+    expect(screen.getByText('PII.Sensitive')).toHaveClass('tag-color-text');
+    expect(container.querySelector('svg')).toHaveClass('tag-color-text');
+  });
+
   it('should not render a redirect link when no href is passed', () => {
     render(<AutoClassificationTag label="PII.Sensitive" />);
 

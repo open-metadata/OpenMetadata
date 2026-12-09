@@ -57,26 +57,6 @@ jest.mock('../ProfilePicture/ProfilePicture', () => {
   return jest.fn().mockImplementation(() => <div>ProfilePicture</div>);
 });
 
-jest.mock('./PopoverContent.component', () => ({
-  PopoverContent: jest.fn().mockImplementation(() => <div>PopoverContent</div>),
-}));
-
-jest.mock('./PopoverTitle.component', () => ({
-  PopoverTitle: jest.fn().mockImplementation(() => <div>PopoverTitle</div>),
-}));
-
-jest.mock('./TeamPopoverContent.component', () => ({
-  TeamPopoverContent: jest
-    .fn()
-    .mockImplementation(() => <div>TeamPopoverContent</div>),
-}));
-
-jest.mock('./TeamPopoverTitle.component', () => ({
-  TeamPopoverTitle: jest
-    .fn()
-    .mockImplementation(() => <div>TeamPopoverTitle</div>),
-}));
-
 describe('UserPopOverCard Component', () => {
   afterEach(() => {
     mockStoreState.userProfilePics = {};

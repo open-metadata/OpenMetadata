@@ -11,16 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { INCIDENT_TASK_TYPES } from '../../constants/Task.constant';
-import { getRelativeTime } from '../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import observabilityRouterClassBase from '../../utils/ObservabilityRouterClassBase';
 import { TaskCommentMention } from '../../utils/tasks/TaskMentions.utils';
 import { getTaskDetailPath } from '../../utils/TaskUtils';
-import ProfilePicture from '../common/ProfilePicture/ProfilePicture';
+import { NotificationRow } from './NotificationRow';
 
 export const TaskMentionCard = ({
   mention,
@@ -36,19 +34,13 @@ export const TaskMentionCard = ({
 
   return (
     <Link data-testid="task-mention-notification" to={path}>
-      <Box align="start" gap={3}>
-        <ProfilePicture name={comment.author.name ?? ''} width="32" />
-        <Box direction="col" gap={1}>
-          <Typography size="text-sm">
-            <strong>{authorName}</strong>{' '}
-            {t('message.mentioned-you-on-the-lowercase')}{' '}
-            {t('label.task-lowercase')} {getEntityName(task.about) || task.name}
-          </Typography>
-          <Typography color="secondary" size="text-xs">
-            {getRelativeTime(comment.createdAt)}
-          </Typography>
-        </Box>
-      </Box>
+      <NotificationRow
+        actorName={comment.author.name ?? ''}
+        timestamp={comment.createdAt}>
+        <strong>{authorName}</strong>{' '}
+        {t('message.mentioned-you-on-the-lowercase')}{' '}
+        {t('label.task-lowercase')} {getEntityName(task.about) || task.name}
+      </NotificationRow>
     </Link>
   );
 };

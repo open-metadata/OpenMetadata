@@ -21,9 +21,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
+import {
+  INITIAL_PAGING_VALUE,
+  PAGING_URL_PARAMS,
+} from '../../../constants/constants';
 import { DEFAULT_SORT_ORDER } from '../../../constants/profiler.constant';
-import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DataQualityPageTabs } from '../../../enums/DataQuality.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { ResourcePermission } from '../../../generated/entity/policies/accessControl/resourcePermission';
@@ -35,7 +37,6 @@ import {
   ListTestCaseParamsBySearch,
 } from '../../../rest/testAPI';
 import { getTestCaseListFilterParams } from '../../../utils/DataQuality/DataQualityPureUtils';
-import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import { TestCaseSearchParams } from '../DataQuality.interface';
@@ -49,7 +50,6 @@ export interface UseTestCaseListProps {
   form?: TestCaseFilterForm;
   getInitialOptions: (key: string, isLengthCheck?: boolean) => void;
   tab: DataQualityPageTabs;
-  testCasePermission: OperationPermission;
   currentPage: number;
   pageSize: number;
   paging: UsePagingInterface['paging'];
@@ -58,16 +58,6 @@ export interface UseTestCaseListProps {
   handlePagingChange: UsePagingInterface['handlePagingChange'];
   showPagination: boolean;
 }
-
-// usePaging keeps these in the query string that `params` is parsed from. A paging action sets
-// the page in state first and in the URL in a later (transition) render, so the fetch reads the
-// page from `currentPage` and `pageSize` and must not refetch again when the URL catches up.
-const PAGING_URL_PARAMS = [
-  'currentPage',
-  'pageSize',
-  'cursorType',
-  'cursorValue',
-];
 
 /**
  * Owns the DATA concern: the test-case rows, their loading flag, the sort
@@ -84,7 +74,6 @@ export const useTestCaseList = ({
   form,
   getInitialOptions,
   tab,
-  testCasePermission,
   currentPage,
   pageSize,
   paging,
@@ -253,15 +242,13 @@ export const useTestCaseList = ({
   );
 
   useEffect(() => {
-    if (
-      getDerivedPermissionFlags(testCasePermission).canViewBasic &&
-      tab === DataQualityPageTabs.TEST_CASES
-    ) {
+    // No /permissions pre-check: the list API decides which test cases the caller may read.
+    if (tab === DataQualityPageTabs.TEST_CASES) {
       getTestCasesRef.current();
     } else {
       setIsLoading(false);
     }
-  }, [tab, testCasePermission, pageSize, filterParamsKey, currentPage]);
+  }, [tab, pageSize, filterParamsKey, currentPage]);
 
   const pagingData = useMemo(
     () => ({

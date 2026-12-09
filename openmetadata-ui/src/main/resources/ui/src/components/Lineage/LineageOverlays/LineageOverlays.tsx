@@ -28,6 +28,7 @@ import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
 import { SourceType } from '../../../interface/source.interface';
 import { getModalBodyText } from '../../../utils/EntityLineageEdgeUtils';
+import { getEntityName } from '../../../utils/EntityNameUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import EdgeInfoDrawer from '../../Entity/EntityInfoDrawer/EdgeInfoDrawer.component';
 import AddPipeLineModal from '../../Entity/EntityLineage/AppPipelineModel/AddPipeLineModal';
@@ -78,6 +79,7 @@ const LineageDrawerOverlay = ({
   onEdgeDetailsUpdate,
   onEntityUpdate,
 }: LineageDrawerOverlayProps) => {
+  const { t } = useTranslation();
   const { canEditLineage, closeDrawer, openAddEdgeModal, openDeleteModal } =
     useLineageStore(
       useShallow((state) => ({
@@ -111,6 +113,9 @@ const LineageDrawerOverlay = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={
+        selectedNode ? getEntityName(selectedNode) : t('label.edge-information')
+      }
       className="tw:z-999"
       data-testid="lineage-entity-panel"
       dialogClassName="tw:gap-0 tw:items-stretch tw:min-h-0 tw:overflow-hidden tw:p-0 lineage-entity-panel"

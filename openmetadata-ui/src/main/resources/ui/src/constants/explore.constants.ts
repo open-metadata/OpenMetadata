@@ -159,8 +159,8 @@ export const SORT_ORDER_OPTIONS: Record<string, SortOrderOption[]> = {
 };
 
 export const COMMON_FILTERS_FOR_DIFFERENT_TABS = [
-  'owner.displayName',
-  'tags.tagFQN',
+  EntityFields.OWNERS,
+  EntityFields.TAG,
 ];
 
 export const FAILED_TO_FIND_INDEX_ERROR = 'Failed to to find index';

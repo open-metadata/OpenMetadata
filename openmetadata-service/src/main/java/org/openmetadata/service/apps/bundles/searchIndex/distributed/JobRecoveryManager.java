@@ -156,7 +156,7 @@ public class JobRecoveryManager {
       }
 
       // Check if the blocking job is actually orphaned
-      if (isJobOrphaned(blockingJob)) {
+      if (isJobOrphaned(blockingJob, System.currentTimeMillis())) {
         LOG.warn(
             "Found orphaned blocking job {}, attempting recovery before allowing new job",
             blockingJob.getId());
@@ -240,17 +240,18 @@ public class JobRecoveryManager {
                 IndexJobStatus.STOPPING),
             10);
 
-    return runningJobs.stream().filter(this::isJobOrphaned).toList();
+    long now = System.currentTimeMillis();
+    return runningJobs.stream().filter(job -> isJobOrphaned(job, now)).toList();
   }
 
   /**
    * Check if a job is orphaned (no active lock holder or lock expired).
    *
    * @param job The job to check
+   * @param now The current time in epoch milliseconds
    * @return true if the job is orphaned
    */
-  private boolean isJobOrphaned(SearchIndexJob job) {
-    long now = System.currentTimeMillis();
+  private boolean isJobOrphaned(SearchIndexJob job, long now) {
     boolean orphaned;
 
     // Primary check: is job.updatedAt recent? Partition workers touch this every 2 min

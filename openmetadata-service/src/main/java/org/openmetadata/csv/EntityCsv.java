@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.ENTITY_TYPE_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.FIELD_SEPARATOR;
+import static org.openmetadata.csv.CsvUtil.INTERNAL_ARRAY_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.fieldToColumns;
 import static org.openmetadata.csv.CsvUtil.fieldToEntities;
 import static org.openmetadata.csv.CsvUtil.fieldToExtensionStrings;
@@ -44,6 +45,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -152,6 +154,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   public static final String ENTITY_PENDING_APPROVAL = "Pending approval";
   private static final String NAME_PATTERN_VALIDATION_PREFIX = "name must match ";
   private static final String EMAIL_FORMAT_VALIDATION = "email must be a well-formed email address";
+  private static final BigDecimal LONG_MIN = BigDecimal.valueOf(Long.MIN_VALUE);
+  private static final BigDecimal LONG_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
 
   // Additional fields for export/import with multiple entity types
   public static final String FIELD_ENTITY_TYPE = "entityType";
@@ -762,11 +766,15 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
                 propertyConfig);
         case "timeInterval" -> fieldValue =
             parseTimeInterval(printer, csvRecord, fieldNumber, fieldName, fieldValue);
-        case "number", "integer", "timestamp" -> fieldValue =
+        case "number" -> fieldValue =
+            parseNumberField(csvRecord, fieldNumber, fieldName, customPropertyType, fieldValue);
+        case "integer", "timestamp" -> fieldValue =
             parseLongField(
                 printer, csvRecord, fieldNumber, fieldName, customPropertyType, fieldValue);
         case "table-cp" -> fieldValue =
             parseTableType(printer, csvRecord, fieldNumber, fieldName, fieldValue, propertyConfig);
+        case "hyperlink-cp" -> fieldValue =
+            parseHyperlink(csvRecord, fieldNumber, fieldName, fieldValue.toString());
 
         default -> {}
       }
@@ -886,6 +894,50 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return timestampMap;
   }
 
+  private Object parseNumberField(
+      CSVRecord csvRecord,
+      int fieldNumber,
+      String fieldName,
+      String customPropertyType,
+      Object fieldValue) {
+    String rawValue = fieldValue.toString();
+    Number parsed = null;
+    try {
+      // BigDecimal validates standard decimal syntax so Double.parseDouble cannot accept NaN,
+      // Infinity, hex floats, whitespace, or Java type suffixes like "1.5d".
+      BigDecimal decimal = new BigDecimal(rawValue);
+      parsed = toNumericValue(rawValue, decimal);
+    } catch (NumberFormatException e) {
+      LOG.debug("Failed to parse '{}' as {}: {}", rawValue, customPropertyType, e.getMessage());
+    }
+    if (parsed == null) {
+      deferredFailure(
+          csvRecord,
+          invalidCustomPropertyValue(fieldNumber, fieldName, customPropertyType, rawValue));
+    }
+    return parsed;
+  }
+
+  private static Number toNumericValue(String rawValue, BigDecimal decimal) {
+    Number parsed = null;
+    boolean isIntegerLiteral =
+        rawValue.indexOf('.') < 0 && rawValue.indexOf('e') < 0 && rawValue.indexOf('E') < 0;
+    if (isIntegerLiteral && decimal.compareTo(LONG_MIN) >= 0 && decimal.compareTo(LONG_MAX) <= 0) {
+      long value = decimal.longValueExact();
+      if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
+        parsed = (int) value;
+      } else {
+        parsed = value;
+      }
+    } else {
+      double value = Double.parseDouble(rawValue);
+      if (Double.isFinite(value)) {
+        parsed = value;
+      }
+    }
+    return parsed;
+  }
+
   private Object parseLongField(
       CSVPrinter printer,
       CSVRecord csvRecord,
@@ -964,6 +1016,37 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           invalidCustomPropertyValue(fieldNumber, fieldName, customPropertyType, e.getMessage()));
     }
     return enumKeys.isEmpty() ? null : enumKeys;
+  }
+
+  /**
+   * A hyperlink is its URL, then optionally {@code |} and its display text
+   * (ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text). A URL cannot hold
+   * a raw {@code |}, so the first one ends it, and the display text may contain more. The URL must
+   * use http or https, as the API requires.
+   */
+  private Map<String, String> parseHyperlink(
+      CSVRecord csvRecord, int fieldNumber, String fieldName, String fieldValue) {
+    int separator = fieldValue.indexOf(INTERNAL_ARRAY_SEPARATOR);
+    String url = (separator < 0 ? fieldValue : fieldValue.substring(0, separator)).trim();
+    String displayText = separator < 0 ? "" : fieldValue.substring(separator + 1);
+    Map<String, String> hyperlink = null;
+    try {
+      if (url.isEmpty()) {
+        throw new IllegalArgumentException("a hyperlink needs a URL");
+      }
+      EntityRepository.validateHyperlinkUrl(JsonUtils.valueToTree(Map.of("url", url)), fieldName);
+      hyperlink = new LinkedHashMap<>();
+      hyperlink.put("url", url);
+      if (!displayText.isBlank()) {
+        hyperlink.put("displayText", displayText);
+      }
+    } catch (IllegalArgumentException e) {
+      deferredFailure(
+          csvRecord,
+          invalidCustomPropertyValue(
+              fieldNumber, fieldName, "hyperlink-cp", fieldValue + " (" + e.getMessage() + ")"));
+    }
+    return hyperlink;
   }
 
   private void validateAndUpdateExtension(

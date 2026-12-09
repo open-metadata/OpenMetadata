@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,25 +12,36 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.service.Entity;
 
 /**
@@ -40,6 +52,8 @@ import org.openmetadata.service.Entity;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class PolicyEnforcementIT {
+
+  private static final String PERSONAL_TAG = "PersonalData.Personal";
 
   @Test
   void aDisabledPolicyGrantsNothing(TestNamespace ns) {
@@ -136,6 +150,143 @@ public class PolicyEnforcementIT {
     assertThrows(
         ForbiddenException.class,
         () -> clientFor(namesake).glossaries().patch(glossary.getId(), renameTo("By namesake")));
+  }
+
+  /**
+   * A ViewAll deny where `!isOwner()`: the user reads the owned service, database, schema and
+   * table, finds each child in its parent's children list as the page lists it, and is refused the
+   * other chain, including the children list under its service. This is the deny form of "ViewAll
+   * only for owners"; OrganizationPolicy grants every user ViewAll, so a conditional allow alone
+   * cannot be isolated on a shared server. The owner is set on every level the IT reads, table
+   * included, since owner inheritance differs by entity type.
+   */
+  @Test
+  void aViewAllDenyUnlessOwnerHidesEveryOtherServiceAndItsChildren(TestNamespace ns) {
+    User user = createUser(ns, "viewowned", viewOnlyWhereRole(ns, "viewOwned", "isOwner()"), null);
+    ServiceHierarchy owned = createServiceHierarchy(ns);
+    ServiceHierarchy other = createServiceHierarchy(ns);
+    markEveryLevel(
+        owned, addPatch("/owners", List.of(Map.of("id", user.getId(), "type", Entity.USER))));
+
+    assertViewOnlyThe(clientFor(user), owned, other);
+  }
+
+  /** Same as the owner case, with the condition on a tag set on every level. */
+  @Test
+  void aViewAllDenyUnlessTaggedHidesEveryOtherServiceAndItsChildren(TestNamespace ns) {
+    User user =
+        createUser(
+            ns,
+            "viewtagged",
+            viewOnlyWhereRole(ns, "viewTagged", "matchAnyTag('" + PERSONAL_TAG + "')"),
+            null);
+    ServiceHierarchy tagged = createServiceHierarchy(ns);
+    ServiceHierarchy other = createServiceHierarchy(ns);
+    markEveryLevel(
+        tagged,
+        addPatch(
+            "/tags",
+            List.of(
+                new TagLabel()
+                    .withTagFQN(PERSONAL_TAG)
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL)
+                    .withState(TagLabel.State.CONFIRMED))));
+
+    assertViewOnlyThe(clientFor(user), tagged, other);
+  }
+
+  private record ServiceHierarchy(
+      DatabaseService service, Database database, DatabaseSchema schema, Table table) {}
+
+  private static ServiceHierarchy createServiceHierarchy(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    Database database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
+    DatabaseSchema schema = DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName());
+    return new ServiceHierarchy(
+        service,
+        database,
+        schema,
+        TableTestFactory.createSimple(ns, schema.getFullyQualifiedName()));
+  }
+
+  private static void markEveryLevel(ServiceHierarchy hierarchy, JsonNode patch) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin.databaseServices().patch(hierarchy.service().getId(), patch);
+    admin.databases().patch(hierarchy.database().getId(), patch);
+    admin.databaseSchemas().patch(hierarchy.schema().getId(), patch);
+    admin.tables().patch(hierarchy.table().getId(), patch);
+  }
+
+  private static void assertViewOnlyThe(
+      OpenMetadataClient asUser, ServiceHierarchy visible, ServiceHierarchy hidden) {
+    assertDoesNotThrow(() -> asUser.databaseServices().get(visible.service().getId()));
+    assertDoesNotThrow(() -> asUser.databases().get(visible.database().getId()));
+    assertDoesNotThrow(() -> asUser.databaseSchemas().get(visible.schema().getId()));
+    assertListsChildren(visible, asUser);
+    assertThrows(
+        ForbiddenException.class, () -> asUser.databaseServices().get(hidden.service().getId()));
+    assertThrows(ForbiddenException.class, () -> asUser.databases().get(hidden.database().getId()));
+    assertThrows(
+        ForbiddenException.class, () -> asUser.databaseSchemas().get(hidden.schema().getId()));
+    assertThrows(ForbiddenException.class, () -> asUser.tables().get(hidden.table().getId()));
+    ListParams byHiddenService =
+        new ListParams().setService(hidden.service().getFullyQualifiedName());
+    assertThrows(ForbiddenException.class, () -> asUser.databases().list(byHiddenService));
+  }
+
+  /** Each level's children tab lists the next level by its parent, as the pages request it. */
+  private static void assertListsChildren(ServiceHierarchy visible, OpenMetadataClient asUser) {
+    ListParams byService =
+        new ListParams().setService(visible.service().getFullyQualifiedName()).setLimit(10);
+    ListParams byDatabase =
+        new ListParams().setDatabase(visible.database().getFullyQualifiedName()).setLimit(10);
+    ListParams bySchema =
+        new ListParams().setDatabaseSchema(visible.schema().getFullyQualifiedName()).setLimit(10);
+    assertEquals(
+        List.of(visible.database().getId()), idsOf(asUser.databases().list(byService).getData()));
+    assertEquals(
+        List.of(visible.schema().getId()),
+        idsOf(asUser.databaseSchemas().list(byDatabase).getData()));
+    assertEquals(List.of(visible.table().getId()), idsOf(asUser.tables().list(bySchema).getData()));
+  }
+
+  private static List<UUID> idsOf(List<? extends EntityInterface<?>> entities) {
+    return entities.stream().map(EntityInterface::getId).toList();
+  }
+
+  private static Role viewOnlyWhereRole(TestNamespace ns, String name, String condition) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule denyElsewhere =
+        new Rule()
+            .withName(name + "Rule")
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("!" + condition);
+    Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.prefix(name + "Policy"))
+                        .withDescription("Hides what the condition does not match")
+                        .withRules(List.of(denyElsewhere))));
+    return ns.trackRoot(
+        Entity.ROLE,
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix(name + "Role"))
+                    .withDescription("Role carrying " + name + "Policy")
+                    .withPolicies(List.of(policy.getFullyQualifiedName()))));
+  }
+
+  private static JsonNode addPatch(String path, Object value) {
+    return JsonUtils.valueToTree(List.of(Map.of("op", "add", "path", path, "value", value)));
   }
 
   private static Rule allowRule(String name, MetadataOperation operation) {

@@ -138,6 +138,12 @@ class SamplerInterface(ABC):
         )
 
     @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Any:
+        """Connection that can be shared across entities of one service and passed back to
+        `create(connection=...)`; None when the sampler cannot share one."""
+        return None
+
+    @classmethod
     def is_skippable_sampling_error(cls, exc: Exception) -> bool:
         """Whether sampling can skip this error and continue with the next entity."""
         return False

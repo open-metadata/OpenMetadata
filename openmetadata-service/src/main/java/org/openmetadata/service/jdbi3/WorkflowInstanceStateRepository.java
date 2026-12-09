@@ -173,11 +173,11 @@ public class WorkflowInstanceStateRepository
             timeSeriesDao.getById(workflowInstanceStateId), WorkflowInstanceState.class);
 
     Stage stage = workflowInstanceState.getStage();
-    stage.getTasks().add(taskId);
-
-    workflowInstanceState.setStage(stage);
-
-    getTimeSeriesDao().update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);
+    if (!stage.getTasks().contains(taskId)) {
+      stage.getTasks().add(taskId);
+      getTimeSeriesDao()
+          .update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);
+    }
   }
 
   /**

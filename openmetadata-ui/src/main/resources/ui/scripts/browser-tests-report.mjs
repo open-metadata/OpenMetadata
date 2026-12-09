@@ -97,17 +97,46 @@ const unescape = (text) =>
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, '&');
 
-/** Totals and failed test names from a JUnit report. */
+const ANSI = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g');
+
+/** The first lines of a failure, without colour codes. */
+const firstLines = (text, max = 20) => {
+  const lines = unescape(text).replace(ANSI, '').trim().split('\n');
+
+  return lines.length > max
+    ? [...lines.slice(0, max), `… ${lines.length - max} more lines`].join('\n')
+    : lines.join('\n');
+};
+
+/** Totals, and each failed test with its file and error, from a JUnit report. */
 export const junitResults = (xml) => {
   const count = (name) =>
     [...xml.matchAll(new RegExp(`<testsuite [^>]*\\b${name}="(\\d+)"`, 'g'))]
       .map((m) => Number(m[1]))
       .reduce((sum, n) => sum + n, 0);
   const failed = [
-    ...xml.matchAll(
-      /<testcase [^>]*classname="([^"]*)"[^>]*name="([^"]*)"[^>]*>\s*<failure/g
-    ),
-  ].map((m) => unescape(`${m[1]} › ${m[2]}`));
+    ...xml.matchAll(/<testcase ([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g),
+  ].flatMap(([, attrs, body = '']) => {
+    const failure = body.match(
+      /<(failure|error)([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/
+    );
+    if (!failure) {
+      return [];
+    }
+    const attr = (text, name) =>
+      text.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? '';
+    const [, , failureAttrs, detail = ''] = failure;
+
+    return [
+      {
+        file: unescape(attr(attrs, 'classname')),
+        name: unescape(attr(attrs, 'name')),
+        error: firstLines(
+          detail.trim() ? detail : attr(failureAttrs, 'message')
+        ),
+      },
+    ];
+  });
 
   return {
     tests: count('tests'),
@@ -116,6 +145,10 @@ export const junitResults = (xml) => {
     failed,
   };
 };
+
+/** Text safe inside the summary's HTML. */
+const html = (text) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const pct = (covered, total) =>
   total ? `${Math.round((covered / total) * 100)}%` : 'n/a';
@@ -137,14 +170,26 @@ export const renderComment = ({ selection, results, rows }) => {
       ''
     );
     if (results.failed.length) {
-      out.push(
-        '<details open><summary>Failed tests</summary>',
-        '',
-        ...results.failed.slice(0, 30).map((name) => `- ${name}`),
-        '',
-        '</details>',
-        ''
-      );
+      out.push('#### Failed tests', '');
+      for (const { file, name, error } of results.failed.slice(0, 30)) {
+        out.push(
+          `<details open><summary><b>${html(
+            file.split('/').pop()
+          )}</b> › ${html(name)}</summary>`,
+          '',
+          `\`${file}\``,
+          '',
+          '```',
+          error,
+          '```',
+          '',
+          '</details>',
+          ''
+        );
+      }
+      if (results.failed.length > 30) {
+        out.push(`…and ${results.failed.length - 30} more failed tests.`, '');
+      }
     }
   }
 
@@ -195,18 +240,15 @@ const main = () => {
   const read = (file, fallback) =>
     file && existsSync(file) ? readFileSync(file, 'utf8') : fallback;
 
-  const diff = execFileSync(
-    'git',
-    [
-      'diff',
-      '-U0',
-      '--diff-filter=AM',
-      `${option('--base')}...HEAD`,
-      '--',
-      '.',
-    ],
-    { encoding: 'utf8', maxBuffer: 1 << 26 }
-  );
+  // Runs on main have no pull request to diff: report results only.
+  const base = option('--base');
+  const diff = base
+    ? execFileSync(
+        'git',
+        ['diff', '-U0', '--diff-filter=AM', `${base}...HEAD`, '--', '.'],
+        { encoding: 'utf8', maxBuffer: 1 << 26 }
+      )
+    : '';
   const selection = JSON.parse(
     read(option('--selection'), '{"mode":"all","reason":"full run"}')
   );

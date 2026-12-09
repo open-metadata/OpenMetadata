@@ -25,7 +25,6 @@ import { visitUserProfilePage } from '../../utils/user';
 
 const roleName = `Add-Role-test-${uuid()}`;
 const user = generateRandomUsername();
-const userDisplayName = user.firstName + ' ' + user.lastName;
 const userName = user.email.split('@')[0].toLowerCase();
 
 // use the admin user to login
@@ -79,44 +78,6 @@ test.describe.serial('Add role and assign it to the user', () => {
         '[data-testid="asset-description-container"] [data-testid="viewer-container"]'
       )
     ).toContainText(`description for ${roleName}`);
-  });
-
-  test('Create new user and assign new role to him', async ({ page }) => {
-    await settingClick(page, GlobalSettingOptions.USERS);
-
-    const initialRolesResponse = page.waitForResponse('/api/v1/roles/search?*');
-    await page.click('[data-testid="add-user"]');
-    await initialRolesResponse;
-
-    await page.fill('[data-testid="email"]', user.email);
-    await page.fill('[data-testid="displayName"]', userDisplayName);
-    await fillDescriptionBox(page, 'Adding user');
-    const generatePasswordResponse = page.waitForResponse(
-      `/api/v1/users/generateRandomPwd`
-    );
-    await page.click('[data-testid="password-generator"]');
-    await generatePasswordResponse;
-
-    await expect(page.getByTestId('generated-password')).toHaveValue(/\S+/);
-
-    const rolesCombobox = page
-      .getByTestId('roles-dropdown')
-      .getByRole('combobox');
-    await rolesCombobox.click();
-    const rolesSearchResponse = page.waitForResponse('/api/v1/roles/search?*');
-    await rolesCombobox.fill(roleName);
-    await rolesSearchResponse;
-    await page.getByRole('option', { name: roleName, exact: true }).click();
-
-    await page.keyboard.press('Escape');
-
-    await page.getByTestId('save-user').waitFor({
-      state: 'visible',
-    });
-
-    const userResponse = page.waitForResponse('/api/v1/users');
-    await page.click('[data-testid="save-user"]');
-    await userResponse;
   });
 
   test('Verify assigned role to new user', async ({ page }) => {

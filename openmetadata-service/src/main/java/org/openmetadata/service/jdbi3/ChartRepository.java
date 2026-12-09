@@ -85,7 +85,11 @@ public class ChartRepository extends EntityRepository<Chart> {
         (DashboardService) getCachedParentOrLoad(chart.getService(), "", Include.ALL);
     chart.setService(dashboardService.getEntityReference());
     chart.setServiceType(dashboardService.getServiceType());
-    chart.setDashboards(EntityUtil.getEntityReferences(chart.getDashboards(), Include.NON_DELETED));
+    // A chart that names no dashboards keeps null, so an update can tell it from an empty list.
+    if (chart.getDashboards() != null) {
+      chart.setDashboards(
+          EntityUtil.getEntityReferences(chart.getDashboards(), Include.NON_DELETED));
+    }
   }
 
   @Override
@@ -108,7 +112,10 @@ public class ChartRepository extends EntityRepository<Chart> {
     if (entities.isEmpty()) return;
     List<UUID> ids = entities.stream().map(Chart::getId).toList();
     deleteToMany(ids, entityType, Relationship.CONTAINS, null);
-    deleteToMany(ids, Entity.CHART, Relationship.HAS, Entity.DASHBOARD);
+    // Dashboards own their links to charts: only a chart that names its dashboards replaces them.
+    List<UUID> namingDashboards =
+        entities.stream().filter(chart -> chart.getDashboards() != null).map(Chart::getId).toList();
+    deleteToMany(namingDashboards, Entity.CHART, Relationship.HAS, Entity.DASHBOARD);
   }
 
   @Override
@@ -244,14 +251,28 @@ public class ChartRepository extends EntityRepository<Chart> {
                   false,
                   EntityUtil.objectMatch,
                   false));
-      compareAndUpdate(
-          "dashboards",
-          () ->
-              update(
-                  Entity.DASHBOARD,
-                  "dashboards",
-                  listOrEmpty(updated.getDashboards()),
-                  listOrEmpty(original.getDashboards())));
+      compareAndUpdate("dashboards", this::updateDashboards);
+    }
+
+    private void updateDashboards() {
+      if (keepsStoredDashboards()) {
+        updated.setDashboards(original.getDashboards());
+      } else {
+        update(
+            Entity.DASHBOARD,
+            "dashboards",
+            listOrEmpty(updated.getDashboards()),
+            listOrEmpty(original.getDashboards()));
+      }
+    }
+
+    /**
+     * A PUT that names no dashboards leaves the chart's links alone. Connectors send charts before
+     * the dashboards that hold them and never list those dashboards, so the dashboards own the link.
+     * ADR:2026-12-02-a-chart-put-that-names-no-dashboards-keeps-its-dashboard-links
+     */
+    private boolean keepsStoredDashboards() {
+      return operation.isPut() && updated.getDashboards() == null;
     }
 
     private void update(

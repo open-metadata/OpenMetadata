@@ -225,6 +225,52 @@ describe('ExplorePageV1', () => {
     );
   });
 
+  it.each([
+    ['owner', 'ownerDisplayName', 'admin', SearchIndex.TOPIC, true],
+    ['tag', 'tags.tagFQN', 'PII.Sensitive', SearchIndex.TOPIC, true],
+    // The column index has no ownerDisplayName and the Columns tab offers no owner filter
+    ['owner', 'ownerDisplayName', 'admin', SearchIndex.COLUMN, false],
+  ])(
+    'carries the %s quick filter to the %s tab: %s',
+    async (_name, termKey, value, targetIndex, isCarried) => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      mockLocation.search = `?quickFilter=${encodeURIComponent(
+        JSON.stringify({
+          query: {
+            bool: {
+              must: [{ bool: { should: [{ term: { [termKey]: value } }] } }],
+            },
+          },
+        })
+      )}`;
+
+      let changeSearchIndex: ((searchIndex: SearchIndex) => void) | undefined;
+      (ExploreV1 as jest.Mock).mockImplementation(
+        ({
+          onChangeSearchIndex,
+        }: {
+          onChangeSearchIndex: (searchIndex: SearchIndex) => void;
+        }) => {
+          changeSearchIndex = onChangeSearchIndex;
+
+          return <p>ExploreV1</p>;
+        }
+      );
+
+      render(<ExplorePageV1 {...mockProps} />);
+      await screen.findByText('ExploreV1');
+
+      act(() => {
+        changeSearchIndex?.(targetIndex);
+      });
+
+      const search = decodeURIComponent(mockNavigate.mock.calls.at(-1)[0]);
+
+      expect(search.includes(`"${termKey}":"${value}"`)).toBe(isCarried);
+    }
+  );
+
   it('navigates with a pathname built from the route tab, not the current router location, when a quick filter changes', async () => {
     // Regression guard for the bug this fix addresses: a stale/unrelated
     // router location must not leak into the pathname a filter-change

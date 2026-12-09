@@ -140,7 +140,7 @@ other engines, and lanes the workflow doesn't run (the Redis workflow has no rdf
 Copy the exact line from `make java_affected` when you can. The general shape:
 
 ```bash
-mvn -B verify -pl :openmetadata-integration-tests -am -Dspring-boot.repackage.skip=true \
+mvn -B verify -pl :openmetadata-integration-tests -am -DskipBootJar=true \
   -Pmysql-elasticsearch -DintegrationTests.lane=parallel -Dit.test=TableResourceIT \
   -Dfailsafe.failIfNoSpecifiedTests=false -Dtest=NoUnitTestsInThisRun -Dsurefire.failIfNoSpecifiedTests=false
 ```

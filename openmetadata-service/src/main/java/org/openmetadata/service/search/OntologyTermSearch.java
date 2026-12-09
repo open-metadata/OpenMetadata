@@ -42,7 +42,7 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyBindingRules;
 import org.openmetadata.service.ontology.OntologyReleaseReader;
 import org.openmetadata.service.search.indexes.OntologyTermIndex;
-import org.openmetadata.service.search.security.PrivateSearchFields;
+import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -234,7 +234,7 @@ public final class OntologyTermSearch {
     final var names = boundAssetNames(concepts.keySet());
     concepts.forEach(
         (id, source) -> {
-          final var assets = source.putArray(PrivateSearchFields.BOUND_ASSETS);
+          final var assets = source.putArray(FieldVisibility.BOUND_ASSETS_FIELD);
           names.getOrDefault(id, Set.of()).forEach(assets::add);
         });
     return Response.fromResponse(response).entity(JsonUtils.pojoToJson(result)).build();

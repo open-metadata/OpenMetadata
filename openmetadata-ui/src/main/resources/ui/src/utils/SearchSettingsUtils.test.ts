@@ -97,6 +97,10 @@ describe('SearchSettingsUtils', () => {
               fields: ['name.ngram'],
             },
             {
+              name: 'prefixName',
+              fields: ['displayName', 'name'],
+            },
+            {
               name: 'structuralContext',
               fields: ['fullyQualifiedName'],
             },
@@ -133,6 +137,7 @@ describe('SearchSettingsUtils', () => {
       ['displayName', 'name', 'fullyQualifiedName'],
       ['displayName', 'name', 'fullyQualifiedName'],
       ['displayName.ngram', 'name.ngram'],
+      ['displayName', 'name'],
       ['columns.name'],
       ['description', 'columns.description'],
     ]);

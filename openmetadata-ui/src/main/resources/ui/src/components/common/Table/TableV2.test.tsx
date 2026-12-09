@@ -301,6 +301,94 @@ describe('TableV2 tree regressions', () => {
   });
 });
 
+// Issue #39153. The parity suite covers the real header; these cover the
+// expanded tree, the Set branch and the preserveSelectedRowKeys merge.
+describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
+  it('excludes disabled rows even with a tree expanded', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={columns}
+        dataSource={[parent, sibling]}
+        expandable={{}}
+        pagination={false}
+        rowKey="id"
+        rowSelection={{
+          getCheckboxProps: (record: TreeRow) => ({
+            disabled: record.id === 'child',
+          }),
+          onChange,
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getAllByTestId('expand-icon')[0]);
+    fireEvent.click(screen.getByTestId('select-all-visible-rows'));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      ['parent', 'sibling'],
+      [
+        expect.objectContaining({ id: 'parent' }),
+        expect.objectContaining({ id: 'sibling' }),
+      ],
+      { type: 'multiple' }
+    );
+  });
+
+  it('filters a Set selection that contains a disabled id', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={columns}
+        dataSource={[parent, sibling]}
+        pagination={false}
+        rowKey="id"
+        rowSelection={{
+          getCheckboxProps: (record: TreeRow) => ({
+            disabled: record.id === 'parent',
+          }),
+          onChange,
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('select-row-parent'));
+
+    expect(onChange).toHaveBeenLastCalledWith([], [], { type: 'multiple' });
+  });
+
+  it('keeps an already-selected disabled row through select-all with preserveSelectedRowKeys', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={columns}
+        dataSource={[parent, sibling]}
+        pagination={false}
+        rowKey="id"
+        rowSelection={{
+          getCheckboxProps: (record: TreeRow) => ({
+            disabled: record.id === 'parent',
+          }),
+          onChange,
+          preserveSelectedRowKeys: true,
+          selectedRowKeys: ['parent'],
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('select-all-visible-rows'));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      ['parent', 'sibling'],
+      [
+        expect.objectContaining({ id: 'parent' }),
+        expect.objectContaining({ id: 'sibling' }),
+      ],
+      { type: 'multiple' }
+    );
+  });
+});
+
 describe('TableV2 extension props', () => {
   it('hands the customize control to a custom toolbar instead of the default row', () => {
     render(

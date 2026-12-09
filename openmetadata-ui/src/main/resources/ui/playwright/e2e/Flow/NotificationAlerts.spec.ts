@@ -13,6 +13,7 @@
 
 import { Page } from '@playwright/test';
 import { Status } from '../../../src/generated/events/testDestinationStatus';
+import { migratedTo } from '../../constant/migration';
 import { Domain } from '../../support/domain/Domain';
 import { DashboardClass } from '../../support/entity/DashboardClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -160,277 +161,293 @@ test.afterAll('Cleanup', async ({ browser }) => {
  * @description Creates an alert with a single filter and verifies alert details; edits by adding filters and destinations,
  * then deletes the alert.
  */
-test('Single Filter Alert', async ({ page }) => {
-  test.slow();
-  const ALERT_NAME = generateAlertName();
-  await visitNotificationAlertPage(page);
-
-  /**
-   * Step: Create alert
-   * @description Creates an alert under All source with a single filter and captures details.
-   */
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createAlert({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-      user: user1,
-    });
-  });
-
-  /**
-   * Step: Verify alert details
-   * @description Navigates to alert details and verifies created configuration.
-   */
-  await test.step('Check created alert details', async () => {
+test(
+  'Single Filter Alert',
+  migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+  async ({ page }) => {
+    test.slow();
+    const ALERT_NAME = generateAlertName();
     await visitNotificationAlertPage(page);
-    await visitAlertDetailsPage(page, data.alertDetails);
 
-    // Verify alert details
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
-
-  /**
-   * Step: Edit alert (add filters and destinations)
-   * @description Adds multiple filters and internal destinations; saves and verifies updated alert.
-   */
-  await test.step('Edit alert by adding multiple filters and internal destinations', async () => {
-    await editSingleFilterAlert({
-      page,
-      sourceName: SOURCE_NAME_2,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_2,
-      user1,
-      user2,
-      domain,
-      dashboard,
-      alertDetails: data.alertDetails,
+    /**
+     * Step: Create alert
+     * @description Creates an alert under All source with a single filter and captures details.
+     */
+    await test.step('Create alert', async () => {
+      data.alertDetails = await createAlert({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: SOURCE_NAME_1,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_1,
+        user: user1,
+      });
     });
 
-    // Click save
-    const updateAlert = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/events/subscriptions') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-    await updateAlert.then(async (response) => {
-      data.alertDetails = await response.json();
+    /**
+     * Step: Verify alert details
+     * @description Navigates to alert details and verifies created configuration.
+     */
+    await test.step('Check created alert details', async () => {
+      await visitNotificationAlertPage(page);
+      await visitAlertDetailsPage(page, data.alertDetails);
 
-      test.expect(response.status()).toEqual(200);
+      // Verify alert details
+      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
     });
 
-    // Wait for UI to update after API response
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.getByTestId('alert-details-container')).toBeVisible();
+    /**
+     * Step: Edit alert (add filters and destinations)
+     * @description Adds multiple filters and internal destinations; saves and verifies updated alert.
+     */
+    await test.step('Edit alert by adding multiple filters and internal destinations', async () => {
+      await editSingleFilterAlert({
+        page,
+        sourceName: SOURCE_NAME_2,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_2,
+        user1,
+        user2,
+        domain,
+        dashboard,
+        alertDetails: data.alertDetails,
+      });
 
-    // Verify the edited alert changes
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
+      // Click save
+      const updateAlert = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.url().includes('/api/v1/events/subscriptions') &&
+          response.request().method() === 'PATCH',
+        200
+      );
+      await page.click('[data-testid="save-button"]');
+      await updateAlert.then(async (response) => {
+        data.alertDetails = await response.json();
 
-  /**
-   * Step: Delete alert
-   * @description Deletes the created alert and confirms cleanup.
-   */
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails);
-  });
-});
+        test.expect(response.status()).toEqual(200);
+      });
+
+      // Wait for UI to update after API response
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.getByTestId('alert-details-container')).toBeVisible();
+
+      // Verify the edited alert changes
+      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+    });
+
+    /**
+     * Step: Delete alert
+     * @description Deletes the created alert and confirms cleanup.
+     */
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails);
+    });
+  }
+);
 
 /**
  * Multiple Filters Alert
  * @description Creates an alert with multiple filters and destinations; edits by removing filters/destinations,
  * verifies changes, then deletes the alert.
  */
-test('Multiple Filters Alert', async ({ page }) => {
-  test.slow();
-  const ALERT_NAME = generateAlertName();
-  await visitNotificationAlertPage(page);
+test(
+  'Multiple Filters Alert',
+  migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+  async ({ page }) => {
+    test.slow();
+    const ALERT_NAME = generateAlertName();
+    await visitNotificationAlertPage(page);
 
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createAlertWithMultipleFilters({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-      user1,
-      user2,
-      domain,
-      dashboard,
-    });
-  });
-
-  /**
-   * Step: Edit alert (remove filters and destinations)
-   * @description Removes description, filters, and extra destinations; saves and verifies updated alert.
-   */
-  await test.step('Edit alert by removing added filters and internal destinations', async () => {
-    await visitEditAlertPage(page, data.alertDetails);
-
-    // Remove description
-    await getDescriptionBox(page).clear();
-
-    // Remove all filters with state verification
-    for (let i = 5; i >= 0; i--) {
-      await page.click(`[data-testid="remove-filter-${i}"]`);
-      // Wait for filter to be removed from DOM
-      await page.getByTestId(`filter-${i}`).waitFor({
-        state: 'detached',
+    await test.step('Create alert', async () => {
+      data.alertDetails = await createAlertWithMultipleFilters({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: SOURCE_NAME_1,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_1,
+        user1,
+        user2,
+        domain,
+        dashboard,
       });
-    }
-
-    // Remove all destinations except one with state verification
-    for (let i = 5; i > 0; i--) {
-      await page.click(`[data-testid="remove-destination-${i}"]`);
-      // Wait for destination to be removed from DOM
-      await page.getByTestId(`destination-${i}`).waitFor({
-        state: 'detached',
-      });
-    }
-
-    // Click save
-    const updateAlert = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/events/subscriptions') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-    await updateAlert.then(async (response) => {
-      data.alertDetails = await response.json();
-
-      test.expect(response.status()).toEqual(200);
     });
 
-    // Wait for UI to update after API response
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.getByTestId('alert-details-container')).toBeVisible();
+    /**
+     * Step: Edit alert (remove filters and destinations)
+     * @description Removes description, filters, and extra destinations; saves and verifies updated alert.
+     */
+    await test.step('Edit alert by removing added filters and internal destinations', async () => {
+      await visitEditAlertPage(page, data.alertDetails);
 
-    // Verify the edited alert changes
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
+      // Remove description
+      await getDescriptionBox(page).clear();
 
-  /**
-   * Step: Delete alert
-   * @description Deletes the edited alert and confirms cleanup.
-   */
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails);
-  });
-});
+      // Remove all filters with state verification
+      for (let i = 5; i >= 0; i--) {
+        await page.click(`[data-testid="remove-filter-${i}"]`);
+        // Wait for filter to be removed from DOM
+        await page.getByTestId(`filter-${i}`).waitFor({
+          state: 'detached',
+        });
+      }
+
+      // Remove all destinations except one with state verification
+      for (let i = 5; i > 0; i--) {
+        await page.click(`[data-testid="remove-destination-${i}"]`);
+        // Wait for destination to be removed from DOM
+        await page.getByTestId(`destination-${i}`).waitFor({
+          state: 'detached',
+        });
+      }
+
+      // Click save
+      const updateAlert = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.url().includes('/api/v1/events/subscriptions') &&
+          response.request().method() === 'PATCH',
+        200
+      );
+      await page.click('[data-testid="save-button"]');
+      await updateAlert.then(async (response) => {
+        data.alertDetails = await response.json();
+
+        test.expect(response.status()).toEqual(200);
+      });
+
+      // Wait for UI to update after API response
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.getByTestId('alert-details-container')).toBeVisible();
+
+      // Verify the edited alert changes
+      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+    });
+
+    /**
+     * Step: Delete alert
+     * @description Deletes the edited alert and confirms cleanup.
+     */
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails);
+    });
+  }
+);
 
 /**
  * Task Source Alert
  * @description Creates an alert scoped to Task source and then deletes it.
  */
-test('Task source alert', async ({ page }) => {
-  const ALERT_NAME = generateAlertName();
-  await visitNotificationAlertPage(page);
+test(
+  'Task source alert',
+  migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+  async ({ page }) => {
+    const ALERT_NAME = generateAlertName();
+    await visitNotificationAlertPage(page);
 
-  /**
-   * Step: Create alert
-   * @description Creates a Task source alert.
-   */
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createTaskAlert({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_3,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_3,
+    /**
+     * Step: Create alert
+     * @description Creates a Task source alert.
+     */
+    await test.step('Create alert', async () => {
+      data.alertDetails = await createTaskAlert({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: SOURCE_NAME_3,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_3,
+      });
     });
-  });
 
-  /**
-   * Step: Delete alert
-   * @description Deletes the Task alert.
-   */
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails);
-  });
-});
+    /**
+     * Step: Delete alert
+     * @description Deletes the Task alert.
+     */
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails);
+    });
+  }
+);
 
 /**
  * Conversation Source Alert
  * @description Creates a Conversation source alert, adds a mentions filter and Slack destination, then deletes it.
  */
-test('Conversation source alert', async ({ page }) => {
-  const ALERT_NAME = generateAlertName();
-  await visitNotificationAlertPage(page);
+test(
+  'Conversation source alert',
+  migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+  async ({ page }) => {
+    const ALERT_NAME = generateAlertName();
+    await visitNotificationAlertPage(page);
 
-  /**
-   * Step: Create alert
-   * @description Creates a Conversation source alert.
-   */
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createConversationAlert({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_4,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_4,
-    });
-  });
-
-  /**
-   * Step: Edit alert (mentions filter)
-   * @description Adds a mentions-based filter and Slack destination; saves and verifies changes.
-   */
-  await test.step('Edit alert by adding mentions filter', async () => {
-    await visitEditAlertPage(page, data.alertDetails);
-
-    // Add filter
-    await page.click('[data-testid="add-filters"]');
-
-    await addFilterWithUsersListInput({
-      page,
-      filterNumber: 0,
-      updaterName: user1.getUserDisplayName(),
-      filterTestId: 'Mentioned Users-filter-option',
-      exclude: true,
+    /**
+     * Step: Create alert
+     * @description Creates a Conversation source alert.
+     */
+    await test.step('Create alert', async () => {
+      data.alertDetails = await createConversationAlert({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: SOURCE_NAME_4,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_4,
+      });
     });
 
-    // Add Destination
-    await page.click('[data-testid="add-destination-button"]');
-    await addInternalDestination({
-      page,
-      destinationNumber: 1,
-      category: 'Mentions',
-      type: 'Slack',
+    /**
+     * Step: Edit alert (mentions filter)
+     * @description Adds a mentions-based filter and Slack destination; saves and verifies changes.
+     */
+    await test.step('Edit alert by adding mentions filter', async () => {
+      await visitEditAlertPage(page, data.alertDetails);
+
+      // Add filter
+      await page.click('[data-testid="add-filters"]');
+
+      await addFilterWithUsersListInput({
+        page,
+        filterNumber: 0,
+        updaterName: user1.getUserDisplayName(),
+        filterTestId: 'Mentioned Users-filter-option',
+        exclude: true,
+      });
+
+      // Add Destination
+      await page.click('[data-testid="add-destination-button"]');
+      await addInternalDestination({
+        page,
+        destinationNumber: 1,
+        category: 'Mentions',
+        type: 'Slack',
+      });
+
+      // Click save
+      const updateAlert = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.url().includes('/api/v1/events/subscriptions') &&
+          response.request().method() === 'PATCH',
+        200
+      );
+      await page.click('[data-testid="save-button"]');
+      await updateAlert.then(async (response) => {
+        data.alertDetails = await response.json();
+
+        test.expect(response.status()).toEqual(200);
+      });
+
+      // Wait for UI to update after API response
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.getByTestId('alert-details-container')).toBeVisible();
+
+      // Verify the edited alert changes
+      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
     });
 
-    // Click save
-    const updateAlert = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/events/subscriptions') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-    await updateAlert.then(async (response) => {
-      data.alertDetails = await response.json();
-
-      test.expect(response.status()).toEqual(200);
+    /**
+     * Step: Delete alert
+     * @description Deletes the Conversation alert.
+     */
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails);
     });
-
-    // Wait for UI to update after API response
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.getByTestId('alert-details-container')).toBeVisible();
-
-    // Verify the edited alert changes
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
-
-  /**
-   * Step: Delete alert
-   * @description Deletes the Conversation alert.
-   */
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails);
-  });
-});
+  }
+);
 
 /**
  * Alert operations with permissions
@@ -529,95 +546,102 @@ test('Alert operations for a user with and without permissions', async ({
  * Destination test flow
  * @description Validates internal/external destination configuration, tests destinations, and verifies UI result statuses.
  */
-test('destination should work properly', async ({ page }) => {
-  try {
-    const destinationEndpoint = await startWebhookReceiver();
-    await visitNotificationAlertPage(page);
+test(
+  'destination should work properly',
+  migratedTo.split(
+    'src/test/browser/alerts/AlertForm.browser.test.tsx',
+    'EventSubscriptionResourceIT#test_testDestinationRedactsConfigAndReportsFailures'
+  ),
+  async ({ page }) => {
+    try {
+      const destinationEndpoint = await startWebhookReceiver();
+      await visitNotificationAlertPage(page);
 
-    await inputBasicAlertInformation({
-      page,
-      name: 'test-name',
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-    });
+      await inputBasicAlertInformation({
+        page,
+        name: 'test-name',
+        sourceName: SOURCE_NAME_1,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_1,
+      });
 
-    await page.click('[data-testid="add-destination-button"]');
-    await addInternalDestination({
-      page,
-      destinationNumber: 0,
-      category: 'Owners',
-      type: 'G Chat',
-    });
+      await page.click('[data-testid="add-destination-button"]');
+      await addInternalDestination({
+        page,
+        destinationNumber: 0,
+        category: 'Owners',
+        type: 'G Chat',
+      });
 
-    await test
-      .expect(page.getByTestId('test-destination-button'))
-      .toBeDisabled();
+      await test
+        .expect(page.getByTestId('test-destination-button'))
+        .toBeDisabled();
 
-    await addExternalDestination({
-      page,
-      destinationNumber: 0,
-      category: 'G Chat',
-      input: destinationEndpoint,
-    });
+      await addExternalDestination({
+        page,
+        destinationNumber: 0,
+        category: 'G Chat',
+        input: destinationEndpoint,
+      });
 
-    await page.click('[data-testid="add-destination-button"]');
-    await addExternalDestination({
-      page,
-      destinationNumber: 1,
-      category: 'Slack',
-      input: destinationEndpoint,
-      advancedConfig: {
-        headers: [{ key: 'header1', value: 'value1' }],
-        queryParams: [{ key: 'param1', value: 'value1' }],
-      },
-    });
-    // Click add destination, to validate value with empty config should not be sent in test destination API call
-    await page.click('[data-testid="add-destination-button"]');
+      await page.click('[data-testid="add-destination-button"]');
+      await addExternalDestination({
+        page,
+        destinationNumber: 1,
+        category: 'Slack',
+        input: destinationEndpoint,
+        advancedConfig: {
+          headers: [{ key: 'header1', value: 'value1' }],
+          queryParams: [{ key: 'param1', value: 'value1' }],
+        },
+      });
+      // Click add destination, to validate value with empty config should not be sent in test destination API call
+      await page.click('[data-testid="add-destination-button"]');
 
-    // Ensure test button is enabled before clicking
-    const testButton = page.getByTestId('test-destination-button');
-    await expect(testButton).toBeVisible();
-    await expect(testButton).toBeEnabled();
+      // Ensure test button is enabled before clicking
+      const testButton = page.getByTestId('test-destination-button');
+      await expect(testButton).toBeVisible();
+      await expect(testButton).toBeEnabled();
 
-    const testDestinations = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response
-          .url()
-          .includes('/api/v1/events/subscriptions/testDestination') &&
-        response.request().method() === 'POST',
-      200
-    );
+      const testDestinations = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response
+            .url()
+            .includes('/api/v1/events/subscriptions/testDestination') &&
+          response.request().method() === 'POST',
+        200
+      );
 
-    await testButton.click();
+      await testButton.click();
 
-    await testDestinations.then(async (response) => {
-      const testResults = await response.json();
+      await testDestinations.then(async (response) => {
+        const testResults = await response.json();
 
-      expect(testResults).toHaveLength(2);
+        expect(testResults).toHaveLength(2);
 
-      for (const testResult of testResults) {
-        const isGChat = testResult.type === 'GChat';
+        for (const testResult of testResults) {
+          const isGChat = testResult.type === 'GChat';
 
-        expect(testResult.statusDetails).toMatchObject({
-          status: Status.Success,
-          statusCode: 200,
-        });
+          expect(testResult.statusDetails).toMatchObject({
+            status: Status.Success,
+            statusCode: 200,
+          });
 
-        // Destination configs carry credentials and must not be echoed back
-        expect(testResult.config).toBeUndefined();
+          // Destination configs carry credentials and must not be echoed back
+          expect(testResult.config).toBeUndefined();
 
-        await test
-          .expect(
-            page
-              .getByTestId(`destination-${isGChat ? 0 : 1}`)
-              .getByRole('alert')
-              .getByText('Status: 200 Success OK', { exact: true })
-          )
-          .toBeAttached();
-      }
-    });
-  } finally {
-    await stopWebhookReceiver();
+          await test
+            .expect(
+              page
+                .getByTestId(`destination-${isGChat ? 0 : 1}`)
+                .getByRole('alert')
+                .getByText('Status: 200 Success OK', { exact: true })
+            )
+            .toBeAttached();
+        }
+      });
+    } finally {
+      await stopWebhookReceiver();
+    }
   }
-});
+);

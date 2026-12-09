@@ -41,7 +41,7 @@ public class ElasticSearchConnectionClassConverter extends ClassConverter {
     ElasticSearchConnection elasticSearchConnection =
         (ElasticSearchConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(elasticSearchConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", elasticSearchConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(elasticSearchConnection::setAuthType);
 
     // `SSLConfig.certificates` is a oneOf of its own, so it needs a second converter pass.

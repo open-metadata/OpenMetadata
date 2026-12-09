@@ -1,6 +1,6 @@
 # Search admits an anchored memory when the query pins its anchor and the caller can read it
 
-- **Status:** Accepted for mixed-index, hybrid and vector search; Context Center listings and memory-only searches superseded by ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging
+- **Status:** Accepted for mixed-index, hybrid and vector search. Context Center listings and memory-only searches follow ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging. Company Context queries follow ADR:2026-12-04-company-context-resolves-file-memory-anchors.
 - **Revisions:** v1 2026-10-09 (initial); v2 2026-10-10 (resolve vector anchors once per request);
   v3 2026-11-12 (Context Center listings evaluate matching anchors); v4 2026-11-25 (memory-only
   searches evaluate matching anchors)

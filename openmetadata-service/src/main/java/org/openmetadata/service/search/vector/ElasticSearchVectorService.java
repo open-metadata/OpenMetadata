@@ -12,6 +12,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.Set;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
@@ -44,7 +45,21 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
         client,
         embeddingClient,
         knnNumCandidatesMultiplier,
-        VectorSearchMemoryAccess::readableAnchorIds);
+        VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forElastic,
+        ChunkIndexCleanup.forCluster());
+  }
+
+  /** {@code cleanup} is what the chunk index is checked against, and runs its cleanups. */
+  public ElasticSearchVectorService(
+      ElasticsearchClient client, EmbeddingClient embeddingClient, ChunkIndexCleanup cleanup) {
+    this(
+        client,
+        embeddingClient,
+        VectorSearchQueryBuilder.DEFAULT_KNN_NUM_CANDIDATES_MULTIPLIER,
+        VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forElastic,
+        cleanup);
   }
 
   ElasticSearchVectorService(
@@ -52,7 +67,38 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
       EmbeddingClient embeddingClient,
       int knnNumCandidatesMultiplier,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
-    super(embeddingClient, readableAnchors);
+    this(
+        client,
+        embeddingClient,
+        knnNumCandidatesMultiplier,
+        readableAnchors,
+        ignored -> null,
+        ChunkIndexCleanup.forCluster());
+  }
+
+  ElasticSearchVectorService(
+      ElasticsearchClient client,
+      EmbeddingClient embeddingClient,
+      int knnNumCandidatesMultiplier,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter) {
+    this(
+        client,
+        embeddingClient,
+        knnNumCandidatesMultiplier,
+        readableAnchors,
+        rbacFilter,
+        ChunkIndexCleanup.forCluster());
+  }
+
+  private ElasticSearchVectorService(
+      ElasticsearchClient client,
+      EmbeddingClient embeddingClient,
+      int knnNumCandidatesMultiplier,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter,
+      ChunkIndexCleanup cleanup) {
+    super(embeddingClient, readableAnchors, rbacFilter, Clock.systemUTC(), cleanup);
     this.restClient = extractRestClient(client);
     this.knnNumCandidatesMultiplier =
         knnNumCandidatesMultiplier > 0
@@ -138,16 +184,29 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnSearch(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     return VectorSearchQueryBuilder.buildNativeESQuery(
-        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds);
+        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds, rbacFilterJson);
+  }
+
+  @Override
+  protected String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildElasticSearchFileAnchorProbe(
+        vector, parameters, rbacFilterJson, knnNumCandidatesMultiplier);
   }
 
   @Override
   protected String buildKnnQueryClause(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     return VectorSearchQueryBuilder.buildNativeESQueryClause(
-        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds);
+        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds, rbacFilterJson);
   }
 
   @Override

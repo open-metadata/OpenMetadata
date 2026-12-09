@@ -24,7 +24,7 @@
  *  limitations under the License.
  */
 
-import { cloneDeep, uniqBy } from 'lodash';
+import { cloneDeep, isEmpty, pick, uniqBy } from 'lodash';
 import { TaskAvailableTransition } from '../generated/entity/tasks/task';
 import { TagLabel } from '../generated/type/tagLabel';
 import {
@@ -39,6 +39,7 @@ import {
   TaskEntityType,
   TaskPayload,
 } from '../rest/tasksAPI';
+import { isDescriptionContentEmpty } from './BlockEditorPureUtils';
 import { isRecognizerFeedbackTask } from './TaskActionUtils';
 import { getDefaultTaskFormSchema } from './TaskFormSchemaRegistry';
 import { getNormalizedTaskPayload } from './TaskPayloadUtils';
@@ -282,6 +283,36 @@ const getTransitionRequiresComment = (
   Boolean(
     transition?.requiresComment ||
       (transitionConfig as Record<string, unknown> | undefined)?.requiresComment
+  );
+
+/** Whether a transition needs a comment: the transition or its form says so. */
+export const isTransitionCommentRequired = (
+  taskFormSchema?: TaskFormSchema,
+  transition?: Pick<
+    TaskAvailableTransition,
+    'id' | 'formRef' | 'requiresComment'
+  >
+) =>
+  getTransitionRequiresComment(
+    getTransitionFormConfig(taskFormSchema, transition),
+    transition
+  );
+
+/**
+ * Whether a transition that needs a comment is about to be submitted without
+ * one. The comment field only shows the box: it is not in the form's
+ * `required`, and an emptied rich-text editor still holds markup.
+ */
+export const isTransitionCommentMissing = (
+  taskFormSchema: TaskFormSchema | undefined,
+  transition:
+    | Pick<TaskAvailableTransition, 'id' | 'formRef' | 'requiresComment'>
+    | undefined,
+  payload?: TaskPayload
+) =>
+  isTransitionCommentRequired(taskFormSchema, transition) &&
+  isDescriptionContentEmpty(
+    typeof payload?.comment === 'string' ? payload.comment : ''
   );
 
 export const getTaskTransitionFormSchema = (
@@ -607,6 +638,54 @@ export const getEditableTaskPayload = (
   }
 
   return payload;
+};
+
+const isTableConstraintSuggestion = (task: Task) =>
+  task.type === TaskEntityType.Suggestion &&
+  task.payload?.suggestionType === 'TableConstraint';
+
+const getDeclaredFormSchema = (
+  taskFormSchema?: TaskFormSchema,
+  transition?: Pick<TaskAvailableTransition, 'id' | 'formRef'>
+): JsonSchemaObject | undefined => {
+  if (!transition) {
+    return taskFormSchema?.formSchema;
+  }
+  const transitionSchema = getTransitionFormConfig(taskFormSchema, transition)
+    ?.formSchema as JsonSchemaObject | undefined;
+
+  return (
+    transitionSchema ??
+    (transition.formRef ? taskFormSchema?.formSchema : undefined)
+  );
+};
+
+/**
+ * The payload a resolution request carries. The server refuses a table
+ * constraint suggestion's resolution that sends a key outside its payload
+ * schema, and the form data can hold one (the comment of a transition, a
+ * default, an editable payload field). So that suggestion sends only the keys
+ * its form declares, and no payload when the form declares none; the server
+ * fills the rest from the stored payload. A comment the form does not declare
+ * is sent as the resolution's own comment. The payload of every other task is
+ * sent as it is.
+ */
+export const getTaskResolvePayload = (
+  task: Task,
+  payload: TaskPayload,
+  taskFormSchema?: TaskFormSchema,
+  transition?: Pick<TaskAvailableTransition, 'id' | 'formRef'>
+): TaskPayload | undefined => {
+  if (!isTableConstraintSuggestion(task)) {
+    return payload;
+  }
+  const declaredSchema = getDeclaredFormSchema(taskFormSchema, transition);
+  const declared = Object.keys(
+    (declaredSchema?.properties as Record<string, unknown> | undefined) ?? {}
+  );
+  const declaredPayload = pick(payload, declared);
+
+  return isEmpty(declaredPayload) ? undefined : declaredPayload;
 };
 
 const getFieldResolutionValue = (payload: TaskPayload, valueField?: string) =>

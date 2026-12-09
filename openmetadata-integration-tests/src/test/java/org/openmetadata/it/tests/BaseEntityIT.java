@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -15,9 +16,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,32 +28,40 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.CustomPropertyValueContract;
 import org.openmetadata.it.util.EntityValidation;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.UpdateType;
 import org.openmetadata.schema.CreationAudited;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.governance.EntityLifecycleStages;
 import org.openmetadata.schema.api.governance.EntityTypeLifecycle;
+import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
+import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -59,8 +70,12 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.Edge;
+import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -1152,27 +1167,60 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   }
 
   @Test
-  void get_entityListWithInvalidPaginationCursors_4xx(TestNamespace ns) {
+  void get_entityListWithNonBase64Cursor_400() {
+    assertListCursorRejected("invalid-cursor-string");
+  }
 
-    // Test with invalid after cursor
+  /** A base64 cursor the server did not issue (not a JSON object of strings) is a client error. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "[1,2]", "null", "{\"name\":1}"})
+  void get_entityListWithInvalidPaginationCursors_400(String decodedCursor) {
+    assertListCursorRejected(encodeCursor(decodedCursor));
+  }
+
+  /** A history cursor is {@code <updatedAt>:<id>}; anything else the server did not issue. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "123:"})
+  void get_entityHistoryWithInvalidCursor_400(String decodedCursor) {
+    Assumptions.assumeTrue(
+        supportsListHistoryByTimestamp,
+        "Entity does not support listEntityHistoryByTimestamp endpoint");
+    OpenMetadataClient client = SdkClients.adminClient();
+    for (String direction : List.of("after", "before")) {
+      String path =
+          "%shistory?startTs=0&endTs=%d&limit=2&%s=%s"
+              .formatted(
+                  getResourcePath(),
+                  System.currentTimeMillis(),
+                  direction,
+                  encodeCursor(decodedCursor));
+      ApiAssertions.assertBadRequest(
+          () -> client.getHttpClient().executeForString(HttpMethod.GET, path, null),
+          "History of %s with %s cursor %s should be a bad request"
+              .formatted(getEntityType(), direction, decodedCursor));
+    }
+  }
+
+  private void assertListCursorRejected(String cursor) {
     org.openmetadata.sdk.models.ListParams paramsAfter =
         new org.openmetadata.sdk.models.ListParams();
-    paramsAfter.setAfter("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsAfter.setAfter(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsAfter),
-        "Listing with invalid after cursor should fail");
+        "Listing %s with after cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
 
-    // Test with invalid before cursor
     org.openmetadata.sdk.models.ListParams paramsBefore =
         new org.openmetadata.sdk.models.ListParams();
-    paramsBefore.setBefore("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsBefore.setBefore(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsBefore),
-        "Listing with invalid before cursor should fail");
+        "Listing %s with before cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
+  }
+
+  private static String encodeCursor(String decodedCursor) {
+    return Base64.getUrlEncoder().encodeToString(decodedCursor.getBytes(StandardCharsets.UTF_8));
   }
 
   @Test
@@ -4070,33 +4118,153 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   protected boolean supportsLineage = false;
 
   /**
-   * Test: Lineage fluent API
-   * Equivalent to: testLineageFluentAPI in EntityResourceTest
+   * Test: an edge into this entity type is stored, read back through the lineage API on both
+   * ends, and removed by delete. Uses the database-backed lineage endpoint, so it needs no search
+   * index wait.
    */
   @Test
   void testLineageFluentAPI(TestNamespace ns) {
-    if (!supportsLineage) return;
+    Assumptions.assumeTrue(supportsLineage, getEntityType() + " does not run lineage tests");
+    T upstream = createEntity(createRequest(ns.prefix("lineageUpstream"), ns));
+    T downstream = createEntity(createMinimalRequest(ns));
+    EntityReference from = lineageReference(upstream);
+    EntityReference to = lineageReference(downstream);
 
-    // Create entity
-    K createRequest = createMinimalRequest(ns);
-    T entity = createEntity(createRequest);
-    assertNotNull(entity, "Entity should be created for lineage test");
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage().withEdge(new EntitiesEdge().withFromEntity(from).withToEntity(to)));
 
-    try {
-      // Test lineage retrieval
-      org.openmetadata.sdk.api.Lineage.LineageGraph lineage =
-          org.openmetadata.sdk.api.Lineage.of(getEntityType(), entity.getId().toString())
-              .upstream(1)
-              .downstream(1)
-              .includeDeleted(false)
-              .fetch();
+    assertLineageEdgeVisibleFromBothEnds(from, to);
+    deleteLineageEdge(from, to);
+    assertFalse(
+        hasLineageEdge(fetchEntityLineage(from, "0", "1").getDownstreamEdges(), from, to),
+        "Deleted lineage edge must not be returned");
+  }
 
-      assertNotNull(lineage, "Lineage graph should not be null");
+  /**
+   * Test: an edge between two entities of this type carries a pipeline, the lineage CSV export
+   * (the async export the lineage page runs) lists it with the pipeline and both ends' services,
+   * and deleting the edge removes it.
+   */
+  @Test
+  void testLineagePipelineExportAndRemoval(TestNamespace ns) {
+    Assumptions.assumeTrue(supportsLineage, getEntityType() + " does not run lineage tests");
+    T upstream = createEntity(createRequest(ns.prefix("pipelineEdgeUpstream"), ns));
+    T downstream = createEntity(createMinimalRequest(ns));
+    EntityReference from = lineageReference(upstream);
+    EntityReference to = lineageReference(downstream);
+    Pipeline pipeline = createLineagePipeline(ns);
 
-    } catch (Exception e) {
-      // Lineage retrieval may fail for newly created entities without edges
-      // This is acceptable
-    }
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from)
+                        .withToEntity(to)
+                        .withLineageDetails(
+                            new LineageDetails().withPipeline(pipeline.getEntityReference()))));
+
+    assertEquals(pipeline.getId(), storedEdgePipelineId(from, to));
+    assertExportedPipelineRow(upstream, downstream, pipeline);
+    deleteLineageEdge(from, to);
+    assertFalse(
+        hasLineageEdge(fetchEntityLineage(from, "0", "1").getDownstreamEdges(), from, to),
+        "Deleted lineage edge must not be returned");
+  }
+
+  private Pipeline createLineagePipeline(TestNamespace ns) {
+    return SdkClients.adminClient()
+        .pipelines()
+        .create(
+            new CreatePipeline()
+                .withName(ns.prefix("lineageEdgePipeline"))
+                .withService(PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+  }
+
+  private UUID storedEdgePipelineId(EntityReference from, EntityReference to) {
+    return fetchEntityLineage(from, "0", "1").getDownstreamEdges().stream()
+        .filter(edge -> to.getId().equals(edge.getToEntity()))
+        .findFirst()
+        .map(edge -> edge.getLineageDetails().getPipeline().getId())
+        .orElse(null);
+  }
+
+  private void assertExportedPipelineRow(T upstream, T downstream, Pipeline pipeline) {
+    CSVRecord row =
+        // Polls until search has indexed the edge, so the export lists it. Longer than one
+        // LineageCsvExport call, which re-runs only an export whose result the server released
+        // (404); a failed job or any other status fails the test instead of being retried here.
+        Awaitility.await("lineage export lists the " + getEntityType() + " edge")
+            .atMost(Duration.ofMinutes(5))
+            .pollInterval(Duration.ofSeconds(3))
+            .until(
+                () ->
+                    LineageCsvExport.edgeRows(
+                        getEntityType(),
+                        upstream.getFullyQualifiedName(),
+                        downstream.getFullyQualifiedName()),
+                rows -> !rows.isEmpty())
+            .getFirst();
+    assertAll(
+        () -> assertEquals(pipeline.getName(), row.get("pipelineName")),
+        () -> assertEquals(lineageServiceName(upstream), row.get("fromServiceName")),
+        () -> assertEquals(lineageServiceType(upstream), row.get("fromServiceType")),
+        () -> assertEquals(lineageServiceName(downstream), row.get("toServiceName")),
+        () -> assertEquals(lineageServiceType(downstream), row.get("toServiceType")));
+  }
+
+  /** The export writes an empty cell for an entity without a service, such as a metric. */
+  private static String lineageServiceName(EntityInterface<?> entity) {
+    return Optional.ofNullable(entity.getService()).map(EntityReference::getName).orElse("");
+  }
+
+  private static String lineageServiceType(EntityInterface<?> entity) {
+    return JsonUtils.valueToTree(entity).path("serviceType").asText("");
+  }
+
+  private static void deleteLineageEdge(EntityReference from, EntityReference to) {
+    SdkClients.adminClient()
+        .lineage()
+        .deleteLineage(from.getType() + ":" + from.getId(), to.getType() + ":" + to.getId());
+  }
+
+  private EntityReference lineageReference(T entity) {
+    return new EntityReference().withId(entity.getId()).withType(getEntityType());
+  }
+
+  private void assertLineageEdgeVisibleFromBothEnds(EntityReference from, EntityReference to) {
+    EntityLineage fromSide = fetchEntityLineage(from, "0", "1");
+    EntityLineage toSide = fetchEntityLineage(to, "1", "0");
+    assertTrue(
+        hasLineageEdge(fromSide.getDownstreamEdges(), from, to),
+        "Upstream entity must list the edge downstream");
+    assertTrue(
+        fromSide.getNodes().stream().anyMatch(node -> to.getId().equals(node.getId())),
+        "Upstream entity lineage must include the downstream node");
+    assertTrue(
+        hasLineageEdge(toSide.getUpstreamEdges(), from, to),
+        "Downstream entity must list the edge upstream");
+  }
+
+  private EntityLineage fetchEntityLineage(
+      EntityReference entity, String upstreamDepth, String downstreamDepth) {
+    String response =
+        SdkClients.adminClient()
+            .lineage()
+            .getEntityLineage(
+                entity.getType(), entity.getId().toString(), upstreamDepth, downstreamDepth);
+    return JsonUtils.readValue(response, EntityLineage.class);
+  }
+
+  private static boolean hasLineageEdge(
+      List<Edge> edges, EntityReference from, EntityReference to) {
+    return edges.stream()
+        .anyMatch(
+            edge ->
+                from.getId().equals(edge.getFromEntity()) && to.getId().equals(edge.getToEntity()));
   }
 
   // ===================================================================
@@ -6504,6 +6672,25 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   protected String searchEntities() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     return client.search().query("*").index(getSearchIndexName()).execute();
+  }
+
+  /**
+   * Hard deletes an indexed entity and waits for its search document to go: the pickers that
+   * search this index (owners, tags, glossary terms) must stop offering it.
+   */
+  protected void assertHardDeleteRemovesSearchDocument(TestNamespace ns) {
+    final String entityId = createEntity(createSearchRequest(ns)).getId().toString();
+    awaitSearchDocument(entityId, true);
+    hardDeleteEntity(entityId);
+    awaitSearchDocument(entityId, false);
+  }
+
+  private void awaitSearchDocument(String entityId, boolean isIndexed) {
+    Awaitility.await("search document " + entityId + (isIndexed ? " indexed" : " removed"))
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(120))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(isIndexed, searchForEntity(entityId).contains(entityId)));
   }
 
   // ===================================================================

@@ -31,7 +31,7 @@ describe('permissionPolicy — resourceLevelConditionalAllow seam', () => {
 
   // Exercises the translation the same way PermissionProvider.tsx derives
   // `allowConditional` from the policy (`=== 'attempt'`), for BOTH policy
-  // values — so the 'attempt' path (the #31783 fix) is proven correct
+  // values — so the 'attempt' path is proven correct
   // *before* anyone flips PERMISSION_POLICY.resourceLevelConditionalAllow.
   // Uses local literal mode values rather than mutating the frozen policy
   // object (its property is typed readonly via `as const`).

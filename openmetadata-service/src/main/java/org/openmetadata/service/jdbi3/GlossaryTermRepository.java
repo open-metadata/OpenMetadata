@@ -151,6 +151,8 @@ import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -959,7 +961,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       keepAutomationToBots(entity);
     }
 
-    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM);
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
+    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM, update);
   }
 
   /**
@@ -1323,6 +1327,20 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         listOrEmpty(original.getRelatedTerms()).stream()
             .filter(relation -> matchesRelation(relation, toTermId, relationType))
             .toList();
+    // A change-set DELETE_RELATIONSHIP names a single typed edge; a silent no-op when nothing
+    // matches would let a reviewer approve a deletion that never happened. Surface the missing
+    // relation instead, matching the wording updateTermRelation already uses. Callers that rely
+    // on the direct REST route's "remove all types if not specified" contract still succeed when a
+    // matching relation exists; only the previously-silent no-match case now fails.
+    if (matches.isEmpty()) {
+      throw new EntityNotFoundException(
+          relationType == null
+              ? String.format(
+                  "No relation found between glossary terms '%s' and '%s'", id, toTermId)
+              : String.format(
+                  "No relation found between glossary terms '%s' and '%s' of type '%s'",
+                  id, toTermId, relationType));
+    }
     matches.forEach(TermRelationMutator::requireMutable);
     List<TermRelation> updatedRelations = new ArrayList<>(listOrEmpty(original.getRelatedTerms()));
     updatedRelations.removeAll(matches);
@@ -2088,7 +2106,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .withDeleted(softDeleted)
               .withSortOrder("desc")
               .withIncludeSourceFields(new ArrayList<>());
-      Response response = searchRepository.search(searchRequest, null);
+      Response response =
+          searchRepository
+              .getSearchGateway()
+              .search(searchRequest, AccessScope.system(SystemReason.GLOSSARY_ASSET_SYNC));
       String json = (String) response.getEntity();
       Set<EntityReference> fqns = new TreeSet<>(compareEntityReferenceById);
       for (Iterator<JsonNode> it =
@@ -2149,7 +2170,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                   requester.securityContext(),
                   new OperationContext(owningType(asset), MetadataOperation.EDIT_GLOSSARY_TERMS),
                   new ResourceContext<>(owningType(asset), owningId(asset), null));
-          GlossaryTermPendingLabels.dropPendingOn(term, asset);
+          // Each chunk is an idempotent, self-committing DELETE, so a deadlock victim can rerun.
+          DeadlockRetry.run(() -> GlossaryTermPendingLabels.dropPendingOn(term, asset));
           passed.add(response);
         } catch (AuthorizationException e) {
           denied.add(
@@ -3478,31 +3500,32 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   public RestUtil.PutResponse<GlossaryTerm> createOrUpdateForImport(
       UriInfo uriInfo, GlossaryTerm updated, String updatedBy) {
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      GlossaryTerm original = findByNameOrNull(updated.getFullyQualifiedName(), Include.ALL);
 
-    GlossaryTerm original = findByNameOrNull(updated.getFullyQualifiedName(), Include.ALL);
-
-    // Glossary term's parent can change which alters its FQN. If the FQN lookup fails, try
-    // locating the term by (glossary, name) combination.
-    if (original == null) {
-      try {
-        String existingTermString =
-            Entity.getCollectionDAO()
-                .glossaryTermDAO()
-                .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                    updated.getGlossary().getFullyQualifiedName(), updated.getName());
-        if (existingTermString != null && !existingTermString.isEmpty()) {
-          original = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
+      // Glossary term's parent can change which alters its FQN. If the FQN lookup fails, try
+      // locating the term by (glossary, name) combination.
+      if (original == null) {
+        try {
+          String existingTermString =
+              Entity.getCollectionDAO()
+                  .glossaryTermDAO()
+                  .getGlossaryTermByNameAndGlossaryIgnoreCase(
+                      updated.getGlossary().getFullyQualifiedName(), updated.getName());
+          if (existingTermString != null && !existingTermString.isEmpty()) {
+            original = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
+          }
+        } catch (Exception ignored) {
         }
-      } catch (Exception ignored) {
       }
-    }
 
-    if (original == null) {
-      return new RestUtil.PutResponse<>(
-          Response.Status.CREATED, withHref(uriInfo, createNewEntity(updated)), ENTITY_CREATED);
-    }
+      if (original == null) {
+        return new RestUtil.PutResponse<>(
+            Response.Status.CREATED, withHref(uriInfo, createNewEntity(updated)), ENTITY_CREATED);
+      }
 
-    return updateForImport(uriInfo, original, updated, updatedBy);
+      return updateForImport(uriInfo, original, updated, updatedBy);
+    }
   }
 
   @Override

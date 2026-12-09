@@ -10,10 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
+import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateChart;
@@ -498,6 +500,90 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
         fetchedDashboard1.getCharts().stream()
             .map(EntityReference::getId)
             .anyMatch(chart.getId()::equals));
+  }
+
+  @Test
+  void put_chartWithoutDashboards_keepsDashboardLinks(TestNamespace ns) {
+    LinkedChart linked = chartOnTwoDashboards(ns, "put_keeps");
+
+    CreateChart update = linked.request().withDescription("changed at the source");
+    assertEquals(200, putAs(update, SdkClients.getAdminToken()).statusCode());
+
+    assertLinkedTo(linked, linked.dashboards());
+  }
+
+  @Test
+  void bulk_chartWithoutDashboards_keepsDashboardLinks(TestNamespace ns) throws Exception {
+    LinkedChart linked = chartOnTwoDashboards(ns, "bulk_keeps");
+    String botToken = BulkApi.botToken();
+
+    // overrideMetadata skips the unchanged-sourceHash fast path, so an unchanged chart is
+    // rewritten.
+    BulkApi.upsert("charts", List.of(linked.request()), true, botToken);
+    assertLinkedTo(linked, linked.dashboards());
+
+    BulkApi.upsert(
+        "charts",
+        List.of(linked.request().withDescription("changed at the source")),
+        false,
+        botToken);
+    assertLinkedTo(linked, linked.dashboards());
+  }
+
+  @Test
+  void put_chartWithEmptyDashboards_unlinksDashboards(TestNamespace ns) {
+    LinkedChart linked = chartOnTwoDashboards(ns, "put_unlinks");
+
+    CreateChart update = linked.request().withDashboards(List.of());
+    assertEquals(200, putAs(update, SdkClients.getAdminToken()).statusCode());
+
+    assertLinkedTo(linked, List.of());
+  }
+
+  private record LinkedChart(CreateChart request, Chart chart, List<Dashboard> dashboards) {}
+
+  /** A chart created without dashboards, then listed by two dashboards, as connectors do it. */
+  private LinkedChart chartOnTwoDashboards(TestNamespace ns, String name) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
+    CreateChart request =
+        new CreateChart()
+            .withName(ns.prefix(name))
+            .withService(service.getFullyQualifiedName())
+            .withChartType(ChartType.Bar);
+    Chart chart = createEntity(request);
+    List<Dashboard> dashboards =
+        List.of("first", "second").stream()
+            .map(
+                suffix ->
+                    client
+                        .dashboards()
+                        .create(
+                            new CreateDashboard()
+                                .withName(ns.prefix(name + "_" + suffix))
+                                .withService(service.getFullyQualifiedName())
+                                .withCharts(List.of(chart.getFullyQualifiedName()))))
+            .toList();
+    LinkedChart linked = new LinkedChart(request, chart, dashboards);
+    assertLinkedTo(linked, dashboards);
+    return linked;
+  }
+
+  private void assertLinkedTo(LinkedChart linked, List<Dashboard> expected) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Chart chart = client.charts().get(linked.chart().getId().toString(), "dashboards");
+    assertEquals(
+        expected.stream().map(Dashboard::getId).collect(Collectors.toSet()),
+        chart.getDashboards().stream().map(EntityReference::getId).collect(Collectors.toSet()));
+    for (Dashboard dashboard : linked.dashboards()) {
+      Dashboard fetched = client.dashboards().get(dashboard.getId().toString(), "charts");
+      assertEquals(
+          expected.contains(dashboard),
+          fetched.getCharts().stream()
+              .map(EntityReference::getId)
+              .anyMatch(linked.chart().getId()::equals),
+          dashboard.getName());
+    }
   }
 
   @Test

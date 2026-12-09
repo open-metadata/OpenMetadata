@@ -130,10 +130,7 @@ public class ChangeEvents {
     }
     return getChangeEvent(
             updateBy, eventType, entityInterface.getEntityReference().getType(), entityInterface)
-        .withPreviousVersion(
-            entityInterface.getChangeDescription() != null
-                ? entityInterface.getChangeDescription().getPreviousVersion()
-                : entityInterface.getVersion())
+        .withPreviousVersion(previousVersion(eventType, entityInterface))
         .withEntity(entityInterface)
         .withEntityFullyQualifiedName(entityInterface.getEntityReference().getFullyQualifiedName());
   }
@@ -168,9 +165,28 @@ public class ChangeEvents {
                 : entityInterface.getDomains().stream().map(EntityReference::getId).toList())
         .withUserName(updateBy)
         .withImpersonatedBy(entityInterface.getImpersonatedBy())
-        .withTimestamp(entityInterface.getUpdatedAt())
-        .withChangeDescription(entityInterface.getChangeDescription())
+        .withTimestamp(eventTimestamp(eventType, entityInterface))
+        .withChangeDescription(eventChange(eventType, entityInterface))
         .withCurrentVersion(entityInterface.getVersion());
+  }
+
+  // A hard-deleted entity is returned as last stored (nothing is written for it), so its updatedAt
+  // and changeDescription describe its last edit. The event takes the delete time and drops that
+  // edit; otherwise the delete is dated, shown and alert-matched as the edit.
+  private static ChangeDescription eventChange(
+      EventType eventType, EntityInterface<?> entityInterface) {
+    return eventType == EventType.ENTITY_DELETED ? null : entityInterface.getChangeDescription();
+  }
+
+  private static Double previousVersion(EventType eventType, EntityInterface<?> entityInterface) {
+    ChangeDescription change = eventChange(eventType, entityInterface);
+    return change != null ? change.getPreviousVersion() : entityInterface.getVersion();
+  }
+
+  private static Long eventTimestamp(EventType eventType, EntityInterface<?> entityInterface) {
+    return eventType == EventType.ENTITY_DELETED
+        ? Long.valueOf(System.currentTimeMillis())
+        : entityInterface.getUpdatedAt();
   }
 
   private static ChangeEvent getChangeEventForEntityTimeSeries(
