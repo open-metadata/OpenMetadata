@@ -94,6 +94,7 @@ class CsvImportScaleIT {
   private static final Duration POLL = Duration.ofSeconds(2);
   private static final String JOBS = "/v1/csvAsyncJobs/";
   private static final String EDITED_DESCRIPTION = "Edited by the CSV import benchmark";
+  private static final String COLUMN_ONLY_DESCRIPTION = "Column edited by the CSV import benchmark";
 
   @Test
   void sortedRecursiveServiceImport(final TestNamespace ns) throws Exception {
@@ -121,11 +122,18 @@ class CsvImportScaleIT {
 
     final String edited = withEditedTables(sorted);
     timedImport(client, service, edited, "edited", metrics);
-    metrics.put(
-        "edited_tables_rewritten", changedCount(afterUnchanged, versionsOf(client, schemas)));
+    final Map<String, Double> afterEdited = versionsOf(client, schemas);
+    metrics.put("edited_tables_rewritten", changedCount(afterUnchanged, afterEdited));
     metrics.put("edited_tables_expected", expectedEdits(tableFqns.size()));
 
+    timedImport(client, service, withEditedColumnsOnly(edited), "column_only", metrics);
+    final long columnOnlyWritten = columnOnlyEditsWritten(client, tableFqns);
+    metrics.put("column_only_columns_written", columnOnlyWritten);
     LOG.info("CSV import scale metrics: {}", metrics);
+    assertEquals(
+        expectedEdits(tableFqns.size()),
+        columnOnlyWritten,
+        "a column-only edit must be written for every table whose column changed");
     Files.writeString(
         Path.of("target", "csv-import-scale.json"), JsonUtils.pojoToJson(metrics, true));
   }
@@ -291,6 +299,15 @@ class CsvImportScaleIT {
         .count();
   }
 
+  private static long columnOnlyEditsWritten(
+      final OpenMetadataClient client, final List<String> tableFqns) {
+    return tableFqns.stream()
+        .filter(CsvImportScaleIT::isEditedTable)
+        .map(fqn -> client.tables().getByName(fqn, "columns").getColumns().getFirst())
+        .filter(column -> COLUMN_ONLY_DESCRIPTION.equals(column.getDescription()))
+        .count();
+  }
+
   private static long expectedEdits(final int tables) {
     return IntStream.range(0, tables).filter(i -> i % EDIT_EVERY == 0).count();
   }
@@ -307,6 +324,23 @@ class CsvImportScaleIT {
               "column".equals(type) && fqn.endsWith(".c0000") && isEditedTable(tableOf(fqn));
           if (editedTable || editedColumn) {
             cells.set(column(header, "description"), EDITED_DESCRIPTION);
+          }
+        });
+  }
+
+  /**
+   * Changes only the first column's description of every {@code EDIT_EVERY}th table, leaving every
+   * table row as stored: the column-only path, where a table is written only for its columns.
+   */
+  private static String withEditedColumnsOnly(final String csv) throws IOException {
+    return rewrite(
+        csv,
+        (header, cells) -> {
+          final String fqn = cells.get(column(header, "fullyQualifiedName"));
+          if ("column".equals(cells.get(column(header, "entityType")))
+              && fqn.endsWith(".c0000")
+              && isEditedTable(tableOf(fqn))) {
+            cells.set(column(header, "description"), COLUMN_ONLY_DESCRIPTION);
           }
         });
   }
