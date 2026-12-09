@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.EntityReference;
@@ -30,6 +31,8 @@ import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.TestCaseOutcom
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.UnsupportedOutcome;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.dqtests.TestCaseMapper;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -158,8 +161,19 @@ public final class ODCSTestCaseMaterializer {
                 null, write.testCase(), user, ImpersonationContext.getImpersonatedBy());
       }
       settled = new Linked(saved.getEntityReference());
-    } catch (IllegalArgumentException | BadRequestException | EntityNotFoundException e) {
+    } catch (IllegalArgumentException
+        | BadRequestException
+        | EntityNotFoundException
+        | PreconditionFailedException e) {
+      // A 412 is a planned test case that changed before its write; the others are rejections.
       LOG.debug("Test case for ODCS rule '{}' was rejected", write.outcome().rule().getName(), e);
+      settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
+    } catch (UnableToExecuteStatementException e) {
+      if (!EntityRepository.isDuplicateKeyException(e)) {
+        throw e;
+      }
+      // The name was taken by another writer between planning and this create.
+      LOG.debug("Test case for ODCS rule '{}' conflicts", write.outcome().rule().getName(), e);
       settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
     }
     return settled;

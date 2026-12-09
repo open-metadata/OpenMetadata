@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.Response;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.ContractSLA;
@@ -55,6 +57,7 @@ import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.SlaOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.TestCaseOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.UnsupportedOutcome;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.util.RestUtil.PutResponse;
@@ -310,6 +313,58 @@ class ODCSQualityRuleImporterTest {
     assertTrue(rejected.reason().contains("Parameter threshold is invalid"));
     assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
     assertEquals(1, contract.getQualityExpectations().size());
+  }
+
+  @Test
+  void aTestCaseThatChangedBeforeItsWriteIsReportedAndTheOthersAreStillWritten() {
+    TestCase owned = existingTest("status_check", "status", "columnValuesToBeNotNull");
+    when(repository.updateIfCurrent(any(), same(owned), any(TestCase.class), eq(USER)))
+        .thenThrow(new PreconditionFailedException("changed"));
+    DataContract contract =
+        contract(
+            nullValues("Status check", "status").withId("status_check"),
+            nullValues("Id is set", "id"));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of(owned.getId())));
+
+    assertInstanceOf(UnsupportedOutcome.class, outcomes.get(0));
+    assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
+    assertTrue(stored.containsKey(TABLE_FQN + ".id.odcs_id_is_set"));
+  }
+
+  @Test
+  void aDuplicateKeyConflictIsReportedAndTheOthersAreStillWritten() {
+    when(repository.create(any(), any(TestCase.class), eq(USER), any()))
+        .thenThrow(
+            new UnableToExecuteStatementException(
+                new SQLException("Duplicate entry", "23505", 0), null))
+        .thenAnswer(
+            invocation -> {
+              TestCase testCase = invocation.getArgument(1);
+              testCase.setId(UUID.randomUUID());
+              stored.put(testCase.getFullyQualifiedName(), testCase);
+              return testCase;
+            });
+    DataContract contract =
+        contract(nullValues("Status is set", "status"), nullValues("Id is set", "id"));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of()));
+
+    assertInstanceOf(UnsupportedOutcome.class, outcomes.get(0));
+    assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
+    assertEquals(1, stored.size());
+  }
+
+  @Test
+  void anySqlFailureOtherThanADuplicateKeyIsNotTurnedIntoASkip() {
+    when(repository.create(any(), any(TestCase.class), eq(USER), any()))
+        .thenThrow(
+            new UnableToExecuteStatementException(
+                new SQLException("connection reset", "08006", 0), null));
+    DataContract contract = contract(nullValues("Status is set", "status"));
+
+    assertThrows(
+        UnableToExecuteStatementException.class, () -> importer.apply(request(contract, Set.of())));
   }
 
   @Test

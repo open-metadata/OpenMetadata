@@ -22,7 +22,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -31,6 +33,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
@@ -54,13 +57,19 @@ public final class TestCaseWriteAuthRequests {
   /**
    * Loads the stored test case for an update check, hydrating only its direct policy and tag fields
    * (without inheritance) so field comparisons treat inherited-to-direct writes as real edits while
-   * keeping the exact stored version for optimistic locking.
+   * keeping the exact stored version for optimistic locking. The row is read from the database, not
+   * the cache, so the version the write is later bound to is the current one, and a write under a
+   * parent whose deletion holds a lock is refused here, as the repository's own update would.
    */
   public static TestCase loadStoredForUpdate(TestCaseRepository repository, String fqn) {
-    TestCase stored = repository.findByNameOrNull(fqn, Include.ALL);
-    if (stored != null) {
-      repository.setFieldsInternal(stored, authorizationAndTagFields(repository));
+    TestCase stored;
+    try {
+      stored = repository.findByName(fqn, Include.ALL, false);
+    } catch (EntityNotFoundException e) {
+      return null;
     }
+    EntityRepository.checkModificationAllowedByLock(stored);
+    repository.setFieldsInternal(stored, authorizationAndTagFields(repository));
     return stored;
   }
 
@@ -135,7 +144,8 @@ public final class TestCaseWriteAuthRequests {
     ResourceContextInterface testCaseContext = snapshotContext(repository, stored);
     List<MetadataOperation> editOperations = new ArrayList<>();
     editOperations.add(MetadataOperation.EDIT_ALL);
-    editOperations.addAll(fieldOperations(stored, testCase, replaceFields));
+    boolean preserveOwners = !replaceFields && preservesStoredOwners(stored, testCase);
+    editOperations.addAll(fieldOperations(stored, testCase, replaceFields, preserveOwners));
     return List.of(
         new AuthRequest(
             new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS),
@@ -181,6 +191,16 @@ public final class TestCaseWriteAuthRequests {
    */
   static Set<MetadataOperation> fieldOperations(
       TestCase stored, TestCase update, boolean replaceFields) {
+    return fieldOperations(stored, update, replaceFields, false);
+  }
+
+  /**
+   * {@code preserveOwners} mirrors {@code EntityUpdater.updateOwners}: a bot PUT onto a test case
+   * that already has direct owners keeps them and discards the owners it sent, so those owners need
+   * no EditOwners.
+   */
+  static Set<MetadataOperation> fieldOperations(
+      TestCase stored, TestCase update, boolean replaceFields, boolean preserveOwners) {
     List<EntityReference> storedOwners = directOwners(stored.getOwners());
     List<EntityReference> updateOwners = directOwners(update.getOwners());
     List<TagLabel> storedTags = directTags(stored.getTags());
@@ -191,7 +211,9 @@ public final class TestCaseWriteAuthRequests {
     baseline.setTags(storedTags);
 
     TestCase target = JsonUtils.deepCopy(baseline, TestCase.class);
-    if ((replaceFields || !updateOwners.isEmpty()) && !sameIds(storedOwners, updateOwners)) {
+    if (!preserveOwners
+        && (replaceFields || !updateOwners.isEmpty())
+        && !sameIds(storedOwners, updateOwners)) {
       target.setOwners(updateOwners);
     }
 
@@ -269,25 +291,28 @@ public final class TestCaseWriteAuthRequests {
     return keys;
   }
 
+  /** Whether the repository would keep the stored owners of a PUT made by a bot, as it does. */
+  private static boolean preservesStoredOwners(TestCase stored, TestCase update) {
+    boolean preserves = false;
+    if (update.getUpdatedBy() != null && !directOwners(stored.getOwners()).isEmpty()) {
+      try {
+        User author = Entity.getEntityByName(Entity.USER, update.getUpdatedBy(), "", Include.ALL);
+        preserves = Boolean.TRUE.equals(author.getIsBot());
+      } catch (EntityNotFoundException e) {
+        preserves = false;
+      }
+    }
+    return preserves;
+  }
+
   private static boolean sameIds(List<EntityReference> stored, List<EntityReference> update) {
-    if (stored.isEmpty() && update.isEmpty()) {
-      return true;
-    }
-    Set<UUID> storedIds = new HashSet<>();
-    for (EntityReference ref : stored) {
-      if (ref.getId() == null) {
-        return false;
-      }
-      storedIds.add(ref.getId());
-    }
-    Set<UUID> updateIds = new HashSet<>();
-    for (EntityReference ref : update) {
-      if (ref.getId() == null) {
-        return false;
-      }
-      updateIds.add(ref.getId());
-    }
-    return storedIds.equals(updateIds);
+    boolean allHaveIds =
+        Stream.concat(stored.stream(), update.stream()).allMatch(ref -> ref.getId() != null);
+    return allHaveIds
+        && stored.stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet())
+            .equals(update.stream().map(EntityReference::getId).collect(Collectors.toSet()));
   }
 
   private static ResourceContextInterface tableContext(TestCase testCase) {

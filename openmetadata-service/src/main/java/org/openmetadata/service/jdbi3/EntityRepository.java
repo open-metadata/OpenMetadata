@@ -723,6 +723,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     lockManager = manager;
   }
 
+  /** Rejects a write to {@code entity} while a parent's cascade deletion holds its lock. */
+  public static void checkModificationAllowedByLock(EntityInterface<?> entity) {
+    if (lockManager != null) {
+      lockManager.checkModificationAllowed(entity);
+    }
+  }
+
   protected final void checkModificationsAllowed(final List<T> entities) {
     if (lockManager != null) {
       lockManager.checkModificationsAllowed(entities);
@@ -5222,31 +5229,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
-    if (!Boolean.TRUE.equals(original.getDeleted())) {
-      return false;
-    }
-    if (requireCurrentVersion) {
-      T current = find(original.getId(), ALL);
-      if (!Boolean.TRUE.equals(current.getDeleted())
-          || !Objects.equals(original.getVersion(), current.getVersion())) {
-        throw new PreconditionFailedException(
-            "The entity has been modified by another user. Please refresh and retry.");
-      }
-    }
-    try (var ignored = phase("putRestoreEntity")) {
-      PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+    boolean restoredWithVersionCheck = false;
+    if (Boolean.TRUE.equals(original.getDeleted())) {
       if (requireCurrentVersion) {
-        if (restored == null || restored.getEntity() == null) {
+        T current = find(original.getId(), ALL);
+        if (!Boolean.TRUE.equals(current.getDeleted())
+            || !Objects.equals(original.getVersion(), current.getVersion())) {
           throw new PreconditionFailedException(
               "The entity has been modified by another user. Please refresh and retry.");
         }
-        original.setVersion(restored.getEntity().getVersion());
-        original.setUpdatedAt(restored.getEntity().getUpdatedAt());
-        original.setDeleted(false);
-        return true;
+      }
+      try (var ignored = phase("putRestoreEntity")) {
+        PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        if (requireCurrentVersion) {
+          if (restored == null || restored.getEntity() == null) {
+            throw new PreconditionFailedException(
+                "The entity has been modified by another user. Please refresh and retry.");
+          }
+          original.setVersion(restored.getEntity().getVersion());
+          original.setUpdatedAt(restored.getEntity().getUpdatedAt());
+          original.setDeleted(false);
+          restoredWithVersionCheck = true;
+        }
       }
     }
-    return false;
+    return restoredWithVersionCheck;
   }
 
   public final PutResponse<T> createForImport(UriInfo uriInfo, T updated, String updatedBy) {
@@ -16982,7 +16989,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return result;
   }
 
-  static boolean isDuplicateKeyException(Exception e) {
+  public static boolean isDuplicateKeyException(Exception e) {
     Throwable cause = e.getCause();
     if (cause instanceof SQLException sqlEx) {
       // MySQL: error code 1062 = ER_DUP_ENTRY

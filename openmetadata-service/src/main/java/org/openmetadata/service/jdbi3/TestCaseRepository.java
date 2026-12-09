@@ -919,6 +919,22 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
+   * What a dry-run row leaves for the next row of the same test case: the parsed row plus what the
+   * real import keeps from the stored test case, namely its id and its generatedBy, so a later row
+   * still has the parameters a shape freezes checked.
+   */
+  static TestCase dryRunSnapshot(TestCase parsed, TestCase stored) {
+    TestCase snapshot = JsonUtils.deepCopy(parsed, TestCase.class);
+    if (stored != null && snapshot.getGeneratedBy() == null) {
+      snapshot.setGeneratedBy(stored.getGeneratedBy());
+    }
+    if (snapshot.getId() == null) {
+      snapshot.setId(stored != null ? stored.getId() : UUID.randomUUID());
+    }
+    return snapshot;
+  }
+
+  /**
    * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
    * CSV dry run creates nothing. The dry run and the real import run the same check of what a
    * shape freezes, so the dry run reports a row that changes it. It takes the stored test the row
@@ -2802,10 +2818,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
           if (importResult.getDryRun()) {
             repository.checkForImport(testCase, stored);
-            TestCase dryRunSnapshot = JsonUtils.deepCopy(testCase, TestCase.class);
-            if (dryRunSnapshot.getId() == null) {
-              dryRunSnapshot.setId(isUpdate ? stored.getId() : UUID.randomUUID());
-            }
+            TestCase dryRunSnapshot = dryRunSnapshot(testCase, stored);
             dryRunTestCases.put(testCaseFqn, dryRunSnapshot);
             importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
           } else {
