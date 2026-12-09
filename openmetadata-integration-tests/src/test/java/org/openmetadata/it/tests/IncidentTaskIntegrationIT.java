@@ -26,6 +26,7 @@ import static org.openmetadata.service.tasks.IncidentWorkflowStages.RESOLVED_STA
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
@@ -46,6 +47,7 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.Payload;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -1061,6 +1063,45 @@ public class IncidentTaskIntegrationIT {
         client, secondStateId[0], TestCaseResolutionStatusTypes.Resolved, null);
     awaitIncidentTask(client, firstStateId, TaskEntityStatus.Completed, "resolved", null);
     assertEquals(resolvedHistory, tcrsTimeline(client, firstStateId));
+    assertEquals(
+        2,
+        countIncidentTasksForTestCase(client, testCase),
+        "the resolved incident stays final beside the new one");
+  }
+
+  /**
+   * "New" on a resolved incident in the Test Case page sends {@code POST /v1/tasks}
+   * (reopenResolvedIncident in IncidentManagerUtils.ts), not a resolution status, which
+   * testResolvedIncident_NewIsRejectedWithoutAnIncidentRecord shows is rejected. The task opens a
+   * second incident beside the resolved one, which stays final.
+   */
+  @Test
+  void testResolvedIncident_NewTaskOpensDistinctIncidentAndKeepsResolvedCompleted(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    TestCase testCase = createTestCase(client, ns, "incident-new-task");
+    createFailedTestResult(client, testCase);
+    UUID resolvedStateId = awaitIncidentTaskForTestCase(client, testCase).getId();
+    resolveIncidentTask(client, resolvedStateId);
+    awaitIncidentTask(client, resolvedStateId, TaskEntityStatus.Completed, "resolved", null);
+    List<TestCaseResolutionStatus> resolvedHistory = tcrsTimeline(client, resolvedStateId);
+
+    CreateTask newIncident =
+        new CreateTask()
+            .withName("Incident: " + testCase.getName())
+            .withCategory(TaskCategory.Incident)
+            .withType(TaskEntityType.TestCaseResolution)
+            .withAbout("<#E::testCase::" + testCase.getFullyQualifiedName() + ">");
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/tasks", "application/json", JsonUtils.pojoToJson(newIncident));
+
+    assertEquals(201, response.statusCode(), response.body());
+    UUID newStateId = JsonUtils.readValue(response.body(), Task.class).getId();
+    assertNotEquals(resolvedStateId, newStateId, "New must open a distinct incident");
+    awaitTestCaseIncidentId(client, testCase, newStateId);
+    awaitIncidentTask(client, resolvedStateId, TaskEntityStatus.Completed, "resolved", null);
+    assertEquals(resolvedHistory, tcrsTimeline(client, resolvedStateId));
     assertEquals(
         2,
         countIncidentTasksForTestCase(client, testCase),

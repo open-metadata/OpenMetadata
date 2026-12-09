@@ -41,7 +41,10 @@ jest.mock('./TestSuiteUtils', () => ({
 }));
 
 jest.mock('./EntityLinkUtils', () => ({
-  getEntityLinkFromType: jest.fn(),
+  getEntityLinkFromType: jest.fn(
+    jest.requireActual<typeof import('./EntityLinkUtils')>('./EntityLinkUtils')
+      .getEntityLinkFromType
+  ),
 }));
 
 jest.mock('./EntityBreadcrumbPureUtils', () => ({
@@ -326,6 +329,16 @@ describe('SearchClassBase', () => {
     } as Parameters<typeof searchClassBase.getEntityLink>[0]);
 
     expect(result).toBe(expected);
+  });
+
+  it('links a Context Center file hit with an id and no FQN to its preview', () => {
+    expect(
+      searchClassBase.getEntityLink({
+        entityType: EntityType.CONTEXT_FILE,
+        id: 'file-123',
+        name: 'guide.pdf',
+      })
+    ).toBe('/context-center/documents?document=file-123');
   });
 
   it('should not call getTestSuiteDetailsPath if entity type is not TestSuite', () => {

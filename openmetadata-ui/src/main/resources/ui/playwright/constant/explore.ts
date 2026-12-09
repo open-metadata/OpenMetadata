@@ -174,24 +174,3 @@ export const ENDPOINT_TO_FILTER_MAP: Record<string, string> = {
   [EntityTypeEndpoint.METRIC]: 'Metric',
   [EntityTypeEndpoint.Tag]: 'Tag',
 };
-
-export const ENDPOINT_TO_EXPLORE_TAB_MAP: Record<string, string> = {
-  [EntityTypeEndpoint.Table]: 'Tables',
-  [EntityTypeEndpoint.Database]: 'Databases',
-  [EntityTypeEndpoint.Topic]: 'Topics',
-  [EntityTypeEndpoint.Dashboard]: 'Dashboards',
-  [EntityTypeEndpoint.Pipeline]: 'Pipelines',
-  [EntityTypeEndpoint.SearchIndex]: 'Search Indexes',
-  [EntityTypeEndpoint.MlModel]: 'ML Models',
-  [EntityTypeEndpoint.Container]: 'Containers',
-  [EntityTypeEndpoint.StoreProcedure]: 'Stored Procedures',
-  [EntityTypeEndpoint.API_ENDPOINT]: 'API Endpoints',
-  [EntityTypeEndpoint.API_COLLECTION]: 'API Collections',
-  [EntityTypeEndpoint.DatabaseSchema]: 'Database Schemas',
-  [EntityTypeEndpoint.DataModel]: 'Dashboard Data Models',
-  [EntityTypeEndpoint.DATA_PRODUCT]: 'Data Products',
-  [EntityTypeEndpoint.GlossaryTerm]: 'Glossary Terms',
-  [EntityTypeEndpoint.Chart]: 'Charts',
-  [EntityTypeEndpoint.METRIC]: 'Metrics',
-  [EntityTypeEndpoint.Tag]: 'Tags',
-};
