@@ -21,11 +21,13 @@ import com.google.common.base.Ticker;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.teams.Role;
@@ -46,6 +48,12 @@ public class SubjectCache {
   private static final String USER_FIELDS = "roles,teams,isAdmin,profile,domains";
   private static final String USER_CONTEXT_FIELDS =
       "roles,teams,isAdmin,profile,domains,personas,defaultPersona,defaultDomain";
+
+  // Open only inside withOwnerTeamPoliciesShared. An entry is an owning team plus the teams already
+  // walked before it, so a team can take more than one; an evicted entry is simply loaded again.
+  private static final int MAX_SHARED_OWNER_TEAMS = 1_000;
+  private static final ThreadLocal<Map<OwnerTeamKey, OwnerTeamPolicies>> SHARED_OWNER_TEAMS =
+      new ThreadLocal<>();
 
   static class UserPoliciesContext {
     final List<PolicyContext> policies;
@@ -407,8 +415,66 @@ public class SubjectCache {
 
   public static List<PolicyContext> getTeamPoliciesForResource(
       UUID teamId, List<UUID> teamsVisited) {
+    Map<OwnerTeamKey, OwnerTeamPolicies> shared = SHARED_OWNER_TEAMS.get();
+    return shared == null
+        ? loadOwnerTeamPolicies(teamId, teamsVisited)
+        : sharedOwnerTeamPolicies(teamId, teamsVisited, shared);
+  }
+
+  private static List<PolicyContext> sharedOwnerTeamPolicies(
+      UUID teamId, List<UUID> teamsVisited, Map<OwnerTeamKey, OwnerTeamPolicies> shared) {
+    OwnerTeamPolicies loaded =
+        shared.computeIfAbsent(
+            new OwnerTeamKey(teamId, Set.copyOf(teamsVisited)),
+            key -> {
+              List<UUID> walked = new ArrayList<>(teamsVisited);
+              List<PolicyContext> policies = loadOwnerTeamPolicies(teamId, walked);
+              return new OwnerTeamPolicies(List.copyOf(policies), List.copyOf(walked));
+            });
+    // The walk marks the teams it visits; replay that so a later owner skips them as before.
+    teamsVisited.clear();
+    teamsVisited.addAll(loaded.visited());
+    return loaded.policies();
+  }
+
+  /**
+   * Runs {@code work} with each owning team's policies loaded once, not once per entity it owns. For
+   * a bulk check (one caller, many entities, one moment): nothing is shared past {@code work}, so a
+   * policy edit reaches the next check exactly as it would without sharing.
+   */
+  public static <T> T withOwnerTeamPoliciesShared(Supplier<T> work) {
+    boolean outermost = SHARED_OWNER_TEAMS.get() == null;
+    if (outermost) {
+      SHARED_OWNER_TEAMS.set(newSharedOwnerTeams());
+    }
+    T result;
+    try {
+      result = work.get();
+    } finally {
+      if (outermost) {
+        SHARED_OWNER_TEAMS.remove();
+      }
+    }
+    return result;
+  }
+
+  private static Map<OwnerTeamKey, OwnerTeamPolicies> newSharedOwnerTeams() {
+    return new LinkedHashMap<>(16, 0.75f, true) {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<OwnerTeamKey, OwnerTeamPolicies> eldest) {
+        return size() > MAX_SHARED_OWNER_TEAMS;
+      }
+    };
+  }
+
+  private static List<PolicyContext> loadOwnerTeamPolicies(UUID teamId, List<UUID> teamsVisited) {
     EntityReference teamRef = new EntityReference().withId(teamId).withType(Entity.TEAM);
     return loadTeamPolicies(
         teamId, TeamHierarchyResolver.closure(List.of(teamRef)), teamsVisited, true);
   }
+
+  // The walk depends only on the team and the teams already visited, not on who is asking.
+  private record OwnerTeamKey(UUID teamId, Set<UUID> visited) {}
+
+  private record OwnerTeamPolicies(List<PolicyContext> policies, List<UUID> visited) {}
 }
