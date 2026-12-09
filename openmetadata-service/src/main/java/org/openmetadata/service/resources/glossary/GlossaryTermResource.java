@@ -249,7 +249,8 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
 
   @Override
   protected GlossaryTerm viewableValues(SecurityContext securityContext, GlossaryTerm term) {
-    return propertyVisibility.viewableCopy(securityContext, term);
+    return propertyVisibility.viewableCopy(
+        securityContext, repository.withEffectiveProperties(term));
   }
 
   @Override

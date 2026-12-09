@@ -2931,6 +2931,20 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  /**
+   * A copy of a term a write answers with, carrying {@code effectiveProperties} as a read of that
+   * field does. The updater clears the field and a client that stores the response would otherwise
+   * lose the inherited properties until it reads again.
+   */
+  public GlossaryTerm withEffectiveProperties(GlossaryTerm written) {
+    GlossaryTerm answer = written;
+    if (written.getFullyQualifiedName() != null && !Boolean.TRUE.equals(written.getDeleted())) {
+      answer = JsonUtils.deepCopy(written, GlossaryTerm.class);
+      propertyGuard.setEffectiveProperties(List.of(answer));
+    }
+    return answer;
+  }
+
   private void fetchAndSetEffectiveProperties(List<GlossaryTerm> entities, Fields fields) {
     if (fields.contains("effectiveProperties") && !entities.isEmpty()) {
       propertyGuard.setEffectiveProperties(entities);
