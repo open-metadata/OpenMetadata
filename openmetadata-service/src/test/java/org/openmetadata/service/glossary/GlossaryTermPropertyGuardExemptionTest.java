@@ -1,0 +1,56 @@
+package org.openmetadata.service.glossary;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
+import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.term;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
+import org.openmetadata.schema.utils.JsonUtils;
+
+class GlossaryTermPropertyGuardExemptionTest {
+  private static final GlossaryTerm STORED =
+      term(
+          "G.T",
+          List.of(property("days", GlossaryTermPropertyDatatype.INTEGER)),
+          Map.of("days", List.of("30")));
+
+  private static GlossaryTerm copy(final boolean deleted) {
+    return JsonUtils.deepCopy(STORED, GlossaryTerm.class).withDeleted(deleted);
+  }
+
+  @Test
+  void aDeleteOrRestoreThatLeavesThePropertiesAsStoredIsExempt() {
+    assertTrue(GlossaryTermPropertyGuard.isExempt(STORED, copy(true)));
+    assertTrue(GlossaryTermPropertyGuard.isExempt(copy(true), copy(false)));
+  }
+
+  @Test
+  void aRestoreThatChangesAValueADefinitionOrTheParentIsChecked() {
+    final GlossaryTerm newValue = copy(false).withPropertyValues(Map.of("days", List.of("abc")));
+    final GlossaryTerm newDefinition =
+        copy(false)
+            .withPropertyDefinitions(
+                List.of(property("days", GlossaryTermPropertyDatatype.STRING)));
+    final GlossaryTerm newParent =
+        copy(false)
+            .withParent(new EntityReference().withId(UUID.randomUUID()).withType("glossaryTerm"));
+
+    assertFalse(GlossaryTermPropertyGuard.isExempt(copy(true), newValue));
+    assertFalse(GlossaryTermPropertyGuard.isExempt(copy(true), newDefinition));
+    assertFalse(GlossaryTermPropertyGuard.isExempt(copy(true), newParent));
+  }
+
+  @Test
+  void anEditOfALiveTermIsNeverExempt() {
+    assertFalse(
+        GlossaryTermPropertyGuard.isExempt(
+            STORED, copy(false).withPropertyValues(Map.of("days", List.of("31")))));
+  }
+}

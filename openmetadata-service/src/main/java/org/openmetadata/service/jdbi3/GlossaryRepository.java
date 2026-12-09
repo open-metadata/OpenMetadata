@@ -87,6 +87,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyContainers;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryTermPropertyChange;
 import org.openmetadata.service.glossary.GlossaryTermPropertyCsv;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
@@ -886,13 +887,21 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
     private void checkAndNormalizeDefinitions() {
       applyPutProtocolToDefinitions();
-      if (!Boolean.TRUE.equals(original.getDeleted())
-          && !Boolean.TRUE.equals(updated.getDeleted())) {
+      if (!isDeleteOrRestoreOfStoredDefinitions()) {
         propertyGuard.checkEdit(original, updated);
       }
       if (nullOrEmpty(updated.getPropertyDefinitions())) {
         updated.setPropertyDefinitions(null);
       }
+    }
+
+    // A PUT that restores a glossary can also change its definitions, and that write is checked.
+    private boolean isDeleteOrRestoreOfStoredDefinitions() {
+      return (Boolean.TRUE.equals(original.getDeleted())
+              || Boolean.TRUE.equals(updated.getDeleted()))
+          && GlossaryTermPropertyChange.between(
+                  original.getPropertyDefinitions(), updated.getPropertyDefinitions())
+              .isEmpty();
     }
 
     // The protocol of extension and style: a PUT that omits the list keeps the stored one, a PUT
