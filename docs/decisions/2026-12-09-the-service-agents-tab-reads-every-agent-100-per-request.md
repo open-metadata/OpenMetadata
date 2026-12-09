@@ -1,12 +1,14 @@
 # The service Agents tab reads every agent of the service, 100 per request, and pages the cards on screen
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial)
+- **Revisions:** v1 2026-12-09 (initial); v2 2026-12-09 (a search or filter on the classic page
+  reads every match too)
 - **Deciders:** sweta1308
 - **Guard:** `rest/ingestionPipelineAPI.test.ts#getAllIngestionPipelines`,
   `rest/applicationAPI.test.ts#getAiAutomationsByService` (each fails if the helper stops after one
   page), `ServiceAgents.browser.test.tsx` (both pages: badge, two requests, on-screen paging),
-  `MetadataAgentsView.test.tsx` (the page cut)
+  `MetadataAgentsView.test.tsx` (the page cut), `ServiceDetailsPage.test.tsx` (a search reads
+  every match and stops at an empty page; a filter change returns to page 1)
 - **Related:** #40162, #40164
 
 ## Context
@@ -27,8 +29,12 @@ agents first seen on the progress stream are merged into the same list.
   record exists to prevent, and the rows read are bounded by the agents the service actually has.
 - The Metadata list pages the loaded agents **on screen** with the core `NextPrevious` pager in
   page-number mode (`MetadataAgentsView`), using the page's `usePaging` state: 15 per page by
-  default, with the page-size picker. Changing page sends no request. A list that shrinks below
-  the current page shows its last page.
+  default, with the page-size picker. Changing page or page size sends no request. A list that
+  shrinks below the current page shows its last page.
+- A search or filter on the classic page reads every match the same way: the search index, 100
+  per request, until the total is reached or a page comes back empty. So the on-screen pager is the
+  only pager, and a new search or filter returns it to page 1. The tab renders no search box or
+  filter today; this keeps that path consistent if one is wired back in.
 - The deployment summary card and the Metadata badge use the whole list: the badge is the number
   of agents loaded plus stream-discovered agents.
 

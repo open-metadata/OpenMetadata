@@ -90,7 +90,7 @@ export const getIngestionPipelines = async (data: {
   return response.data;
 };
 
-const ALL_INGESTION_PIPELINES_PAGE_SIZE = 100;
+export const ALL_INGESTION_PIPELINES_PAGE_SIZE = 100;
 
 /**
  * Follows the `after` cursor to the end, for views that need every pipeline at once

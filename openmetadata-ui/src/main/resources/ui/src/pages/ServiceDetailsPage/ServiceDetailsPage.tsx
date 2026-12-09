@@ -123,6 +123,7 @@ import {
 import { getDatabases } from '../../rest/databaseAPI';
 import { getDriveAssets } from '../../rest/driveAPI';
 import {
+  ALL_INGESTION_PIPELINES_PAGE_SIZE,
   getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
@@ -309,8 +310,6 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const {
     paging: ingestionPaging,
-    currentPage: currentIngestionPage,
-    pageSize: ingestionPageSize,
     handlePageChange: handleIngestionPageChange,
     handlePagingChange: handleIngestionPagingChange,
   } = ingestionPagingInfo;
@@ -422,18 +421,21 @@ const ServiceDetailsPage: FunctionComponent = () => {
       };
     }, [location.search]);
 
+  // A new filter is a new list, so the on-screen pager starts over, as it does for a new search.
   const handleTypeFilterChange = useCallback(
     (type: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setTypeFilter(type);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const handleStatusFilterChange = useCallback(
     (status: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setStatusFilter(status);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const activeTab = useMemo(() => {
@@ -701,8 +703,10 @@ const ServiceDetailsPage: FunctionComponent = () => {
     }
   }, [decodedServiceFQN, serviceCategory, handleIngestionPagingChange]);
 
+  // Reads every match, like the unfiltered list, so a search pages on screen too and never stops at
+  // one server page.
   const searchPipelines = useCallback(
-    async (searchText: string, page?: number) => {
+    async (searchText: string) => {
       try {
         setIsIngestionPipelineLoading(true);
         const typeFilterArray = isEmpty(typeFilter)
@@ -759,31 +763,35 @@ const ServiceDetailsPage: FunctionComponent = () => {
               }
             : baseQueryFilter;
 
-        const res = await searchQuery({
-          pageNumber: page,
-          pageSize: ingestionPageSize,
-          searchIndex: SearchIndex.INGESTION_PIPELINE,
-          query: `*${getEncodedFqn(
-            escapeESReservedCharacters(searchText ?? '')
-          )}*`,
-          queryFilter: combinedQueryFilter,
-        });
-        const pipelines = res.hits.hits.map((hit) => hit._source);
-        const total = res?.hits?.total.value ?? 0;
+        const query = `*${getEncodedFqn(
+          escapeESReservedCharacters(searchText ?? '')
+        )}*`;
+        const pipelines: IngestionPipeline[] = [];
+        let total = 0;
+        let pageNumber = 1;
+        let pageHits = 0;
+        do {
+          const res = await searchQuery({
+            pageNumber,
+            pageSize: ALL_INGESTION_PIPELINES_PAGE_SIZE,
+            searchIndex: SearchIndex.INGESTION_PIPELINE,
+            query,
+            queryFilter: combinedQueryFilter,
+          });
+          pageHits = res.hits.hits.length;
+          total = res.hits.total.value ?? 0;
+          pipelines.push(...res.hits.hits.map((hit) => hit._source));
+          pageNumber++;
+          // An empty page ends the read even if the total says more, so a shrinking index cannot loop.
+        } while (pageHits > 0 && pipelines.length < total);
 
         setIngestionPipelines(pipelines);
-        handleIngestionPagingChange({ total });
+        handleIngestionPagingChange({ total: pipelines.length });
       } finally {
         setIsIngestionPipelineLoading(false);
       }
     },
-    [
-      ingestionPageSize,
-      handleIngestionPagingChange,
-      serviceDetails,
-      typeFilter,
-      statusFilter,
-    ]
+    [handleIngestionPagingChange, serviceDetails, typeFilter, statusFilter]
   );
 
   const include = useMemo(
@@ -1380,13 +1388,10 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const onPageChange = useCallback(
     ({ currentPage }: PagingHandlerParams) => {
-      // The unfiltered list is read whole, so only a search result has pages to move through.
-      if (!isEmpty(searchText)) {
-        searchPipelines(searchText, currentPage);
-        handleIngestionPageChange(currentPage);
-      }
+      // Every list is read whole and paged on screen, so a page change sends no request.
+      handleIngestionPageChange(currentPage);
     },
-    [searchText, handleIngestionPageChange, searchPipelines]
+    [handleIngestionPageChange]
   );
 
   const onCollateAgentPageChange = useCallback(
@@ -1725,10 +1730,10 @@ const ServiceDetailsPage: FunctionComponent = () => {
     if (!isOpenMetadataService) {
       isEmpty(searchText) && isEmpty(statusFilter) && isEmpty(typeFilter)
         ? getAllIngestionWorkflows()
-        : searchPipelines(searchText, currentIngestionPage);
+        : searchPipelines(searchText);
     }
-    // Not keyed on the page size: the whole list is read and paged on screen, so a new page size
-    // only re-cuts the cards already loaded.
+    // Not keyed on the page size: the whole list, or every match of a search, is read and paged on
+    // screen, so a new page size only re-cuts the cards already loaded.
   }, [searchText, statusFilter, typeFilter]);
 
   useEffect(() => {
@@ -1768,13 +1773,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
         // Refresh means "re-read what I am looking at", so a live search is re-run rather than
         // discarded. Clearing it instead would both wipe the user's filter and cost two requests,
         // since the effect keyed on `searchText` fetches as well.
-        await searchPipelines(searchText, currentIngestionPage);
+        await searchPipelines(searchText);
       }
     },
     [
       collateAgentPagingCursor,
       collateAgentPageSize,
-      currentIngestionPage,
       getAllIngestionWorkflows,
       searchPipelines,
       searchText,
