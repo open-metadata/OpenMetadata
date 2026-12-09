@@ -60,13 +60,16 @@ describe('ProgressBarBase', () => {
     });
   });
 
-  it('skips the projected segment when it is not above value', () => {
-    render(<ProgressBarBase projectedValue={40} value={64} />);
+  it.each([40, 64])(
+    'skips the projected segment when projectedValue %i is not above value',
+    (projectedValue) => {
+      render(<ProgressBarBase projectedValue={projectedValue} value={64} />);
 
-    expect(
-      screen.queryByTestId('progress-bar-projection')
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.queryByTestId('progress-bar-projection')
+      ).not.toBeInTheDocument();
+    }
+  );
 });
 
 describe('ProgressBar', () => {
@@ -96,11 +99,20 @@ describe('ProgressBar', () => {
     ).toBeInTheDocument();
   });
 
-  it('passes projectedValue through to the bar', () => {
+  it('passes projectedValue and aria-valuetext through to the bar', () => {
     render(
-      <ProgressBar labelPosition="right" projectedValue={90} value={50} />
+      <ProgressBar
+        aria-valuetext="50 today, 90 with plan"
+        labelPosition="right"
+        projectedValue={90}
+        value={50}
+      />
     );
 
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      '50 today, 90 with plan'
+    );
     expect(screen.getByTestId('progress-bar-projection')).toHaveStyle({
       transform: 'translateX(-10%)',
     });

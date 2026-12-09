@@ -66,14 +66,20 @@ describe('StatCard', () => {
     expect(screen.getByText('+12%')).toBeInTheDocument();
   });
 
-  it('renders children under the value', () => {
+  it('renders children after the description', () => {
     render(
-      <StatCard data-testid="readiness" label="Context readiness" value="64">
+      <StatCard description="of 100" label="Context readiness" value="64">
         <span>readiness bar</span>
       </StatCard>
     );
 
-    expect(screen.getByTestId('readiness')).toHaveTextContent('readiness bar');
+    const description = screen.getByText('of 100');
+    const child = screen.getByText('readiness bar');
+
+    expect(
+      description.compareDocumentPosition(child) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it.each([
