@@ -118,11 +118,14 @@ export const useIncidentHistory = (stateId?: string, enabled = true) => {
   }, [fetchNextPage]);
 
   const addStatuses = useCallback(
-    (added: TestCaseResolutionStatus[]) =>
-      queryClient.setQueryData<IncidentHistoryData>(queryKey, (current) =>
-        withStatuses(added, current)
-      ),
-    [queryClient, queryKey]
+    (added: TestCaseResolutionStatus[]) => {
+      if (stateId) {
+        queryClient.setQueryData<IncidentHistoryData>(queryKey, (current) =>
+          withStatuses(added, current)
+        );
+      }
+    },
+    [queryClient, queryKey, stateId]
   );
 
   return {
