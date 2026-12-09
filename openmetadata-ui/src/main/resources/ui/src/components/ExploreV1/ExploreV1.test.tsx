@@ -829,4 +829,29 @@ describe('ExploreV1', () => {
       expect.objectContaining({ showResultCount: true })
     );
   });
+
+  it('passes showResultCount=true to SearchedData when only the custom property filter is active', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: `?customPropertyFilter=${encodeURIComponent(
+        JSON.stringify({ query: { term: { entityType: 'table' } } })
+      )}`,
+    }));
+
+    render(<ExploreV1 {...props} quickFilters={undefined} />, {
+      wrapper: Wrapper,
+    });
+
+    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
+
+    expect(lastCall).toEqual(
+      expect.objectContaining({ showResultCount: true })
+    );
+  });
 });

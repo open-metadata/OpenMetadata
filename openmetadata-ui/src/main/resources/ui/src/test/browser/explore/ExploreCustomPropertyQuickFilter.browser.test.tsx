@@ -358,6 +358,18 @@ describe(
       await apply(explore);
 
       await expectResults([CUSTOMER]);
+
+      // The browse tree's count search (sourceless, over every data asset) counts within the same filter.
+      await expect
+        .poll(() =>
+          explore.searches.some(
+            (params) =>
+              params.get('index') === 'dataAsset' &&
+              params.get('fetch_source') === 'false' &&
+              params.get('query_filter')?.includes('customPropertiesTyped')
+          )
+        )
+        .toBe(true);
     });
 
     test('OR keeps tables matching any condition', async () => {

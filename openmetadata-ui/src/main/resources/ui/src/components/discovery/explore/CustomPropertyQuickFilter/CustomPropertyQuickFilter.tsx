@@ -23,6 +23,7 @@ import Qs from 'qs';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../../../enums/entity.enum';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
@@ -32,8 +33,6 @@ import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilder
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
 import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import { countFilterConditions } from './CustomPropertyQuickFilter.utils';
-
-const CUSTOM_PROPERTY_FIELD = 'extension';
 
 const CustomPropertyQuickFilter = () => {
   const { t } = useTranslation();
@@ -51,11 +50,11 @@ const CustomPropertyQuickFilter = () => {
     ? parsedSearch.customPropertyFilter
     : '';
 
-  const extensionField = config.fields[CUSTOM_PROPERTY_FIELD];
+  const extensionField = config.fields[EntityReferenceFields.EXTENSION];
   const fields = useMemo(
     () =>
       (extensionField
-        ? { [CUSTOM_PROPERTY_FIELD]: extensionField }
+        ? { [EntityReferenceFields.EXTENSION]: extensionField }
         : {}) as Config['fields'],
     [extensionField]
   );
@@ -106,7 +105,7 @@ const CustomPropertyQuickFilter = () => {
         hasSelection={Boolean(appliedValue)}
         isOpen={isOpen}
         label={label}
-        testId={`search-dropdown-${CUSTOM_PROPERTY_FIELD}`}
+        testId={`search-dropdown-${EntityReferenceFields.EXTENSION}`}
         text={label}
         variant="button"
       />
@@ -122,7 +121,7 @@ const CustomPropertyQuickFilter = () => {
             buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
             entityType={EntityType.ALL}
             fields={fields}
-            rootField={CUSTOM_PROPERTY_FIELD}
+            rootField={EntityReferenceFields.EXTENSION}
             showCountPreview={false}
             surface={QUERY_BUILDER_SURFACE.BARE}
             value={appliedValue}
@@ -135,7 +134,7 @@ const CustomPropertyQuickFilter = () => {
           isClearDisabled={!appliedValue && !draft.value}
           onApply={() => applyFilter(draft.value)}
           onCancel={() => setIsOpen(false)}
-          onClear={() => applyFilter('')}
+          onClear={() => (appliedValue ? applyFilter('') : setIsOpen(false))}
         />
       </Popover>
     </PopoverTrigger>

@@ -71,6 +71,7 @@ import { parseExportErrorMessage } from '../../utils/APIUtils';
 import { highlightEntityNameAndDescription } from '../../utils/EntitySearchUtils';
 import { getCombinedQueryFilterObject } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
+  getCustomPropertyQueryFilter,
   getExploreQueryFilterMust,
   getSelectedValuesFromQuickFilter,
   truncateBrowsePath,
@@ -703,6 +704,15 @@ const ExploreV1: React.FC<ExploreProps> = ({
     [searchQueryParam]
   );
   const customPropertyFilter = parsedSearch.customPropertyFilter;
+  // The browse tree counts within everything the results are filtered by.
+  const treeQueryFilter = useMemo(
+    () =>
+      getCombinedQueryFilterObject(
+        queryFilter as QueryFilterInterface | undefined,
+        getCustomPropertyQueryFilter(customPropertyFilter)
+      ),
+    [queryFilter, customPropertyFilter]
+  );
   const hasActiveFilters = useMemo(
     () =>
       [
@@ -1160,7 +1170,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
     return (
       <ExploreTree
-        additionalQueryFilter={queryFilter as QueryFilterInterface | undefined}
+        additionalQueryFilter={treeQueryFilter}
         selectedEntityTypes={selectedEntityTypes}
         onFieldValueSelect={handleQuickFiltersChange}
         onTreeSelect={handleExploreTreeSelect}
@@ -1175,7 +1185,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
     loading,
     onChangeSearchIndex,
     selectedEntityTypes,
-    queryFilter,
+    treeQueryFilter,
     t,
   ]);
 
