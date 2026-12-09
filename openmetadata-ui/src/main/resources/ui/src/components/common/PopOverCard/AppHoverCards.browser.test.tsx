@@ -130,11 +130,16 @@ describe('app hover cards', () => {
 
   test('an app whose last run failed: red, its schedule, agent and developer, and its settings page', async () => {
     const requests = serve('/api/v1/apps/name/:fqn', APP);
-    const runRequests = serve('/api/v1/apps/name/:fqn/runs/latest', {
-      appId: APP.id,
-      status: 'failed',
-      startTime: NOW - 40 * 60_000,
-      timestamp: NOW - 40 * 60_000,
+    const runRequests = serve('/api/v1/apps/name/:fqn/status', {
+      data: [
+        {
+          appId: APP.id,
+          status: 'failed',
+          startTime: NOW - 40 * 60_000,
+          timestamp: NOW - 40 * 60_000,
+        },
+      ],
+      paging: { total: 14 },
     });
     await openCard(EntityType.APPLICATION, APP.name);
 
@@ -155,6 +160,7 @@ describe('app hover cards', () => {
 
     expect(requests).toHaveLength(1);
     expect(runRequests).toHaveLength(1);
+    expect(runRequests[0].get('limit')).toBe('1');
   });
 
   test('an app that has never run reads Enabled; with no schedule or agent it has no pills', async () => {
@@ -164,12 +170,7 @@ describe('app hover cards', () => {
       fullyQualifiedName: 'SearchIndexingApplication',
       enabled: true,
     });
-    worker.use(
-      http.get(
-        '/api/v1/apps/name/:fqn/runs/latest',
-        () => new HttpResponse(null, { status: 204 })
-      )
-    );
+    serve('/api/v1/apps/name/:fqn/status', { data: [], paging: { total: 0 } });
     await openCard(EntityType.APPLICATION, 'SearchIndexingApplication');
 
     await expectTitle('SearchIndexingApplication');
@@ -188,8 +189,9 @@ describe('app hover cards', () => {
       scheduleType: 'OnlyManual',
       appSchedule: undefined,
     });
-    const runRequests = serve('/api/v1/apps/name/:fqn/runs/latest', {
-      status: 'success',
+    const runRequests = serve('/api/v1/apps/name/:fqn/status', {
+      data: [{ status: 'success' }],
+      paging: { total: 1 },
     });
     await openCard(EntityType.APPLICATION, APP.name);
 

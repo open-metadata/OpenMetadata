@@ -126,17 +126,6 @@ export const getExternalApplicationRuns = async (
   return response.data;
 };
 
-/** The app's newest run; undefined when it has never run (the server answers 204). */
-export const getLatestAppRun = async (
-  appName: string
-): Promise<AppRunRecord | undefined> => {
-  const response = await APIClient.get<AppRunRecord | ''>(
-    `${BASE_URL}/name/${getEncodedFqn(appName)}/runs/latest`
-  );
-
-  return response.data || undefined;
-};
-
 export const getLatestApplicationRuns = async (
   appName: string,
   runId?: string

@@ -40,6 +40,7 @@ import {
 } from '../../../rest/aiAssetAPI';
 import { getContextMemoryByName } from '../../../rest/contextMemoryAPI';
 import { getRelativeTime } from '../../date-time/DateTimeUtils';
+import entityUtilClassBase from '../../EntityUtilClassBase';
 import {
   AI_APPLICATION_HOVER_CARD_CONFIG,
   CONTEXT_MEMORY_HOVER_CARD_CONFIG,
@@ -92,6 +93,38 @@ describe('AI hover-card configs', () => {
         getHoverCardViewMoreHref(type, 'svc.thing', config, {})
       ).toBeUndefined();
     }
+  });
+
+  describe('once a downstream build routes them', () => {
+    // Collate routes its AI asset pages through these two hooks.
+    let hasEntityLink: jest.SpyInstance;
+    let getEntityLink: jest.SpyInstance;
+
+    beforeEach(() => {
+      hasEntityLink = jest
+        .spyOn(entityUtilClassBase, 'hasEntityLink')
+        .mockReturnValue(true);
+      getEntityLink = jest
+        .spyOn(entityUtilClassBase, 'getEntityLink')
+        .mockImplementation((indexType, fqn) => `/ai/${indexType}/${fqn}`);
+    });
+
+    afterEach(() => {
+      hasEntityLink.mockRestore();
+      getEntityLink.mockRestore();
+    });
+
+    it.each(AI_TYPES)('%s has a View more to that page', (type) => {
+      expect(
+        getHoverCardViewMoreHref(
+          type,
+          'svc.thing',
+          HOVER_CARD_CONFIGS[type],
+          {}
+        )
+      ).toBe(`/ai/${type}/svc.thing`);
+      expect(hasEntityLink).toHaveBeenCalledWith(type);
+    });
   });
 
   it.each([
@@ -404,10 +437,16 @@ describe('AI hover-card configs', () => {
       },
     };
 
-    it('reads it by name with the card fields', async () => {
-      await CONTEXT_MEMORY_HOVER_CARD_CONFIG.fetch?.('mem_8f2a', '');
+    it('reads it by name with where it came from, which the server leaves out unless asked', async () => {
+      await CONTEXT_MEMORY_HOVER_CARD_CONFIG.fetch?.(
+        'mem_8f2a',
+        CONTEXT_MEMORY_HOVER_CARD_CONFIG.fields
+      );
 
-      expect(getContextMemoryByName).toHaveBeenCalledWith('mem_8f2a', '');
+      expect(getContextMemoryByName).toHaveBeenCalledWith(
+        'mem_8f2a',
+        'sourceEntity,sourceFile'
+      );
     });
 
     it('shows its title, that it is pinned and shared, its use, review and source', () => {

@@ -95,9 +95,12 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   an MCP server's and an AI application's is their development stage; a task's is its status, with
   a badge for a Critical or High priority and a red Due pill once an open task is overdue. An app's
   status is its last run, a live fact (ADR v6 amendment), and `appName` puts the app's own icon in
-  the tile. The AI types, memory, announcement and learning resource have no page: no View more,
-  and a markdown link to one keeps its card but does not navigate. A task opens its asset's Tasks
-  tab.
+  the tile. The AI types, memory, announcement and learning resource have no page in OpenMetadata:
+  `getRoutedViewMoreHref` gives no View more, and a markdown link to one keeps its card but does
+  not navigate, until a downstream build routes the type through `hasEntityLink`. A task opens its
+  asset's Tasks tab.
+- Shared helpers in `hoverCard.utils.ts`: `toPill` and `getMappedStatus` (a type's status map,
+  `Record<Value, StatusPresentation>`, to the card's status).
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

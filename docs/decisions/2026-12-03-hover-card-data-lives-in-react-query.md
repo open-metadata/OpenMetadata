@@ -132,11 +132,15 @@ fact:
   resources, variables, the agents or apps that use them) are lengths of lists the entity carries;
   only an MCP server asks for `tools,resources` in `fields`.
 - **A task** is read by its readable id (`/tasks/name/TASK-…`) with `assignees,about`; **an
-  announcement**, **a context memory** and **a learning resource** by their own GET by name.
-- **An app's last run** is a live fact: `apps/name/{name}/runs/latest`, one record, which the
-  server answers with 204 when the app has never run (the card then reads "Enabled"). A disabled
-  app sends no request and reads "Disabled". A cron schedule is described in words once the cron
-  parser has loaded, with no request.
+  announcement** and **a learning resource** by their own GET by name; **a context memory** with
+  `sourceEntity,sourceFile`, which the server leaves out unless asked, for its Source row.
+- **An app's last run** is a live fact: `apps/name/{name}/status?limit=1`, the newest run record
+  (none when the app has never run; the card then reads "Enabled"). Not `runs/latest`: for an
+  External app that returns the pipeline status with no run `status`, and fetches the pipeline's
+  logs from the pipeline service on every call. A disabled app sends no request and reads
+  "Disabled". A cron schedule is described in words once the cron parser has loaded, with no
+  request.
 - The AI types, a memory, an announcement and a learning resource have no page in OpenMetadata, so
-  their cards have no View more; a task's View more waits for the task, then opens its asset's
-  Tasks tab.
+  their cards have no View more and a markdown link to one does not navigate, unless a downstream
+  build routes the type through `hasEntityLink` (Collate's AI asset pages). A task's View more
+  waits for the task, then opens its asset's Tasks tab.

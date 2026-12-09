@@ -73,9 +73,11 @@ import type {
   HoverCardView,
 } from './hoverCard.types';
 import {
+  getMappedStatus,
   getMinimalHoverCardView,
   getTextRows,
   HoverCardEntityFields,
+  StatusPresentation,
 } from './hoverCard.utils';
 
 const MINUTE_MS = 60_000;
@@ -84,11 +86,6 @@ const UNIT_MS: Record<string, number> = {
   hour: 60 * MINUTE_MS,
   day: 24 * 60 * MINUTE_MS,
 };
-
-interface StatusPresentation {
-  status: HoverCardStatus['status'];
-  labelKey: string;
-}
 
 interface GovernanceViewParts {
   status?: HoverCardStatus;
@@ -134,19 +131,6 @@ export const getPeopleRow = (
 /** "PRODUCTION" → "Production": the enums are upper case on the wire. */
 const toEnumLabel = (value?: string) =>
   value ? startCase(value.toLowerCase()) : undefined;
-
-const getStatus = <K extends string>(
-  map: Record<K, StatusPresentation>,
-  key: K | undefined,
-  t: TFunction,
-  time?: number
-): HoverCardStatus | undefined => {
-  const presentation = key ? map[key] : undefined;
-
-  return presentation
-    ? { status: presentation.status, label: t(presentation.labelKey), time }
-    : undefined;
-};
 
 /** "1 parent, 4 children"; no value when neither side was returned. */
 const joinCounts = (
@@ -340,7 +324,7 @@ export const GLOSSARY_TERM_HOVER_CARD_CONFIG: HoverCardConfig<GlossaryTerm> = {
     getGlossaryTermByFQN(fqn, { fields, include: Include.All }),
   toCard: (term, fqn, t) =>
     getGovernanceHoverCardView(term, EntityType.GLOSSARY_TERM, fqn, t, {
-      status: getStatus(
+      status: getMappedStatus(
         GLOSSARY_TERM_STATUS,
         term.entityStatus,
         t,
@@ -537,7 +521,7 @@ export const DATA_CONTRACT_HOVER_CARD_CONFIG: HoverCardConfig<DataContract> = {
   fetch: (fqn, fields) => getContract(fqn, { fields, include: Include.All }),
   toCard: (contract, fqn, t) =>
     getGovernanceHoverCardView(contract, EntityType.DATA_CONTRACT, fqn, t, {
-      status: getStatus(
+      status: getMappedStatus(
         CONTRACT_RESULT_STATUS,
         contract.latestResult?.status,
         t,
@@ -653,7 +637,11 @@ export const ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG: HoverCardConfig<OntologyConcept
       getGovernanceHoverCardView(concept, EntityType.ONTOLOGY_CONCEPT, fqn, t, {
         status: concept.deprecated
           ? { status: 'warning', label: t('label.deprecated') }
-          : getStatus(ONTOLOGY_CONCEPT_STATUS, concept.lifecycleStatus, t),
+          : getMappedStatus(
+              ONTOLOGY_CONCEPT_STATUS,
+              concept.lifecycleStatus,
+              t
+            ),
         pills: [
           {
             id: 'synonyms',

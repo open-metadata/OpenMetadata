@@ -38,7 +38,7 @@ import {
   AnnouncementEntity,
   getAnnouncementByName,
 } from '../../../rest/announcementsAPI';
-import { getLatestAppRun } from '../../../rest/applicationAPI';
+import { getApplicationRuns } from '../../../rest/applicationAPI';
 import {
   getLearningResourceByName,
   LearningResource,
@@ -62,7 +62,7 @@ jest.mock('../../../rest/announcementsAPI', () => ({
   getAnnouncementByName: jest.fn().mockResolvedValue({}),
 }));
 jest.mock('../../../rest/applicationAPI', () => ({
-  getLatestAppRun: jest.fn(),
+  getApplicationRuns: jest.fn(),
 }));
 jest.mock('../../../rest/learningResourceAPI', () => ({
   getLearningResourceByName: jest.fn().mockResolvedValue({}),
@@ -150,7 +150,7 @@ describe('app, work and content hover-card configs', () => {
         status: AppRunStatus.Failed,
         startTime: 1_700_000_000_000,
       };
-      (getLatestAppRun as jest.Mock).mockResolvedValue(run);
+      (getApplicationRuns as jest.Mock).mockResolvedValue({ data: [run] });
       const [lastRun, schedule] = APP_HOVER_CARD_CONFIG.liveFacts ?? [];
 
       await expect(
@@ -162,7 +162,12 @@ describe('app, work and content hover-card configs', () => {
           time: 1_700_000_000_000,
         },
       });
-      expect(getLatestAppRun).toHaveBeenCalledWith('DataInsightsApplication');
+      expect(getApplicationRuns).toHaveBeenCalledWith(
+        'DataInsightsApplication',
+        {
+          limit: 1,
+        }
+      );
       await expect(
         schedule.load(DATA_INSIGHTS, 'DataInsightsApplication', t)
       ).resolves.toEqual({

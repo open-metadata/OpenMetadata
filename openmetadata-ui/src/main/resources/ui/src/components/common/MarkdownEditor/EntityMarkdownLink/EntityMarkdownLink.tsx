@@ -37,9 +37,10 @@ export const DOCUMENT_LINK_PREFIX = '#document/';
 // such as a chat conversation, stays put.
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//i;
 
-// Types with no page of their own: getEntityLink would give them its Table
+// Types with no page in OpenMetadata: getEntityLink would give them its Table
 // fallback, a page that does not exist, so their reference keeps its hover card
-// but does not navigate.
+// but does not navigate. A downstream build that routes one (Collate's AI asset
+// pages) says so through hasEntityLink, and the reference links again.
 const PAGELESS_ENTITY_TYPES = new Set<string>([
   EntityType.TEST_DEFINITION,
   EntityType.INCIDENT,
@@ -53,6 +54,10 @@ const PAGELESS_ENTITY_TYPES = new Set<string>([
   EntityType.ANNOUNCEMENT,
   EntityType.LEARNING_RESOURCE,
 ]);
+
+const isPageless = (entityType: string) =>
+  PAGELESS_ENTITY_TYPES.has(entityType) &&
+  !entityUtilClassBase.hasEntityLink(entityType);
 
 const parseEntityLink = (href: string): ParsedEntityLink => {
   if (!href || !href.startsWith('#')) {
@@ -137,7 +142,7 @@ const EntityLinkAnchor: React.FC<{
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      {PAGELESS_ENTITY_TYPES.has(entityInfo.entityType) ? (
+      {isPageless(entityInfo.entityType) ? (
         <span className={linkClassName}>{children}</span>
       ) : (
         <Link className={linkClassName} to={entityPath} onClick={handleClick}>

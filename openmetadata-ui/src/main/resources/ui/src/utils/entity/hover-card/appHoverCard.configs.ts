@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { compact, pick } from 'lodash';
 import { EntityType } from '../../../enums/entity.enum';
@@ -20,6 +19,7 @@ import {
   Status as AppRunStatus,
 } from '../../../generated/entity/applications/appRunRecord';
 import type { Page } from '../../../generated/entity/data/page';
+import { AnnouncementStatus } from '../../../generated/entity/feed/announcement';
 import { ResourceDifficulty } from '../../../generated/entity/learning/learningResource';
 import {
   Task,
@@ -31,14 +31,13 @@ import {
   AnnouncementEntity,
   getAnnouncementByName,
 } from '../../../rest/announcementsAPI';
-import { getLatestAppRun } from '../../../rest/applicationAPI';
+import { getApplicationRuns } from '../../../rest/applicationAPI';
 import {
   getLearningResourceByName,
   LearningResource,
 } from '../../../rest/learningResourceAPI';
 import { getTaskByTaskId } from '../../../rest/tasksAPI';
 import {
-  ANNOUNCEMENT_STATUS_COLORS,
   ANNOUNCEMENT_STATUS_LABEL_KEYS,
   getAnnouncementStatus,
 } from '../../AnnouncementsUtils';
@@ -63,30 +62,13 @@ import type {
   HoverCardConfig,
   HoverCardStatus,
 } from './hoverCard.types';
-import { getTextRows } from './hoverCard.utils';
-
-interface StatusPresentation {
-  status: HoverCardStatus['status'];
-  labelKey: string;
-}
-
-const pill = (
-  id: string,
-  label: string,
-  value: ContextCardPill['value'],
-  tone?: ContextCardPill['tone']
-): ContextCardPill => ({ id, label, value, tone });
-
-const toStatus = (
-  presentation: StatusPresentation | undefined,
-  t: TFunction,
-  time?: number
-): HoverCardStatus | undefined =>
-  presentation && {
-    status: presentation.status,
-    label: t(presentation.labelKey),
-    time,
-  };
+import {
+  getMappedStatus,
+  getTextRows,
+  StatusPresentation,
+  toPill,
+} from './hoverCard.utils';
+import { getRoutedViewMoreHref } from './hoverCardViewMore.utils';
 
 // ---------------------------------------------------------------------- app
 
@@ -127,8 +109,9 @@ export const getAppRunStatus = (
   run: AppRunRecord | undefined,
   t: TFunction
 ): HoverCardStatus =>
-  toStatus(
-    run?.status ? APP_RUN_STATUS[run.status] : undefined,
+  getMappedStatus(
+    APP_RUN_STATUS,
+    run?.status,
     t,
     run?.startTime ?? run?.timestamp
   ) ?? { status: 'success', label: t('label.enabled') };
@@ -160,8 +143,12 @@ export const APP_HOVER_CARD_CONFIG: HoverCardConfig<App> = {
         // A cron is described by the live fact, once its parser has loaded.
         getAppCronExpression(app.appSchedule)
           ? undefined
-          : pill('schedule', t('label.schedule'), getScheduleTypeLabel(app, t)),
-        pill('agent', t('label.agent'), app.bot && getEntityName(app.bot)),
+          : toPill(
+              'schedule',
+              t('label.schedule'),
+              getScheduleTypeLabel(app, t)
+            ),
+        toPill('agent', t('label.agent'), app.bot && getEntityName(app.bot)),
       ]),
       rows: getTextRows('developer', t('label.developer'), app.developer),
     }),
@@ -171,11 +158,13 @@ export const APP_HOVER_CARD_CONFIG: HoverCardConfig<App> = {
     {
       id: 'last-run',
       pills: () => [],
+      // The run list, unlike runs/latest, gives an External app's pipeline run
+      // as a run record and reads no logs.
       load: (app, _fqn, t) =>
         app.enabled === false
           ? null
-          : getLatestAppRun(app.name).then((run) => ({
-              status: getAppRunStatus(run, t),
+          : getApplicationRuns(app.name, { limit: 1 }).then(({ data }) => ({
+              status: getAppRunStatus(data[0], t),
             })),
     },
     {
@@ -187,7 +176,11 @@ export const APP_HOVER_CARD_CONFIG: HoverCardConfig<App> = {
         return cron
           ? ensureCronstrueLoaded().then(() => ({
               pills: [
-                pill('schedule', t('label.schedule'), getCronDescription(cron)),
+                toPill(
+                  'schedule',
+                  t('label.schedule'),
+                  getCronDescription(cron)
+                ),
               ],
             }))
           : null;
@@ -249,7 +242,7 @@ const getTaskDuePill = (task: Task, t: TFunction) => {
     due < Date.now() &&
     OPEN_TASK_STATUSES.has(task.status);
 
-  return pill(
+  return toPill(
     'due',
     t('label.due'),
     due === undefined
@@ -271,10 +264,10 @@ export const TASK_HOVER_CARD_CONFIG: HoverCardConfig<Task> = {
     (task && getTaskAboutPath(task, '')) || undefined,
   toCard: (task, fqn, t) => ({
     ...getGovernanceHoverCardView(task, EntityType.TASK, fqn, t, {
-      status: toStatus(TASK_STATUS[task.status], t),
+      status: getMappedStatus(TASK_STATUS, task.status, t),
       pills: [
         getTaskDuePill(task, t),
-        pill(
+        toPill(
           'about',
           t('label.about'),
           task.about && getEntityName(task.about)
@@ -290,37 +283,42 @@ export const TASK_HOVER_CARD_CONFIG: HoverCardConfig<Task> = {
 
 // ------------------------------------------------------------- announcement
 
-// The status colours the announcements drawer gives its badge.
-const ANNOUNCEMENT_STATUS_TYPE: Record<string, HoverCardStatus['status']> = {
-  success: 'success',
-  blue: 'brand',
-  gray: 'gray',
+// The colours and labels the announcements drawer gives its status badge.
+const ANNOUNCEMENT_STATUS: Record<AnnouncementStatus, StatusPresentation> = {
+  [AnnouncementStatus.Active]: {
+    status: 'success',
+    labelKey: ANNOUNCEMENT_STATUS_LABEL_KEYS[AnnouncementStatus.Active],
+  },
+  [AnnouncementStatus.Scheduled]: {
+    status: 'brand',
+    labelKey: ANNOUNCEMENT_STATUS_LABEL_KEYS[AnnouncementStatus.Scheduled],
+  },
+  [AnnouncementStatus.Expired]: {
+    status: 'gray',
+    labelKey: ANNOUNCEMENT_STATUS_LABEL_KEYS[AnnouncementStatus.Expired],
+  },
 };
 
 export const ANNOUNCEMENT_HOVER_CARD_CONFIG: HoverCardConfig<AnnouncementEntity> =
   {
     fields: '',
     fetch: (fqn) => getAnnouncementByName(fqn),
-    // Announcements have no page of their own.
-    viewMoreHref: () => undefined,
-    toCard: (announcement, fqn, t) => {
-      // Recomputed from the window: the stored status goes stale when it closes.
-      const state = getAnnouncementStatus(announcement);
-
-      return getGovernanceHoverCardView(
+    viewMoreHref: getRoutedViewMoreHref(EntityType.ANNOUNCEMENT),
+    toCard: (announcement, fqn, t) =>
+      getGovernanceHoverCardView(
         announcement,
         EntityType.ANNOUNCEMENT,
         fqn,
         t,
         {
-          status: {
-            status:
-              ANNOUNCEMENT_STATUS_TYPE[ANNOUNCEMENT_STATUS_COLORS[state]] ??
-              'gray',
-            label: t(ANNOUNCEMENT_STATUS_LABEL_KEYS[state]),
-          },
+          // Recomputed from the window: the stored status goes stale when it closes.
+          status: getMappedStatus(
+            ANNOUNCEMENT_STATUS,
+            getAnnouncementStatus(announcement),
+            t
+          ),
           pills: [
-            pill(
+            toPill(
               'runs',
               t('label.run-plural'),
               formatEffectiveRange(
@@ -329,7 +327,7 @@ export const ANNOUNCEMENT_HOVER_CARD_CONFIG: HoverCardConfig<AnnouncementEntity>
                 { day: 'numeric', month: 'short' }
               )
             ),
-            pill(
+            toPill(
               'about',
               t('label.about'),
               announcement.entityLink
@@ -338,8 +336,7 @@ export const ANNOUNCEMENT_HOVER_CARD_CONFIG: HoverCardConfig<AnnouncementEntity>
             ),
           ],
         }
-      );
-    },
+      ),
   };
 
 // ----------------------------------------------------------- knowledge page
@@ -349,8 +346,8 @@ export const KNOWLEDGE_PAGE_HOVER_CARD_CONFIG: HoverCardConfig<Page> = {
   toCard: (page, fqn, t) =>
     getGovernanceHoverCardView(page, EntityType.KNOWLEDGE_PAGE, fqn, t, {
       pills: [
-        pill('children', t('label.child-page-plural'), page.childrenCount),
-        pill(
+        toPill('children', t('label.child-page-plural'), page.childrenCount),
+        toPill(
           'related',
           t('label.related'),
           page.relatedEntities
@@ -385,7 +382,7 @@ export const LEARNING_RESOURCE_HOVER_CARD_CONFIG: HoverCardConfig<LearningResour
     fields: '',
     fetch: (fqn, fields) => getLearningResourceByName(fqn, { fields }),
     // A resource plays in a drawer on the page that lists it; it has no page.
-    viewMoreHref: () => undefined,
+    viewMoreHref: getRoutedViewMoreHref(EntityType.LEARNING_RESOURCE),
     toCard: (resource, fqn, t) =>
       getGovernanceHoverCardView(
         // The learning API types its tags and owners loosely; the card reads neither.
@@ -401,19 +398,19 @@ export const LEARNING_RESOURCE_HOVER_CARD_CONFIG: HoverCardConfig<LearningResour
         t,
         {
           pills: [
-            pill(
+            toPill(
               'difficulty',
               t('label.difficulty'),
               resource.difficulty
                 ? t(DIFFICULTY_LABEL_KEY[resource.difficulty])
                 : undefined
             ),
-            pill(
+            toPill(
               'duration',
               t('label.duration'),
               formatResourceDuration(resource.estimatedDuration, t)
             ),
-            pill('source', t('label.source'), resource.source?.provider),
+            toPill('source', t('label.source'), resource.source?.provider),
           ],
         }
       ),

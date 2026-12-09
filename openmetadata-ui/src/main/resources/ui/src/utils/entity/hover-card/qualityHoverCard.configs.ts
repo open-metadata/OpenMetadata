@@ -79,6 +79,7 @@ import {
   getHoverCardTypeLabel,
   getMinimalHoverCardView,
   HoverCardEntityFields,
+  toPill,
 } from './hoverCard.utils';
 
 interface QualityViewParts {
@@ -118,13 +119,6 @@ const getQualityHoverCardView = (
     rows: parts.rows ?? [],
   };
 };
-
-const pill = (
-  id: string,
-  label: string,
-  value: ContextCardPill['value'],
-  tone?: ContextCardPill['tone']
-): ContextCardPill => ({ id, label, value, tone });
 
 /** The run details card's dash means "nothing to show"; the card hides the pill instead. */
 const orUndefined = (text: string) => (text === NO_VALUE ? undefined : text);
@@ -170,18 +164,18 @@ const getTestCaseRunPills = (testCase: TestCase, t: TFunction) => {
 
   return result
     ? [
-        pill(
+        toPill(
           'expected',
           t('label.expected'),
           orUndefined(formatExpectation(getRunExpectation(testCase, result)))
         ),
-        pill(
+        toPill(
           'found',
           t('label.found'),
           isCompleted ? orUndefined(formatFound(result)) : undefined,
           isFailed ? 'error' : undefined
         ),
-        pill('failed-rows', t('label.failed-rows'), result.failedRows),
+        toPill('failed-rows', t('label.failed-rows'), result.failedRows),
       ]
     : [];
 };
@@ -209,7 +203,7 @@ export const TEST_CASE_HOVER_CARD_CONFIG: HoverCardConfig<TestCase> = {
       },
       pills: [
         ...getTestCaseRunPills(testCase, t),
-        pill(
+        toPill(
           'incident',
           t('label.incident'),
           incidentState && t(incidentState.label)
@@ -327,7 +321,7 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
               tone: 'success',
             }
           : undefined,
-      pills: [pill('tests', t('label.test-plural'), suite.summary?.total)],
+      pills: [toPill('tests', t('label.test-plural'), suite.summary?.total)],
     });
   },
   liveFacts: [
@@ -352,7 +346,7 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
 
               return {
                 pills: [
-                  pill(
+                  toPill(
                     'schedule',
                     t('label.schedule'),
                     cron ? getCronDescription(cron) : undefined
@@ -388,17 +382,17 @@ export const TEST_DEFINITION_HOVER_CARD_CONFIG: HoverCardConfig<TestDefinition> 
       getQualityHoverCardView(definition, EntityType.TEST_DEFINITION, fqn, t, {
         status: getEnabledStatus(definition.enabled, t),
         pills: [
-          pill(
+          toPill(
             'dimension',
             t('label.dimension'),
             definition.dataQualityDimension
           ),
-          pill(
+          toPill(
             'data-types',
             t('label.data-type-plural'),
             formatDataTypes(definition.supportedDataTypes)
           ),
-          pill(
+          toPill(
             'platforms',
             t('label.platform-plural'),
             definition.testPlatforms?.join(', ') || undefined
@@ -473,7 +467,7 @@ export const INCIDENT_HOVER_CARD_CONFIG: HoverCardConfig<IncidentHoverCardEntity
               },
             ]
           : undefined,
-        pills: [pill('failure', t('label.failure'), failureSummary)],
+        pills: [toPill('failure', t('label.failure'), failureSummary)],
         rows: [
           {
             kind: 'people',
@@ -562,14 +556,14 @@ export const KPI_HOVER_CARD_CONFIG: HoverCardConfig<Kpi> = {
       },
       progress: getKpiProgress(kpi, tone),
       pills: [
-        pill(
+        toPill(
           'target',
           t('label.target'),
           isNil(kpi.targetValue)
             ? undefined
             : formatKpiValue(kpi.targetValue, kpi.metricType)
         ),
-        pill('ends', t('label.ends'), formatDate(kpi.endDate) || undefined),
+        toPill('ends', t('label.ends'), formatDate(kpi.endDate) || undefined),
       ],
     });
   },
@@ -627,13 +621,17 @@ export const ALERT_HOVER_CARD_CONFIG: HoverCardConfig<EventSubscription> = {
     getQualityHoverCardView(alert, EntityType.EVENT_SUBSCRIPTION, fqn, t, {
       status: getEnabledStatus(alert.enabled, t),
       pills: [
-        pill('trigger', t('label.trigger'), getTriggerText(alert, t)),
-        pill(
+        toPill('trigger', t('label.trigger'), getTriggerText(alert, t)),
+        toPill(
           'destinations',
           t('label.destination-plural'),
           getDestinationsText(alert, t)
         ),
-        pill('filters', t('label.filter-plural'), alert.input?.filters?.length),
+        toPill(
+          'filters',
+          t('label.filter-plural'),
+          alert.input?.filters?.length
+        ),
       ],
     }),
 };

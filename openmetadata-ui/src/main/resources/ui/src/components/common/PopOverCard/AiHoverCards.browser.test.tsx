@@ -284,7 +284,7 @@ describe('AI hover cards', () => {
     await expectNoViewMore();
 
     expect(requests).toHaveLength(1);
-    expect(requests[0].has('fields')).toBe(false);
+    expect(requests[0].get('fields')).toBe('sourceEntity,sourceFile');
   });
 
   test('a sparse memory: its name, how it was made, no status and no pills', async () => {
