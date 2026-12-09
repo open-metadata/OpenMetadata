@@ -386,7 +386,9 @@ public class DatabaseServiceResourceIT
     patch.addObject().put("op", "remove").put("path", passwordPath);
     SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
 
-    assertTrue(storedPassword(service.getId()).isEmpty(), "The stored password must be gone");
+    assertTrue(
+        storedJson(service.getId()).at(passwordPath).isMissingNode(),
+        "The stored password must be gone, not saved as \"\"");
     assertTrue(
         JsonUtils.valueToTree(getEntity(service.getId().toString()))
             .at(passwordPath)
@@ -445,6 +447,10 @@ public class DatabaseServiceResourceIT
   }
 
   private static String storedPassword(UUID id) {
+    return storedJson(id).at("/connection/config/authType/password").asText();
+  }
+
+  private static JsonNode storedJson(UUID id) {
     String json =
         TestSuiteBootstrap.getJdbi()
             .withHandle(
@@ -454,7 +460,7 @@ public class DatabaseServiceResourceIT
                         .bind("id", id.toString())
                         .mapTo(String.class)
                         .one());
-    return JsonUtils.readTree(json).at("/connection/config/authType/password").asText();
+    return JsonUtils.readTree(json);
   }
 
   @Test
