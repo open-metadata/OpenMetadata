@@ -42,9 +42,12 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.jena.query.QueryFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.AgentSparqlBinding;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessReason;
@@ -70,9 +73,23 @@ import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
 import org.openmetadata.service.rdf.storage.RdfStorageCircuitOpenException;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class AgentSparqlServiceTest {
+  private MockedStatic<PolicyEnforcement> policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() {
+    policyEnforcement.close();
+  }
+
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String SELECT_ALL = "SELECT ?s WHERE { ?s ?p ?o }";
   private static final AccessScope SYSTEM_SCOPE =
@@ -482,14 +499,17 @@ class AgentSparqlServiceTest {
   void propagatesImpersonationContextToExecutionGuardWorkerThreadAndClearsIt() {
     AtomicReference<String> seenOnWorker = new AtomicReference<>();
     AtomicReference<Thread> workerThread = new AtomicReference<>();
+    Answer<String> recordWorker =
+        invocation -> {
+          workerThread.set(Thread.currentThread());
+          seenOnWorker.set(ImpersonationContext.getImpersonatedBy());
+          return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+        };
     when(repository.executeAssertedSparqlQuery(
             anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenAnswer(
-            invocation -> {
-              workerThread.set(Thread.currentThread());
-              seenOnWorker.set(ImpersonationContext.getImpersonatedBy());
-              return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
-            });
+        .thenAnswer(recordWorker);
+    when(repository.executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON)))
+        .thenAnswer(recordWorker);
     SubjectContext nonAdmin =
         new SubjectContext(
             new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);

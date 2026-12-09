@@ -37,6 +37,7 @@ import { LineageLens } from '../../../../generated/api/lineage/lineageScene';
 import { Table } from '../../../../generated/entity/data/table';
 import { LineageLayer } from '../../../../generated/settings/settings';
 import { LineagePlatformView } from '../../../../hooks/lineage/types';
+import { useArchitectureLayers } from '../../../../hooks/lineage/useArchitectureLayers';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
 import { AssetsUnion } from '../../../DataAssets/AssetsSelectionModal/AssetSelectionModal.interface';
 import { LineageLayersProps } from './LineageLayers.interface';
@@ -72,6 +73,12 @@ const ASSET_LAYER_OPTIONS: {
     icon: ShieldTick,
     labelKey: 'label.observability',
     testId: 'lineage-layer-observability-btn',
+  },
+  {
+    key: LineageLayer.ArchitectureLayer,
+    icon: LayersThree01,
+    labelKey: 'label.architecture-layer',
+    testId: 'lineage-layer-architecture-btn',
   },
   {
     key: LineagePlatformView.Service,
@@ -115,9 +122,17 @@ const getSceneLensDescriptionKey = (lens: LineageLens) => {
   }
 };
 
+// Architecture Layer is offered only once lineage settings define layers.
+const getOverlayLayerKeys = (hasArchitectureLayers: boolean) => [
+  LineageLayer.ColumnLevelLineage,
+  LineageLayer.DataObservability,
+  ...(hasArchitectureLayers ? [LineageLayer.ArchitectureLayer] : []),
+];
+
 const getAssetLayerKeys = (
   entityType: LineageLayersProps['entityType'],
-  entity: LineageLayersProps['entity']
+  entity: LineageLayersProps['entity'],
+  hasArchitectureLayers: boolean
 ) => {
   const isServiceType = SERVICE_TYPES.includes(entityType as AssetsUnion);
   const hasDomainContext = Boolean(
@@ -126,7 +141,7 @@ const getAssetLayerKeys = (
   const keys: string[] = [];
 
   if (entityType && !isServiceType) {
-    keys.push(LineageLayer.ColumnLevelLineage, LineageLayer.DataObservability);
+    keys.push(...getOverlayLayerKeys(hasArchitectureLayers));
   }
   if (!isServiceType) {
     keys.push(LineagePlatformView.Service);
@@ -200,9 +215,11 @@ const LineageLayers = ({
   const { t } = useTranslation();
   const [isLayersOpen, setIsLayersOpen] = useState(false);
 
+  const { hasLayers: hasArchitectureLayers } = useArchitectureLayers();
+
   const assetLayerKeys = useMemo(
-    () => getAssetLayerKeys(entityType, entity),
-    [entityType, entity]
+    () => getAssetLayerKeys(entityType, entity, hasArchitectureLayers),
+    [entityType, entity, hasArchitectureLayers]
   );
 
   const assetSelectedKeys = useMemo(
@@ -226,7 +243,7 @@ const LineageLayers = ({
     [onSceneLensChange]
   );
 
-  // Column and Observability are overlays; Service / Domain / Data Product
+  // Column, Observability and Architecture Layer are overlays; Service / Domain / Data Product
   // swap the graph for that container's lineage, one at a time.
   const handleAssetLayerChange = useCallback(
     (keys: Selection) => {

@@ -471,6 +471,7 @@ const GlobalSearchPanel = () => {
         more={more}
         results={tabCounts.results}
         scopedCategory={scopedCategory}
+        showTabHint={view.showTabHint}
         shown={shown}
         totalCount={getTotalCount(results)}
         onChange={changeFilter}
@@ -549,7 +550,6 @@ const GlobalSearchPanel = () => {
             actionHint={t(labelKeys.actionHint)}
             enterLabel={activeRow?.enterLabel}
             showActionHint={view.showQueryAction}
-            showTabHint={view.showTabHint}
           />
         </Box>
         <AssetSummaryPanel

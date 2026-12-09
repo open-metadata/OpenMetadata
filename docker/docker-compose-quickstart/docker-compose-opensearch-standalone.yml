@@ -15,6 +15,9 @@ services:
       # Disable security for local testing
       - DISABLE_SECURITY_PLUGIN=true
       - DISABLE_INSTALL_DEMO_CONFIG=true
+
+      # Long free-text searches exceed OpenSearch's fixed 1024-clause default
+      - indices.query.bool.max_clause_count=4096
       
       # JVM memory settings - adjust based on your system
       - OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx4g

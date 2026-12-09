@@ -97,6 +97,18 @@ export interface AlertProps
   onClose?: () => void;
 }
 
+/**
+ * **What it is:** an inline banner with `variant` success / warning / error / brand / gray, a title,
+ * text and optional actions.
+ *
+ * **Use for** page- or section-level notices: a limit reached, a feature unavailable, a failed run.
+ * **Don't use** for transient confirmation (`toast`) or field errors (`Input hint`).
+ *
+ * **In AI mode:** mostly `warning` and `error`; actions as `Button color="secondary"`
+ * or `link-color` `size="sm"` in `rightContent`.
+ *
+ * **Typography:** title 14/600, body 14/400.
+ */
 export const Alert = ({
   variant,
   title,

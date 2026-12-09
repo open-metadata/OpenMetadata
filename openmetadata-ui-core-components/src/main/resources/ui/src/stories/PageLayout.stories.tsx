@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Database01, HomeLine } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { PageLayout } from '../components/application/page-layout/page-layout';
 
