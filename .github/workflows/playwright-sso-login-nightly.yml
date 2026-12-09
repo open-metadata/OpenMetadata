@@ -396,7 +396,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: env.SKIP_LEG != 'true'
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:
