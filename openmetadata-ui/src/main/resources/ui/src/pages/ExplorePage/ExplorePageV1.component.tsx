@@ -143,7 +143,8 @@ const ExplorePageV1: FC<unknown> = () => {
   // ES filter contributed by the browse-tree location. It ANDs with the
   // dropdown quickFilter so browsing never clears filters and vice versa.
   // The Custom Properties quick filter scopes the same way, so it rides along with the browse location everywhere that
-  // filter is applied: results, counts, export and the other quick filters' options.
+  // filter is applied: results, counts, export and the other quick filters' options
+  // (ADR:2026-12-09-explore-custom-property-filter-is-its-own-url-param).
   const browseQueryFilter = useMemo(
     () =>
       getCombinedQueryFilterObject(

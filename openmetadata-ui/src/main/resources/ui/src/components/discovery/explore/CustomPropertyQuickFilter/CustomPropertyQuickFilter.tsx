@@ -95,7 +95,8 @@ const CustomPropertyQuickFilter = () => {
 
   const label = t('label.custom-property-plural');
 
-  if (!hasProperties) {
+  // An applied filter stays reachable even if the properties failed to load, so it can still be seen and cleared.
+  if (!hasProperties && !appliedValue) {
     return null;
   }
 

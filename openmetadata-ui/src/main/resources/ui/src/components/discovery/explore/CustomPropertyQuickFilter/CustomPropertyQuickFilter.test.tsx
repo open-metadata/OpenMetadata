@@ -117,6 +117,18 @@ describe('CustomPropertyQuickFilter', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('keeps an applied filter clearable when no custom property loads', () => {
+    mockConfig.fields = { extension: { type: '!group', subfields: {} } };
+    mockLocation.search = `?search=orders&customPropertyFilter=${encodeURIComponent(
+      APPLIED_FILTER
+    )}`;
+    render(<CustomPropertyQuickFilter />);
+    openFilter();
+    fireEvent.click(screen.getByTestId('clear-filter-btn'));
+
+    expect(lastSearch()).toEqual({ currentPage: '1', search: 'orders' });
+  });
+
   it('counts the applied conditions when reopened', () => {
     mockLocation.search = `?customPropertyFilter=${encodeURIComponent(
       APPLIED_FILTER

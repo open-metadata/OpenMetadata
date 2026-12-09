@@ -503,7 +503,7 @@ describe('ExploreV1', () => {
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
   });
 
-  it('renders the Custom Properties quick filter after the other quick filters', () => {
+  it('renders the Custom Properties quick filter with the quick filters', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(
