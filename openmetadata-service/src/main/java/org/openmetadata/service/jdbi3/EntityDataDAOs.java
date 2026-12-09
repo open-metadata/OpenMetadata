@@ -64,7 +64,6 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipCou
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
-import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindConcat;
@@ -970,34 +969,33 @@ public interface EntityDataDAOs {
         @Bind("limit") int limit);
 
     /**
-     * Removes one property's entry from every term below {@code fqnhash}, soft-deleted ones
-     * included, without a new version; a term left with no entries loses the empty map too. The
-     * name is bound, never formatted into the statement.
+     * One page of the terms below {@code fqnhash} that store an entry for a property, soft-deleted
+     * ones included, with their rows locked until the transaction ends. Pages follow the name
+     * hash, the index the scan reads, so a page locks no row outside the subtree. Callers pass the
+     * hash of the last term of the previous page, or an empty string for the first.
      */
-    @ConnectionAwareSqlUpdate(
+    @ConnectionAwareSqlQuery(
         value =
-            "UPDATE glossary_term_entity SET json = IF("
-                + "JSON_LENGTH(JSON_REMOVE(json, :path), '$.propertyValues') = 0, "
-                + "JSON_REMOVE(json, :path, '$.propertyValues'), JSON_REMOVE(json, :path)) "
-                + "WHERE fqnHash LIKE :concatFqnhash AND JSON_CONTAINS_PATH(json, 'one', :path)",
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND fqnHash > :afterHash AND JSON_CONTAINS_PATH(json, 'one', :path) "
+                + "ORDER BY fqnHash LIMIT :limit FOR UPDATE",
         connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
+    @ConnectionAwareSqlQuery(
         value =
-            "UPDATE glossary_term_entity SET json = CASE "
-                + "WHEN (json #- ARRAY['propertyValues', :name]) -> 'propertyValues' = '{}'::jsonb "
-                + "THEN (json #- ARRAY['propertyValues', :name]) #- ARRAY['propertyValues'] "
-                + "ELSE json #- ARRAY['propertyValues', :name] END "
-                + "WHERE fqnHash LIKE :concatFqnhash "
-                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND fqnHash > :afterHash AND json #> ARRAY['propertyValues', :name] IS NOT NULL "
+                + "ORDER BY fqnHash LIMIT :limit FOR UPDATE",
         connectionType = POSTGRES)
-    int removePropertyEntries(
+    List<String> lockPropertyEntriesAfter(
         @BindConcat(
                 value = "concatFqnhash",
                 parts = {":fqnhash", ".%"},
                 hash = true)
             String fqnhash,
         @Bind("path") String path,
-        @Bind("name") String name);
+        @Bind("name") String name,
+        @Bind("afterHash") String afterHash,
+        @Bind("limit") int limit);
 
     @SqlQuery(
         "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "

@@ -17,11 +17,8 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.CustomPropertyReferences;
-import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityDataDAOs.GlossaryDAO;
 import org.openmetadata.service.jdbi3.EntityDataDAOs.GlossaryTermDAO;
-import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Loads the glossary and the terms above or below a term, which is where its properties come from. */
@@ -133,21 +130,5 @@ final class GlossaryTermPropertyScopes {
       }
       more = page.size() == SUBTREE_PAGE_SIZE;
     }
-  }
-
-  /**
-   * Removes the entries and reference rows of {@code names} from every term below {@code fqn},
-   * soft-deleted ones included, without a new version of any of them.
-   */
-  void removeEntriesBelow(final String fqn, final List<String> names) {
-    final List<EntityDAO.EntityIdFqnPair> affected =
-        EntityRepository.invalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, fqn);
-    names.forEach(
-        name -> {
-          terms.removePropertyEntries(fqn, GlossaryTermDAO.propertyEntryPath(name), name);
-          terms.deletePropertyReferences(
-              fqn, name, CustomPropertyReferences.GLOSSARY_TERM_PROPERTY_KEY);
-        });
-    EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, affected);
   }
 }

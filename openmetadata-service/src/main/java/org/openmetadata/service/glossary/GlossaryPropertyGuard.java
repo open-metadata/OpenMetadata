@@ -57,18 +57,14 @@ public final class GlossaryPropertyGuard {
         "The change to the property would break values stored by these terms");
   }
 
-  /** Rules 6 and 7: removes the entries of deleted and newly declared properties from every term. */
-  public void purgeEntries(final Glossary original, final Glossary updated) {
+  /** Rules 6 and 7: the deleted and the newly declared properties, whose entries leave every term. */
+  public static List<String> namesLosingEntries(final Glossary original, final Glossary updated) {
     final GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(
             original.getPropertyDefinitions(), updated.getPropertyDefinitions());
-    final List<String> names =
-        Stream.concat(change.removed().stream(), change.added().stream())
-            .map(GlossaryTermProperty::getName)
-            .distinct()
-            .toList();
-    if (!names.isEmpty()) {
-      scopes.removeEntriesBelow(original.getFullyQualifiedName(), names);
-    }
+    return Stream.concat(change.removed().stream(), change.added().stream())
+        .map(GlossaryTermProperty::getName)
+        .distinct()
+        .toList();
   }
 }

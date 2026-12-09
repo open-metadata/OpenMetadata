@@ -136,6 +136,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyContainers;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryPropertyScopeLock;
 import org.openmetadata.service.glossary.GlossaryTermPropertyExport;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite;
@@ -145,6 +146,7 @@ import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.Import
 import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.ReferenceLookup;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval.Writer;
 import org.openmetadata.service.glossary.GlossaryTermPropertyRules;
 import org.openmetadata.service.glossary.GlossaryTermPropertyViews;
 import org.openmetadata.service.governance.approval.ApprovalGate;
@@ -213,6 +215,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       new TermRelationMetadataCodec();
   private final RelationshipTypeResolver relationshipTypeResolver;
   private final GlossaryTermPropertyGuard propertyGuard;
+  private final GlossaryTermPropertyPurge propertyPurge;
   private final GlossaryTermPropertyImpacts propertyImpacts;
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
@@ -233,6 +236,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     relationshipTypeResolver =
         new RelationshipTypeResolver(Entity.getCollectionDAO().relationshipTypeDAO());
     propertyGuard = new GlossaryTermPropertyGuard(Entity.getCollectionDAO());
+    propertyPurge = new GlossaryTermPropertyPurge(this, Entity.getCollectionDAO());
     propertyImpacts = new GlossaryTermPropertyImpacts(Entity.getCollectionDAO());
     ResourceRegistry.authorizeFieldByChange(
         GLOSSARY_TERM, GlossaryPropertyPatchOperations.DEFINITIONS_FIELD);
@@ -1472,7 +1476,18 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   @Override
   public void storeEntity(GlossaryTerm entity, boolean update) {
+    if (!update) {
+      // prepare() checked the new term before the transaction; the properties above it can have
+      // changed since, so it is checked again under the lock that keeps them still.
+      GlossaryPropertyScopeLock.ofNewTerm(entity).take(daoCollection.glossaryDAO());
+      propertyGuard.checkOnPrepare(entity, false);
+    }
     store(entity, update);
+  }
+
+  /** Removes the entries of {@code names} from every term below {@code fqn}, as its own write. */
+  void removePropertyEntriesBelow(final String fqn, final List<String> names, final Writer writer) {
+    propertyPurge.removeBelow(fqn, names, writer);
   }
 
   @Override
@@ -3028,6 +3043,20 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       storedEditChecked = false;
     }
 
+    @Override
+    protected Runnable locksBeforeFlush() {
+      final List<GlossaryTermProperty> definitionsWritten =
+          operation.isPut()
+              ? GlossaryTermPropertyPermissions.afterPut(
+                  original.getPropertyDefinitions(),
+                  updated.getPropertyDefinitions(),
+                  updatedByBot())
+              : updated.getPropertyDefinitions();
+      final GlossaryPropertyScopeLock lock =
+          GlossaryPropertyScopeLock.ofTermWrite(original, updated, definitionsWritten);
+      return () -> lock.take(daoCollection.glossaryDAO());
+    }
+
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
@@ -3082,11 +3111,16 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
      */
     public void moveAndStore() {
       validateParent();
-      // The rules ran when the move was queued; a property declared since can break them.
-      propertyGuard.checkMove(
-          original, original.getFullyQualifiedName(), updated.getParent(), updated.getGlossary());
+      final Runnable firstLocks = locksBeforeFlush();
       flushInOneTransaction(
           () -> {
+            firstLocks.run();
+            // The rules ran when the move was queued; a property declared since can break them.
+            propertyGuard.checkMove(
+                original,
+                original.getFullyQualifiedName(),
+                updated.getParent(),
+                updated.getGlossary());
             changeDescription = new ChangeDescription().withPreviousVersion(original.getVersion());
             updateParent(original, updated); // Only update parent/glossary and FQN/relationships
             storeUpdate();
@@ -3167,7 +3201,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         recordPropertyValueChanges();
       }
       if (pass.purges()) {
-        propertyGuard.purgeEntriesBelow(original, updated);
+        removePropertyEntriesBelow(
+            original.getFullyQualifiedName(),
+            GlossaryTermPropertyGuard.namesLosingEntriesBelow(original, updated),
+            new Writer(updated.getUpdatedBy(), updated.getUpdatedAt()));
         storedEditChecked = true;
       }
     }
