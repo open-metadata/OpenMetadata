@@ -66,6 +66,16 @@ describe('StatCard', () => {
     expect(screen.getByText('+12%')).toBeInTheDocument();
   });
 
+  it('renders children under the value', () => {
+    render(
+      <StatCard data-testid="readiness" label="Context readiness" value="64">
+        <span>readiness bar</span>
+      </StatCard>
+    );
+
+    expect(screen.getByTestId('readiness')).toHaveTextContent('readiness bar');
+  });
+
   it.each([
     [5, 'up'],
     [-5, 'down'],
