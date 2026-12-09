@@ -247,13 +247,13 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
     if (!isListView || !isUrlOnPage) {
       return;
     }
-    if (isLaterPage && !hasCursor) {
+    if (isLaterPage !== hasCursor) {
       resetPaging();
 
       return;
     }
 
-    return isLaterPage === hasCursor ? loadExecutions(readListPage) : undefined;
+    return loadExecutions(readListPage);
   }, [
     isListView,
     pagingCursor,

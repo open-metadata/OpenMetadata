@@ -274,7 +274,7 @@ describe('Test Execution Component', () => {
     );
   });
 
-  it('Should wait for the URL to drop the cursor on the first page', () => {
+  it('Should drop a cursor the URL carries on the first page', () => {
     mockPaging(1, {
       cursorType: CursorType.BEFORE,
       cursorValue: 'stale',
@@ -284,6 +284,10 @@ describe('Test Execution Component', () => {
     render(<ExecutionsTab {...mockProps} />);
 
     expect(getPipelineStatus).not.toHaveBeenCalled();
+    expect(mockHandlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
   });
 
   it('Should go back to the first page without a cursor', async () => {
