@@ -568,6 +568,83 @@ public class DomainIsolationIT {
   }
 
   @Test
+  void test_parentDomainRename_keepsParentAndSubDomainMembersAccess(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_par", cleanup);
+      Domain sub = createSubDomain(admin, p + "_sub", parent, cleanup);
+      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), sub, cleanup);
+      OpenMetadataClient parentMember =
+          createRestrictedUserClient(admin, p + "_pm", parent, cleanup);
+      OpenMetadataClient subMember = createRestrictedUserClient(admin, p + "_sm", sub, cleanup);
+      String tableId = table.getId().toString();
+
+      // The allowed reads cache both members with the original parent and sub-domain FQNs
+      assertEquals(tableId, parentMember.tables().get(tableId).getId().toString());
+      assertEquals(tableId, subMember.tables().get(tableId).getId().toString());
+
+      Domain renamed = admin.domains().get(parent.getId().toString());
+      renamed.setName(p + "_par_renamed");
+      admin.domains().update(parent.getId().toString(), renamed);
+
+      assertEquals(tableId, parentMember.tables().get(tableId).getId().toString());
+      assertEquals(
+          tableId,
+          subMember.tables().get(tableId).getId().toString(),
+          "Renaming the parent changes the sub-domain's FQN too");
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void test_domainRename_keepsTeamInheritedMemberAccess(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_td", cleanup);
+      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), domain, cleanup);
+      Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
+      String email = p + "_inherits@test.openmetadata.org";
+      User user =
+          admin
+              .users()
+              .create(
+                  new CreateUser()
+                      .withName(p + "_inherits")
+                      .withEmail(email)
+                      .withRoles(List.of(domainOnlyRole.getId())));
+      cleanup.push(() -> admin.users().delete(user.getId()));
+      Team team =
+          admin
+              .teams()
+              .create(
+                  new CreateTeam()
+                      .withName(p + "_team")
+                      .withTeamType(CreateTeam.TeamType.GROUP)
+                      .withDomains(List.of(domain.getFullyQualifiedName()))
+                      .withUsers(List.of(user.getId())));
+      cleanup.push(() -> admin.teams().delete(team.getId()));
+      OpenMetadataClient client = SdkClients.createClient(email, email, new String[] {});
+      String tableId = table.getId().toString();
+
+      // The allowed read caches the member with the domain it inherits from its team
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+
+      Domain renamed = admin.domains().get(domain.getId().toString());
+      renamed.setName(p + "_td_renamed");
+      admin.domains().update(domain.getId().toString(), renamed);
+
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
   void test_lineage_userWithoutRoleSeesFullChain(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
