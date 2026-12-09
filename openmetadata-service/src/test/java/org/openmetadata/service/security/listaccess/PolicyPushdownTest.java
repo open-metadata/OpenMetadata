@@ -213,6 +213,37 @@ class PolicyPushdownTest {
   }
 
   @Test
+  void fusekiRendererNormalizesServiceTypeAndEnvironmentCaseInsensitively() {
+    Caller caller =
+        stubCaller(
+            List.of(
+                new PolicyRules(
+                    Entity.ROLE,
+                    "Viewer",
+                    List.of(
+                        allow(null),
+                        deny(
+                            "matchAnyServiceType('Snowflake', 'snowflake')"
+                                + " || matchAnyServiceEnvironment('Production', 'PRODUCTION')")))));
+    RowFilter compiled =
+        new RowFilterCompiler(caller, emptyTree(), List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    PushdownPlan<String> plan =
+        new FusekiPolicyAstRenderer()
+            .render(((RowFilter.Where) compiled).predicate(), Bound.LOWER_BOUND);
+
+    assertTrue(plan.exact());
+    assertTrue(
+        plan.query().contains("{\"op\":\"ATTR\",\"family\":\"svcType\",\"value\":\"snowflake\"}"),
+        plan.query());
+    assertTrue(
+        plan.query().contains("{\"op\":\"ATTR\",\"family\":\"svcEnv\",\"value\":\"production\"}"),
+        plan.query());
+    assertFalse(plan.query().contains("Snowflake"), plan.query());
+    assertFalse(plan.query().contains("Production"), plan.query());
+  }
+
+  @Test
   void anyTeamOwnerRendersForSqlOwnSelfAndFuseki() {
     RowStorage userStorage =
         new RowStorage(

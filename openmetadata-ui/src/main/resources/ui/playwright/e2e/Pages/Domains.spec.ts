@@ -278,78 +278,82 @@ test.describe('Domains', () => {
     }
   );
 
-  test('Add-Assets drawer quick filter - behaviour matrix', async ({
-    page,
-  }) => {
-    test.setTimeout(180_000);
-    const { afterAction, apiContext } = await getApiContext(page);
-    const filterDomain = new Domain();
-    const tieredTable = new TableClass();
-    const plainTable = new TableClass();
-    const filterTopic = new TopicClass();
-    const filterDashboard = new DashboardClass();
+  test(
+    'Add-Assets drawer quick filter - behaviour matrix',
+    migratedTo.browser(
+      'src/test/browser/domains/AssetDrawerQuickFilters.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.setTimeout(180_000);
+      const { afterAction, apiContext } = await getApiContext(page);
+      const filterDomain = new Domain();
+      const tieredTable = new TableClass();
+      const plainTable = new TableClass();
+      const filterTopic = new TopicClass();
+      const filterDashboard = new DashboardClass();
 
-    try {
-      await test.step('Create domain and varied assets', async () => {
-        await filterDomain.create(apiContext);
-        await tieredTable.create(apiContext);
-        await tieredTable.patch({
-          apiContext,
-          patchData: [
-            {
-              op: 'add',
-              path: '/tags/0',
-              value: {
-                tagFQN: 'Tier.Tier1',
-                source: 'Classification',
-                labelType: 'Manual',
+      try {
+        await test.step('Create domain and varied assets', async () => {
+          await filterDomain.create(apiContext);
+          await tieredTable.create(apiContext);
+          await tieredTable.patch({
+            apiContext,
+            patchData: [
+              {
+                op: 'add',
+                path: '/tags/0',
+                value: {
+                  tagFQN: 'Tier.Tier1',
+                  source: 'Classification',
+                  labelType: 'Manual',
+                },
               },
-            },
-          ],
+            ],
+          });
+          await plainTable.create(apiContext);
+          await filterTopic.create(apiContext);
+          await filterDashboard.create(apiContext);
         });
-        await plainTable.create(apiContext);
-        await filterTopic.create(apiContext);
-        await filterDashboard.create(apiContext);
-      });
 
-      await test.step('Open the domain assets tab', async () => {
-        await redirectToHomePage(page);
-        await sidebarClick(page, SidebarItem.DOMAIN);
-        await goToAssetsTab(page, filterDomain.data);
-      });
+        await test.step('Open the domain assets tab', async () => {
+          await redirectToHomePage(page);
+          await sidebarClick(page, SidebarItem.DOMAIN);
+          await goToAssetsTab(page, filterDomain.data);
+        });
 
-      await runDrawerQuickFilterMatrix(page, {
-        surface: 'domain',
-        openDrawer: async () => {
-          await page.getByTestId('domain-details-add-button').click();
-          await page
-            .getByRole('menuitem', { name: 'Assets', exact: true })
-            .click();
-          await page
-            .getByTestId('asset-selection-modal')
-            .waitFor({ state: 'visible' });
-          await waitForAllLoadersToDisappear(page);
-        },
-        closeDrawer: async () => {
-          await page.getByTestId('cancel-btn').click();
-          await page
-            .getByTestId('asset-selection-modal')
-            .waitFor({ state: 'hidden' });
-        },
-        table: toDrawerAsset(tieredTable),
-        untieredTable: toDrawerAsset(plainTable),
-        topic: toDrawerAsset(filterTopic),
-        dashboard: toDrawerAsset(filterDashboard),
-      });
-    } finally {
-      await tieredTable.delete(apiContext);
-      await plainTable.delete(apiContext);
-      await filterTopic.delete(apiContext);
-      await filterDashboard.delete(apiContext);
-      await filterDomain.delete(apiContext);
-      await afterAction();
+        await runDrawerQuickFilterMatrix(page, {
+          surface: 'domain',
+          openDrawer: async () => {
+            await page.getByTestId('domain-details-add-button').click();
+            await page
+              .getByRole('menuitem', { name: 'Assets', exact: true })
+              .click();
+            await page
+              .getByTestId('asset-selection-modal')
+              .waitFor({ state: 'visible' });
+            await waitForAllLoadersToDisappear(page);
+          },
+          closeDrawer: async () => {
+            await page.getByTestId('cancel-btn').click();
+            await page
+              .getByTestId('asset-selection-modal')
+              .waitFor({ state: 'hidden' });
+          },
+          table: toDrawerAsset(tieredTable),
+          untieredTable: toDrawerAsset(plainTable),
+          topic: toDrawerAsset(filterTopic),
+          dashboard: toDrawerAsset(filterDashboard),
+        });
+      } finally {
+        await tieredTable.delete(apiContext);
+        await plainTable.delete(apiContext);
+        await filterTopic.delete(apiContext);
+        await filterDashboard.delete(apiContext);
+        await filterDomain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   test(
     'Create DataProducts and add remove assets',
@@ -3035,82 +3039,92 @@ test.describe('Domains Rbac', () => {
     await afterAction();
   });
 
-  test('Domain Rbac', async ({ browser }) => {
-    test.slow(true);
+  test(
+    'Domain Rbac',
+    migratedTo.split(
+      'src/test/browser/domains/DomainPermissions.browser.test.tsx',
+      'DomainIsolationIT#test_userDomainChange_appliesToAuthorizationImmediately'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const { page: userPage, afterAction: afterActionUser1 } =
-      await performUserLogin(browser, user1);
-
-    const { assets: domainAssset1, assetCleanup: assetCleanup1 } =
-      await setupAssetsForDomain(page);
-    const { assets: domainAssset2, assetCleanup: assetCleanup2 } =
-      await setupAssetsForDomain(page);
-
-    await test.step('Assign assets to domains', async () => {
-      // Add assets to domain 1
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain1, domainAssset1);
-
-      // Add assets to domain 2
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain2, domainAssset2);
-    });
-
-    await test.step('User with access to multiple domains', async () => {
-      // Visit explore page and verify if domain is passed in the query
-      const queryRes = userPage.waitForResponse(
-        '/api/v1/search/query?*index=dataAsset*'
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
-      await sidebarClick(userPage, SidebarItem.EXPLORE);
-      await queryRes.then(async (res) => {
-        const queryString = new URL(res.request().url()).search;
-        const urlParams = new URLSearchParams(queryString);
-        const qParam = urlParams.get('q');
+      const { page: userPage, afterAction: afterActionUser1 } =
+        await performUserLogin(browser, user1);
 
-        expect(qParam).toEqual('');
+      const { assets: domainAssset1, assetCleanup: assetCleanup1 } =
+        await setupAssetsForDomain(page);
+      const { assets: domainAssset2, assetCleanup: assetCleanup2 } =
+        await setupAssetsForDomain(page);
+
+      await test.step('Assign assets to domains', async () => {
+        // Add assets to domain 1
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain1, domainAssset1);
+
+        // Add assets to domain 2
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain2, domainAssset2);
       });
 
-      for (const asset of domainAssset2) {
-        const fqn = encodeURIComponent(
-          get(asset, 'entityResponseData.fullyQualifiedName', '')
+      await test.step('User with access to multiple domains', async () => {
+        // Visit explore page and verify if domain is passed in the query
+        const queryRes = userPage.waitForResponse(
+          '/api/v1/search/query?*index=dataAsset*'
         );
+        await sidebarClick(userPage, SidebarItem.EXPLORE);
+        await queryRes.then(async (res) => {
+          const queryString = new URL(res.request().url()).search;
+          const urlParams = new URLSearchParams(queryString);
+          const qParam = urlParams.get('q');
 
-        const assetData = userPage.waitForResponse(
-          `/api/v1/permissions/${
-            ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]
-          }/name/${fqn}*`
-        );
-        await userPage.goto(
-          `/${ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]}/${fqn}`
-        );
-        await assetData;
+          expect(qParam).toEqual('');
+        });
 
-        await expect(
-          userPage.getByTestId('permission-error-placeholder')
-        ).toHaveText(
-          /You don't have necessary permissions\. Please check with the admin to get the .* permission\./
-        );
-      }
+        for (const asset of domainAssset2) {
+          const fqn = encodeURIComponent(
+            get(asset, 'entityResponseData.fullyQualifiedName', '')
+          );
 
-      await afterActionUser1();
-    });
+          const assetData = userPage.waitForResponse(
+            `/api/v1/permissions/${
+              ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]
+            }/name/${fqn}*`
+          );
+          await userPage.goto(
+            `/${ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]}/${fqn}`
+          );
+          await assetData;
 
-    await Promise.all([
-      domain1.delete(apiContext),
-      domain2.delete(apiContext),
-      domain3.delete(apiContext),
-      user1.delete(apiContext),
-    ]);
+          await expect(
+            userPage.getByTestId('permission-error-placeholder')
+          ).toHaveText(
+            /You don't have necessary permissions\. Please check with the admin to get the .* permission\./
+          );
+        }
 
-    await assetCleanup1();
-    await assetCleanup2();
-    await afterAction();
-  });
+        await afterActionUser1();
+      });
+
+      await Promise.all([
+        domain1.delete(apiContext),
+        domain2.delete(apiContext),
+        domain3.delete(apiContext),
+        user1.delete(apiContext),
+      ]);
+
+      await assetCleanup1();
+      await assetCleanup2();
+      await afterAction();
+    }
+  );
 });
 
 test.describe('Data Consumer Domain Ownership', () => {

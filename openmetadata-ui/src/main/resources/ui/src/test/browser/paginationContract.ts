@@ -60,6 +60,11 @@ export interface PaginatedListSpec<T> {
   hasPageSizeSelector?: boolean;
   /** Pages with a fixed size ignore ?pageSize; the limit they send. */
   fixedPageSize?: number;
+  /**
+   * Selects one row of the list. Defaults to the `data-row-key` rows that
+   * TableV2 and AntD tables emit; the core Table emits no row key.
+   */
+  rowSelector?: string;
 }
 
 const urlOf = (route: string, params: Record<string, string>) =>
@@ -83,7 +88,7 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
   const rows = () =>
     Array.from(
       (spec.scope?.().element() ?? document).querySelectorAll(
-        'tbody tr[data-row-key]'
+        spec.rowSelector ?? 'tbody tr[data-row-key]'
       )
     );
 

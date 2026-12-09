@@ -22,6 +22,7 @@
  */
 
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { TableClass } from '../../../support/entity/TableClass';
 import { createNewPage, uuid } from '../../../utils/common';
@@ -34,79 +35,83 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 // Above the default page size of 15 so Next/Previous are meaningful.
 const TEST_CASE_COUNT = 25;
 
-test('Test case list still filters and paginates after a reindex', async ({
-  browser,
-}) => {
-  test.slow();
+test(
+  'Test case list still filters and paginates after a reindex',
+  migratedTo.javaIT(
+    'ReindexFieldSetSearchDocIT#testCaseReindex_keepsListTotalAndNameSearch'
+  ),
+  async ({ browser }) => {
+    test.slow();
 
-  const { page, apiContext, afterAction } = await createNewPage(browser, {
-    navigate: true,
-  });
-  const table = new TableClass();
+    const { page, apiContext, afterAction } = await createNewPage(browser, {
+      navigate: true,
+    });
+    const table = new TableClass();
 
-  try {
-    await table.create(apiContext);
+    try {
+      await table.create(apiContext);
 
-    const marker = `reindex-${uuid()}`;
-    const testCases = [];
-    for (let index = 0; index < TEST_CASE_COUNT; index++) {
-      testCases.push(
-        await table.createTestCase(apiContext, {
-          name: `${marker}-${index}`,
-          testDefinition: 'tableRowCountToBeBetween',
-          parameterValues: [
-            { name: 'minValue', value: 10 + index },
-            { name: 'maxValue', value: 100 + index },
-          ],
-        })
+      const marker = `reindex-${uuid()}`;
+      const testCases = [];
+      for (let index = 0; index < TEST_CASE_COUNT; index++) {
+        testCases.push(
+          await table.createTestCase(apiContext, {
+            name: `${marker}-${index}`,
+            testDefinition: 'tableRowCountToBeBetween',
+            parameterValues: [
+              { name: 'minValue', value: 10 + index },
+              { name: 'maxValue', value: 100 + index },
+            ],
+          })
+        );
+      }
+
+      await reindexEntities(
+        apiContext,
+        testCases.map((testCase) => ({
+          id: testCase.id as string,
+          type: 'testCase',
+          fullyQualifiedName: testCase.fullyQualifiedName as string,
+        }))
       );
+
+      await sidebarClick(page, SidebarItem.DATA_QUALITY);
+      await page.getByTestId('test-cases').click();
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(page.getByTestId('pagination')).toBeVisible();
+      await expect(page.getByTestId('previous')).toBeDisabled();
+      await expect(page.getByTestId('next')).toBeEnabled();
+
+      await page.getByTestId('next').click();
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(page.getByTestId('page-indicator')).toContainText('2');
+
+      await page.getByTestId('previous').click();
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(page.getByTestId('page-indicator')).toContainText('1');
+
+      // Searching by name goes through the same rebuilt docs; a lost `name` field would
+      // return nothing here while the unfiltered list above still looked healthy.
+      const searchResponse = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/dataQuality/testCases/search/list')
+      );
+      await page
+        .getByTestId('test-case-container')
+        .getByRole('textbox')
+        .fill(`${marker}-0`);
+      await searchResponse;
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(
+        page.getByTestId(`${marker}-0`),
+        'name search must still match after the docs are rebuilt'
+      ).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
+      await afterAction();
     }
-
-    await reindexEntities(
-      apiContext,
-      testCases.map((testCase) => ({
-        id: testCase.id as string,
-        type: 'testCase',
-        fullyQualifiedName: testCase.fullyQualifiedName as string,
-      }))
-    );
-
-    await sidebarClick(page, SidebarItem.DATA_QUALITY);
-    await page.getByTestId('test-cases').click();
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.getByTestId('pagination')).toBeVisible();
-    await expect(page.getByTestId('previous')).toBeDisabled();
-    await expect(page.getByTestId('next')).toBeEnabled();
-
-    await page.getByTestId('next').click();
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.getByTestId('page-indicator')).toContainText('2');
-
-    await page.getByTestId('previous').click();
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.getByTestId('page-indicator')).toContainText('1');
-
-    // Searching by name goes through the same rebuilt docs; a lost `name` field would
-    // return nothing here while the unfiltered list above still looked healthy.
-    const searchResponse = page.waitForResponse((response) =>
-      response.url().includes('/api/v1/dataQuality/testCases/search/list')
-    );
-    await page
-      .getByTestId('test-case-container')
-      .getByRole('textbox')
-      .fill(`${marker}-0`);
-    await searchResponse;
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(
-      page.getByTestId(`${marker}-0`),
-      'name search must still match after the docs are rebuilt'
-    ).toBeVisible();
-  } finally {
-    await table.delete(apiContext);
-    await afterAction();
   }
-});
+);

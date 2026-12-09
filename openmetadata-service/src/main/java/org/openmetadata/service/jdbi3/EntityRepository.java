@@ -187,6 +187,7 @@ import org.openmetadata.schema.BulkAssetsRequestInterface;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.CreationAudited;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ExtensibleFieldInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.VoteRequest.VoteType;
@@ -7375,6 +7376,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return Collections.emptyList();
   }
 
+  /**
+   * Fields its schema masks that its versions still hold. A mask keeps a field out of change
+   * events. A version is read through the entity's own endpoints, which decide who may read it, so
+   * an entity whose masked field is its content, such as the operations of a draft, keeps it there.
+   */
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return Collections.emptyList();
+  }
+
   /** Stores each entity as the version it was before an update. The only writer of versions. */
   protected final void storeVersions(final List<T> originals) {
     storeVersions(versionRows(originals));
@@ -7424,6 +7434,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private List<String> fieldsHiddenFromHistory() {
     final List<String> hidden = new ArrayList<>(MaskedFields.wholeFieldsOf(entityClass));
+    hidden.removeAll(getMaskedFieldsShownInHistory());
     hidden.addAll(getFieldsHiddenFromHistory());
     return hidden;
   }
@@ -7722,7 +7733,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setExtension(transformedExtension);
   }
 
-  private static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
+  /** A hyperlink custom property's URL must use http or https; the CSV import checks it too. */
+  public static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
     if (fieldValue == null || fieldValue.isNull()) {
       return;
     }
@@ -7945,8 +7957,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new CustomPropertyReferences(daoCollection);
   }
 
-  /** Columns whose extensions are persisted on initial create. Default: empty. */
-  protected List<Column> getColumnsForExtensionPersistence(T entity) {
+  /** Enrichment of a page served by the generic child-field endpoint. Default: none. */
+  public ChildFieldPageReader.ChildPageEnricher childPageEnricher() {
+    return ChildFieldPageReader.ChildPageEnricher.NONE;
+  }
+
+  /** Columns (or schema fields) whose extensions are persisted on initial create. Default: empty. */
+  protected List<? extends ExtensibleFieldInterface> getColumnsForExtensionPersistence(T entity) {
     return Collections.emptyList();
   }
 
@@ -7954,7 +7971,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * Replaces one column's stored value; the update path calls it for a changed column. Reference
    * properties go to their own rows, the rest to the column's {@code entity_extension} row.
    */
-  protected final void storeColumnExtension(UUID entityId, Column column) {
+  protected final void storeColumnExtension(UUID entityId, ExtensibleFieldInterface column) {
     if (entityId == null
         || column == null
         || column.getExtension() == null
@@ -7970,7 +7987,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void dropUnstored(Column column, Set<String> dropped) {
+  private void dropUnstored(ExtensibleFieldInterface column, Set<String> dropped) {
     if (!dropped.isEmpty()) {
       column.setExtension(
           CustomPropertyReferences.withoutTargets(
@@ -7979,12 +7996,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** Persists the values of new columns (and nested children); nothing is stored for them yet. */
-  protected final void storeColumnExtensions(UUID entityId, List<Column> columns) {
+  protected final void storeColumnExtensions(
+      UUID entityId, List<? extends ExtensibleFieldInterface> columns) {
     if (entityId == null || columns == null || columns.isEmpty()) {
       return;
     }
     Map<CustomPropertyReferences.Scope, ObjectNode> references = new LinkedHashMap<>();
-    for (Column column : EntityUtil.getFlattenedEntityField(columns)) {
+    for (ExtensibleFieldInterface column : EntityUtil.getFlattenedEntityField(columns)) {
       if (column.getExtension() == null || column.getFullyQualifiedName() == null) {
         continue;
       }
@@ -8014,12 +8032,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Removes everything stored for a dropped column and every column nested under it. Values are
+   * keyed by FQN, so a nested row left behind would come back if the column were re-added.
+   */
+  protected final void deleteColumnTreeExtensions(
+      UUID entityId, ExtensibleFieldInterface droppedColumn) {
+    EntityUtil.getFlattenedEntityField(List.of(droppedColumn))
+        .forEach(column -> deleteColumnExtension(entityId, column.getFullyQualifiedName()));
+  }
+
+  /**
    * Stores a column's non-reference values in its {@code entity_extension} row and returns its
    * reference values, name-only ones completed with their id. {@code replace} also deletes the row
    * when no non-reference value is left.
    */
   private ObjectNode storeColumnValues(
-      UUID entityId, String extensionKey, Column column, boolean replace) {
+      UUID entityId, String extensionKey, ExtensibleFieldInterface column, boolean replace) {
     ObjectNode values = columnExtensionFields(column);
     ObjectNode references =
         CustomPropertyReferences.extractReferences(values, columnReferenceTyped());
@@ -8038,7 +8066,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return references;
   }
 
-  private static ObjectNode columnExtensionFields(Column column) {
+  private static ObjectNode columnExtensionFields(ExtensibleFieldInterface column) {
     JsonNode node = JsonUtils.valueToTree(column.getExtension());
     return node instanceof ObjectNode objectNode
         ? objectNode.deepCopy()
@@ -8054,7 +8082,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** Reference values are kept out of the inline column copy; their rows are the only home. */
-  private void stripColumnReferences(JsonNode columns) {
+  protected final void stripColumnReferences(JsonNode columns) {
     if (!(columns instanceof ArrayNode columnArray)) {
       return;
     }
@@ -8076,7 +8104,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * the caller asked for {@code extension}, and dropped otherwise.
    */
   protected final void applyColumnReferences(
-      List<T> entities, Function<T, List<Column>> columnsOf, boolean includeReferences) {
+      List<T> entities,
+      Function<T, List<? extends ExtensibleFieldInterface>> columnsOf,
+      boolean includeReferences) {
     String columnType = CustomPropertyReferences.columnTypeOf(entityType);
     if (columnType == null || nullOrEmpty(entities)) {
       return;
@@ -8088,7 +8118,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     Predicate<String> isReference = columnReferenceTyped();
     for (T entity : entities) {
       Map<String, ObjectNode> byColumn = referencesByHolder.getOrDefault(entity.getId(), Map.of());
-      for (Column column :
+      for (ExtensibleFieldInterface column :
           EntityUtil.getFlattenedEntityField(listOrEmpty(columnsOf.apply(entity)))) {
         ObjectNode values =
             column.getFullyQualifiedName() == null
@@ -13974,7 +14004,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 .tagUsageDAO()
                 .deleteFieldTags(
                     deleted.getFullyQualifiedName(), addedColumnMap.containsKey(deleted.getName()));
-            deleteColumnExtension(entityId, deleted.getFullyQualifiedName());
+            deleteColumnTreeExtensions(entityId, deleted);
           });
 
       // Add tags related to newly added columns
@@ -14047,16 +14077,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     /**
      * Whether column custom-property (extension) changes are recorded as FieldChanges. Only
      * entities that hydrate column extension on read and register a column custom-property type
-     * (Table via {@code tableColumn}, DashboardDataModel via {@code dashboardDataModelColumn})
-     * override this to {@code true}. For the rest the read path never loads the baseline, so
-     * recording would emit a spurious change on every update; they keep the persist-only behavior.
+     * (Table via {@code tableColumn}, DashboardDataModel via {@code dashboardDataModelColumn},
+     * Topic schema fields via {@code topicField}) override this to {@code true}. For the rest the
+     * read path never loads the baseline, so recording would emit a spurious change on every
+     * update; they keep the persist-only behavior.
      */
     protected boolean supportsColumnExtension() {
       return false;
     }
 
-    private void updateColumnExtension(
-        UUID entityId, String columnPrefix, Column origColumn, Column updatedColumn) {
+    protected final void updateColumnExtension(
+        UUID entityId,
+        String columnPrefix,
+        ExtensibleFieldInterface origColumn,
+        ExtensibleFieldInterface updatedColumn) {
       if (!supportsColumnExtension()) {
         if (!Objects.equals(origColumn.getExtension(), updatedColumn.getExtension())) {
           storeColumnExtension(entityId, updatedColumn);
@@ -14092,7 +14126,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
      * Reads without {@code extension} serve a column's other values but not its references, so a
      * client that PUTs such a read back omits them; like a missing extension, that is not a delete.
      */
-    private void keepOmittedReferences(Column origColumn, Column updatedColumn) {
+    private void keepOmittedReferences(
+        ExtensibleFieldInterface origColumn, ExtensibleFieldInterface updatedColumn) {
       ObjectNode original = columnExtensionFields(origColumn);
       ObjectNode updatedValues = columnExtensionFields(updatedColumn);
       ObjectNode references =

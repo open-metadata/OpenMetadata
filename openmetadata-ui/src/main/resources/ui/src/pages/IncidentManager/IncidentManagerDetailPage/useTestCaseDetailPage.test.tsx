@@ -15,8 +15,10 @@ import { renderHook, waitFor } from '@testing-library/react';
 import React, { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Include } from '../../../generated/type/include';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { MOCK_PERMISSIONS } from '../../../mocks/Glossary.mock';
 import { MOCK_TEST_CASE_DATA } from '../../../mocks/TestCase.mock';
 import {
@@ -26,10 +28,6 @@ import {
   restoreTestCase,
   updateTestCaseById,
 } from '../../../rest/testAPI';
-import {
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { TestCasePageTabs } from '../IncidentManager.interface';
@@ -139,9 +137,13 @@ const mockNavigationState = {
     },
   ],
 };
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -245,9 +247,10 @@ describe('useTestCaseDetailPage', () => {
       )
     );
 
-    expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+    expect(useEntityFeedCounts).toHaveBeenCalledWith(
+      EntityType.TEST_CASE,
       mockTestCaseFqn,
-      expect.any(Function)
+      { enabled: true, includeActivity: false }
     );
   });
 
@@ -598,7 +601,7 @@ describe('useTestCaseDetailPage', () => {
     expect(isRestored).toBe(false);
   });
 
-  it('getEntityFeedCount should fetch feed counts', async () => {
+  it('getEntityFeedCount should reload the feed counts', async () => {
     const { result } = renderDetailPageHook();
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -607,11 +610,10 @@ describe('useTestCaseDetailPage', () => {
       result.current.getEntityFeedCount();
     });
 
-    expect(getFeedCounts).toHaveBeenCalledWith(
-      'testCase',
-      mockTestCaseFqn,
-      expect.any(Function)
-    );
+    expect(
+      (useEntityFeedCounts as jest.Mock).mock.results.at(-1)?.value
+        .getEntityFeedCount
+    ).toHaveBeenCalled();
   });
 
   describe('version responses that resolve after the version page unmounts', () => {

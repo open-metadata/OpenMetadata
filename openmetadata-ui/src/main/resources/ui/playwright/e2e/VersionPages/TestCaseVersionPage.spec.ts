@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -68,116 +69,129 @@ test.describe('TestCase Version Page', () => {
    * View and verify Test Case version changes
    * @description Opens the Test Case details, performs sequential edits, and verifies version bumps with diffs.
    */
-  test('should show the test case version page', async ({ page }) => {
-    const testCase = table1.testCasesResponseData[0];
+  test(
+    'should show the test case version page',
+    migratedTo.split(
+      'src/test/browser/data-quality/test-case-details/TestCaseDetailsPage.browser.test.tsx',
+      'TestCaseResourceIT#test_testCaseVersionHistory_200_OK'
+    ),
+    async ({ page }) => {
+      const testCase = table1.testCasesResponseData[0];
 
-    await redirectToHomePage(page);
-    await page.goto(
-      `/test-case/${encodeURIComponent(testCase.fullyQualifiedName)}`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
-    await verifyTestCaseLastRunBanner(page, 'not-run-yet');
-
-    /**
-     * Step: Display name change
-     * @description Renames the Test Case and validates version bump to 0.2 with diff on version page.
-     */
-    await test.step('Display name change', async () => {
-      await expect(page.getByTestId('entity-header-name')).toHaveText(
-        testCase.name
+      await redirectToHomePage(page);
+      await page.goto(
+        `/test-case/${encodeURIComponent(testCase.fullyQualifiedName)}`,
+        { waitUntil: 'domcontentloaded' }
       );
-
-      await expect(page.getByTestId('version-button')).toBeVisible();
-      await expect(page.getByTestId('version-button')).toHaveText('0.1');
-
-      await page.getByTestId('manage-button').click();
-      await page.getByTestId('rename-button').click();
-
-      await page.locator('#displayName').waitFor();
-      await page.fill('#displayName', 'test-case-version-changed');
-      const updateNameRes = page.waitForResponse(
-        '/api/v1/dataQuality/testCases/*'
-      );
-      await page.getByTestId('save-button').click();
-      await updateNameRes;
-
-      await expect(page.getByTestId('version-button')).toHaveText('0.2');
-
-      await page.getByTestId('version-button').click();
-
-      await expect(
-        page.getByTestId('entity-header-display-name').getByTestId('diff-added')
-      ).toHaveText('test-case-version-changed');
-
-      await page.getByTestId('version-button').click();
       await waitForAllLoadersToDisappear(page);
-    });
+      await verifyTestCaseLastRunBanner(page, 'not-run-yet');
 
-    /**
-     * Step: Description change
-     * @description Updates the description and validates version bump to 0.3 with diff markers.
-     */
-    await test.step('Description change', async () => {
-      await page.getByTestId('edit-description').click();
-      await page.getByTestId('editor').waitFor();
+      /**
+       * Step: Display name change
+       * @description Renames the Test Case and validates version bump to 0.2 with diff on version page.
+       */
+      await test.step('Display name change', async () => {
+        await expect(page.getByTestId('entity-header-name')).toHaveText(
+          testCase.name
+        );
 
-      await page.fill(descriptionBox, 'test case description changed');
-      const updateDescriptionRes = page.waitForResponse(
-        '/api/v1/dataQuality/testCases/*'
-      );
-      await page.getByTestId('save').click();
-      await updateDescriptionRes;
+        await expect(page.getByTestId('version-button')).toBeVisible();
+        await expect(page.getByTestId('version-button')).toHaveText('0.1');
 
-      await expect(page.getByTestId('version-button')).toHaveText('0.3');
+        await page.getByTestId('manage-button').click();
+        await page.getByTestId('rename-button').click();
 
-      await page.getByTestId('version-button').click();
+        await page.locator('#displayName').waitFor();
+        await page.fill('#displayName', 'test-case-version-changed');
+        const updateNameRes = page.waitForResponse(
+          '/api/v1/dataQuality/testCases/*'
+        );
+        await page.getByTestId('save-button').click();
+        await updateNameRes;
 
-      await expect(
-        page
-          .getByTestId('asset-description-container')
-          .getByTestId('markdown-parser')
-          .getByTestId('diff-added')
-      ).toContainText('test case description changed');
+        await expect(page.getByTestId('version-button')).toHaveText('0.2');
 
-      await page.getByTestId('version-button').click();
-      await waitForAllLoadersToDisappear(page);
-    });
+        await page.getByTestId('version-button').click();
 
-    /**
-     * Step: Parameter change
-     * @description Updates min/max parameter values and validates version bump to 0.4 with diffs for both fields.
-     */
-    await test.step('Parameter change', async () => {
-      await page.getByTestId('edit-parameter-icon').click();
-      await page.getByTestId('test-case-form-v1').waitFor();
+        await expect(
+          page
+            .getByTestId('entity-header-display-name')
+            .getByTestId('diff-added')
+        ).toHaveText('test-case-version-changed');
 
-      await page.locator('#testCaseFormV1_params_minValue').clear();
-      await page.locator('#testCaseFormV1_params_minValue').fill('20');
-      await page.locator('#testCaseFormV1_params_maxValue').clear();
-      await page.locator('#testCaseFormV1_params_maxValue').fill('40');
+        await page.getByTestId('version-button').click();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-      const updateParameterRes = page.waitForResponse(
-        '/api/v1/dataQuality/testCases/*'
-      );
-      await page.getByTestId('create-btn').click();
-      await updateParameterRes;
+      /**
+       * Step: Description change
+       * @description Updates the description and validates version bump to 0.3 with diff markers.
+       */
+      await test.step('Description change', async () => {
+        await page.getByTestId('edit-description').click();
+        await page.getByTestId('editor').waitFor();
 
-      await expect(page.getByTestId('version-button')).toHaveText('0.4');
+        await page.fill(descriptionBox, 'test case description changed');
+        const updateDescriptionRes = page.waitForResponse(
+          '/api/v1/dataQuality/testCases/*'
+        );
+        await page.getByTestId('save').click();
+        await updateDescriptionRes;
 
-      await page.getByTestId('version-button').click();
+        await expect(page.getByTestId('version-button')).toHaveText('0.3');
 
-      const minValueRow = page.getByTestId('configuration-parameter-minValue');
-      const maxValueRow = page.getByTestId('configuration-parameter-maxValue');
+        await page.getByTestId('version-button').click();
 
-      await expect(minValueRow.getByTestId('diff-removed')).toHaveText('12');
-      await expect(minValueRow.getByTestId('diff-added')).toHaveText('20');
-      await expect(maxValueRow.getByTestId('diff-removed')).toHaveText('34');
-      await expect(maxValueRow.getByTestId('diff-added')).toHaveText('40');
+        await expect(
+          page
+            .getByTestId('asset-description-container')
+            .getByTestId('markdown-parser')
+            .getByTestId('diff-added')
+        ).toContainText('test case description changed');
 
-      // Each change reads whole: a character diff glued the digits together.
-      await expect(minValueRow).toContainText('12 → 20');
-      await expect(maxValueRow).toContainText('34 → 40');
-    });
-  });
+        await page.getByTestId('version-button').click();
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      /**
+       * Step: Parameter change
+       * @description Updates min/max parameter values and validates version bump to 0.4 with diffs for both fields.
+       */
+      await test.step('Parameter change', async () => {
+        await page.getByTestId('edit-parameter-icon').click();
+        await page.getByTestId('test-case-form-v1').waitFor();
+
+        await page.locator('#testCaseFormV1_params_minValue').clear();
+        await page.locator('#testCaseFormV1_params_minValue').fill('20');
+        await page.locator('#testCaseFormV1_params_maxValue').clear();
+        await page.locator('#testCaseFormV1_params_maxValue').fill('40');
+
+        const updateParameterRes = page.waitForResponse(
+          '/api/v1/dataQuality/testCases/*'
+        );
+        await page.getByTestId('create-btn').click();
+        await updateParameterRes;
+
+        await expect(page.getByTestId('version-button')).toHaveText('0.4');
+
+        await page.getByTestId('version-button').click();
+
+        const minValueRow = page.getByTestId(
+          'configuration-parameter-minValue'
+        );
+        const maxValueRow = page.getByTestId(
+          'configuration-parameter-maxValue'
+        );
+
+        await expect(minValueRow.getByTestId('diff-removed')).toHaveText('12');
+        await expect(minValueRow.getByTestId('diff-added')).toHaveText('20');
+        await expect(maxValueRow.getByTestId('diff-removed')).toHaveText('34');
+        await expect(maxValueRow.getByTestId('diff-added')).toHaveText('40');
+
+        // Each change reads whole: a character diff glued the digits together.
+        await expect(minValueRow).toContainText('12 → 20');
+        await expect(maxValueRow).toContainText('34 → 40');
+      });
+    }
+  );
 });

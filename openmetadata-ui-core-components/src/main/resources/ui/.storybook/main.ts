@@ -1,11 +1,17 @@
 import type { StorybookConfig } from '@storybook/react-vite';
+import remarkGfm from 'remark-gfm';
 
 const config: StorybookConfig = {
-  stories: ['../src/**/*.stories.@(js|jsx|mjs|ts|tsx)'],
+  stories: ['../src/**/*.mdx', '../src/**/*.stories.@(js|jsx|mjs|ts|tsx)'],
   addons: [
     '@storybook/addon-links',
-    '@storybook/addon-essentials',
-    '@storybook/addon-interactions',
+    {
+      name: '@storybook/addon-docs',
+      options: {
+        mdxPluginOptions: { mdxCompileOptions: { remarkPlugins: [remarkGfm] } },
+      },
+    },
+    '@storybook/addon-mcp',
   ],
   framework: {
     name: '@storybook/react-vite',
@@ -21,5 +27,16 @@ const config: StorybookConfig = {
     }
     return viteConfig;
   },
+  storySorts: [
+    {
+      order: [
+        'Guides',
+        ['Start here', 'AI mode page patterns'],
+        'Foundations',
+        ['Typography rules'],
+        'Patterns',
+      ],
+    },
+  ],
 };
 export default config;

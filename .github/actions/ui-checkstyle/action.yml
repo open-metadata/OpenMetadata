@@ -11,7 +11,7 @@
 
 name: UI checkstyle
 description: >-
-  Lint, format, licence, i18n, design-token, bundle and unused-file checks on
+  Lint, format, licence, i18n, design-token, bundle-runtime and unused-file checks on
   the files a pull request or merge-queue entry changed. Expects the caller to
   have checked out full history (changed-file detection diffs against the base)
   and run ./.github/actions/setup-ui. Every check runs; the last step fails the
@@ -370,11 +370,10 @@ runs:
         fi
       shell: bash
 
-    # `yarn build` no longer asserts the budget, so this is the only thing
-    # enforcing it — the filter has to cover everything that can move the
-    # entry bundle, not just app source. The last two breaches arrived
-    # through a dependency bump (#33482, moment 2.31.0 growing vendor-antd)
-    # and a core-components change, neither of which touches `src/**` here.
+    # Everything that can change how the build chunks and initialises, not
+    # just app source: a dependency bump or a core-components change can
+    # break the runtime check without touching `src/**` here. Byte budgets do
+    # not run on pull requests; ui-bundle-budget-nightly.yml checks them.
     - name: Get changed bundle inputs
       id: changed-bundle-inputs
       uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96
@@ -389,25 +388,16 @@ runs:
           openmetadata-ui/src/main/resources/ui/vite.config.ts
           openmetadata-ui/src/main/resources/ui/vite/**
           openmetadata-ui/src/main/resources/ui/index.html
-          openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs
-          openmetadata-ui/src/main/resources/ui/scripts/bundle-route-budget.mjs
           openmetadata-ui/src/main/resources/ui/scripts/check-bundle-runtime.mjs
-          openmetadata-ui/src/main/resources/ui/scripts/bundle-boot-packages.json
           openmetadata-ui-core-components/src/main/resources/ui/src/**
           openmetadata-ui-core-components/src/main/resources/ui/package.json
           openmetadata-ui-core-components/src/main/resources/ui/yarn.lock
           openmetadata-ui-core-components/src/main/resources/ui/vite.config.ts
 
-    # The budget used to be chained onto `yarn build`, so a breach failed
-    # every workflow that builds the UI — visual regression, the RDF e2e
-    # suite, the maven builds — each reporting it under its own build step's
-    # name rather than anything mentioning bundles. It runs here instead.
-    #
-    # Build and measurement are separate steps on purpose: the point of this
-    # change is that a check says what actually went wrong, so a compile
-    # error must not report as a budget breach. `vite build` is ~14s since
-    # #32384 moved to Rolldown, so owning the build here is cheap.
-    - name: UI Build (for the bundle budget)
+    # Build and runtime check are separate steps on purpose, so a compile
+    # error does not report as a runtime-check failure. `vite build` is ~14s
+    # since #32384 moved to Rolldown, so owning the build here is cheap.
+    - name: UI Build (for the bundle runtime check)
       id: bundle_build
       if: steps.changed-bundle-inputs.outputs.any_changed == 'true'
       continue-on-error: true
@@ -426,25 +416,6 @@ runs:
           echo "EOF" >> "$GITHUB_OUTPUT"
           exit 1
         fi
-      shell: bash
-
-    - name: Bundle Budget (entry chunk size)
-      id: bundle_budget
-      if: steps.bundle_build.outcome == 'success'
-      continue-on-error: true
-      working-directory: openmetadata-ui/src/main/resources/ui
-      run: |
-        if ! yarn bundle:check > /tmp/bundle-check.out 2>&1; then
-          cat /tmp/bundle-check.out
-          # The message runs from "Bundle budget exceeded" to the stack trace;
-          # keep its indented lines too, they carry the import chains.
-          OUT=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/bundle-check.out | sed -n '/^Error: Bundle budget exceeded/,/^    at /p' | grep -v '^    at ' | head -60 | sed 's/^/  /') || true
-          echo "changed_files<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$OUT" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-          exit 1
-        fi
-        cat /tmp/bundle-check.out
       shell: bash
 
     # Loads every route chunk of the build in headless Chromium and fails on a
@@ -562,15 +533,9 @@ runs:
             },
             {
               name:    'UI Build',
-              reason:  'The UI failed to compile, so the bundle could not be measured.',
+              reason:  'The UI failed to compile, so the bundle runtime check could not run.',
               result:  '${{ steps.bundle_build.outcome }}',
               files:   ${{ toJSON(steps.bundle_build.outputs.changed_files) }} || '',
-            },
-            {
-              name:    'Bundle Budget',
-              reason:  'The bootstrap, a first-view route or a key route grew past its budget, a page now statically loads a heavy library it is not allowlisted for, or a package not in scripts/bundle-boot-packages.json now loads on every page. The message shows the import chain: make that import lazy.',
-              result:  '${{ steps.bundle_budget.outcome }}',
-              files:   ${{ toJSON(steps.bundle_budget.outputs.changed_files) }} || '',
             },
             {
               name:    'Bundle Runtime Check',
@@ -679,7 +644,6 @@ runs:
            [ "${{ steps.tw_guard.outcome }}" = 'failure' ] || \
            [ "${{ steps.knip.outcome }}" = 'failure' ] || \
            [ "${{ steps.bundle_build.outcome }}" = 'failure' ] || \
-           [ "${{ steps.bundle_budget.outcome }}" = 'failure' ] || \
            [ "${{ steps.bundle_runtime.outcome }}" = 'failure' ]; then
           echo "One or more checks failed."
           exit 1

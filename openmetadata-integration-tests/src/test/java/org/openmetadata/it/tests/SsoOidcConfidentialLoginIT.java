@@ -194,6 +194,23 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
+  @DisplayName("OC-05 a configured prompt=none or max_age=0 never reaches the provider")
+  void configuredSilentPromptAndZeroMaxAgeAreNotSent(TestNamespace ns) throws Throwable {
+    signInAs(ns, "silentcfg");
+    securityConfig.withVariant(
+        config -> {
+          oidcOf(config).withPrompt("none").withMaxAge("0");
+          return config;
+        },
+        () -> {
+          idTokenFrom(login(new SsoBrowser()));
+          RecordedRequest authorize = provider.authorizeRequests().getFirst();
+          assertNull(authorize.parameter(PROMPT), "a configured prompt=none would loop");
+          assertNull(authorize.parameter("max_age"), "max_age=0 forces a fresh login");
+        });
+  }
+
+  @Test
   @DisplayName("OC-06 a silent login the provider cannot satisfy lands on the sign-in page")
   void silentLoginWithoutAProviderSessionLandsOnSignIn() {
     provider.signOut();
@@ -441,6 +458,65 @@ class SsoOidcConfidentialLoginIT {
     assertTrue(
         user.getProfile() == null || user.getProfile().getImages() == null,
         "no picture may be stored from a non-web claim");
+  }
+
+  @Test
+  @DisplayName("a first login names the user from sub and keeps the mapped email claim (#29189)")
+  void firstLoginKeepsTheMappedEmailClaim(TestNamespace ns) throws Throwable {
+    MockOidcIdentity mapped =
+        new MockOidcIdentity(
+            ns.shortPrefix("claim-user"),
+            ns.shortPrefix("claim.user.mapped") + EMAIL_DOMAIN,
+            null,
+            Map.of());
+    provider.signIn(mapped);
+
+    securityConfig.withVariant(
+        config -> {
+          config
+              .getAuthenticationConfiguration()
+              .withJwtPrincipalClaimsMapping(List.of("username:sub", "email:email"))
+              .withEnableSelfSignup(true);
+          return config;
+        },
+        () -> idTokenFrom(login(new SsoBrowser())));
+
+    User user = SdkClients.adminClient().users().getByName(mapped.subject());
+    assertEquals(mapped.email(), user.getEmail());
+    assertNoAccountFor(mapped);
+  }
+
+  @Test
+  @DisplayName("a login over the active-session cap revokes the least recently used session")
+  void sessionLimitEvictsTheLeastRecentlyUsedSsoSession(TestNamespace ns) throws Throwable {
+    signInAs(ns, "capped");
+
+    securityConfig.withVariant(
+        config -> {
+          config.getAuthenticationConfiguration().withMaxActiveSessionsPerUser(2);
+          return config;
+        },
+        () ->
+            assertTheLeastRecentlyUsedSessionIsEvicted(
+                new SsoBrowser(), new SsoBrowser(), new SsoBrowser()));
+  }
+
+  /**
+   * The first browser signs in first but is used again after the second signs in, so the session
+   * the third login evicts is the second one: least recently used, not oldest.
+   */
+  private static void assertTheLeastRecentlyUsedSessionIsEvicted(
+      SsoBrowser usedAgain, SsoBrowser idle, SsoBrowser latest) {
+    idTokenFrom(login(usedAgain));
+    idTokenFrom(login(idle));
+    String idleSession = idle.cookies().value(SESSION_COOKIE).orElseThrow();
+    assertEquals(200, usedAgain.get(SsoServer.url(SsoServer.REFRESH_PATH)).statusCode());
+
+    idTokenFrom(login(latest));
+
+    assertEquals(SessionStatus.REVOKED, StoredSessions.require(idleSession).getStatus());
+    requireActiveSession(usedAgain);
+    requireActiveSession(latest);
   }
 
   @Test

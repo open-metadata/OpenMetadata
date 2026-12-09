@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -2231,19 +2232,34 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     CreateTable createRequest = createRequest(ns.prefix("profile_table"), ns);
     Table table = createEntity(createRequest);
 
-    // Create table profile
+    long timestamp = System.currentTimeMillis();
+    String columnName = table.getColumns().getFirst().getName();
     TableProfile tableProfile =
-        new TableProfile()
-            .withTimestamp(System.currentTimeMillis())
-            .withRowCount(100.0)
-            .withColumnCount(3.0);
+        new TableProfile().withTimestamp(timestamp).withRowCount(100.0).withColumnCount(3.0);
+    ColumnProfile columnProfile =
+        new ColumnProfile()
+            .withName(columnName)
+            .withTimestamp(timestamp)
+            .withNullCount(3.0)
+            .withNullMissingCount(8.0);
+    CreateTableProfile profileRequest =
+        new CreateTableProfile()
+            .withTableProfile(tableProfile)
+            .withColumnProfile(List.of(columnProfile));
 
-    CreateTableProfile profileRequest = new CreateTableProfile().withTableProfile(tableProfile);
-
-    // Update profile
     Table updated = client.tables().updateTableProfile(table.getId(), profileRequest);
     assertNotNull(updated.getProfile());
     assertNotNull(updated.getProfile().getRowCount());
+
+    ColumnProfile storedProfile =
+        getLatestTableProfile(client, table.getFullyQualifiedName()).getColumns().stream()
+            .filter(column -> columnName.equals(column.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getProfile();
+    assertNotNull(storedProfile);
+    assertEquals(3.0, storedProfile.getNullCount());
+    assertEquals(8.0, storedProfile.getNullMissingCount());
   }
 
   // ===================================================================
@@ -3642,6 +3658,64 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     assertEquals("Manual description", patched.getDescription());
     // Change source tracking verified by the API
+  }
+
+  /**
+   * The tag picker saves an add and a removal in one write: the tag that stays keeps who applied
+   * it, the removed one goes and the added one is applied.
+   */
+  @Test
+  void patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(createRequest(ns.prefix("patch_keep_applied_by"), ns));
+    // Seeded by another user so that re-stamping the kept tag with the admin's save would show.
+    OpenMetadataClient seeder = SdkClients.user1Client();
+    Table seeded = seeder.tables().get(table.getId().toString(), "tags");
+    seeded.setTags(List.of(personalDataTagLabel(), piiSensitiveTagLabel()));
+    seeder.tables().update(table.getId().toString(), seeded);
+
+    Table before = client.tables().get(table.getId().toString(), "tags");
+    TagLabel kept =
+        before.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(personalDataTagLabel().getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    String seededBy = kept.getAppliedBy();
+    assertNotNull(seededBy);
+    assertNotEquals("admin", seededBy);
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.prefix("applied_by_cls"))
+                    .withDescription("Classification of the added tag"));
+    Tag addedTag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(ns.prefix("applied_by_added"))
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag added in the same save"));
+    TagLabel added = new TagLabel().withTagFQN(addedTag.getFullyQualifiedName());
+    added.setSource(TagLabel.TagSource.CLASSIFICATION);
+    added.setLabelType(TagLabel.LabelType.MANUAL);
+    added.setState(TagLabel.State.CONFIRMED);
+
+    before.setTags(List.of(kept, added));
+    Table patched = client.tables().update(table.getId().toString(), before);
+
+    assertEquals(
+        Set.of(kept.getTagFQN(), added.getTagFQN()),
+        patched.getTags().stream().map(TagLabel::getTagFQN).collect(Collectors.toSet()));
+    TagLabel survivor =
+        patched.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(kept.getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(seededBy, survivor.getAppliedBy());
+    assertEquals(kept.getAppliedAt(), survivor.getAppliedAt());
   }
 
   @Test

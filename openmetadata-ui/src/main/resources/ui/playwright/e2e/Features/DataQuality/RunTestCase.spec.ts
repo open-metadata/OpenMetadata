@@ -14,6 +14,7 @@ import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../../constant/config';
 import { RUN_TEST_CASE_BUTTON_TEST_ID } from '../../../constant/dataQuality';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
@@ -28,6 +29,9 @@ import {
 } from '../../../utils/testCases';
 import { test } from '../../fixtures/pages';
 import { enableAiAppMode } from '../../Utils/appMode';
+
+const DETAILS_BROWSER_TEST =
+  'src/test/browser/data-quality/test-case-details/TestCaseDetailsPage.browser.test.tsx';
 
 const openDetailsPage = async (page: Page, table: TableClass) => {
   await enableAiAppMode(page);
@@ -53,13 +57,15 @@ test.describe('Run Test Case', { tag: ['@Observability'] }, () => {
       await afterAction();
     });
 
-    test('disables Run now and explains that no pipeline is linked', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
+    test(
+      'disables Run now and explains that no pipeline is linked',
+      migratedTo.browser(DETAILS_BROWSER_TEST),
+      async ({ page }) => {
+        await openDetailsPage(page, table);
 
-      await expectRunTestCaseDisabledWithReason(page, 'No pipeline linked');
-    });
+        await expectRunTestCaseDisabledWithReason(page, 'No pipeline linked');
+      }
+    );
   });
 
   test.describe('With an undeployed pipeline', () => {
@@ -81,16 +87,18 @@ test.describe('Run Test Case', { tag: ['@Observability'] }, () => {
       await afterAction();
     });
 
-    test('disables Run now and explains that the pipeline is not deployed', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
+    test(
+      'disables Run now and explains that the pipeline is not deployed',
+      migratedTo.browser(DETAILS_BROWSER_TEST),
+      async ({ page }) => {
+        await openDetailsPage(page, table);
 
-      await expectRunTestCaseDisabledWithReason(
-        page,
-        'Pipeline is not deployed'
-      );
-    });
+        await expectRunTestCaseDisabledWithReason(
+          page,
+          'Pipeline is not deployed'
+        );
+      }
+    );
   });
 
   // Marked deployed rather than deployed: these tests only need the page to see
@@ -121,48 +129,59 @@ test.describe('Run Test Case', { tag: ['@Observability'] }, () => {
       await afterAction();
     });
 
-    test('hides Run now from a data consumer, who may not trigger pipelines', async ({
-      dataConsumerPage: page,
-    }) => {
-      const pipelinePermissionResponse = page.waitForResponse(
-        isPipelinePermissionResponse(pipeline.name)
-      );
-
-      await openDetailsPage(page, table);
-      await pipelinePermissionResponse;
-
-      await expect(page.getByTestId('entity-page-header')).toBeVisible();
-      await expect(page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)).toBeHidden();
-    });
-
-    test('shows Run now to a data consumer who owns the pipeline, since owners may trigger it', async ({
-      browser,
-      ownerPage: page,
-    }) => {
-      await test.step('Make the data consumer the pipeline owner', async () => {
-        await redirectToHomePage(page);
-        const { apiContext: ownerContext, afterAction: disposeOwnerContext } =
-          await getApiContext(page);
-        const ownerResponse = await ownerContext.get(
-          '/api/v1/users/loggedInUser'
+    test(
+      'hides Run now from a data consumer, who may not trigger pipelines',
+      migratedTo.split(
+        DETAILS_BROWSER_TEST,
+        'RunIngestionPipelineForEntityIT#runningRequiresTriggerPermissionOnThePipeline'
+      ),
+      async ({ dataConsumerPage: page }) => {
+        const pipelinePermissionResponse = page.waitForResponse(
+          isPipelinePermissionResponse(pipeline.name)
         );
-        expect(ownerResponse.status()).toBe(200);
-        const owner = await ownerResponse.json();
-        await disposeOwnerContext();
 
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        await patchIngestionPipeline(apiContext, pipeline.id, '/owners', [
-          { id: owner.id, type: 'user' },
-        ]);
-        await afterAction();
-      });
+        await openDetailsPage(page, table);
+        await pipelinePermissionResponse;
 
-      await openDetailsPage(page, table);
+        await expect(page.getByTestId('entity-page-header')).toBeVisible();
+        await expect(
+          page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)
+        ).toBeHidden();
+      }
+    );
 
-      await expect(
-        page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)
-      ).toBeVisible();
-    });
+    test(
+      'shows Run now to a data consumer who owns the pipeline, since owners may trigger it',
+      migratedTo.split(
+        DETAILS_BROWSER_TEST,
+        'RunIngestionPipelineForEntityIT#aDataConsumerWhoOwnsTheSuitePipelineCanRunItsTestCase'
+      ),
+      async ({ browser, ownerPage: page }) => {
+        await test.step('Make the data consumer the pipeline owner', async () => {
+          await redirectToHomePage(page);
+          const { apiContext: ownerContext, afterAction: disposeOwnerContext } =
+            await getApiContext(page);
+          const ownerResponse = await ownerContext.get(
+            '/api/v1/users/loggedInUser'
+          );
+          expect(ownerResponse.status()).toBe(200);
+          const owner = await ownerResponse.json();
+          await disposeOwnerContext();
+
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          await patchIngestionPipeline(apiContext, pipeline.id, '/owners', [
+            { id: owner.id, type: 'user' },
+          ]);
+          await afterAction();
+        });
+
+        await openDetailsPage(page, table);
+
+        await expect(
+          page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)
+        ).toBeVisible();
+      }
+    );
   });
 
   // Triggering a run needs Airflow, which only the @ingestion shards have.

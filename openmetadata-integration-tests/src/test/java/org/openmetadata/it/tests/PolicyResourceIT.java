@@ -475,6 +475,30 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   }
 
   @Test
+  void test_removingThePolicysLastRuleIsRejected(TestNamespace ns) {
+    Policy policy = createEntity(createMinimalRequest(ns));
+    policy.setRules(List.of());
+
+    InvalidRequestException error =
+        assertThrows(
+            InvalidRequestException.class, () -> patchEntity(policy.getId().toString(), policy));
+
+    assertTrue(error.getMessage().contains("At least one rule is required in a policy"));
+  }
+
+  @Test
+  void test_validateConditionAcceptsAValidConditionAndRejectsAnInvalidOne() {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String path = "/v1/policies/validation/condition/";
+
+    client.getHttpClient().execute(HttpMethod.GET, path + "isOwner()", null, Void.class);
+
+    assertThrows(
+        InvalidRequestException.class,
+        () -> client.getHttpClient().execute(HttpMethod.GET, path + "isOwner(", null, Void.class));
+  }
+
+  @Test
   void test_getPolicyWithRolesAndTeams(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 

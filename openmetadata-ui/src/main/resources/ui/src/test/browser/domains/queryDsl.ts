@@ -78,16 +78,16 @@ const matchesBool = (doc: Doc, bool: Clause, match: Matcher): boolean => {
   );
 };
 
-export const matches = (doc: Doc, clause: unknown): boolean => {
-  const [kind, spec] = single(clause);
+/** A leaf clause (term, match, terms, prefix, exists); undefined for any other kind. */
+const matchesLeaf = (
+  doc: Doc,
+  kind: string,
+  spec: unknown
+): boolean | undefined => {
   const [field, value] =
     spec && typeof spec === 'object' ? single(spec) : ['', undefined];
 
   switch (kind) {
-    case 'bool':
-      return matchesBool(doc, spec as Clause, matches);
-    case 'match_all':
-      return true;
     case 'term':
     case 'match':
       return at(doc, field).includes(valueOf(value));
@@ -100,17 +100,41 @@ export const matches = (doc: Doc, clause: unknown): boolean => {
     case 'exists':
       return at(doc, String((spec as Clause).field)).length > 0;
     default:
-      throw new Error(`queryDsl: unsupported clause ${JSON.stringify(clause)}`);
+      return undefined;
   }
 };
 
+export const matches = (doc: Doc, clause: unknown): boolean => {
+  const [kind, spec] = single(clause);
+
+  if (kind === 'bool') {
+    return matchesBool(doc, spec as Clause, matches);
+  }
+  if (kind === 'match_all') {
+    return true;
+  }
+  // Fields keep their full path here, so a nested query is its inner query.
+  if (kind === 'nested') {
+    return matches(doc, (spec as Clause).query);
+  }
+  const leaf = matchesLeaf(doc, kind, spec);
+  if (leaf === undefined) {
+    throw new Error(`queryDsl: unsupported clause ${JSON.stringify(clause)}`);
+  }
+
+  return leaf;
+};
+
 /** The documents `query_filter` selects; no filter selects them all. */
-export const filterDocs = <T extends Doc>(docs: T[], queryFilter: string) => {
+export const filterDocs = <T extends object>(
+  docs: T[],
+  queryFilter: string
+) => {
   if (!queryFilter) {
     return docs;
   }
   const parsed = JSON.parse(queryFilter) as Clause;
   const query = (parsed.query as Clause | undefined) ?? parsed;
 
-  return docs.filter((doc) => matches(doc, query));
+  return docs.filter((doc) => matches(doc as Doc, query));
 };

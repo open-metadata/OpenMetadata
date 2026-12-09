@@ -1114,24 +1114,9 @@ test.describe(
           timeout: 30_000,
         });
 
-        const accessControl = page
-          .getByTestId('enable-roles-polices-in-search-switch')
-          .locator('input');
-        const wasEnabled = await accessControl.isChecked();
-        await clickAndWaitFor(
-          page,
-          page.getByTestId('enable-roles-polices-in-search-switch'),
-          SETTINGS_PUT
-        );
-
-        const saved = settings.puts[0].config_value as {
-          globalSettings: { enableAccessControl: boolean };
-          assetTypeConfigurations: unknown[];
-        };
-
-        expect(saved.globalSettings.enableAccessControl).toBe(!wasEnabled);
-        // The whole document is saved, not just the changed flag.
-        expect(saved.assetTypeConfigurations.length).toBeGreaterThan(0);
+        await expect(
+          page.getByTestId('enable-roles-polices-in-search-switch')
+        ).toHaveCount(0);
 
         await page.getByTestId('global-setting-edit-maxResultHits').click();
         const input = page.getByTestId('global-setting-input-maxResultHits');
@@ -1146,10 +1131,16 @@ test.describe(
           SETTINGS_PUT
         );
 
-        expect(
-          (settings.puts[1].config_value as { globalSettings: object })
-            .globalSettings
-        ).toEqual(expect.objectContaining({ maxResultHits: 500 }));
+        const saved = settings.puts[0].config_value as {
+          globalSettings: object;
+          assetTypeConfigurations: unknown[];
+        };
+
+        expect(saved.globalSettings).toEqual(
+          expect.objectContaining({ maxResultHits: 500 })
+        );
+        // The whole document is saved, not just the changed limit.
+        expect(saved.assetTypeConfigurations.length).toBeGreaterThan(0);
         await expect(
           page.getByTestId('global-setting-value-maxResultHits')
         ).toHaveText('500');

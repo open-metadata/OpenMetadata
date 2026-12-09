@@ -7,10 +7,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.experimental.UtilityClass;
+import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
@@ -33,6 +35,7 @@ public class VectorSearchQueryBuilder {
   public static final int DEFAULT_KNN_NUM_CANDIDATES_MULTIPLIER = 2;
   private static final ObjectMapper CLAUSE_MAPPER = new ObjectMapper();
   public static final int ES_MAX_KNN_NUM_CANDIDATES = 10_000;
+  static final int FILE_MEMORY_CANDIDATE_LIMIT = 100;
 
   /**
    * Consulted only for its engine-independent predicates ({@code isSubjectResolvable}) and field
@@ -228,14 +231,12 @@ public class VectorSearchQueryBuilder {
   private static void appendNativeKnnHead(
       StringBuilder sb, float[] vector, VectorSearchParameters parameters, int multiplier) {
     int k = Math.min(parameters.k(), ES_MAX_KNN_NUM_CANDIDATES);
-    long candidates = (long) k * multiplier;
-    int numCandidates = (int) Math.max(100, Math.min(candidates, (long) ES_MAX_KNN_NUM_CANDIDATES));
     sb.append("{\"knn\":{\"field\":\"embedding\",\"query_vector\":")
         .append(Arrays.toString(vector))
         .append(",\"k\":")
         .append(k)
         .append(",\"num_candidates\":")
-        .append(numCandidates);
+        .append(numCandidates(k, multiplier));
     if (parameters.threshold() > 0.0) {
       sb.append(",\"similarity\":").append(2 * parameters.threshold() - 1);
     }
@@ -310,9 +311,6 @@ public class VectorSearchQueryBuilder {
     // Integer.MAX_VALUE; clamp to Elasticsearch's engine maximum of 10,000 so any admitted k
     // (MAX_K = 10_000) yields a valid request — Elasticsearch rejects num_candidates above
     // 10,000 with a 400.
-    long candidatesLong = (long) parameters.k() * (long) numCandidatesMultiplier;
-    int numCandidates =
-        (int) Math.max(100, Math.min(candidatesLong, (long) ES_MAX_KNN_NUM_CANDIDATES));
     StringBuilder sb =
         new StringBuilder(512)
             .append("{\"size\":")
@@ -327,7 +325,7 @@ public class VectorSearchQueryBuilder {
             .append(",\"k\":")
             .append(parameters.k())
             .append(",\"num_candidates\":")
-            .append(numCandidates);
+            .append(numCandidates(parameters.k(), numCandidatesMultiplier));
 
     sb.append(",\"filter\":{\"bool\":{\"must\":[");
     appendFilterMustClauses(sb, parameters.filters(), parameters.queryFilter());
@@ -336,6 +334,84 @@ public class VectorSearchQueryBuilder {
     sb.append("}}");
     sb.append("}}");
     return sb.toString();
+  }
+
+  private static int numCandidates(int k, int multiplier) {
+    return (int) Math.max(100, Math.min((long) k * multiplier, ES_MAX_KNN_NUM_CANDIDATES));
+  }
+
+  static String buildOpenSearchFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return fileAnchorProbe(
+        "query",
+        Map.of(
+            "knn",
+            Map.of(
+                "embedding",
+                Map.of(
+                    "vector", vector,
+                    "k", FILE_MEMORY_CANDIDATE_LIMIT,
+                    "filter", fileAnchorProbeFilter(parameters, rbacFilterJson)))));
+  }
+
+  static String buildElasticSearchFileAnchorProbe(
+      float[] vector,
+      VectorSearchParameters parameters,
+      String rbacFilterJson,
+      int numCandidatesMultiplier) {
+    return fileAnchorProbe(
+        "knn",
+        Map.of(
+            "field",
+            "embedding",
+            "query_vector",
+            vector,
+            "k",
+            FILE_MEMORY_CANDIDATE_LIMIT,
+            "num_candidates",
+            numCandidates(FILE_MEMORY_CANDIDATE_LIMIT, numCandidatesMultiplier),
+            "filter",
+            fileAnchorProbeFilter(parameters, rbacFilterJson)));
+  }
+
+  private static String fileAnchorProbe(String queryKey, Map<String, Object> query) {
+    return JsonUtils.pojoToJson(
+        Map.of(
+            "size",
+            FILE_MEMORY_CANDIDATE_LIMIT,
+            "_source",
+            List.of(ContextMemoryIndex.FIELD_ANCHOR_ID),
+            "track_total_hits",
+            false,
+            "timeout",
+            "30s",
+            queryKey,
+            query));
+  }
+
+  private static JsonNode fileAnchorProbeFilter(
+      VectorSearchParameters parameters, String rbacFilterJson) {
+    final Map<String, List<String>> filters =
+        new HashMap<>(parameters.filters() == null ? Map.of() : parameters.filters());
+    filters.put(ContextMemorySearchVisibility.FIELD_ENTITY_TYPE, List.of(Entity.CONTEXT_MEMORY));
+    filters.put("sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()));
+    filters.put(ContextMemoryIndex.FIELD_STATUS, List.of(ContextMemoryStatus.APPROVED.value()));
+    filters.put(
+        ContextMemorySearchVisibility.FIELD_VISIBILITY, List.of(MemoryVisibility.ENTITY.value()));
+    final StringBuilder query = new StringBuilder("{\"bool\":{\"filter\":[");
+    appendFilterMustClauses(query, filters, parameters.queryFilter());
+    query
+        .append(",{\"exists\":{\"field\":\"")
+        .append(ContextMemoryIndex.FIELD_ANCHOR_ID)
+        .append("\"}}");
+    if (!nullOrEmpty(rbacFilterJson)) {
+      query.append(',').append(rbacFilterJson);
+    }
+    query
+        .append("],\"must_not\":[")
+        .append(termClause(ContextMemoryIndex.FIELD_ANCHOR_ID, ContextMemoryIndex.UNANCHORED))
+        .append("]}}");
+    return readObject(query.toString());
   }
 
   /**

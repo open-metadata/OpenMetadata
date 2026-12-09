@@ -34,6 +34,7 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
 
 // Mock react-i18next
 jest.mock('@openmetadata/ui-core-components', () => ({
+  Card: jest.requireActual('@openmetadata/ui-core-components').Card,
   EmptyPlaceholder: jest.requireActual('@openmetadata/ui-core-components')
     .EmptyPlaceholder,
   Tabs: jest.requireActual('@openmetadata/ui-core-components').Tabs,
@@ -153,15 +154,6 @@ jest.mock('../../../../assets/svg/upstream.svg', () => ({
   ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="upstream-icon" {...props}>
       <title>UpstreamIcon</title>
-    </svg>
-  ),
-}));
-
-jest.mock('../../../../assets/svg/ic-task-empty.svg', () => ({
-  __esModule: true,
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="no-data-icon" {...props}>
-      <title>NoDataIcon</title>
     </svg>
   ),
 }));
@@ -754,7 +746,7 @@ describe('LineageTabContent', () => {
 
       expect(getServiceLogo).toHaveBeenCalledWith(
         'Big query',
-        'service-icon-lineage'
+        'service-icon-lineage tw:size-3'
       );
     });
 
@@ -775,7 +767,10 @@ describe('LineageTabContent', () => {
 
       render(<LineageTabContent {...defaultProps} filter="upstream" />);
 
-      expect(getServiceLogo).toHaveBeenCalledWith('', 'service-icon-lineage');
+      expect(getServiceLogo).toHaveBeenCalledWith(
+        '',
+        'service-icon-lineage tw:size-3'
+      );
     });
   });
 

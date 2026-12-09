@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { expect, test as base } from '../../../support/fixtures/base';
@@ -70,143 +71,155 @@ test.beforeAll('Setup domain', async ({ browser }) => {
   await afterAction();
 });
 
-test('Domain allow operations', async ({ testUserPage, browser }) => {
-  test.slow(true);
+test(
+  'Domain allow operations',
+  migratedTo.browser(
+    'src/test/browser/domains/DomainPermissions.browser.test.tsx'
+  ),
+  async ({ testUserPage, browser }) => {
+    test.slow(true);
 
-  // Setup allow permissions
-  const page = await browser.newPage();
-  await adminUser.signIn(page);
-  const { apiContext } = await getApiContext(page);
-  await initializePermissions(page, 'allow', [
-    'EditDescription',
-    'EditOwners',
-    'EditTags',
-    'Delete',
-    'EditDisplayName',
-    'Create',
-    'Delete',
-    'EditCustomFields',
-  ]);
-  await assignRoleToUser(page, testUser);
-  await page.close();
+    // Setup allow permissions
+    const page = await browser.newPage();
+    await adminUser.signIn(page);
+    const { apiContext } = await getApiContext(page);
+    await initializePermissions(page, 'allow', [
+      'EditDescription',
+      'EditOwners',
+      'EditTags',
+      'Delete',
+      'EditDisplayName',
+      'Create',
+      'Delete',
+      'EditCustomFields',
+    ]);
+    await assignRoleToUser(page, testUser);
+    await page.close();
 
-  // Navigate to domain page
-  await redirectToHomePage(testUserPage);
-  await sidebarClick(testUserPage, SidebarItem.DOMAIN);
-  await domain.visitEntityPage(testUserPage);
+    // Navigate to domain page
+    await redirectToHomePage(testUserPage);
+    await sidebarClick(testUserPage, SidebarItem.DOMAIN);
+    await domain.visitEntityPage(testUserPage);
 
-  // Test that domain operation elements are visible
-  const directElements = ['edit-description', 'add-tag'];
+    // Test that domain operation elements are visible
+    const directElements = ['edit-description', 'add-tag'];
 
-  const manageButtonElements = ['delete-button', 'rename-button'];
+    const manageButtonElements = ['delete-button', 'rename-button'];
 
-  // Test direct elements first
-  for (const testId of directElements) {
-    let element;
-    if (testId === 'add-tag') {
-      // For add-tag, target the button within tags-container
-      element = testUserPage
-        .getByTestId('tags-container')
-        .getByTestId('add-tag');
-    } else {
-      element = testUserPage.getByTestId(testId).first();
-    }
-
-    await expect(element).toBeVisible();
-  }
-
-  await expect(getCustomPropertyWidgetEditIcons(testUserPage)).not.toHaveCount(
-    0
-  );
-
-  const ownerButton = testUserPage
-    .getByTestId('add-owner')
-    .or(testUserPage.getByTestId('edit-owner'))
-    .first();
-
-  await expect(ownerButton).toBeVisible();
-
-  // Click manage button once and test elements inside it
-  const manageButton = testUserPage.getByTestId('manage-button');
-
-  if (await manageButton.isVisible()) {
-    await manageButton.click();
-
-    for (const testId of manageButtonElements) {
-      const element = testUserPage.getByTestId(testId);
+    // Test direct elements first
+    for (const testId of directElements) {
+      let element;
+      if (testId === 'add-tag') {
+        // For add-tag, target the button within tags-container
+        element = testUserPage
+          .getByTestId('tags-container')
+          .getByTestId('add-tag');
+      } else {
+        element = testUserPage.getByTestId(testId).first();
+      }
 
       await expect(element).toBeVisible();
     }
-  }
-  await cleanupPermissions(apiContext);
-});
 
-test('Domain deny operations', async ({ testUserPage, browser }) => {
-  test.slow(true);
+    await expect(
+      getCustomPropertyWidgetEditIcons(testUserPage)
+    ).not.toHaveCount(0);
 
-  // Setup deny permissions
-  const page = await browser.newPage();
-  await adminUser.signIn(page);
-  const { apiContext } = await getApiContext(page);
-  await initializePermissions(page, 'deny', [
-    'EditDescription',
-    'EditOwners',
-    'EditTags',
-    'Delete',
-    'EditDisplayName',
-    'Create',
-    'Delete',
-    'EditCustomFields',
-  ]);
-  await assignRoleToUser(page, testUser);
-  await page.close();
+    const ownerButton = testUserPage
+      .getByTestId('add-owner')
+      .or(testUserPage.getByTestId('edit-owner'))
+      .first();
 
-  // Navigate to domain page
-  await redirectToHomePage(testUserPage);
-  await sidebarClick(testUserPage, SidebarItem.DOMAIN);
-  await domain.visitEntityPage(testUserPage);
+    await expect(ownerButton).toBeVisible();
 
-  // Test that domain operation elements are visible
-  const directElements = ['edit-description', 'add-tag'];
+    // Click manage button once and test elements inside it
+    const manageButton = testUserPage.getByTestId('manage-button');
 
-  const manageButtonElements = ['delete-button', 'rename-button'];
+    if (await manageButton.isVisible()) {
+      await manageButton.click();
 
-  for (const testId of directElements) {
-    let element;
-    if (testId === 'add-tag') {
-      // For add-tag, target the button within tags-container
-      element = testUserPage
-        .getByTestId('tags-container')
-        .getByTestId('add-tag');
-    } else {
-      element = testUserPage.getByTestId(testId).first();
+      for (const testId of manageButtonElements) {
+        const element = testUserPage.getByTestId(testId);
+
+        await expect(element).toBeVisible();
+      }
     }
-
-    await expect(element).not.toBeVisible();
+    await cleanupPermissions(apiContext);
   }
+);
 
-  await expect(getCustomPropertyWidgetEditIcons(testUserPage)).toHaveCount(0);
-  const ownerButton = testUserPage
-    .getByTestId('add-owner')
-    .or(testUserPage.getByTestId('edit-owner'))
-    .first();
+test(
+  'Domain deny operations',
+  migratedTo.browser(
+    'src/test/browser/domains/DomainPermissions.browser.test.tsx'
+  ),
+  async ({ testUserPage, browser }) => {
+    test.slow(true);
 
-  await expect(ownerButton).not.toBeVisible();
+    // Setup deny permissions
+    const page = await browser.newPage();
+    await adminUser.signIn(page);
+    const { apiContext } = await getApiContext(page);
+    await initializePermissions(page, 'deny', [
+      'EditDescription',
+      'EditOwners',
+      'EditTags',
+      'Delete',
+      'EditDisplayName',
+      'Create',
+      'Delete',
+      'EditCustomFields',
+    ]);
+    await assignRoleToUser(page, testUser);
+    await page.close();
 
-  // Click manage button once and test elements inside it
-  const manageButton = testUserPage.getByTestId('manage-button');
+    // Navigate to domain page
+    await redirectToHomePage(testUserPage);
+    await sidebarClick(testUserPage, SidebarItem.DOMAIN);
+    await domain.visitEntityPage(testUserPage);
 
-  if (await manageButton.isVisible()) {
-    await manageButton.click();
+    // Test that domain operation elements are visible
+    const directElements = ['edit-description', 'add-tag'];
 
-    for (const testId of manageButtonElements) {
-      const element = testUserPage.getByTestId(testId);
+    const manageButtonElements = ['delete-button', 'rename-button'];
+
+    for (const testId of directElements) {
+      let element;
+      if (testId === 'add-tag') {
+        // For add-tag, target the button within tags-container
+        element = testUserPage
+          .getByTestId('tags-container')
+          .getByTestId('add-tag');
+      } else {
+        element = testUserPage.getByTestId(testId).first();
+      }
 
       await expect(element).not.toBeVisible();
     }
+
+    await expect(getCustomPropertyWidgetEditIcons(testUserPage)).toHaveCount(0);
+    const ownerButton = testUserPage
+      .getByTestId('add-owner')
+      .or(testUserPage.getByTestId('edit-owner'))
+      .first();
+
+    await expect(ownerButton).not.toBeVisible();
+
+    // Click manage button once and test elements inside it
+    const manageButton = testUserPage.getByTestId('manage-button');
+
+    if (await manageButton.isVisible()) {
+      await manageButton.click();
+
+      for (const testId of manageButtonElements) {
+        const element = testUserPage.getByTestId(testId);
+
+        await expect(element).not.toBeVisible();
+      }
+    }
+    await cleanupPermissions(apiContext);
   }
-  await cleanupPermissions(apiContext);
-});
+);
 
 test.afterAll('Cleanup domain', async ({ browser }) => {
   const { apiContext, afterAction } = await performAdminLogin(browser);
