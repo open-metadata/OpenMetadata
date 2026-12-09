@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   BadgeWithDot,
   Button,
   ButtonUtility,
@@ -325,13 +326,15 @@ const ProfileSectionUserDetailsCard = ({
         />
       )}
       {userData.deleted && (
-        <span
-          className="user-profile-deleted-badge"
-          data-testid="deleted-badge">
+        <Badge
+          className="user-profile-deleted-badge tw:mt-2"
+          color="error"
+          data-testid="deleted-badge"
+          size="md"
+          type="pill-color">
           <Trash01 className="tw:mr-1 tw:shrink-0" size={14} />
-
           {t('label.deleted')}
-        </span>
+        </Badge>
       )}
 
       {showRestoreModal && (

@@ -10,11 +10,20 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Operation as PatchOperation } from 'fast-json-patch';
+import {
+  applyPatch,
+  deepClone,
+  Operation as PatchOperation,
+} from 'fast-json-patch';
+import { isUndefined } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
+import {
+  IngestionPipeline,
+  PipelineType,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
   Task,
   TaskCategory,
@@ -27,6 +36,7 @@ import {
   DataQualityReportRequest,
 } from '../../../generated/tests/dataQualityReportBatchRequest';
 import {
+  ChangeDescription,
   TestCase,
   TestCaseResult,
   TestCaseStatus,
@@ -38,7 +48,12 @@ import {
 } from '../../../generated/tests/testCaseResolutionStatus';
 import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { TestSuite } from '../../../generated/tests/testSuite';
+import { EntityHistory } from '../../../generated/type/entityHistory';
 import { EntityReference } from '../../../generated/type/entityReference';
+import {
+  INCIDENT_TRANSITION_ID,
+  ResolveTask,
+} from '../../../rest/incidentManagerAPI';
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { serveEntity } from './entityPage';
@@ -54,6 +69,12 @@ import { makeTable, TABLE_FQN } from './table';
 
 const RESULT_TIMESTAMP = 1_700_000_000_000;
 
+const TRANSITION_STATUS: Record<string, TestCaseResolutionStatusTypes> = {
+  [INCIDENT_TRANSITION_ID.New]: TestCaseResolutionStatusTypes.New,
+  [INCIDENT_TRANSITION_ID.Ack]: TestCaseResolutionStatusTypes.ACK,
+  [INCIDENT_TRANSITION_ID.Resolve]: TestCaseResolutionStatusTypes.Resolved,
+};
+
 const reference = (
   entity: { id?: string; name: string; fullyQualifiedName?: string },
   type: string
@@ -64,7 +85,8 @@ const reference = (
   fullyQualifiedName: entity.fullyQualifiedName,
 });
 
-const makeTestCaseResult = (
+/** One run of a test case, as the results list and `fields=testCaseResult` return it. */
+export const makeTestCaseResult = (
   timestamp: number,
   testCaseStatus: TestCaseStatus,
   overrides: Partial<TestCaseResult> = {}
@@ -468,30 +490,124 @@ export const makeFailedRowsSample = (): TableData => ({
 });
 
 /**
- * Serves what the test case details page (`/test-case/:fqn`) reads: the test
- * case, its definition and results, the incident (with its task) when one is
- * given, and the failed-rows sample when one is given (404 otherwise, as
- * TestCaseResource answers). Records each incident status JSON patch, applied
- * like the server does, and each failed-rows sample DELETE.
+ * A suite pipeline of `testCase`'s table suite, as GET
+ * /services/ingestionPipelines lists it: enabled, deployed and unscheduled.
+ */
+export const makeSuitePipeline = (
+  testCase: TestCase,
+  overrides: Partial<IngestionPipeline> = {}
+): IngestionPipeline => ({
+  id: uid('91be0000', 1),
+  name: 'suite_pipeline',
+  fullyQualifiedName: `${testCase.testSuite?.fullyQualifiedName}.suite_pipeline`,
+  pipelineType: PipelineType.TestSuite,
+  enabled: true,
+  deployed: true,
+  airflowConfig: {},
+  sourceConfig: { config: {} },
+  service: testCase.testSuite,
+  pipelineStatuses: [],
+  ...overrides,
+});
+
+/**
+ * The ChangeDescription EntityRepository records for a PATCH: each changed
+ * top-level field with its values as they are (`recordChange` without
+ * `jsonValue`).
+ */
+const changeOf = (before: TestCase, after: TestCase): ChangeDescription => {
+  const change: ChangeDescription = {
+    fieldsAdded: [],
+    fieldsUpdated: [],
+    fieldsDeleted: [],
+    previousVersion: before.version,
+  };
+  const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const name of fields) {
+    const oldValue = before[name as keyof TestCase];
+    const newValue = after[name as keyof TestCase];
+    if (
+      name !== 'version' &&
+      JSON.stringify(oldValue) !== JSON.stringify(newValue)
+    ) {
+      if (isUndefined(oldValue)) {
+        change.fieldsAdded?.push({ name, newValue });
+      } else if (isUndefined(newValue)) {
+        change.fieldsDeleted?.push({ name, oldValue });
+      } else {
+        change.fieldsUpdated?.push({ name, oldValue, newValue });
+      }
+    }
+  }
+
+  return change;
+};
+
+export interface TestCasePageOptions {
+  /** The open incident; its task can be read and transitioned. */
+  incident?: TestCaseResolutionStatus;
+  /** The stored failed-rows sample; 404 without one, as TestCaseResource answers. */
+  failedRows?: TableData;
+  /**
+   * The runs the results list holds; by default the test case's latest result.
+   * The list answers only the runs inside the request's `startTs`..`endTs`, so
+   * a run the page should show is dated inside its range (by default the last
+   * 30 days; `makeTestCase`'s own result is dated 2023 and falls outside it).
+   */
+  results?: TestCaseResult[];
+  /** Merged into the definition GET /testDefinitions/:id returns. */
+  testDefinition?: Partial<TestDefinition>;
+  /** The suite pipelines GET /services/ingestionPipelines lists, or `error` for a 500. */
+  pipelines?: IngestionPipeline[] | 'error';
+}
+
+const serverError = () =>
+  HttpResponse.json(
+    { code: 500, message: 'Internal Server Error' },
+    { status: 500 }
+  );
+
+/**
+ * Serves what the test case details page (`/test-case/:fqn`, and in AI mode
+ * `/observability/test-case/:fqn`) reads: the test case, its definition and
+ * results, its suite pipelines, the incident (with its task) when one is
+ * given, the failed-rows sample when one is given, and what the parameter
+ * edit form lists.
+ *
+ * Writes behave like the server's: a test case PATCH bumps the version by 0.1
+ * and records the change, which the version history then lists; an incident
+ * task transition moves the incident to the transition's status; a sample
+ * DELETE removes the sample. Each request is recorded on the returned server.
+ * The results list keeps only runs inside `startTs`..`endTs` and answers 500
+ * while `failResults` is set.
  */
 export const serveTestCasePage = (
   testCase: TestCase,
   {
     incident,
     failedRows,
-  }: { incident?: TestCaseResolutionStatus; failedRows?: TableData } = {}
+    results = testCase.testCaseResult ? [testCase.testCaseResult] : [],
+    testDefinition: definitionOverrides,
+    pipelines = [],
+  }: TestCasePageOptions = {}
 ) => {
   let storedIncident = incident;
   let storedSample = failedRows;
   const server = {
     incidentPatches: [] as PatchOperation[][],
+    transitions: [] as ResolveTask[],
+    sampleRequests: 0,
     deletedSamples: [] as string[],
+    patches: [] as PatchOperation[][],
+    resultRequests: [] as URL[],
+    failResults: false,
   };
   const testDefinition: TestDefinition = {
     ...testCase.testDefinition,
     name: testCase.testDefinition.name ?? '',
     testPlatforms: [],
     parameterDefinition: [],
+    ...definitionOverrides,
   };
   const incidentTask: Task | undefined = incident && {
     id: incident.stateId ?? '',
@@ -502,23 +618,95 @@ export const serveTestCasePage = (
     status: TaskStatus.Open,
     createdBy: { id: ADMIN.user.id, type: 'user' },
   };
+  const versions: TestCase[] = [
+    {
+      ...testCase,
+      version: testCase.version ?? 0.1,
+      incidentId: incident?.stateId,
+    },
+  ];
+  const latest = () => versions[versions.length - 1];
 
-  serveEntity('dataQuality/testCases', {
-    ...testCase,
+  const entity = serveEntity('dataQuality/testCases', {
+    ...latest(),
     id: testCase.id ?? '',
-    incidentId: incident?.stateId,
   });
   // The results tab's run details card reads the test case's table.
   serveEntity('tables', makeTable());
   worker.use(
+    http.patch('/api/v1/dataQuality/testCases/:id', async ({ request }) => {
+      const ops = (await request.json()) as PatchOperation[];
+      server.patches.push(ops);
+      const before = latest();
+      const patched = applyPatch(deepClone(before), ops)
+        .newDocument as TestCase;
+      const version = Math.round(((before.version ?? 0.1) + 0.1) * 10) / 10;
+      const next = {
+        ...patched,
+        version,
+        changeDescription: changeOf(before, patched),
+      };
+      versions.push(next);
+      entity.replace({ ...next, id: testCase.id ?? '' });
+
+      return HttpResponse.json(next);
+    }),
+    http.get('/api/v1/dataQuality/testCases/:id/versions', () => {
+      const history: EntityHistory = {
+        entityType: 'testCase',
+        versions: [...versions].reverse().map((entry) => JSON.stringify(entry)),
+      };
+
+      return HttpResponse.json(history);
+    }),
+    http.get(
+      '/api/v1/dataQuality/testCases/:id/versions/:version',
+      ({ params }) => {
+        const entry = versions.find(
+          ({ version }) => String(version) === params.version
+        );
+
+        return entry
+          ? HttpResponse.json(entry)
+          : HttpResponse.json({ code: 404 }, { status: 404 });
+      }
+    ),
     http.get('/api/v1/dataQuality/testDefinitions/:id', () =>
       HttpResponse.json(testDefinition)
     ),
-    http.get('/api/v1/dataQuality/testCases/testCaseResults/:fqn', () =>
-      HttpResponse.json({
-        data: testCase.testCaseResult ? [testCase.testCaseResult] : [],
-        paging: { total: testCase.testCaseResult ? 1 : 0 },
-      })
+    // What the parameter edit form lists: this definition, and no dimensions.
+    http.get('/api/v1/dataQuality/testDefinitions', () =>
+      HttpResponse.json({ data: [testDefinition], paging: { total: 1 } })
+    ),
+    http.get('/api/v1/dataQuality/dimensions', () =>
+      HttpResponse.json(EMPTY_LIST)
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseResults/:fqn',
+      ({ request }) => {
+        const url = new URL(request.url);
+        server.resultRequests.push(url);
+        const startTs = Number(url.searchParams.get('startTs') ?? -Infinity);
+        const endTs = Number(url.searchParams.get('endTs') ?? Infinity);
+        const inRange = results.filter(
+          ({ timestamp }) => timestamp >= startTs && timestamp <= endTs
+        );
+
+        return server.failResults
+          ? serverError()
+          : HttpResponse.json({
+              data: inRange,
+              paging: { total: inRange.length },
+            });
+      }
+    ),
+    http.get('/api/v1/services/ingestionPipelines', () =>
+      pipelines === 'error'
+        ? serverError()
+        : HttpResponse.json({
+            data: pipelines,
+            paging: { total: pipelines.length },
+          })
     ),
     http.get(
       '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
@@ -544,16 +732,38 @@ export const serveTestCasePage = (
         return HttpResponse.json(storedIncident);
       }
     ),
-    http.get('/api/v1/tasks/:id', () =>
-      incidentTask
+    // `/tasks/count` (the tab's task count) falls through to its own handler.
+    http.get('/api/v1/tasks/:id', ({ params }) => {
+      if (params.id === 'count') {
+        return undefined;
+      }
+
+      return incidentTask
         ? HttpResponse.json(incidentTask)
-        : HttpResponse.json({ code: 404 }, { status: 404 })
-    ),
-    http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () =>
-      storedSample
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
+    // The task transition is mirrored into the incident's status
+    // (IncidentTcrsSyncHandler).
+    http.post('/api/v1/tasks/:id/resolve', async ({ request }) => {
+      const transition = (await request.json()) as ResolveTask;
+      server.transitions.push(transition);
+      const status = TRANSITION_STATUS[transition.transitionId ?? ''];
+      if (storedIncident && status) {
+        storedIncident = {
+          ...storedIncident,
+          testCaseResolutionStatusType: status,
+        };
+      }
+
+      return HttpResponse.json(incidentTask);
+    }),
+    http.get('/api/v1/dataQuality/testCases/:id/failedRowsSample', () => {
+      server.sampleRequests++;
+
+      return storedSample
         ? HttpResponse.json(storedSample)
-        : HttpResponse.json({ code: 404 }, { status: 404 })
-    ),
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
     http.delete(
       '/api/v1/dataQuality/testCases/:id/failedRowsSample',
       ({ params }) => {
