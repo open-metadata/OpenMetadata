@@ -30,19 +30,25 @@ public final class LineageCsvExport {
 
   public static List<CSVRecord> edgeRows(
       final String fromEntityType, final String fromFqn, final String toFqn) throws IOException {
-    return downstreamRows(fromEntityType, fromFqn, "").stream()
+    return exportRows(fromEntityType, fromFqn, 0, 1, "").stream()
         .filter(
             row -> fromFqn.equals(row.get("fromEntityFQN")) && toFqn.equals(row.get("toEntityFQN")))
         .toList();
   }
 
-  public static List<CSVRecord> downstreamColumnRows(
-      final String entityType, final String fqn, final String columnFilter) throws IOException {
-    return downstreamRows(
+  public static List<CSVRecord> columnRows(
+      String entityType, String fqn, boolean upstream, String columnFilter) throws IOException {
+    String direction = upstream ? "Upstream" : "Downstream";
+    String filterQuery =
+        columnFilter == null
+            ? ""
+            : "&column_filter=" + URLEncoder.encode(columnFilter, StandardCharsets.UTF_8);
+    return exportRows(
         entityType,
         fqn,
-        "&direction=Downstream&column_filter="
-            + URLEncoder.encode(columnFilter, StandardCharsets.UTF_8));
+        upstream ? 1 : 0,
+        upstream ? 0 : 1,
+        "&direction=" + direction + filterQuery);
   }
 
   /**
@@ -50,13 +56,16 @@ public final class LineageCsvExport {
    * concurrent admin exports a finished job's result can be gone (404) before it is downloaded.
    * Such an export is run again.
    */
-  private static List<CSVRecord> downstreamRows(
-      final String entityType, final String fqn, final String extraQuery) throws IOException {
+  private static List<CSVRecord> exportRows(
+      String entityType, String fqn, int upstreamDepth, int downstreamDepth, String extraQuery)
+      throws IOException {
     final String csv =
         Awaitility.await("lineage export of " + fqn)
             .atMost(EXPORT_TIMEOUT)
             .pollInterval(Duration.ofSeconds(1))
-            .until(() -> exportOnce(entityType, fqn, extraQuery), Optional::isPresent)
+            .until(
+                () -> exportOnce(entityType, fqn, upstreamDepth, downstreamDepth, extraQuery),
+                Optional::isPresent)
             .orElseThrow();
     try (CSVParser parser =
         CSVFormat.DEFAULT
@@ -70,7 +79,7 @@ public final class LineageCsvExport {
   }
 
   private static Optional<String> exportOnce(
-      final String entityType, final String fqn, final String extraQuery)
+      String entityType, String fqn, int upstreamDepth, int downstreamDepth, String extraQuery)
       throws IOException, InterruptedException {
     final CsvJobClient jobs = CsvJobClient.onDefaultServer();
     final String jobId =
@@ -78,7 +87,11 @@ public final class LineageCsvExport {
             EXPORT_PATH
                 + "?type="
                 + entityType
-                + "&upstreamDepth=0&downstreamDepth=1&fqn="
+                + "&upstreamDepth="
+                + upstreamDepth
+                + "&downstreamDepth="
+                + downstreamDepth
+                + "&fqn="
                 + URLEncoder.encode(fqn, StandardCharsets.UTF_8)
                 + extraQuery);
     jobs.awaitJobStatus(jobId, COMPLETED);

@@ -581,15 +581,46 @@ public class LineageImpactAnalysisIT {
         columnPair(stgA, "email", intA, "email"));
 
     List<CSVRecord> rows =
-        LineageCsvExport.downstreamColumnRows(Entity.TABLE, stgA.getFullyQualifiedName(), filter);
+        LineageCsvExport.columnRows(Entity.TABLE, stgA.getFullyQualifiedName(), false, filter);
     assertEquals(1, rows.size());
     assertEquals(
         stgA.getFullyQualifiedName() + ".email", rows.getFirst().get("fromChildEntityFQN"));
     assertEquals(intA.getFullyQualifiedName() + ".email", rows.getFirst().get("toChildEntityFQN"));
     assertTrue(
-        LineageCsvExport.downstreamColumnRows(
-                Entity.TABLE, stgA.getFullyQualifiedName(), "columnName:no_matching_column")
+        LineageCsvExport.columnRows(
+                Entity.TABLE, stgA.getFullyQualifiedName(), false, "columnName:no_matching_column")
             .isEmpty());
+  }
+
+  @Test
+  void testColumnView_csvExportsOnlyMatchingUpstreamColumn() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.columnRows(
+            Entity.TABLE, stgA.getFullyQualifiedName(), true, "columnName:email");
+    assertEquals(1, rows.size());
+    assertEquals(
+        rawA.getFullyQualifiedName() + ".email", rows.getFirst().get("fromChildEntityFQN"));
+    assertEquals(stgA.getFullyQualifiedName() + ".email", rows.getFirst().get("toChildEntityFQN"));
+    assertTrue(
+        LineageCsvExport.columnRows(
+                Entity.TABLE, stgA.getFullyQualifiedName(), true, "columnName:no_matching_column")
+            .isEmpty());
+  }
+
+  @Test
+  void testColumnView_unfilteredCsvExportsOnlyColumnMappings() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.columnRows(Entity.TABLE, stgA.getFullyQualifiedName(), true, null);
+    assertEquals(4, rows.size());
+    assertEquals(
+        Set.of(
+            columnPair(rawA, "customer_id", stgA, "customer_id"),
+            columnPair(rawA, "email", stgA, "email"),
+            columnPair(rawB, "customer_id", stgA, "customer_id"),
+            columnPair(rawB, "amount", stgA, "total_amount")),
+        rows.stream()
+            .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+            .collect(Collectors.toSet()));
   }
 
   @Test

@@ -28,6 +28,7 @@ import {
 } from '../../test/browser/fixtures/lineage';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
+import { EntityExportModalProvider } from '../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 
 const ORDERS = lineageTable(1, 'orders_mart', {
   domains: [
@@ -291,6 +292,75 @@ describe('Impact analysis', () => {
       await expect
         .element(page.getByRole('radio', { name: 'Downstream' }))
         .toHaveTextContent(/^Downstream\s*$/);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'exports the visible filters from each impact mode',
+    async () => {
+      const { directional, entityCount, exports } = serveLineage({
+        downstream: DOWNSTREAM,
+        facets: FACETS,
+        columnEdges: [columnEdge(CUSTOMERS, [['customer_id', 'id']])],
+      });
+      await renderApp(
+        lineageImpactUrl('dir=Downstream&depth=2&pageSize=15'),
+        undefined,
+        {
+          wrap: (app) => (
+            <EntityExportModalProvider>{app}</EntityExportModalProvider>
+          ),
+        }
+      );
+
+      await userEvent.click(page.getByTestId('filters-button'));
+      await applyFilter('Service', 'pw_snowflake');
+      const queryFilter = termFilter(
+        'service.displayName.keyword',
+        'pw_snowflake'
+      );
+
+      await userEvent.click(page.getByTestId('impact-on-dropdown'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Column Level' })
+      );
+      await applyFilter('Column', 'customer_id');
+      await expect
+        .poll(() => lastParam(directional, 'column_filter'))
+        .toBe('columnName:customer_id');
+
+      await userEvent.click(page.getByTestId('export-button'));
+      await expect.poll(() => exports.length).toBe(1);
+      expect(exports[0].pathname).toBe('/api/v1/lineage/exportAsync');
+      expect(Object.fromEntries(exports[0].searchParams)).toMatchObject({
+        direction: 'Downstream',
+        upstreamDepth: '0',
+        downstreamDepth: '2',
+        column_filter: 'columnName:customer_id',
+      });
+      expect(JSON.parse(lastParam(exports, 'query_filter') ?? '')).toEqual(
+        queryFilter
+      );
+      expect(lastParam(exports, 'size')).toBeNull();
+
+      await userEvent.click(page.getByTestId('impact-on-dropdown'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Table Level' })
+      );
+      await expect
+        .poll(() => lastParam(entityCount, 'query_filter'))
+        .not.toBeNull();
+      await userEvent.click(page.getByTestId('export-button'));
+      await expect.poll(() => exports.length).toBe(2);
+      expect(exports[1].pathname).toBe(
+        '/api/v1/lineage/exportByEntityCountAsync'
+      );
+      expect(lastParam(exports, 'direction')).toBe('Downstream');
+      expect(lastParam(exports, 'column_filter')).toBeNull();
+      expect(JSON.parse(lastParam(exports, 'query_filter') ?? '')).toEqual(
+        queryFilter
+      );
     },
     scaled(90_000)
   );

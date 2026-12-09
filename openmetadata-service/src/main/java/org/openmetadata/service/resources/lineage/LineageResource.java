@@ -710,7 +710,6 @@ public class LineageResource {
         getSubjectContext(securityContext));
   }
 
-  // ADR:2026-12-07-column-impact-csv-matches-the-visible-traversal
   @GET
   @Path("/exportAsync")
   @Produces(MediaType.APPLICATION_JSON)
@@ -735,11 +734,13 @@ public class LineageResource {
           int downstreamDepth,
       @Parameter(
               description =
-                  "Elasticsearch query that will be combined with the query_string query generator"
-                      + " from the `query` argument")
+                  "Elasticsearch query that will be combined with the query_string query generator from the `query` argument")
           @QueryParam("query_filter")
           String queryFilter,
-      @Parameter(description = "Direction for column-level impact export") @QueryParam("direction")
+      @Parameter(
+              description =
+                  "Selects column-impact export in this direction, emitting only column mappings. Omit for the regular graph CSV.")
+          @QueryParam("direction")
           LineageDirection direction,
       @Parameter(description = "Column filter used by the impact analysis table")
           @QueryParam("column_filter")
@@ -750,14 +751,12 @@ public class LineageResource {
       @Parameter(description = "entity type") @QueryParam("type") String entityType,
       @Parameter(
               description =
-                  "Filter lineage edges by observed time window (epoch millis). Inclusive lower"
-                      + " bound; matched via range overlap on edge createdAt/updatedAt.")
+                  "Filter lineage edges by observed time window (epoch millis). Inclusive lower bound; matched via range overlap on edge createdAt/updatedAt.")
           @QueryParam("startTime")
           Long startTime,
       @Parameter(
               description =
-                  "Filter lineage edges by observed time window (epoch millis). Inclusive upper"
-                      + " bound; matched via range overlap on edge createdAt/updatedAt.")
+                  "Filter lineage edges by observed time window (epoch millis). Inclusive upper bound; matched via range overlap on edge createdAt/updatedAt.")
           @QueryParam("endTime")
           Long endTime)
       throws IOException {

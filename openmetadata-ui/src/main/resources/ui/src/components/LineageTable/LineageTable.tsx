@@ -55,7 +55,6 @@ import { useLineageStore } from '../../hooks/useLineageStore';
 import { EdgeFromToData } from '../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../interface/queryFilter.interface';
 import {
-  exportLineageAsync,
   getLineageByEntityCount,
   getLineageDataByFQN,
 } from '../../rest/lineageAPI';
@@ -563,32 +562,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     [lineageConfig, lineageDirection, nodeDepth]
   );
 
-  const exportColumnImpact = useCallback(
-    () =>
-      exportLineageAsync(
-        fqn,
-        entityType,
-        columnLevelConfig,
-        queryFilter,
-        startTime,
-        endTime,
-        {
-          direction: lineageDirection,
-          columnFilter: columnFilterValue,
-        }
-      ),
-    [
-      fqn,
-      entityType,
-      columnLevelConfig,
-      queryFilter,
-      startTime,
-      endTime,
-      lineageDirection,
-      columnFilterValue,
-    ]
-  );
-
   // Function to fetch nodes based on current filters and pagination
   const fetchNodes = useCallback(async () => {
     const fetchColumnLevelNodes = async () => {
@@ -781,11 +754,13 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const cardHeader = useMemo(() => {
     return (
       <CustomControlsComponent
+        columnFilterValue={columnFilterValue}
+        columnLevelConfig={columnLevelConfig}
         impactLevel={impactLevel}
+        impactQueryFilter={queryFilter}
         nodeDepthOptions={nodeDepthOptions}
         queryFilterNodeIds={filterNodeIds}
         searchValue={searchValue}
-        onColumnImpactExport={exportColumnImpact}
         onPageReset={handlePageReset}
         onSearchValueChange={handleSearchValueChange}
       />
@@ -793,7 +768,9 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   }, [
     searchValue,
     nodeDepthOptions,
-    exportColumnImpact,
+    columnFilterValue,
+    columnLevelConfig,
+    queryFilter,
     filterNodeIds,
     impactLevel,
     handleSearchValueChange,
