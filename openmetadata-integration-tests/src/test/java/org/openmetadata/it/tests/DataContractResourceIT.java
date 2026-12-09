@@ -397,6 +397,218 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(schemaContract.getName(), effective.getName());
     assertEquals(table.getId(), effective.getEntity().getId());
     assertTrue(effective.getInherited());
+    assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    createApprovedSchemaContract(ns, table);
+
+    validateByEntity(table);
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
+    assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableContractWithOwnRulesKeepsItsOwnStatusOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.DRAFT)
+            .withSemantics(
+                List.of(
+                    new SemanticsRule()
+                        .withName("Description Required")
+                        .withDescription("Ensures description is provided")
+                        .withRule("{ \"!!\": { \"var\": \"description\" } }"))));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals(EntityStatus.DRAFT, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.REJECTED));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals(EntityStatus.REJECTED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableShowsSchemaContractDescriptionAfterValidationGivesItAnEmptyContract(
+      TestNamespace ns) {
+    Table table = createTestTable(ns);
+    DataContract schemaContract = createApprovedSchemaContract(ns, table);
+
+    validateByEntity(table);
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
+    assertEquals(schemaContract.getDescription(), effective.getDescription());
+  }
+
+  @Test
+  void testTableContractKeepsItsOwnDescriptionOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withDescription("Rules specific to this table"));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals("Rules specific to this table", effective.getDescription());
+  }
+
+  @Test
+  void testRunNowOnASchemaContractValidatesEveryTableItGoverns(TestNamespace ns) {
+    Table first = createTestTable(ns);
+    Table second = siblingTable(first, ns.uniqueShortId());
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(first.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    for (Table table : List.of(first, second)) {
+      Awaitility.await("table " + table.getName() + " validated against the schema contract")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                DataContract own =
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+                assertNotEquals(Boolean.TRUE, own.getInherited(), "results need a stored contract");
+                assertEquals(
+                    ContractExecutionStatus.Failed,
+                    SdkClients.adminClient()
+                        .dataContracts()
+                        .getLatestResult(own.getId())
+                        .getContractExecutionStatus());
+              });
+    }
+  }
+
+  @Test
+  void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(table.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    String firstResult = awaitLatestResultOf(table, null);
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    // A table validates in a second or two here, so a re-run would show inside this window.
+    Awaitility.await("no new result for the unchanged table")
+        .during(Duration.ofSeconds(10))
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> firstResult.equals(latestResultIdOf(table)));
+
+    SdkClients.adminClient()
+        .tables()
+        .update(
+            table.getId().toString(),
+            SdkClients.adminClient()
+                .tables()
+                .get(table.getId().toString())
+                .withDescription("Changed after the last run"));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    awaitLatestResultOf(table, firstResult);
+  }
+
+  /** Waits for the table's stored contract to hold a result other than {@code previous}. */
+  private static String awaitLatestResultOf(Table table, String previous) {
+    return Awaitility.await("a new result on table " + table.getName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> latestResultIdOf(table), id -> id != null && !id.equals(previous));
+  }
+
+  private static String latestResultIdOf(Table table) {
+    DataContract stored =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    return SdkClients.adminClient()
+        .dataContracts()
+        .getLatestResult(stored.getId())
+        .getId()
+        .toString();
+  }
+
+  private static Table siblingTable(Table table, String suffix) {
+    CreateTable request =
+        new CreateTable()
+            .withName("dc_sibling_" + suffix)
+            .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
+            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+    return SdkClients.adminClient().tables().create(request);
+  }
+
+  private DataContract createApprovedSchemaContract(TestNamespace ns, Table table) {
+    return createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("schema_contract"))
+            .withEntity(table.getDatabaseSchema())
+            .withDescription("Contract governing every table in the schema")
+            .withEntityStatus(EntityStatus.APPROVED));
+  }
+
+  private static void validateByEntity(Table table) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/dataContracts/entity/validate",
+            null,
+            DataContractResult.class,
+            RequestOptions.builder()
+                .queryParam("entityId", table.getId().toString())
+                .queryParam("entityType", "table")
+                .build());
   }
 
   @Test
