@@ -167,20 +167,17 @@ public final class GlossaryTermPropertyGuard {
     }
   }
 
-  /** Rules 6 and 7: removes the entries below the term that the edit leaves without a property. */
-  public void purgeEntriesBelow(final GlossaryTerm original, final GlossaryTerm updated) {
+  /** Rules 6 and 7: the names whose entries the edit leaves without a property below the term. */
+  public static List<String> namesLosingEntriesBelow(
+      final GlossaryTerm original, final GlossaryTerm updated) {
     final GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(
             original.getPropertyDefinitions(), updated.getPropertyDefinitions());
-    final List<String> names =
-        Stream.concat(
-                change.stoppingToReachBelow().stream(), change.startingToReachBelow().stream())
-            .map(GlossaryTermProperty::getName)
-            .distinct()
-            .toList();
-    if (!names.isEmpty()) {
-      scopes.removeEntriesBelow(original.getFullyQualifiedName(), names);
-    }
+    return Stream.concat(
+            change.stoppingToReachBelow().stream(), change.startingToReachBelow().stream())
+        .map(GlossaryTermProperty::getName)
+        .distinct()
+        .toList();
   }
 
   /** Whether no term at or below {@code glossaryFqn} has a definition or a value, deleted ones included. */
@@ -502,7 +499,7 @@ public final class GlossaryTermPropertyGuard {
     return live;
   }
 
-  private static boolean placementChanged(final GlossaryTerm original, final GlossaryTerm updated) {
+  static boolean placementChanged(final GlossaryTerm original, final GlossaryTerm updated) {
     return !Objects.equals(idOf(original.getParent()), idOf(updated.getParent()))
         || !Objects.equals(idOf(original.getGlossary()), idOf(updated.getGlossary()));
   }

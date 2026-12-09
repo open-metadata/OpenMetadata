@@ -87,11 +87,13 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyContainers;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryPropertyScopeLock;
 import org.openmetadata.service.glossary.GlossaryTermPropertyChange;
 import org.openmetadata.service.glossary.GlossaryTermPropertyCsv;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval.Writer;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
@@ -871,6 +873,20 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       storedEditChecked = false;
     }
 
+    @Override
+    protected Runnable locksBeforeFlush() {
+      final List<GlossaryTermProperty> definitionsWritten =
+          operation.isPut()
+              ? GlossaryTermPropertyPermissions.afterPut(
+                  original.getPropertyDefinitions(),
+                  updated.getPropertyDefinitions(),
+                  updatedByBot())
+              : updated.getPropertyDefinitions();
+      final GlossaryPropertyScopeLock lock =
+          GlossaryPropertyScopeLock.ofGlossaryWrite(original, definitionsWritten);
+      return () -> lock.take(daoCollection.glossaryDAO());
+    }
+
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
@@ -897,7 +913,11 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
             Objects::equals);
       }
       if (pass.purges()) {
-        propertyGuard.purgeEntries(original, updated);
+        ((GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM))
+            .removePropertyEntriesBelow(
+                original.getFullyQualifiedName(),
+                GlossaryPropertyGuard.namesLosingEntries(original, updated),
+                new Writer(updated.getUpdatedBy(), updated.getUpdatedAt()));
         storedEditChecked = true;
       }
     }
