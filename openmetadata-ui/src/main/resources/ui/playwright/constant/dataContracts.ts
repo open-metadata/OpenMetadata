@@ -206,23 +206,6 @@ export const DATA_CONTRACT_SECURITY_CONSUMER_DETAILS = {
   ],
 };
 
-export const DATA_CONTRACT_SEMANTIC_OPERATIONS = {
-  is: 'Is',
-  is_not: 'Is Not',
-  any_in: 'Any in',
-  not_in: 'Not in',
-  is_set: 'Is Set',
-  is_not_set: 'Is Not Set',
-  less: '<',
-  greater: '>',
-  less_equal: '<=',
-  greater_equal: '>=',
-  contains: 'Contains',
-  not_contains: 'Not contains',
-  between: 'Between',
-  not_between: 'Not between',
-};
-
 // ODCS Sample YAMLs for Import/Export Testing
 
 // Minimal ODCS contract - just required fields

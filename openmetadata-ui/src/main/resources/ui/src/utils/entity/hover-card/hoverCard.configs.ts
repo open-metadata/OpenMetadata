@@ -21,6 +21,20 @@ import { getColumnByFQN } from '../../../rest/tableAPI';
 import { getTableFQNFromColumnFQN } from '../../FqnUtils';
 import { getEntityDetailsPath } from '../../RouterUtils';
 import {
+  AI_APPLICATION_HOVER_CARD_CONFIG,
+  CONTEXT_MEMORY_HOVER_CARD_CONFIG,
+  LLM_MODEL_HOVER_CARD_CONFIG,
+  MCP_SERVER_HOVER_CARD_CONFIG,
+  PROMPT_TEMPLATE_HOVER_CARD_CONFIG,
+} from './aiHoverCard.configs';
+import {
+  ANNOUNCEMENT_HOVER_CARD_CONFIG,
+  APP_HOVER_CARD_CONFIG,
+  KNOWLEDGE_PAGE_HOVER_CARD_CONFIG,
+  LEARNING_RESOURCE_HOVER_CARD_CONFIG,
+  TASK_HOVER_CARD_CONFIG,
+} from './appHoverCard.configs';
+import {
   API_COLLECTION_HOVER_CARD_CONFIG,
   API_ENDPOINT_HOVER_CARD_CONFIG,
   CHART_HOVER_CARD_CONFIG,
@@ -208,6 +222,21 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
     DATA_INSIGHT_CHART_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.KPI]: KPI_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.EVENT_SUBSCRIPTION]: ALERT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.LLM_MODEL]: LLM_MODEL_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.MCP_SERVER]: MCP_SERVER_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.AI_APPLICATION]:
+    AI_APPLICATION_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.PROMPT_TEMPLATE]:
+    PROMPT_TEMPLATE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.CONTEXT_MEMORY]:
+    CONTEXT_MEMORY_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.APPLICATION]: APP_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TASK]: TASK_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.ANNOUNCEMENT]: ANNOUNCEMENT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.KNOWLEDGE_PAGE]:
+    KNOWLEDGE_PAGE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.LEARNING_RESOURCE]:
+    LEARNING_RESOURCE_HOVER_CARD_CONFIG as HoverCardConfig,
   ...Object.fromEntries(
     SERVICE_HOVER_CARD_TYPES.map((entityType) => [
       entityType,

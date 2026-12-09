@@ -11,10 +11,18 @@
  *  limitations under the License.
  */
 import { NavigationItem } from '../../../../generated/system/ui/uiCustomization';
-import { IconComponent, MainNavItem, MORE_NAV_KEY } from './navConfig';
+import {
+  IconComponent,
+  MainNavItem,
+  MORE_NAV_KEY,
+  SubNavConfig,
+} from './navConfig';
 import {
   applySidebarCustomization,
+  applySubNavVisibility,
+  filterSubNavConfig,
   getDefaultSidebarNavigation,
+  getHiddenSubNavItemIds,
   MainNavNode,
 } from './sidebarCustomization';
 
@@ -130,5 +138,153 @@ describe('applySidebarCustomization', () => {
     const nodes = applySidebarCustomization(items, customization, VISIBLE);
 
     expect(nodes.some((n) => n.type === 'more')).toBe(false);
+  });
+});
+
+const navItem = (
+  id: string,
+  isHidden = false,
+  children?: NavigationItem[]
+): NavigationItem => ({ id, pageId: id, title: id, isHidden, children });
+
+describe('getHiddenSubNavItemIds', () => {
+  it('collects hidden sub-items of top-level modules and of modules under More', () => {
+    const hidden = getHiddenSubNavItemIds([
+      navItem('govern', false, [
+        navItem('govern.glossary'),
+        navItem('govern.workflows', true),
+      ]),
+      navItem(MORE_NAV_KEY, false, [
+        navItem('a', true),
+        navItem('obs', false, [navItem('obs.alerts', true)]),
+      ]),
+    ]);
+
+    // A hidden module under More is a module hide, not a sub-item hide.
+    expect([...hidden]).toEqual(['govern.workflows', 'obs.alerts']);
+  });
+
+  it('is empty without a customization', () => {
+    expect(getHiddenSubNavItemIds(null).size).toBe(0);
+  });
+});
+
+describe('filterSubNavConfig', () => {
+  const config: SubNavConfig = {
+    key: 'govern',
+    titleKey: 'label.governance',
+    rootPath: '/glossary',
+    sections: [
+      {
+        items: [
+          { key: 'glossary', labelKey: 'label.glossary', path: '/glossary' },
+          { key: 'tags', labelKey: 'label.tags', path: '/tags' },
+          {
+            key: 'workflows',
+            labelKey: 'label.workflow-plural',
+            path: '/workflows',
+          },
+        ],
+      },
+    ],
+  };
+  const keysOf = (filtered: SubNavConfig) =>
+    filtered.sections.flatMap((section) => section.items.map((i) => i.key));
+
+  it('keeps every item when the persona hid none', () => {
+    expect(keysOf(filterSubNavConfig(config, new Set()))).toEqual([
+      'glossary',
+      'tags',
+      'workflows',
+    ]);
+  });
+
+  it('drops a section the persona emptied', () => {
+    const sectioned: SubNavConfig = {
+      ...config,
+      sections: [
+        { headerKey: 'label.glossary', items: [config.sections[0].items[0]] },
+        { headerKey: 'label.tags', items: [config.sections[0].items[1]] },
+      ],
+    };
+
+    expect(
+      filterSubNavConfig(sectioned, new Set(['govern.glossary'])).sections.map(
+        (section) => section.headerKey
+      )
+    ).toEqual(['label.tags']);
+  });
+
+  it('drops items the persona hid', () => {
+    expect(
+      keysOf(filterSubNavConfig(config, new Set(['govern.tags'])))
+    ).toEqual(['glossary', 'workflows']);
+  });
+});
+
+describe('applySubNavVisibility', () => {
+  const govern: MainNavItem = {
+    key: 'govern',
+    icon: Icon,
+    labelKey: 'label.governance',
+    action: { kind: 'navigate', path: '/glossary' },
+    subNav: 'govern',
+  };
+  const subNavs: Record<string, SubNavConfig> = {
+    govern: {
+      key: 'govern',
+      titleKey: 'label.governance',
+      rootPath: '/glossary',
+      sections: [
+        {
+          items: [
+            { key: 'glossary', labelKey: 'label.glossary', path: '/glossary' },
+            { key: 'tags', labelKey: 'label.tags', path: '/tags' },
+          ],
+        },
+      ],
+    },
+  };
+  const entryPaths = (nodes: MainNavNode[]) =>
+    nodes.flatMap((node) =>
+      node.type === 'item'
+        ? [node.item.action.path]
+        : node.children.map((child) => child.action.path)
+    );
+
+  it('opens the first visible sub-item when the default one is hidden', () => {
+    const nodes: MainNavNode[] = [
+      { type: 'item', item: govern },
+      { type: 'more', children: [govern] },
+    ];
+
+    expect(
+      entryPaths(
+        applySubNavVisibility(nodes, subNavs, new Set(['govern.glossary']))
+      )
+    ).toEqual(['/tags', '/tags']);
+  });
+
+  it('keeps the default entry when it is visible', () => {
+    const nodes: MainNavNode[] = [{ type: 'item', item: govern }];
+
+    expect(
+      entryPaths(applySubNavVisibility(nodes, subNavs, new Set()))
+    ).toEqual(['/glossary']);
+  });
+
+  it('drops a module whose every sub-item is hidden, at the top level and under More', () => {
+    const nodes: MainNavNode[] = [
+      { type: 'item', item: govern },
+      { type: 'more', children: [govern] },
+    ];
+
+    expect(
+      applySubNavVisibility(
+        nodes,
+        subNavs,
+        new Set(['govern.glossary', 'govern.tags'])
+      )
+    ).toEqual([{ type: 'more', children: [] }]);
   });
 });
