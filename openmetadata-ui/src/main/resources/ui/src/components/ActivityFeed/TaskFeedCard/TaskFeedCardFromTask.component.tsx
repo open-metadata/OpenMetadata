@@ -74,6 +74,7 @@ import {
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
+  getTaskEntityType,
   getTaskResolveBody,
   getTaskStatusIconClassName,
   isOntologyReviewTask,
@@ -174,7 +175,7 @@ const TaskFeedCardFromTask = ({
 
   const { entityType, entityFQN } = useMemo(
     () => ({
-      entityType: (task.about?.type as EntityType) ?? EntityType.TABLE,
+      entityType: getTaskEntityType(task) ?? EntityType.TABLE,
       entityFQN: task.about?.fullyQualifiedName ?? '',
     }),
     [task.about]

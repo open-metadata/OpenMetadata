@@ -25,7 +25,7 @@ import {
 } from '../../../utils/domainIsolationUtils';
 import { enableDisableSearchRBAC } from '../../../utils/searchRBAC';
 
-// Issue #24180 — with the global `enableAccessControl` search setting on, a user holding the
+// Issue #24180 — with search enforcement on in RBAC preferences, a user holding the
 // seeded DomainOnlyAccessRole can only discover (via navbar search / explore) assets in their
 // assigned domains plus domainless assets. The SAME foreign asset must be hidden per-user.
 const adminUser = new UserClass();
@@ -76,7 +76,7 @@ const fqnOf = (table: TableClass) =>
 
 /**
  * Runs the global `/api/v1/search/query` as the logged-in user and returns the serialized hits.
- * With search RBAC (`enableAccessControl`) on, the backend restricts hits to the user's accessible
+ * With search RBAC (`policyEnforcement.search` in RBAC preferences) on, the backend restricts hits to the user's accessible
  * domains plus domainless assets — which is exactly the isolation we assert on. We assert at the
  * search-API layer (through the user's own session) because the redesigned landing page scopes its
  * search box to the user's active domain, which a restricted user cannot widen to "All Domains".
@@ -144,7 +144,7 @@ test.describe('Domain isolation - search and explore @domain-isolation', () => {
     }
   );
 
-  // `enableAccessControl` is global and other specs turn it off; re-assert it per test.
+  // Search enforcement is global and other specs turn it off; re-assert it per test.
   test.beforeEach(async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 

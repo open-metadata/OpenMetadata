@@ -78,10 +78,13 @@ public final class OntologyBindingChanges {
 
   /**
    * The binding the operation writes, with each property IRI turned into the id {@code propertyIds}
-   * gives it. Every join is {@code inferred}, because only a person confirms one.
+   * gives it. A join is {@code confirmed} only when {@code joinStatus} says the source table
+   * declares that foreign key, and {@code inferred} otherwise.
    */
   static OntologyAssetBinding assetBinding(
-      final OntologyBindingChange change, final Function<URI, UUID> propertyIds) {
+      final OntologyBindingChange change,
+      final Function<URI, UUID> propertyIds,
+      final Function<OntologyJoinChange, OntologyJoinStatus> joinStatus) {
     return new OntologyAssetBinding()
         .withAssetType(OntologyBindingAssetType.TABLE)
         .withAssetId(change.getTableId())
@@ -90,7 +93,7 @@ public final class OntologyBindingChanges {
         .withRowFilter(change.getRowFilter())
         .withColumns(
             listOrEmpty(change.getColumns()).stream()
-                .map(column -> columnBinding(column, propertyIds))
+                .map(column -> columnBinding(column, propertyIds, joinStatus))
                 .toList());
   }
 
@@ -109,17 +112,21 @@ public final class OntologyBindingChanges {
   }
 
   private static OntologyColumnBinding columnBinding(
-      final OntologyColumnBindingChange column, final Function<URI, UUID> propertyIds) {
+      final OntologyColumnBindingChange column,
+      final Function<URI, UUID> propertyIds,
+      final Function<OntologyJoinChange, OntologyJoinStatus> joinStatus) {
     return new OntologyColumnBinding()
         .withPropertyId(propertyIds.apply(column.getPropertyIri()))
         .withColumnPath(column.getColumnPath())
-        .withJoin(column.getJoin() == null ? null : inferredJoin(column.getJoin()));
+        .withJoin(column.getJoin() == null ? null : columnJoin(column.getJoin(), joinStatus));
   }
 
-  private static OntologyColumnJoin inferredJoin(final OntologyJoinChange join) {
+  private static OntologyColumnJoin columnJoin(
+      final OntologyJoinChange join,
+      final Function<OntologyJoinChange, OntologyJoinStatus> joinStatus) {
     return new OntologyColumnJoin()
         .withTargetAssetId(join.getTargetAssetId())
-        .withStatus(OntologyJoinStatus.INFERRED)
+        .withStatus(joinStatus.apply(join))
         .withOn(join.getOn());
   }
 
@@ -155,7 +162,9 @@ public final class OntologyBindingChanges {
   private static void requireBindingRules(
       final OntologyChangeOperation operation, final OntologyBindingChange change) {
     try {
-      OntologyBindingRules.validate(assetBinding(change, OntologyBindingChanges::standInId));
+      OntologyBindingRules.validate(
+          assetBinding(
+              change, OntologyBindingChanges::standInId, join -> OntologyJoinStatus.INFERRED));
     } catch (final WebServiceException refused) {
       throw invalid(operation, refused.getMessage());
     }

@@ -93,13 +93,16 @@ const focusOption = async (target: Locator) => {
   const options = () => [...list.querySelectorAll('[role=option]')];
   const focused = () =>
     options().findIndex((o) => o.hasAttribute('data-focused'));
-  const goal = options().indexOf(target.element());
-  for (let step = 0; step <= options().length && focused() !== goal; step++) {
+  // A late re-render can refilter the list, so the target's index is re-read every step.
+  const goal = () => options().indexOf(target.element());
+  for (let step = 0; step <= options().length && focused() !== goal(); step++) {
     const from = focused();
-    await userEvent.keyboard(from < goal ? '{ArrowDown}' : '{ArrowUp}');
+    await userEvent.keyboard(from < goal() ? '{ArrowDown}' : '{ArrowUp}');
 
     await expect.poll(focused).not.toBe(from);
   }
+
+  await expect.element(target).toHaveAttribute('data-focused');
 };
 
 const optionNamed = (label: string) =>
@@ -743,6 +746,10 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     await userEvent.click(page.getByTestId('add-context-condition'));
 
     await expect.poll(() => deleteConditionButtons().elements().length).toBe(3);
+    // The new row's field settles on its default after mount and would reset a filter typed before then.
+    await expect
+      .element(conditionField('last').getByRole('combobox'))
+      .toHaveValue('Owners');
 
     await pickCondition(conditionField('last'), 'Description', {
       filter: true,
