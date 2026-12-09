@@ -30,8 +30,10 @@ import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
@@ -55,11 +57,14 @@ public class BotUserSeederIT {
     String botName = botName(namespace);
     Team team = startAndJoinATeam(namespace, botName);
     User beforeRestart = readBot(botName);
+    long lastEventBeforeRestart = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
 
     start(seed(botName, SEEDED_ROLE));
 
     User afterRestart = readBot(botName);
     assertEquals(beforeRestart.getVersion(), afterRestart.getVersion(), "The restart wrote");
+    assertEquals(
+        0, eventsFor(beforeRestart, lastEventBeforeRestart), "The restart recorded a change");
     assertTrue(isMember(afterRestart, team), "Team removed: " + afterRestart.getTeams());
   }
 
@@ -127,6 +132,14 @@ public class BotUserSeederIT {
     UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
     return userRepository.getByName(
         null, botName, new Fields(Set.of("teams", "roles", "authenticationMechanism")));
+  }
+
+  // Other tests write events concurrently, so only this bot's events count.
+  private static long eventsFor(User bot, long afterOffset) {
+    return Entity.getCollectionDAO().changeEventDAO().listUnprocessedEvents(afterOffset).stream()
+        .map(json -> JsonUtils.readValue(json, ChangeEvent.class))
+        .filter(event -> bot.getId().equals(event.getEntityId()))
+        .count();
   }
 
   private static UUID roleId(String roleName) {

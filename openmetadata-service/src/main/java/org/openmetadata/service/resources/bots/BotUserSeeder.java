@@ -85,12 +85,15 @@ public final class BotUserSeeder {
   // Read with every field a write carries, so writing the bot back keeps all of them.
   private static User findStoredBotUser(String botName) {
     UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
+    User stored = null;
     try {
-      return userRepository.getByName(
-          null, botName.toLowerCase(Locale.ROOT), userRepository.getPatchFields());
+      stored =
+          userRepository.getByName(
+              null, botName.toLowerCase(Locale.ROOT), userRepository.getPatchFields());
     } catch (EntityNotFoundException e) {
-      return null;
+      // First start: no stored bot yet.
     }
+    return stored;
   }
 
   private static List<EntityReference> seededRoles(User botUser) {
