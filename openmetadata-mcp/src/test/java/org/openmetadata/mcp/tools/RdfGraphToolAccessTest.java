@@ -14,7 +14,9 @@
 package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
@@ -61,6 +64,37 @@ class RdfGraphToolAccessTest {
   private static final String USER_NAME = "graph-reader";
   private static final String EMPTY_RESULT = "{}";
   private final Authorizer authorizer = mock(Authorizer.class);
+
+  @Test
+  @SuppressWarnings("deprecation")
+  void legacyAdministratorCheckUsesTheResolvedCaller() {
+    final CatalogSecurityContext context = RdfToolAuthorization.caller(USER_NAME);
+    try (var subjects = RdfToolAuthorization.resolvingCallersAs(false)) {
+      assertFalse(RdfMcpTool.isAdministrator(context));
+      RdfToolAuthorization.resolveCallersAs(subjects, true);
+      assertTrue(RdfMcpTool.isAdministrator(context));
+    }
+  }
+
+  @Test
+  @SuppressWarnings("deprecation")
+  void legacyReadinessCheckUsesTheCallerScopeAndExemptsAdministrators() {
+    final CatalogSecurityContext context = RdfToolAuthorization.caller(USER_NAME);
+    final RdfMcpTool<Void> tool =
+        new RdfMcpTool<>(
+            () -> null,
+            scope -> {
+              assertEquals("caller", scope.subjectOrNull().user().getName());
+              assertTrue(scope.requiresUserPolicyPushdown());
+              return RdfProjectionState.REBUILDING;
+            }) {};
+    try (var subjects = RdfToolAuthorization.resolvingCallersAs(false)) {
+      assertThrows(
+          RdfRetryLaterException.class, () -> tool.requireReadyProjectionForNonAdmin(context));
+      RdfToolAuthorization.resolveCallersAs(subjects, true);
+      tool.requireReadyProjectionForNonAdmin(context);
+    }
+  }
 
   @ParameterizedTest
   @EnumSource(GraphTool.class)

@@ -333,6 +333,26 @@ class EntityNeighborhoodToolTest {
   }
 
   @Test
+  void preservesTriplesWhenTheEdgeSelectReturnsMalformedJson() throws IOException {
+    final RdfRepository repository = enabledRepository();
+    final String triples = "<urn:table> <urn:hasColumn> <urn:column> .";
+    when(repository.executeSparqlQueryDirect(
+            anyString(), org.mockito.ArgumentMatchers.eq("text/turtle"), any(AccessScope.class)))
+        .thenReturn(triples);
+    when(repository.executeSparqlQueryDirect(
+            anyString(),
+            org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
+            any(AccessScope.class)))
+        .thenReturn("invalid JSON");
+
+    final EntityNeighborhoodTool.Neighborhood result =
+        tool(repository).execute(AUTHORIZER, SECURITY_CONTEXT, NEIGHBORHOOD_PARAMS);
+
+    assertEquals(triples, result.triples());
+    assertTrue(result.edges().isEmpty());
+  }
+
+  @Test
   void refusesTheNeighborhoodWhenTheEdgeReadIsRefused() {
     RdfRepository repository = answeringRepository();
     var refusal = new RdfStorageUnsupportedException("Policy pushdown unavailable");

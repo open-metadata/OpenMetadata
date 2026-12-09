@@ -78,12 +78,27 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
   }
 
   /**
-   * Non-admin reads wait for a {@code READY} projection, the rule {@code sparql_query} gets through
-   * {@link AgentSparqlService}, so a half-rebuilt graph is never presented as the answer.
-   * Administrators read the graph as it is, as they do through {@code sparql_query}. Call it after
-   * {@link #repository()}, so a deployment without RDF is reported first.
+   * Requires a ready projection for the resolved non-admin caller.
+   *
+   * @deprecated Use {@link #guardedGraphRead} to check readiness around the scoped read.
    */
-  private void requireReadyProjectionForNonAdmin(final AccessScope scope) {
+  @Deprecated
+  protected final void requireReadyProjectionForNonAdmin(
+      final CatalogSecurityContext securityContext) {
+    requireReadyProjection(callerScope(securityContext));
+  }
+
+  /**
+   * Resolves the authenticated caller's administrator status.
+   *
+   * @deprecated Use {@link #callerScope} and carry that scope through the graph read.
+   */
+  @Deprecated
+  protected static boolean isAdministrator(final CatalogSecurityContext securityContext) {
+    return !callerScope(securityContext).requiresUserPolicyPushdown();
+  }
+
+  private void requireReadyProjection(final AccessScope scope) {
     if (scope.requiresUserPolicyPushdown()) {
       try {
         AgentSparqlService.requireReadyProjection(() -> projectionStateResolver.apply(scope));
@@ -147,27 +162,21 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
         .execute(guardKey(securityContext), ImpersonationContext.propagateResult(read));
   }
 
-  /**
-   * Per-principal key for the admission guard, tolerating a context with no principal.
-   *
-   * <p>{@link CommonUtils#principal} dereferences the principal directly, so a context without one
-   * throws NPE inside the guard. Unauthenticated callers share one stripe: rate-limited together
-   * rather than each getting a private allowance.
-   */
+  /** Keys admission by principal, with a shared fallback for direct guarded reads. */
   private static String guardKey(final CatalogSecurityContext securityContext) {
     return securityContext == null || securityContext.getUserPrincipal() == null
         ? "anonymous"
         : securityContext.getUserPrincipal().getName();
   }
 
-  /** Checks the projection before and after the read, as the agent SPARQL service does. */
+  /** Checks non-admin projection readiness around the read, as the agent SPARQL service does. */
   protected final <R> R guardedGraphRead(
       final CatalogSecurityContext securityContext,
       final AccessScope scope,
       final Supplier<R> read) {
-    requireReadyProjectionForNonAdmin(scope);
+    requireReadyProjection(scope);
     R result = guardedRead(securityContext, read);
-    requireReadyProjectionForNonAdmin(scope);
+    requireReadyProjection(scope);
     return result;
   }
 
