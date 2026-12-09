@@ -235,6 +235,10 @@ export const serveApps = (
       const body = (await request.json()) as Record<string, unknown>;
       server.installs.push(body);
       const definition = definitions.find(({ name }) => name === body.name);
+      // AppMapper reads the marketplace definition by name: no definition, no install.
+      if (!definition) {
+        return notFound(body.name);
+      }
       const installed = {
         ...definition,
         ...body,
