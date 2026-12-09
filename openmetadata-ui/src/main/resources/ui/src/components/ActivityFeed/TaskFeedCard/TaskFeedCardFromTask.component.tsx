@@ -222,9 +222,16 @@ const TaskFeedCardFromTask = ({
               getTaskTypeMessageKey(task) ?? 'label.task'
             )} ${getNameFromFQN(entityFQN)} (${entityType})`}
             onClick={handleTaskLinkClick}>
-            <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
+            <Typography
+              className="m-r-xss task-details-id tw:text-link"
+              size="text-sm"
+              weight="regular">{`#${taskDisplayId} `}</Typography>
 
-            <Typography className="m-r-xss  m-r-xss task-details-entity-link">
+            <Typography
+              className="m-r-xss task-details-entity-link"
+              color="secondary"
+              size="text-sm"
+              weight="regular">
               {t(getTaskTypeMessageKey(task) ?? 'label.task')}
             </Typography>
 
@@ -236,7 +243,10 @@ const TaskFeedCardFromTask = ({
               {getNameFromFQN(entityFQN)}
             </Typography>
 
-            <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
+            <Typography
+              className="p-l-xss entity-type tw:text-link"
+              size="text-sm"
+              weight="semibold">{`(${entityType})`}</Typography>
           </Button>
         </EntityPopOverCard>
       ) : null,
