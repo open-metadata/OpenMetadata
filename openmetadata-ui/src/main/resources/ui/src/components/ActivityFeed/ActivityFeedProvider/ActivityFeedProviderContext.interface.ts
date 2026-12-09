@@ -20,7 +20,6 @@ import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { TestCaseResolutionStatus } from '../../../generated/tests/testCaseResolutionStatus';
 import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
 import { Task, TaskStatusGroup } from '../../../rest/tasksAPI';
@@ -32,7 +31,6 @@ export interface ActivityFeedProviderContextType {
   listError?: AxiosError;
   isActivityLoading?: boolean;
   isPostsLoading?: boolean;
-  isTestCaseResolutionLoading?: boolean;
   // For activity events (entity changes)
   activityEvents: ActivityEvent[];
   selectedActivity: ActivityEvent | undefined;
@@ -93,10 +91,6 @@ export interface ActivityFeedProviderContextType {
     reactionType: ReactionType,
     reactionOperation: ReactionOperation
   ) => Promise<void>;
-  testCaseResolutionStatus: TestCaseResolutionStatus[];
-  incidentAfter?: string;
-  loadMoreIncidentHistory: () => Promise<void>;
-  updateTestCaseIncidentStatus: (status: TestCaseResolutionStatus[]) => void;
   // Activity events methods
   fetchEntityActivity: (
     entityType: string,

@@ -48,6 +48,34 @@ export type HoverCardFactState =
   | { state: 'error'; reason: string }
   | { state: 'success'; result: HoverCardFactResult };
 
+/** How a status value reads on the card: its dot colour and its label. */
+export interface StatusPresentation {
+  status: HoverCardStatus['status'];
+  labelKey: string;
+}
+
+/** The status a type's map gives `key`; none for a key the map does not list. */
+export const getMappedStatus = <K extends string>(
+  map: Partial<Record<K, StatusPresentation>>,
+  key: K | undefined,
+  t: TFunction,
+  time?: number
+): HoverCardStatus | undefined => {
+  const presentation = key ? map[key] : undefined;
+
+  return presentation
+    ? { status: presentation.status, label: t(presentation.labelKey), time }
+    : undefined;
+};
+
+/** A pill; the card hides it while its value is missing. */
+export const toPill = (
+  id: string,
+  label: string,
+  value: ContextCardPill['value'],
+  tone?: ContextCardPill['tone']
+): ContextCardPill => ({ id, label, value, tone });
+
 export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??
   startCase(entityType);

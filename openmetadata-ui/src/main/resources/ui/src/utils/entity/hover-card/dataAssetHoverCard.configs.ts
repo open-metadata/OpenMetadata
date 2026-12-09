@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { EntityType } from '../../../enums/entity.enum';
 import type { APICollection } from '../../../generated/entity/data/apiCollection';
@@ -57,17 +56,15 @@ import type {
   HoverCardRow,
   HoverCardStatus,
 } from './hoverCard.types';
-import { getDataAssetHoverCardView, getTextRows } from './hoverCard.utils';
+import {
+  getDataAssetHoverCardView,
+  getTextRows,
+  toPill,
+} from './hoverCard.utils';
 
 // Owners for the Owner row, tags for the Tier pill; each type adds what its pills need.
 const withFields = (...fields: string[]) =>
   ['owners', 'tags', ...fields].join(',');
-
-const pill = (
-  id: string,
-  label: string,
-  value: ContextCardPill['value']
-): ContextCardPill => ({ id, label, value });
 
 const toDate = (timestamp?: number) =>
   timestamp === undefined ? undefined : new Date(timestamp);
@@ -108,9 +105,9 @@ export const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   toCard: (topic, fqn, t) =>
     getDataAssetHoverCardView(topic, EntityType.TOPIC, fqn, t, {
       pills: [
-        pill('partitions', t('label.partition-plural'), topic.partitions),
-        pill('retention', t('label.retention'), getRetention(topic, t)),
-        pill('replicas', t('label.replica-plural'), topic.replicationFactor),
+        toPill('partitions', t('label.partition-plural'), topic.partitions),
+        toPill('retention', t('label.retention'), getRetention(topic, t)),
+        toPill('replicas', t('label.replica-plural'), topic.replicationFactor),
       ],
     }),
 };
@@ -120,8 +117,8 @@ export const DASHBOARD_HOVER_CARD_CONFIG: HoverCardConfig<Dashboard> = {
   toCard: (dashboard, fqn, t) =>
     getDataAssetHoverCardView(dashboard, EntityType.DASHBOARD, fqn, t, {
       pills: [
-        pill('charts', t('label.chart-plural'), dashboard.charts?.length),
-        pill(
+        toPill('charts', t('label.chart-plural'), dashboard.charts?.length),
+        toPill(
           'data-models',
           t('label.data-model-plural'),
           dashboard.dataModels?.length
@@ -135,7 +132,7 @@ export const CHART_HOVER_CARD_CONFIG: HoverCardConfig<Chart> = {
   toCard: (chart, fqn, t) =>
     getDataAssetHoverCardView(chart, EntityType.CHART, fqn, t, {
       pills: [
-        pill(
+        toPill(
           'dashboards',
           t('label.dashboard-plural'),
           chart.dashboards?.length
@@ -155,7 +152,7 @@ export const DASHBOARD_DATA_MODEL_HOVER_CARD_CONFIG: HoverCardConfig<DashboardDa
         t,
         {
           pills: [
-            pill(
+            toPill(
               'columns',
               t('label.column-plural'),
               dataModel.columns?.length
@@ -203,14 +200,14 @@ export const PIPELINE_HOVER_CARD_CONFIG: HoverCardConfig<Pipeline> = {
     getDataAssetHoverCardView(pipeline, EntityType.PIPELINE, fqn, t, {
       status: getPipelineRunStatus(pipeline, t),
       pills: [
-        pill(
+        toPill(
           'schedule',
           t('label.schedule'),
           pipeline.scheduleInterval
             ? getCronDescription(pipeline.scheduleInterval)
             : undefined
         ),
-        pill(
+        toPill(
           'state',
           t('label.state'),
           pipeline.state &&
@@ -220,7 +217,7 @@ export const PIPELINE_HOVER_CARD_CONFIG: HoverCardConfig<Pipeline> = {
                 : 'label.inactive'
             )
         ),
-        pill('tasks', t('label.task-plural'), pipeline.tasks?.length),
+        toPill('tasks', t('label.task-plural'), pipeline.tasks?.length),
       ],
     }),
 };
@@ -230,8 +227,12 @@ export const MLMODEL_HOVER_CARD_CONFIG: HoverCardConfig<Mlmodel> = {
   toCard: (mlModel, fqn, t) =>
     getDataAssetHoverCardView(mlModel, EntityType.MLMODEL, fqn, t, {
       pills: [
-        pill('target', t('label.target'), mlModel.target),
-        pill('features', t('label.feature-plural'), mlModel.mlFeatures?.length),
+        toPill('target', t('label.target'), mlModel.target),
+        toPill(
+          'features',
+          t('label.feature-plural'),
+          mlModel.mlFeatures?.length
+        ),
       ],
       leadingRows: getTextRows(
         'ml-store',
@@ -248,9 +249,9 @@ export const CONTAINER_HOVER_CARD_CONFIG: HoverCardConfig<Container> = {
   toCard: (container, fqn, t) =>
     getDataAssetHoverCardView(container, EntityType.CONTAINER, fqn, t, {
       pills: [
-        pill('objects', t('label.object-plural'), container.numberOfObjects),
+        toPill('objects', t('label.object-plural'), container.numberOfObjects),
         // Read as bytes, like the container page header.
-        pill('size', t('label.size'), toSize(container.size)),
+        toPill('size', t('label.size'), toSize(container.size)),
       ],
       leadingRows: getTextRows('prefix', t('label.prefix'), container.prefix),
     }),
@@ -261,7 +262,7 @@ export const SEARCH_INDEX_HOVER_CARD_CONFIG: HoverCardConfig<SearchIndex> = {
   toCard: (searchIndex, fqn, t) =>
     getDataAssetHoverCardView(searchIndex, EntityType.SEARCH_INDEX, fqn, t, {
       pills: [
-        pill('fields', t('label.field-plural'), searchIndex.fields?.length),
+        toPill('fields', t('label.field-plural'), searchIndex.fields?.length),
       ],
     }),
 };
@@ -284,12 +285,12 @@ export const API_COLLECTION_HOVER_CARD_CONFIG: HoverCardConfig<APICollection> =
     toCard: (collection, fqn, t) =>
       getDataAssetHoverCardView(collection, EntityType.API_COLLECTION, fqn, t, {
         pills: [
-          pill(
+          toPill(
             'endpoints',
             t('label.endpoint-plural'),
             collection.apiEndpoints?.length
           ),
-          pill('base-url', t('label.base-url'), collection.endpointURL),
+          toPill('base-url', t('label.base-url'), collection.endpointURL),
         ],
       }),
   };
@@ -333,12 +334,12 @@ export const API_ENDPOINT_HOVER_CARD_CONFIG: HoverCardConfig<APIEndpoint> = {
         : [],
       visualText: getEndpointPath(endpoint.endpointURL),
       pills: [
-        pill(
+        toPill(
           'request-fields',
           t('label.request-field-plural'),
           endpoint.requestSchema?.schemaFields?.length
         ),
-        pill(
+        toPill(
           'response-fields',
           t('label.response-field-plural'),
           endpoint.responseSchema?.schemaFields?.length
@@ -354,19 +355,19 @@ export const METRIC_HOVER_CARD_CONFIG: HoverCardConfig<Metric> = {
   toCard: (metric, fqn, t) =>
     getDataAssetHoverCardView(metric, EntityType.METRIC, fqn, t, {
       pills: [
-        pill(
+        toPill(
           'unit',
           t('label.unit'),
           metric.customUnitOfMeasurement ||
             (metric.unitOfMeasurement &&
               getMetricEnumLabel(t, metric.unitOfMeasurement))
         ),
-        pill(
+        toPill(
           'granularity',
           t('label.granularity'),
           metric.granularity && getMetricEnumLabel(t, metric.granularity)
         ),
-        pill(
+        toPill(
           'expression',
           t('label.expression'),
           metric.metricExpression?.language
@@ -393,8 +394,8 @@ export const QUERY_HOVER_CARD_CONFIG: HoverCardConfig<Query> = {
     getDataAssetHoverCardView(query, EntityType.QUERY, fqn, t, {
       code: query.query,
       pills: [
-        pill('duration', t('label.duration'), toDuration(query.duration)),
-        pill('ran', t('label.ran'), toDate(query.queryDate)),
+        toPill('duration', t('label.duration'), toDuration(query.duration)),
+        toPill('ran', t('label.ran'), toDate(query.queryDate)),
       ],
     }),
 };
@@ -405,13 +406,13 @@ export const DIRECTORY_HOVER_CARD_CONFIG: HoverCardConfig<Directory> = {
   toCard: (directory, fqn, t) =>
     getDataAssetHoverCardView(directory, EntityType.DIRECTORY, fqn, t, {
       pills: [
-        pill('files', t('label.file-plural'), directory.numberOfFiles),
-        pill(
+        toPill('files', t('label.file-plural'), directory.numberOfFiles),
+        toPill(
           'folders',
           t('label.folder-plural'),
           directory.numberOfSubDirectories
         ),
-        pill('total-size', t('label.total'), toSize(directory.totalSize)),
+        toPill('total-size', t('label.total'), toSize(directory.totalSize)),
       ],
     }),
 };
@@ -422,8 +423,8 @@ export const FILE_HOVER_CARD_CONFIG: HoverCardConfig<File> = {
   toCard: (file, fqn, t) =>
     getDataAssetHoverCardView(file, EntityType.FILE, fqn, t, {
       pills: [
-        pill('size', t('label.size'), toSize(file.size)),
-        pill('modified', t('label.modified'), toDate(file.modifiedTime)),
+        toPill('size', t('label.size'), toSize(file.size)),
+        toPill('modified', t('label.modified'), toDate(file.modifiedTime)),
       ],
       trailingRows: getModifiedByRows(file.lastModifiedBy, t),
     }),
@@ -435,12 +436,16 @@ export const SPREADSHEET_HOVER_CARD_CONFIG: HoverCardConfig<Spreadsheet> = {
   toCard: (spreadsheet, fqn, t) =>
     getDataAssetHoverCardView(spreadsheet, EntityType.SPREADSHEET, fqn, t, {
       pills: [
-        pill(
+        toPill(
           'worksheets',
           t('label.worksheet-plural'),
           spreadsheet.worksheets?.length
         ),
-        pill('modified', t('label.modified'), toDate(spreadsheet.modifiedTime)),
+        toPill(
+          'modified',
+          t('label.modified'),
+          toDate(spreadsheet.modifiedTime)
+        ),
       ],
       trailingRows: getModifiedByRows(spreadsheet.lastModifiedBy, t),
     }),
@@ -452,8 +457,8 @@ export const WORKSHEET_HOVER_CARD_CONFIG: HoverCardConfig<Worksheet> = {
   toCard: (worksheet, fqn, t) =>
     getDataAssetHoverCardView(worksheet, EntityType.WORKSHEET, fqn, t, {
       pills: [
-        pill('rows', t('label.row-plural'), worksheet.rowCount),
-        pill(
+        toPill('rows', t('label.row-plural'), worksheet.rowCount),
+        toPill(
           'columns',
           t('label.column-plural'),
           worksheet.columnCount ?? worksheet.columns?.length

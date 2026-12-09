@@ -13,16 +13,8 @@
 
 import { Browser, expect, Page } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../constant/common';
-import {
-  GLOBAL_SETTING_PERMISSIONS,
-  SETTING_PAGE_ENTITY_PERMISSION,
-} from '../constant/permission';
 import { VISIT_SERVICE_PAGE_DETAILS } from '../constant/service';
-import {
-  GlobalSettingOptions,
-  SETTINGS_OPTIONS_PATH,
-  SETTING_CUSTOM_PROPERTIES_PATH,
-} from '../constant/settings';
+import { GlobalSettingOptions } from '../constant/settings';
 import { SidebarItem } from '../constant/sidebar';
 import { installServerLoadReducers } from '../support/fixtures/serverLoad';
 import { UserClass } from '../support/user/UserClass';
@@ -30,11 +22,9 @@ import {
   clickOutside,
   fillDescriptionBox,
   getAuthContext,
-  redirectToHomePage,
   toastNotification,
   visitOwnProfilePage,
 } from './common';
-import { customFormatDateTime, getEpochMillisForFutureDays } from './dateTime';
 import { waitForAllLoadersToDisappear } from './entity';
 import { clickUpdateButtonIfVisible } from './explore';
 import { getCellByName } from './scopedLocators';
@@ -101,38 +91,6 @@ export const performUserLogin = async (browser: Browser, user: UserClass) => {
   return { page, apiContext, afterAction };
 };
 
-export const nonDeletedUserChecks = async (page: Page) => {
-  await expect(
-    page
-      .locator('[data-testid="user-profile"] [data-testid="edit-user-persona"]')
-      .filter({ visible: true })
-  ).not.toHaveCount(0);
-
-  await expect(page.locator('[data-testid="edit-teams-button"]')).toBeVisible();
-  await expect(page.locator('[data-testid="edit-roles-button"]')).toBeVisible();
-};
-
-export const deletedUserChecks = async (page: Page) => {
-  const deletedBadge = page.locator('[data-testid="deleted-badge"]');
-
-  await expect(deletedBadge).toHaveText('Deleted');
-
-  await expect(
-    page.locator(
-      '[data-testid="user-profile-details"] [data-testid="edit-persona"]'
-    )
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="change-password-button"]')
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="edit-teams-button"]')
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="persona-list"] [data-testid="edit-persona"]')
-  ).not.toBeVisible();
-};
-
 export const visitUserProfilePage = async (page: Page, userName: string) => {
   // Deliberately not routed through the user-list search box. That list is
   // Elasticsearch-backed and a user created seconds earlier may not be indexed
@@ -161,88 +119,6 @@ export const visitUserProfilePage = async (page: Page, userName: string) => {
   await expect(page.getByTestId('user-email-value')).toBeVisible();
 };
 
-export const softDeleteUserProfilePage = async (
-  page: Page,
-  userName: string,
-  _displayName: string
-) => {
-  const userResponse = page.waitForResponse(
-    '/api/v1/search/query?q=*&index=*&from=0&size=*'
-  );
-  await page.getByTestId('searchbar').fill(userName);
-  await userResponse;
-  await waitForAllLoadersToDisappear(page.locator('.user-list-table'));
-
-  await page.getByTestId(userName).click();
-
-  await nonDeletedUserChecks(page);
-
-  await page.getByTestId('user-profile-manage-btn').waitFor({
-    state: 'visible',
-  });
-  await page.click('[data-testid="user-profile-manage-btn"]');
-
-  await page.getByRole('dialog').getByText('Delete Profile').click();
-
-  await page.getByTestId('delete-modal').waitFor();
-
-  const deleteResponse = page.waitForResponse(
-    '/api/v1/users/*?hardDelete=false&recursive=true'
-  );
-  await page.click('[data-testid="confirm-button"]');
-
-  await deleteResponse;
-
-  await toastNotification(page, /deleted successfully!/);
-
-  await deletedUserChecks(page);
-};
-
-export const restoreUserProfilePage = async (page: Page, fqn: string) => {
-  await page.click('[data-testid="user-profile-manage-btn"]');
-  await page.getByText('Restore').click();
-
-  const restoreModal = page.getByTestId('restore-user-modal');
-
-  await expect(restoreModal).toBeVisible();
-  await expect(restoreModal.getByTestId('dialog-title')).toContainText(
-    'Restore user'
-  );
-
-  await expect(
-    page.locator('[data-testid="restore-modal-body"]')
-  ).toContainText(`Are you sure you want to restore ${fqn}?`);
-
-  const restoreResponse = page.waitForResponse('/api/v1/users/restore');
-  await restoreModal.getByRole('button', { name: 'Restore' }).click();
-
-  await restoreResponse;
-
-  await toastNotification(page, /User restored successfully/);
-
-  await nonDeletedUserChecks(page);
-};
-
-export const hardDeleteUserProfilePage = async (
-  page: Page,
-  _displayName: string
-) => {
-  await page.getByTestId('user-profile-manage-btn').click();
-  await page.getByText('Delete Profile').click();
-  await page.getByTestId('delete-modal').waitFor();
-
-  await page.click('[data-testid="hard-delete"]');
-
-  const deleteResponse = page.waitForResponse(
-    '/api/v1/users/*?hardDelete=true&recursive=true'
-  );
-  await page.click('[data-testid="confirm-button"]');
-
-  await deleteResponse;
-
-  await toastNotification(page, /deleted successfully!/);
-};
-
 export const editDisplayName = async (page: Page, editedUserName: string) => {
   await page.click('[data-testid="user-profile-manage-btn"]');
   await page.click('[data-testid="edit-displayname"]');
@@ -264,123 +140,6 @@ export const editDisplayName = async (page: Page, editedUserName: string) => {
   const userName = await page.textContent('[data-testid="user-display-name"]');
 
   expect(userName).toContain(editedUserName);
-};
-
-export const handleAdminUpdateDetails = async (
-  page: Page,
-  editedUserName: string
-) => {
-  await visitOwnProfilePage(page);
-
-  // edit displayName
-  await editDisplayName(page, editedUserName);
-};
-
-export const handleUserUpdateDetails = async (
-  page: Page,
-  editedUserName: string
-) => {
-  await visitOwnProfilePage(page);
-
-  // edit displayName
-  await editDisplayName(page, editedUserName);
-};
-
-export const updateUserDetails = async (
-  page: Page,
-  updatedDisplayName: string,
-  isAdmin?: boolean
-) => {
-  if (isAdmin) {
-    await handleAdminUpdateDetails(page, updatedDisplayName);
-  } else {
-    await handleUserUpdateDetails(page, updatedDisplayName);
-  }
-};
-
-export const softDeleteUser = async (
-  page: Page,
-  username: string,
-  displayName: string
-) => {
-  // Wait for the loader to disappear
-  await waitForAllLoadersToDisappear(page);
-
-  const searchResponse = page.waitForResponse(
-    '/api/v1/search/query?q=*&index=*&from=0&size=*'
-  );
-  await page.fill('[data-testid="searchbar"]', username);
-  await searchResponse;
-
-  // Click on delete button
-  await page.click(`[data-testid="delete-user-btn-${username}"]`);
-  // Soft deleting the user
-  await page.click('[data-testid="soft-delete"]');
-
-  const fetchUpdatedUsers = page.waitForResponse('/api/v1/users/*');
-  const deleteResponse = page.waitForResponse(
-    '/api/v1/users/*?hardDelete=false&recursive=false'
-  );
-  await page.click('[data-testid="confirm-button"]');
-  await deleteResponse;
-  await fetchUpdatedUsers;
-
-  await toastNotification(page, `"${displayName}" deleted successfully!`);
-
-  // Wait for the loader to disappear
-  await waitForAllLoadersToDisappear(page);
-
-  // Search soft deleted user in non-deleted mode
-  const searchSoftDeletedUserResponse = page.waitForResponse(
-    '/api/v1/search/query*'
-  );
-  await page.fill('[data-testid="searchbar"]', username);
-  await searchSoftDeletedUserResponse;
-
-  // Verify the search error placeholder is visible
-  const searchErrorPlaceholder = page.locator(
-    '[data-testid="search-error-placeholder"]'
-  );
-
-  await expect(searchErrorPlaceholder).toBeVisible();
-};
-
-export const restoreUser = async (
-  page: Page,
-  username: string,
-  editedUserName: string
-) => {
-  // Click on deleted user toggle
-  const fetchDeletedUsers = page.waitForResponse(
-    '/api/v1/users?**include=deleted'
-  );
-  await page.click('[data-testid="show-deleted"]');
-  await fetchDeletedUsers;
-
-  // Wait for the loader to disappear
-  await waitForAllLoadersToDisappear(page);
-
-  const searchUsers = page.waitForResponse('/api/v1/search/query*');
-  await page.fill('[data-testid="searchbar"]', username);
-  await searchUsers;
-
-  // Click on restore user button
-  await page.click(`[data-testid="restore-user-btn-${username}"]`);
-
-  // Verify the modal content
-  const restoreModal = page.getByTestId('restore-user-modal');
-  const modalContent = restoreModal.locator('p');
-
-  await expect(modalContent).toContainText(
-    `Are you sure you want to restore ${editedUserName}?`
-  );
-
-  // Click the confirm button in the modal
-  const restoreUserResponse = page.waitForResponse('/api/v1/users/restore');
-  await restoreModal.getByRole('button', { name: 'Restore' }).click();
-  await restoreUserResponse;
-
-  await toastNotification(page, 'User restored successfully');
 };
 
 export const permanentDeleteUser = async (
@@ -476,33 +235,6 @@ export const revokeToken = async (page: Page, isBot?: boolean) => {
   await page.click('[data-testid="save-button"]');
 
   await expect(page.locator('[data-testid="revoke-button"]')).not.toBeVisible();
-};
-
-export const updateExpiration = async (page: Page, expiry: number) => {
-  await page.click('[data-testid="token-expiry"]');
-  await page
-    .getByRole('option', {
-      name: `${expiry} day${expiry > 1 ? 's' : ''}`,
-      exact: true,
-    })
-    .click();
-
-  const expiryDate = customFormatDateTime(
-    getEpochMillisForFutureDays(expiry as number),
-    `ccc d'th' MMMM, yyyy`
-  );
-
-  await page.click('[data-testid="save-edit"]');
-
-  await expect(
-    page.locator('[data-testid="center-panel"] [data-testid="revoke-button"]')
-  ).toBeVisible();
-
-  await expect(page.locator('[data-testid="token-expiry"]')).toContainText(
-    `Expires on ${expiryDate}`
-  );
-
-  await revokeToken(page);
 };
 
 export const checkDataConsumerPermissions = async (page: Page) => {
@@ -813,51 +545,4 @@ export const resetPassword = async (
 
   // Try with the Correct old password should reset the password
   await resetPasswordModal(page, oldCorrectPassword, newPassword);
-};
-
-export const expectSettingEntityNotVisible = async (
-  page: Page,
-  path: string[]
-) => {
-  await expect(page.getByTestId(path[0])).not.toBeVisible();
-};
-
-// Check the permissions for the settings page for DataSteward and DataConsumer
-export const settingPageOperationPermissionCheck = async (page: Page) => {
-  await redirectToHomePage(page);
-
-  for (const id of Object.values(SETTING_PAGE_ENTITY_PERMISSION)) {
-    const apiResponse = id?.api ? page.waitForResponse(id.api) : undefined;
-    // Navigate to settings and respective tab page
-    await settingClick(page, id.testid as SettingOptionsType);
-    if (apiResponse) {
-      await apiResponse;
-    }
-
-    await expect(page.locator('.button-skeleton')).not.toBeVisible();
-    await expect(page.getByTestId(id.button)).not.toBeVisible();
-  }
-
-  for (const id of Object.values(GLOBAL_SETTING_PERMISSIONS)) {
-    if (id.testid === GlobalSettingOptions.METADATA) {
-      await settingClick(page, id.testid);
-    } else {
-      await sidebarClick(page, SidebarItem.SETTINGS);
-      let paths =
-        SETTINGS_OPTIONS_PATH[id.testid as keyof typeof SETTINGS_OPTIONS_PATH];
-
-      if (id.isCustomProperty) {
-        paths =
-          SETTING_CUSTOM_PROPERTIES_PATH[
-            id.testid as keyof typeof SETTING_CUSTOM_PROPERTIES_PATH
-          ];
-      }
-
-      await expectSettingEntityNotVisible(page, paths);
-    }
-  }
-};
-
-export const checkEditOwnerButtonPermission = async (page: Page) => {
-  await expect(page.locator('[data-testid="edit-owner"]')).not.toBeVisible();
 };
