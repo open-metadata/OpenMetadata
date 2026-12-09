@@ -306,6 +306,14 @@ describe('EntityMarkdownLink', () => {
       'Incident',
     ],
     ['#dataInsightCustomChart/assets_with_owners', 'Owner coverage'],
+    ['#llmModel/ai_llm.claude_sonnet', 'claude-sonnet'],
+    ['#mcpServer/mcp_registry.collate_mcp', 'collate-mcp'],
+    ['#aiApplication/support_copilot', 'Support Copilot'],
+    ['#promptTemplate/summarise_table', 'Summarise table'],
+    ['#contextMemory/mem_8f2a', 'Fiscal year'],
+    ['#task/TASK-00042', 'TASK-00042'],
+    ['#announcement/snowflake_migration', 'Migration'],
+    ['#learningResource/dq_basics', 'Data quality basics'],
   ])(
     'keeps the hover card but no link for %s, a type with no page',
     (href, text) => {

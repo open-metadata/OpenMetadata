@@ -44,6 +44,14 @@ const PAGELESS_ENTITY_TYPES = new Set<string>([
   EntityType.TEST_DEFINITION,
   EntityType.INCIDENT,
   EntityType.DATA_INSIGHT_CUSTOM_CHART,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
+  EntityType.AI_APPLICATION,
+  EntityType.PROMPT_TEMPLATE,
+  EntityType.CONTEXT_MEMORY,
+  EntityType.TASK,
+  EntityType.ANNOUNCEMENT,
+  EntityType.LEARNING_RESOURCE,
 ]);
 
 const parseEntityLink = (href: string): ParsedEntityLink => {
