@@ -13,10 +13,19 @@
 import { expect, Route } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
 import { migratedTo } from '../../constant/migration';
+import { Domain } from '../../support/domain/Domain';
 import { BundleTestSuiteClass } from '../../support/entity/BundleTestSuiteClass';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
 import { UserClass } from '../../support/user/UserClass';
+import {
+  addTestCaseListFilterByColumn,
+  addTestCaseListFilterByStatus,
+  addTestCaseListFilterByTable,
+  addTestCaseListFilterByTestType,
+  addTestCaseListResetFilters,
+  addTestCaseListToggleSelectAll,
+} from '../../utils/addTestCaseList';
 import { performAdminLogin } from '../../utils/admin';
 import {
   fillDescriptionBox,
@@ -30,14 +39,19 @@ import {
   addTestSuitePipeline,
   removeFirstNTestCasesFromLogicalTestSuite,
 } from '../../utils/dataQuality';
+import { setDomain } from '../../utils/domainPicker';
 import {
   addMultiOwner,
+  removeOwnersFromList,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
 import { test } from '../fixtures/pages';
 
 const table = new TableClass();
+const user1 = new UserClass();
 const user2 = new UserClass();
+const domain1 = new Domain();
+const domain2 = new Domain();
 const bundleTestSuite = new BundleTestSuiteClass();
 const TEST_SUITES_LIST_BROWSER_TEST =
   'src/test/browser/data-quality/test-suites/TestSuitesList.browser.test.tsx';
@@ -56,9 +70,12 @@ const createDeferred = () => {
 test.beforeAll(async ({ browser }) => {
   const { apiContext, afterAction } = await performAdminLogin(browser);
   await table.create(apiContext);
+  await user1.create(apiContext);
   await user2.create(apiContext);
   await table.createTestCase(apiContext);
   await table.createTestCase(apiContext);
+  await domain1.create(apiContext);
+  await domain2.create(apiContext);
   await bundleTestSuite.createBundleTestSuite(apiContext);
   await afterAction();
 });
@@ -319,6 +336,45 @@ test(
       );
     });
 
+    await test.step('Verify add test case modal filter dropdowns are visible', async () => {
+      await expect(page.getByTestId('search-dropdown-Status')).toBeVisible();
+      await expect(page.getByTestId('search-dropdown-Test Type')).toBeVisible();
+      await expect(page.getByTestId('search-dropdown-Table')).toBeVisible();
+      await expect(page.getByTestId('search-dropdown-Column')).toBeVisible();
+    });
+
+    await test.step('Filter by Test Type Table and wait for API', async () => {
+      await addTestCaseListFilterByTestType(page, 'Table');
+    });
+
+    await test.step('Filter by Status Success and wait for API', async () => {
+      await addTestCaseListFilterByStatus(page, 'Success');
+    });
+
+    await test.step('Filter by Table and wait for API', async () => {
+      await addTestCaseListFilterByTable(
+        page,
+        table.entity?.name ?? '',
+        table.entityResponseData?.fullyQualifiedName ?? ''
+      );
+    });
+
+    await test.step('Filter by Column and wait for API', async () => {
+      await addTestCaseListFilterByColumn(page, table.columnsName[0]);
+    });
+
+    await test.step('Reset Test Type to All and clear filters, wait for API', async () => {
+      await addTestCaseListResetFilters(
+        page,
+        table.entityResponseData?.fullyQualifiedName ?? '',
+        table.columnsName[0]
+      );
+    });
+
+    await test.step('Select all then unselect all test cases', async () => {
+      await addTestCaseListToggleSelectAll(page);
+    });
+
     await test.step('Select test case and create suite', async () => {
       const testCaseSelectionCard = page.getByTestId(
         'test-case-selection-card'
@@ -342,11 +398,28 @@ test(
       await waitForAllLoadersToDisappear(page);
     });
 
-    // The create form's filters and select all, the domain picker and adding
-    // and removing another owner are in
-    // src/test/browser/data-quality/test-suites/. The journey needs only the
-    // signed-in owner, who adds and removes test cases below.
-    await test.step('Assign the signed-in user as owner', async () => {
+    await test.step('Domain Add, Update and Remove', async () => {
+      await setDomain(page, domain1.responseData);
+      await setDomain(page, domain2.responseData);
+      await setDomain(page, domain2.responseData, {
+        verify: 'cleared',
+        clearedPlaceholder: '--',
+      });
+    });
+
+    await test.step('User as Owner assign, update & delete for test suite', async () => {
+      await addMultiOwner({
+        page,
+        ownerNames: [user1.getUserDisplayName()],
+        activatorBtnDataTestId: 'edit-owner',
+        endpoint: EntityTypeEndpoint.TestSuites,
+        type: 'Users',
+      });
+      await removeOwnersFromList({
+        page,
+        ownerNames: [user1.getUserDisplayName()],
+        endpoint: EntityTypeEndpoint.TestSuites,
+      });
       await addMultiOwner({
         page,
         ownerNames: [loggedInUser.displayName],
