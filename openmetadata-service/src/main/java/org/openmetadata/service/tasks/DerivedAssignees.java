@@ -41,12 +41,30 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
         fromRule.isEmpty() && strategy == EmptyAssigneeStrategy.ASSIGN_ADMINS
             ? without(ApprovalAssigneeRules.admins(), excluded)
             : fromRule;
-    final boolean approvesAutomatically =
-        links.isEmpty()
-            && strategy == EmptyAssigneeStrategy.NONE
-            && TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId());
     return new DerivedAssignees(
-        List.copyOf(links), cappedThresholds(links, step.votes()), approvesAutomatically);
+        List.copyOf(links),
+        cappedThresholds(links, step.votes()),
+        approvesAutomatically(
+            links,
+            strategy,
+            step.votes(),
+            TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId())));
+  }
+
+  /**
+   * An entity workflow's step under the {@code none} strategy with nobody left to ask is approved,
+   * as it would have been had it opened with nobody to ask. A rejection already cast is a decision
+   * nobody is left to overturn, so such a step is not approved for want of reviewers.
+   */
+  static boolean approvesAutomatically(
+      final List<String> links,
+      final EmptyAssigneeStrategy strategy,
+      final Votes votes,
+      final boolean entityEventWorkflow) {
+    return links.isEmpty()
+        && strategy == EmptyAssigneeStrategy.NONE
+        && votes.rejections() == 0
+        && entityEventWorkflow;
   }
 
   private static Set<String> ruleAssignees(final Task task, final ApprovalStep step) {

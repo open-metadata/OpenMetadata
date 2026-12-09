@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
@@ -97,6 +98,25 @@ class DerivedAssigneesTest {
                             .withType("user")
                             .withFullyQualifiedName(name))
                 .toList());
+  }
+
+  @Test
+  void aStepWithNobodyLeftIsApprovedOnlyWhenNoRejectionDecidesIt() {
+    assertTrue(
+        DerivedAssignees.approvesAutomatically(
+            List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 1, 0), true));
+    assertFalse(
+        DerivedAssignees.approvesAutomatically(
+            List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 0, 1), true));
+    assertFalse(
+        DerivedAssignees.approvesAutomatically(
+            List.of(), EmptyAssigneeStrategy.WAIT, new Votes(1, 1, 0, 0), true));
+    assertFalse(
+        DerivedAssignees.approvesAutomatically(
+            List.of(), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 0), false));
+    assertFalse(
+        DerivedAssignees.approvesAutomatically(
+            List.of(ALICE), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 0), true));
   }
 
   @Test

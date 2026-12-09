@@ -129,6 +129,16 @@ public final class ApprovalStepRuntime {
    * closes it, and the completion is recorded as automatic rather than as a vote.
    */
   public static void prepareAutomaticApproval(final ApprovalStep step) {
+    WorkflowHandler.getInstance()
+        .getManagementService()
+        .executeCommand(
+            commandContext -> {
+              prepareInCommand(step);
+              return null;
+            });
+  }
+
+  private static void prepareInCommand(final ApprovalStep step) {
     final TaskService taskService = WorkflowHandler.getInstance().getTaskService();
     final Votes votes = step.votes();
     setThresholds(

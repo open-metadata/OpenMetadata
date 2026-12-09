@@ -39,6 +39,7 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Keeps the assignees an open task derived from an entity in step with that entity after its owners
@@ -71,10 +72,23 @@ public final class DerivedAssigneeRefresh {
       List<Task> page;
       do {
         page = repository.listOpenTasksUnder(change.entityFqn(), afterId, PAGE_SIZE);
-        page.forEach(stored -> refreshQuietly(repository, stored, change));
+        page.stream()
+            .filter(stored -> mayHoldDerivedAssignees(stored, change))
+            .forEach(stored -> refreshQuietly(repository, stored, change));
         afterId = page.isEmpty() ? afterId : page.getLast().getId().toString();
       } while (page.size() == PAGE_SIZE);
     }
+  }
+
+  /**
+   * A task no workflow run holds can only hold a copy of its own entity's owners, so one about
+   * another entity is passed over before it is read in full. The stored row keeps only the hash of
+   * what it is about; the full check runs once the task is read.
+   */
+  private static boolean mayHoldDerivedAssignees(
+      final Task stored, final AssigneeSourceChange change) {
+    return stored.getWorkflowInstanceId() != null
+        || FullyQualifiedName.buildHash(change.entityFqn()).equals(stored.getAboutFqnHash());
   }
 
   private static void refreshQuietly(

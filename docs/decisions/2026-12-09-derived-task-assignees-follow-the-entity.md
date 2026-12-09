@@ -53,8 +53,8 @@ have left.
      workflows close it through their status change.
 3. When a step's rule finds nobody, the node's empty-assignee strategy decides as it did when the
    step opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, `none` approves an
-   entity workflow's step automatically (recorded as `NoAssignees`) and leaves a task workflow's task
-   unassigned. "Nobody" must be a fact, never a failed read: a team whose members cannot be read
+   entity workflow's step automatically (recorded as `NoAssignees`) unless a rejection has already
+   been cast, which nobody is left to overturn, and leaves a task workflow's task unassigned. "Nobody" must be a fact, never a failed read: a team whose members cannot be read
    fails the refresh of that task, which stays as it is, and the task is read again just before an
    automatic approval, which happens only if it is still open with the assignees the refresh saw.
    A threshold is lowered, never raised, to the users still able to reach it.

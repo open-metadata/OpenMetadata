@@ -70,6 +70,7 @@ import org.openmetadata.service.Entity;
 public class DerivedTaskAssigneesIT {
   private static final Duration TIMEOUT = Duration.ofMinutes(3);
   private static final Duration POLL = Duration.ofSeconds(2);
+  private static final Duration HOLD = Duration.ofSeconds(15);
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private static SharedEntities shared() {
@@ -217,7 +218,7 @@ public class DerivedTaskAssigneesIT {
         SdkClients.adminClient(), Entity.DATABASE, inheriting.database().getId(), shared().USER2);
 
     awaitAssignees(inheritingTask.getId(), Set.of(shared().USER2.getId()));
-    assertEquals(Set.of(shared().USER3.getId()), ids(readTask(ownedTask.getId()).getAssignees()));
+    holdAssignees(ownedTask.getId(), Set.of(shared().USER3.getId()));
   }
 
   @Test
@@ -231,9 +232,8 @@ public class DerivedTaskAssigneesIT {
         SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
 
     awaitAssignees(derived.getId(), Set.of(shared().USER2.getId()));
-    assertEquals(Set.of(shared().USER3.getId()), ids(readTask(pickedOther.getId()).getAssignees()));
-    assertEquals(
-        Set.of(shared().USER1.getId()), ids(readTask(pickedOldOwner.getId()).getAssignees()));
+    holdAssignees(pickedOther.getId(), Set.of(shared().USER3.getId()));
+    holdAssignees(pickedOldOwner.getId(), Set.of(shared().USER1.getId()));
   }
 
   @Test
@@ -384,6 +384,15 @@ public class DerivedTaskAssigneesIT {
         .atMost(TIMEOUT)
         .pollInterval(POLL)
         .ignoreExceptions()
+        .until(() -> ids(readTask(taskId).getAssignees()), expected::equals);
+  }
+
+  /** The task keeps these assignees for as long as a refresh could still be walking to it. */
+  private void holdAssignees(UUID taskId, Set<UUID> expected) {
+    Awaitility.await("task %s keeps %s".formatted(taskId, expected))
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
         .until(() -> ids(readTask(taskId).getAssignees()), expected::equals);
   }
 
