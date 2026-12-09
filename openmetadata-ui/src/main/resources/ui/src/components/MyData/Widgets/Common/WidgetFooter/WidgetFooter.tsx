@@ -15,7 +15,6 @@ import { Button, Divider } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import './widget-footer.less';
 
 export interface WidgetFooterProps {
   className?: string;
@@ -39,7 +38,11 @@ const WidgetFooter = ({
 
   return (
     <div
-      className={classNames('widget-footer tw:bg-surface', className)}
+      className={classNames(
+        'widget-footer tw:z-1 tw:w-full tw:rounded-b-xl tw:bg-surface tw:p-0',
+        'tw:shadow-[0_0_24px_-8px_var(--tw-shadow-color)] tw:shadow-gray-950/8',
+        className
+      )}
       data-testid="widget-footer">
       {(onMoreClick || moreButtonLink) && (
         <>
