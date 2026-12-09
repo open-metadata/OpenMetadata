@@ -146,6 +146,7 @@ import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.Import
 import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.ReferenceLookup;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval;
 import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval.Writer;
 import org.openmetadata.service.glossary.GlossaryTermPropertyRules;
 import org.openmetadata.service.glossary.GlossaryTermPropertyViews;
@@ -2969,6 +2970,20 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       propertyGuard.setEffectiveProperties(List.of(answer));
     }
     return answer;
+  }
+
+  /**
+   * Whether the change stored on {@code term} only takes away values of properties the term no
+   * longer has, as the removal after a definition change writes it.
+   */
+  public boolean onlyLostUndeclaredValues(GlossaryTerm term, ChangeDescription change) {
+    GlossaryTerm scoped = JsonUtils.deepCopy(term, GlossaryTerm.class);
+    propertyGuard.setEffectiveProperties(List.of(scoped));
+    Set<String> declared =
+        listOrEmpty(scoped.getEffectiveProperties()).stream()
+            .map(effective -> effective.getProperty().getName())
+            .collect(Collectors.toSet());
+    return GlossaryTermPropertyRemoval.removesOnlyUndeclared(change, declared);
   }
 
   private void fetchAndSetEffectiveProperties(List<GlossaryTerm> entities, Fields fields) {

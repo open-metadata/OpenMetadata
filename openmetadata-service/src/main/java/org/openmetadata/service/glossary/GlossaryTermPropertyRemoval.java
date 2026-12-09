@@ -1,13 +1,17 @@
 package org.openmetadata.service.glossary;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.EntityUtil;
@@ -46,6 +50,26 @@ public final class GlossaryTermPropertyRemoval {
       stripped = Optional.of(written(next, change, writer));
     }
     return stripped;
+  }
+
+  /**
+   * Whether {@code change} only takes away values of properties the term no longer has, as a
+   * removal writes it. The definition change that caused it is the change a workflow reviews.
+   */
+  public static boolean removesOnlyUndeclared(
+      final ChangeDescription change, final Set<String> declaredNames) {
+    final List<FieldChange> deleted =
+        change == null ? List.of() : listOrEmpty(change.getFieldsDeleted());
+    return change != null
+        && listOrEmpty(change.getFieldsAdded()).isEmpty()
+        && listOrEmpty(change.getFieldsUpdated()).isEmpty()
+        && !deleted.isEmpty()
+        && deleted.stream().allMatch(field -> isUndeclaredValue(field.getName(), declaredNames));
+  }
+
+  private static boolean isUndeclaredValue(final String field, final Set<String> declaredNames) {
+    final String prefix = GlossaryPropertyPatchOperations.VALUES_FIELD + Entity.SEPARATOR;
+    return field.startsWith(prefix) && !declaredNames.contains(field.substring(prefix.length()));
   }
 
   private static GlossaryTerm written(
