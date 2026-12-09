@@ -15,9 +15,11 @@
 package org.openmetadata.service.governance.workflows.elements.triggers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.List;
@@ -25,6 +27,8 @@ import java.util.Set;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.IOParameter;
+import org.flowable.bpmn.model.SignalEventDefinition;
+import org.flowable.bpmn.model.StartEvent;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Event;
@@ -60,5 +64,82 @@ class EventBasedEntityTriggerTest {
     assertTrue(
         callActivity.getInParameters().stream()
             .anyMatch(param -> expected.equals(param.getTarget())));
+  }
+
+  @Test
+  void startingOnInheritedChangesAddsAQueuedStartEventAndPassesTheChange() {
+    BpmnModel model = deploy(definition(true), false);
+
+    List<StartEvent> inherited = startEventsOn(model, inheritedSignal());
+    assertEquals(1, inherited.size());
+    assertTrue(inherited.getFirst().isAsynchronousLeave());
+    assertTrue(passes(model, INHERITED_CHANGE_VARIABLE));
+    assertFalse(startEventsOn(model, ownChangeSignal()).getFirst().isAsynchronousLeave());
+  }
+
+  @Test
+  void withoutTheOptionTheTriggerIsDeployedAsBefore() {
+    BpmnModel model = deploy(definition(false), false);
+
+    assertTrue(startEventsOn(model, inheritedSignal()).isEmpty());
+    assertFalse(passes(model, INHERITED_CHANGE_VARIABLE));
+  }
+
+  @Test
+  void aWorkflowHoldingEditsNeverStartsOnInheritedChanges() {
+    BpmnModel model = deploy(definition(true), true);
+
+    assertTrue(startEventsOn(model, inheritedSignal()).isEmpty());
+    assertFalse(passes(model, INHERITED_CHANGE_VARIABLE));
+  }
+
+  private static EventBasedEntityTriggerDefinition definition(boolean startOnInheritedChanges) {
+    return new EventBasedEntityTriggerDefinition()
+        .withConfig(
+            new Config()
+                .withEntityTypes(Set.of("table"))
+                .withEvents(Set.of(Event.UPDATED))
+                .withStartOnInheritedChanges(startOnInheritedChanges))
+        .withOutput(Set.of("relatedEntity", "updatedBy"));
+  }
+
+  private static BpmnModel deploy(
+      EventBasedEntityTriggerDefinition definition, boolean changeRequestHook) {
+    BpmnModel model = new BpmnModel();
+    new EventBasedEntityTrigger(
+            "MainWorkflow", "MainWorkflowTrigger", definition, changeRequestHook, Set.of())
+        .addToWorkflow(model);
+    return model;
+  }
+
+  private static String inheritedSignal() {
+    return EventBasedEntityTrigger.getInheritedChangeSignalId("table");
+  }
+
+  private static String ownChangeSignal() {
+    return EventBasedEntityTrigger.getEntitySignalId("table", Event.UPDATED.toString());
+  }
+
+  private static List<StartEvent> startEventsOn(BpmnModel model, String signalId) {
+    return model.getMainProcess().findFlowElementsOfType(StartEvent.class).stream()
+        .filter(
+            start ->
+                start.getEventDefinitions().stream()
+                    .anyMatch(
+                        definition ->
+                            definition instanceof SignalEventDefinition signal
+                                && signalId.equals(signal.getSignalRef())))
+        .toList();
+  }
+
+  private static boolean passes(BpmnModel model, String variable) {
+    String namespaced = getNamespacedVariableName(GLOBAL_NAMESPACE, variable);
+    return model
+        .getMainProcess()
+        .findFlowElementsOfType(CallActivity.class)
+        .getFirst()
+        .getInParameters()
+        .stream()
+        .anyMatch(param -> namespaced.equals(param.getTarget()));
   }
 }

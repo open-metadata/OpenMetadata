@@ -26,6 +26,10 @@ public class Workflow {
   // only
   // if its own triggeringBots list contains this bot.
   public static final String CHANGED_BY_BOT_VARIABLE = "changedByBot";
+  // Set only on a run started because a field the entity inherits changed on a parent: the
+  // parent and the fields, as an InheritedChange. The run judges that change instead of the
+  // entity's own stored one, which the parent's edit never touched.
+  public static final String INHERITED_CHANGE_VARIABLE = "inheritedChange";
   public static final String ENTITY_LIST_VARIABLE = "entityList";
   public static final String BATCH_SINK_PROCESSED_VARIABLE = "batchSinkProcessed";
   public static final String TRIGGERING_OBJECT_ID_VARIABLE = "triggeringObjectId";

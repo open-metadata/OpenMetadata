@@ -187,6 +187,58 @@ describe('WorkflowValidationService.buildWorkflowForSave', () => {
     expect(await partialFlagFor('Default')).toBeUndefined();
   });
 
+  it('saves starting on inherited changes chosen on the start node', async () => {
+    const { config } = await savedConfig(
+      [
+        startNode({
+          userModified: true,
+          triggerType: WorkflowType.EVENT_BASED,
+          dataAssets: ['glossaryTerm'],
+          eventType: ['Updated'],
+          startOnInheritedChanges: true,
+        }),
+      ],
+      savedWorkflow({})
+    );
+
+    expect(config.startOnInheritedChanges).toBe(true);
+  });
+
+  it('keeps a saved start on inherited changes when the start node is untouched', async () => {
+    const { config } = await savedConfig(
+      [startNode({})],
+      savedWorkflow({ startOnInheritedChanges: true })
+    );
+
+    expect(config.startOnInheritedChanges).toBe(true);
+  });
+
+  it('writes nothing when the option is off, so existing workflows save unchanged', async () => {
+    const { config } = await savedConfig(
+      [
+        startNode({
+          userModified: true,
+          triggerType: WorkflowType.EVENT_BASED,
+          dataAssets: ['glossaryTerm'],
+          eventType: ['Updated'],
+          startOnInheritedChanges: false,
+        }),
+      ],
+      savedWorkflow({ startOnInheritedChanges: true })
+    );
+
+    expect(config).not.toHaveProperty('startOnInheritedChanges');
+  });
+
+  it('never saves the option on an Enforce workflow', async () => {
+    const { config } = await savedConfig(
+      [startNode({})],
+      savedWorkflow({ approvalMode: 'Enforce', startOnInheritedChanges: true })
+    );
+
+    expect(config).not.toHaveProperty('startOnInheritedChanges');
+  });
+
   it('keeps the triggering bots when the start node is untouched', async () => {
     const { config } = await savedConfig(
       [startNode({})],

@@ -36,6 +36,7 @@ import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Approva
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowRerun;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FreshReadScope;
@@ -58,7 +59,7 @@ public final class DerivedAssigneeRefresh {
   private DerivedAssigneeRefresh() {}
 
   /** Refreshes the open derived tasks about the changed entity and everything under it by FQN. */
-  public static void refreshAfter(final AssigneeSourceChange change) {
+  public static void refreshAfter(final ParentChange change) {
     final TaskRepository repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     // The consumer thread is no request thread, so nothing clears the inheritance caches it reads
     // through; the parent's change must be read as committed.
@@ -81,7 +82,7 @@ public final class DerivedAssigneeRefresh {
   }
 
   private static void refreshQuietly(
-      final TaskRepository repository, final Task stored, final AssigneeSourceChange change) {
+      final TaskRepository repository, final Task stored, final ParentChange change) {
     try {
       refresh(repository, repository.hydrateStoredTask(stored), change);
     } catch (RuntimeException e) {
@@ -97,7 +98,7 @@ public final class DerivedAssigneeRefresh {
    * that supersedes this one, and moving this one as well would notify the new assignees twice.
    */
   private static void refresh(
-      final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
+      final TaskRepository repository, final Task task, final ParentChange change) {
     if (TaskWorkflowLifecycleResolver.isEntityEventWorkflowStrictly(
         task.getWorkflowDefinitionId())) {
       ApprovalStepRuntime.read(task.getId())

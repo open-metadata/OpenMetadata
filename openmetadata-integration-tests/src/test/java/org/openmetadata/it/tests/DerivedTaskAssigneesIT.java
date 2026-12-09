@@ -14,6 +14,8 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,6 +28,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -456,6 +461,231 @@ public class DerivedTaskAssigneesIT {
         table.getFullyQualifiedName(), review.getId(), Set.of(expectedOwner.getId()));
   }
 
+  @Test
+  void glossaryDomainAdded_startsTheTermWorkflowThatStartsOnInheritedChanges(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "joins_domain", List.of(), List.of());
+    WorkflowDefinition workflow =
+        deployReview(
+            ns,
+            ReviewSpec.onInheritedChanges(
+                Entity.GLOSSARY_TERM,
+                term.getFullyQualifiedName(),
+                REVIEWERS_RULE,
+                List.of(Entity.FIELD_DOMAINS),
+                true));
+
+    addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "finance"));
+
+    awaitReviewTask(
+        term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
+  }
+
+  @Test
+  void glossaryDomainAdded_startsNothingWhenTheWorkflowLeavesTheOptionOff(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "option_off", List.of(), List.of());
+    WorkflowDefinition workflow =
+        deployReview(
+            ns,
+            ReviewSpec.onInheritedChanges(
+                Entity.GLOSSARY_TERM,
+                term.getFullyQualifiedName(),
+                REVIEWERS_RULE,
+                List.of(Entity.FIELD_DOMAINS),
+                false));
+
+    addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "off"));
+
+    holdNoReviewTask(term.getFullyQualifiedName(), workflow.getId());
+  }
+
+  @Test
+  void glossaryDomainAdded_leavesATermWithADomainOfItsOwn(TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "own_domain", List.of(), List.of());
+    addDomain(Entity.GLOSSARY_TERM, term.getId(), createDomain(ns, "own"));
+    WorkflowDefinition workflow =
+        deployReview(
+            ns,
+            ReviewSpec.onInheritedChanges(
+                Entity.GLOSSARY_TERM,
+                term.getFullyQualifiedName(),
+                REVIEWERS_RULE,
+                List.of(Entity.FIELD_DOMAINS),
+                true));
+
+    addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "parent"));
+
+    holdNoReviewTask(term.getFullyQualifiedName(), workflow.getId());
+  }
+
+  @Test
+  void databaseOwnerChange_startsTableWorkflowsUnlessASchemaOwnsItsTables(TestNamespace ns)
+      throws Exception {
+    Hierarchy inheriting = createHierarchy(ns, shared().USER1, null);
+    DatabaseSchema ownedSchema =
+        DatabaseSchemaTestFactory.create(
+            inheriting.database().getFullyQualifiedName(), ns.shortPrefix("owning_schema"));
+    replaceOwners(
+        SdkClients.adminClient(), Entity.DATABASE_SCHEMA, ownedSchema.getId(), shared().USER3);
+    Table ownedTable = TableTestFactory.createSimple(ns, ownedSchema.getFullyQualifiedName());
+    WorkflowDefinition inheritingReview = deployOwnersOnInheritedChanges(ns, inheriting.table());
+    WorkflowDefinition ownedReview = deployOwnersOnInheritedChanges(ns, ownedTable);
+
+    replaceOwners(
+        SdkClients.adminClient(), Entity.DATABASE, inheriting.database().getId(), shared().USER2);
+
+    awaitReviewTask(
+        inheriting.table().getFullyQualifiedName(),
+        inheritingReview.getId(),
+        Set.of(shared().USER2.getId()));
+    holdNoReviewTask(ownedTable.getFullyQualifiedName(), ownedReview.getId());
+  }
+
+  @Test
+  void databaseOwnerChange_replacesAnOpenTableReviewWithoutAlsoMovingIt(TestNamespace ns)
+      throws Exception {
+    Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
+    WorkflowDefinition review =
+        deployReview(
+            ns,
+            ReviewSpec.onInheritedChanges(
+                Entity.TABLE,
+                hierarchy.table().getFullyQualifiedName(),
+                OWNERS_RULE,
+                List.of("description", Entity.FIELD_OWNERS),
+                true));
+    patch(
+        SdkClients.adminClient(),
+        Entity.TABLE,
+        hierarchy.table().getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"reviewed edit\"}]");
+    Task first =
+        awaitReviewTask(
+            hierarchy.table().getFullyQualifiedName(),
+            review.getId(),
+            Set.of(shared().USER1.getId()));
+
+    replaceOwners(
+        SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
+
+    Task replacing =
+        awaitReviewTask(
+            hierarchy.table().getFullyQualifiedName(),
+            review.getId(),
+            Set.of(shared().USER2.getId()));
+    assertNotEquals(first.getId(), replacing.getId());
+    Awaitility.await("the replaced review is closed with the assignees it had")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(first.getId()).getStatus() != TaskEntityStatus.Open);
+    assertEquals(Set.of(shared().USER1.getId()), ids(readTask(first.getId()).getAssignees()));
+  }
+
+  @Test
+  void inheritedFieldsDeclaredAreTheOnesRepositoriesInherit(TestNamespace ns) throws Exception {
+    Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
+    Domain domain = createDomain(ns, "declared");
+    addDomain(Entity.DATABASE, hierarchy.database().getId(), domain);
+    Glossary glossary = createGlossary(ns, shared().USER2);
+    replaceOwners(SdkClients.adminClient(), Entity.GLOSSARY, glossary.getId(), shared().USER3);
+    addDomain(Entity.GLOSSARY, glossary.getId(), domain);
+    GlossaryTerm term = createTerm(glossary, null, "declared", List.of(), List.of());
+
+    Table table =
+        SdkClients.adminClient()
+            .tables()
+            .get(hierarchy.table().getId().toString(), "owners,domains");
+    GlossaryTerm readTerm =
+        SdkClients.adminClient()
+            .glossaryTerms()
+            .get(term.getId().toString(), "owners,domains,reviewers");
+
+    assertInheritedThrough(
+        Entity.TABLE, List.of(Entity.DATABASE_SCHEMA), table.getOwners(), Entity.FIELD_OWNERS);
+    assertInheritedThrough(
+        Entity.TABLE, List.of(Entity.DATABASE_SCHEMA), table.getDomains(), Entity.FIELD_DOMAINS);
+    assertInheritedThrough(
+        Entity.GLOSSARY_TERM, List.of(Entity.GLOSSARY), readTerm.getOwners(), Entity.FIELD_OWNERS);
+    assertInheritedThrough(
+        Entity.GLOSSARY_TERM,
+        List.of(Entity.GLOSSARY),
+        readTerm.getDomains(),
+        Entity.FIELD_DOMAINS);
+    assertInheritedThrough(
+        Entity.GLOSSARY_TERM,
+        List.of(Entity.GLOSSARY),
+        readTerm.getReviewers(),
+        Entity.FIELD_REVIEWERS);
+  }
+
+  // The read shows the field inherited, and the declaration lists it for the parent it comes from.
+  private static void assertInheritedThrough(
+      String childType, List<String> parentTypes, List<EntityReference> read, String field) {
+    assertFalse(read == null || read.isEmpty(), "%s inherits %s".formatted(childType, field));
+    assertTrue(read.stream().allMatch(reference -> Boolean.TRUE.equals(reference.getInherited())));
+    assertTrue(
+        parentTypes.stream()
+            .anyMatch(
+                parentType ->
+                    InheritedFields.inheritedFrom(childType, parentType).contains(field)));
+  }
+
+  private WorkflowDefinition deployOwnersOnInheritedChanges(TestNamespace ns, Table table)
+      throws Exception {
+    return deployReview(
+        ns,
+        ReviewSpec.onInheritedChanges(
+            Entity.TABLE,
+            table.getFullyQualifiedName(),
+            OWNERS_RULE,
+            List.of(Entity.FIELD_OWNERS),
+            true));
+  }
+
+  private Domain createDomain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix("domain_" + name))
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("Domain children inherit"));
+  }
+
+  private void addDomain(String entityType, UUID id, Domain domain) throws Exception {
+    patch(
+        SdkClients.adminClient(),
+        entityType,
+        id,
+        "[{\"op\":\"add\",\"path\":\"/domains\",\"value\":[{\"id\":\"%s\",\"type\":\"domain\"}]}]"
+            .formatted(domain.getId()));
+  }
+
+  private void holdNoReviewTask(String aboutFqn, UUID workflowId) {
+    Map<String, String> filters =
+        Map.of(
+            "limit",
+            "100",
+            "status",
+            TaskEntityStatus.Open.value(),
+            "aboutEntity",
+            aboutFqn,
+            "fields",
+            "about");
+    Awaitility.await("no review on %s".formatted(aboutFqn))
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
+        .until(
+            () ->
+                SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
+                    .noneMatch(task -> workflowId.equals(task.getWorkflowDefinitionId())));
+  }
+
   private record Hierarchy(
       DatabaseService service, Database database, DatabaseSchema schema, Table table) {}
 
@@ -562,9 +792,36 @@ public class DerivedTaskAssigneesIT {
     return deployReview(ns, Entity.GLOSSARY_TERM, termFqn, REVIEWERS_RULE, 2);
   }
 
+  /** The review a test deploys, scoped to one entity by FQN. */
+  private record ReviewSpec(
+      String entityType,
+      String fqn,
+      String assigneeRule,
+      int threshold,
+      String approvalMode,
+      List<String> include,
+      boolean startOnInheritedChanges) {
+
+    static ReviewSpec heldDescription(
+        String entityType, String fqn, String assigneeRule, int threshold) {
+      return new ReviewSpec(
+          entityType, fqn, assigneeRule, threshold, "Enforce", List.of("description"), false);
+    }
+
+    static ReviewSpec onInheritedChanges(
+        String entityType, String fqn, String assigneeRule, List<String> include, boolean on) {
+      return new ReviewSpec(entityType, fqn, assigneeRule, 1, "Default", include, on);
+    }
+  }
+
   private WorkflowDefinition deployReview(
       TestNamespace ns, String entityType, String fqn, String assigneeRule, int threshold)
       throws Exception {
+    return deployReview(
+        ns, ReviewSpec.heldDescription(entityType, fqn, assigneeRule, threshold));
+  }
+
+  private WorkflowDefinition deployReview(TestNamespace ns, ReviewSpec spec) throws Exception {
     String name = "Wf" + ns.shortPrefix("review" + UUID.randomUUID().toString().substring(0, 8));
     String json =
         """
@@ -576,11 +833,12 @@ public class DerivedTaskAssigneesIT {
           "trigger": {
             "type": "eventBasedEntity",
             "config": {
-              "approvalMode": "Enforce",
+              "approvalMode": "%s",
               "entityTypes": ["%s"],
               "events": ["Updated"],
               "exclude": [],
-              "include": ["description"],
+              "include": %s,
+              "startOnInheritedChanges": %s,
               "filter": %s
             },
             "output": ["relatedEntity", "updatedBy"]
@@ -612,11 +870,14 @@ public class DerivedTaskAssigneesIT {
         """
             .formatted(
                 name,
-                entityType,
-                ChangeRequestITSupport.filterScopedTo(entityType, fqn),
-                assigneeRule,
-                threshold,
-                threshold);
+                spec.approvalMode(),
+                spec.entityType(),
+                JsonUtils.pojoToJson(spec.include()),
+                spec.startOnInheritedChanges(),
+                ChangeRequestITSupport.filterScopedTo(spec.entityType(), spec.fqn()),
+                spec.assigneeRule(),
+                spec.threshold(),
+                spec.threshold());
     WorkflowDefinition workflow =
         ns.trackRoot(
             Entity.WORKFLOW_DEFINITION,

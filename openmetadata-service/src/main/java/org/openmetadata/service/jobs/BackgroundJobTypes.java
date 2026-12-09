@@ -14,6 +14,7 @@ public final class BackgroundJobTypes {
   public static final String ONTOLOGY_PACK_INSTALL = "ONTOLOGY_PACK_INSTALL";
   public static final String CONTEXT_MEMORY_EXTRACTION = "CONTEXT_MEMORY_EXTRACTION";
   public static final String MEMORY_GLOSSARY_DERIVATION = "MEMORY_GLOSSARY_DERIVATION";
+  public static final String INHERITED_CHANGE_FAN_OUT = "INHERITED_CHANGE_FAN_OUT";
 
   private BackgroundJobTypes() {}
 }

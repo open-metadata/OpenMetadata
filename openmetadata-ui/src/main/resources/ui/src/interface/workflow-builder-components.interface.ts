@@ -48,6 +48,7 @@ export interface NodeConfig {
   batchSize?: number;
   approvalMode?: ApprovalMode;
   triggeringBots?: string[];
+  startOnInheritedChanges?: boolean;
   autoAssignOwners?: boolean;
 }
 

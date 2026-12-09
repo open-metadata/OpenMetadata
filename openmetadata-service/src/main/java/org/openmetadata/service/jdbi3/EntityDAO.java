@@ -336,6 +336,48 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     return listIdFqnByPrefixHashNonDeleted(getTableName(), getNameHashColumn(), prefixPattern);
   }
 
+  /**
+   * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
+   * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
+   * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   */
+  default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    List<EntityIdFqnPair> page = List.of();
+    if (getNameHashColumn().equals("fqnHash")) {
+      page =
+          listIdFqnByPrefixHashAfter(
+              getTableName(),
+              getNameHashColumn(),
+              FullyQualifiedName.buildHash(scopeFqn) + ".%",
+              afterHash == null ? "" : afterHash,
+              limit);
+    }
+    return page;
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("afterHash") String afterHash,
+      @Bind("limit") int limit);
+
   final class EntityIdFqnPair {
     public final UUID id;
     public final String fqn;

@@ -16,6 +16,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.userTask;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.STAGE_INSTANCE_STATE_ID_VARIABLE;
@@ -1393,7 +1394,10 @@ public class CreateTask implements TaskListener {
               .toList();
       double base =
           ApprovalCycle.baseVersion(
-              TriggeringChange.baseVersion(current, triggeringVersion),
+              TriggeringChange.baseVersion(
+                  current,
+                  triggeringVersion,
+                  variables.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE)),
               carriedApprovalBases(ownRange, priorStarts),
               () -> ApprovalCycleHistory.previousVersion(current));
       CycleChanges changes = history.changesSince(current, base);

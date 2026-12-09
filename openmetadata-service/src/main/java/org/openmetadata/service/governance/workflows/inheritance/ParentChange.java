@@ -11,12 +11,14 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.tasks;
+package org.openmetadata.service.governance.workflows.inheritance;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -30,46 +32,84 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 
 /**
- * A change to where an entity's open tasks, and those of everything under it, take their assignees
- * from: its own owners or reviewers, or the parent it inherits them from. Read from its change
- * event: the entity, the version the change produced, and whether its author starts workflows (a
- * bot starts only those that list it in {@code triggeringBot}). A new source that is an FQN ancestor
- * of the tasks it feeds is added by naming its field in {@link #ASSIGNEE_SOURCE_FIELDS}.
+ * A change to an entity that the entities under it see: its owners, reviewers, domains or other
+ * fields they inherit, or a move to another parent. Read once from its change event - the entity,
+ * the version the change produced, the fields it names and whether its author starts workflows (a
+ * bot starts only those that list it in {@code triggeringBots}) - and handed to each listener: the
+ * refresh of open tasks' assignees and the start of children's workflows on inherited changes.
  */
 @Slf4j
-public record AssigneeSourceChange(
-    String entityType, String entityFqn, Double version, Author author) {
+public record ParentChange(
+    String entityType,
+    UUID entityId,
+    String entityFqn,
+    Double version,
+    Set<String> fields,
+    String updatedBy,
+    Author author) {
 
+  // Fields open tasks take their assignees from, directly or through the parent they inherit from.
   private static final Set<String> ASSIGNEE_SOURCE_FIELDS =
       Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS, Entity.FIELD_PARENT, Entity.GLOSSARY);
+  // A move changes what the moved entity's children inherit, whichever fields those are.
+  private static final Set<String> MOVE_FIELDS = Set.of(Entity.FIELD_PARENT, Entity.GLOSSARY);
 
   /** Who made the change, as far as which workflows it starts. */
   public record Author(boolean startsWorkflows, String triggeringBot) {
     public static final Author PERSON = new Author(true, null);
   }
 
-  /** The change the event records, or empty when it changes no field assignees come from. */
-  public static Optional<AssigneeSourceChange> of(final ChangeEvent event, final Author author) {
+  /** The change the event records, or empty when nothing under the entity can see it. */
+  public static Optional<ParentChange> of(final ChangeEvent event, final Author author) {
     final boolean updated =
         EventType.ENTITY_UPDATED.equals(event.getEventType())
             && !Entity.TASK.equals(event.getEntityType())
             && event.getEntityFullyQualifiedName() != null;
-    final ChangeDescription change = updated ? changeOf(event) : null;
-    final boolean relevant =
-        change != null
-            && Stream.of(
-                    change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
-                .flatMap(fields -> listOrEmpty(fields).stream())
-                .map(FieldChange::getName)
-                .anyMatch(ASSIGNEE_SOURCE_FIELDS::contains);
-    return relevant
+    final Set<String> fields = updated ? namedFields(changeOf(event)) : Set.of();
+    final boolean seenBelow =
+        fields.stream()
+            .anyMatch(
+                field ->
+                    ASSIGNEE_SOURCE_FIELDS.contains(field)
+                        || InheritedFields.inheritable().contains(field));
+    return seenBelow
         ? Optional.of(
-            new AssigneeSourceChange(
+            new ParentChange(
                 event.getEntityType(),
+                event.getEntityId(),
                 event.getEntityFullyQualifiedName(),
                 event.getCurrentVersion(),
+                fields,
+                event.getUserName(),
                 author))
         : Optional.empty();
+  }
+
+  /** Whether it changes where open tasks under the entity take their assignees from. */
+  public boolean changesAssigneeSources() {
+    return fields.stream().anyMatch(ASSIGNEE_SOURCE_FIELDS::contains);
+  }
+
+  /**
+   * The fields it changes for what the entity's children inherit: the inheritable fields it names,
+   * or, for a move, every field children inherit from an entity of this type.
+   */
+  public Set<String> inheritedFields() {
+    final boolean moved = fields.stream().anyMatch(MOVE_FIELDS::contains);
+    return moved
+        ? InheritedFields.inheritableFrom(entityType)
+        : fields.stream()
+            .filter(InheritedFields.inheritable()::contains)
+            .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static Set<String> namedFields(final ChangeDescription change) {
+    return change == null
+        ? Set.of()
+        : Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+            .flatMap(changes -> listOrEmpty(changes).stream())
+            .map(FieldChange::getName)
+            .collect(Collectors.toUnmodifiableSet());
   }
 
   /**

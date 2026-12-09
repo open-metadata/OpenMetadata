@@ -1,9 +1,10 @@
-# Derived task assignees follow the entity's owners and reviewers, including inherited ones
+# Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`, `AssigneeSourceChangeTest`
+- **Guard:** `DerivedTaskAssigneesIT`, `InheritedChangeWorkflowIT`, `DerivedAssigneesTest`,
+  `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
 - **Related:** customer request to refresh approvals when glossary reviewers change; amends
   ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters (open steps' thresholds are
   recomputed when their assignees change)
@@ -24,7 +25,7 @@ have left.
    — by anyone, bots included — the governance change-event consumer looks at every open task
    about that entity or anything under it by FQN, after the change event is recorded. These are
    the fields children inherit their assignees through; a new source that is an FQN ancestor of
-   the tasks it feeds is added by naming its field in `AssigneeSourceChange`. The change event must
+   the tasks it feeds is added by naming its field in `ParentChange`. The change event must
    name the field: a CSV batch import records its versions without field changes today, so an
    imported change does not reach these tasks until the import records its changes the way an
    update does.
@@ -65,6 +66,39 @@ have left.
    holding the derived list. A failure is logged and never fails the change event.
 6. The parent's change is not part of a child task's approval preview: the preview and its
    rejection undo only the child's own versions.
+
+7. **Workflows can start on inherited changes (opt-in).** An `eventBasedEntity` trigger in Default
+   approval mode may set `startOnInheritedChanges`. Off, which is the default, the workflow is
+   deployed and runs exactly as before. On, a change to a field an entity inherits from a parent
+   starts the workflow for that entity, judged as if the entity had changed the field: include,
+   exclude, the filter and every node read the entity with its inherited values.
+   - **One read of the event.** `ParentChange` reads the change event once and hands it to the
+     assignee refresh and to the fan-out; each is isolated from the other and from the event.
+   - **Which fields, which children.** Repositories apply inheritance in code, so
+     `InheritedFields` declares it once (child type → parent type → fields), guarded by an
+     integration test against real reads. A change reaches the types that inherit a changed field
+     directly or through the entities between them; a move reaches every field the children
+     inherit. Only inheritance along the FQN is reached; inheritance through links or
+     relationships (a test case from its table, a data product from its domain) is not.
+   - **What a child sees.** A run carries an `InheritedChange` (parent and fields, small by
+     design) instead of a version. `TriggeringChange` judges it in place of the entity's stored
+     change: a field counts only while the child still takes it from that parent — references
+     filled while empty must be the parent's, all marked inherited; merged fields (reviewers,
+     tags) always count; plain values must equal the parent's. A child, or an entity between,
+     with a value of its own is not started. Such a run reviews none of the child's own edits, so
+     a rejection rolls back nothing of the child.
+   - **Scale.** Children are walked as durable background jobs, one page of 500 each, by the
+     name-hash index. A page only queues each child's run (the inherited start event leaves
+     asynchronously, so the engine's job executor filters and runs it) and then queues the next
+     page; no page waits on a run or an approval it opens. While the engine has more than 2,000
+     runs queued, the next page waits ten seconds, so the load stays at the executor's pace. A
+     lost server loses at most one page's progress, which is queued again.
+   - **Bots.** As for an entity's own change: a change by a bot no workflow lists, or by workflow
+     automation, starts nothing; a listed bot reaches only the types a workflow listing it
+     targets, and each workflow's filter checks its own list.
+   - **No double notification.** `WorkflowRerun` judges an open task about a child with the same
+     inherited change its trigger will, so the refresh leaves a task its workflow restarts to the
+     new run. An Enforce review never starts from an event and keeps being re-assigned.
 
 ## Consequences
 

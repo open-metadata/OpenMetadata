@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.Include;
@@ -54,6 +55,7 @@ public final class GovernanceApprovalRegistry {
   private static final String APPROVAL_MODE = "approvalMode";
   private static final String ENFORCE_MODE = "Enforce";
   private static final String TRIGGERING_BOTS = "triggeringBots";
+  private static final String START_ON_INHERITED_CHANGES = "startOnInheritedChanges";
 
   // Each server re-reads the stored workflow definitions at most this often, so an ordinary write
   // does not query them. A workflow change made on this server applies at once (invalidate()).
@@ -64,7 +66,8 @@ public final class GovernanceApprovalRegistry {
       long checkedAt,
       Map<String, List<GatingRule>> rulesByEntityType,
       List<String> enforcedEntityTypes,
-      TriggeringBotUsers triggeringBotUsers) {}
+      TriggeringBotUsers triggeringBotUsers,
+      Set<String> inheritedChangeEntityTypes) {}
 
   /**
    * The users of the bots that workflows starting from change events list in {@code triggeringBots},
@@ -157,6 +160,36 @@ public final class GovernanceApprovalRegistry {
     return bots;
   }
 
+  /**
+   * Entity types some active workflow starts on when a field they inherit changes on a parent. When
+   * the workflows cannot be read, none: an inherited change then starts nothing, as before the
+   * option existed.
+   */
+  public static Set<String> inheritedChangeEntityTypes() {
+    Set<String> entityTypes = Set.of();
+    if (Entity.getCollectionDAO() != null) {
+      try {
+        entityTypes = currentSnapshot().inheritedChangeEntityTypes();
+      } catch (RuntimeException e) {
+        LOG.error(
+            "[ApprovalGate] Could not resolve the workflows that start on inherited changes", e);
+      }
+    }
+    return entityTypes;
+  }
+
+  /**
+   * Whether the workflow also starts for an entity when a field it inherits changes on a parent:
+   * a workflow that starts from change events, with {@code startOnInheritedChanges} on.
+   */
+  public static boolean startsOnInheritedChanges(WorkflowDefinition definition) {
+    return startsFromChangeEvents(definition)
+        && JsonUtils.valueToTree(definition.getTrigger())
+            .path("config")
+            .path(START_ON_INHERITED_CHANGES)
+            .asBoolean(false);
+  }
+
   public static void invalidate() {
     SNAPSHOT.set(null);
   }
@@ -194,7 +227,8 @@ public final class GovernanceApprovalRegistry {
                   now,
                   snapshot.rulesByEntityType(),
                   snapshot.enforcedEntityTypes(),
-                  snapshot.triggeringBotUsers())
+                  snapshot.triggeringBotUsers(),
+                  snapshot.inheritedChangeEntityTypes())
               : compute(epoch, now);
       SNAPSHOT.set(snapshot);
     }
@@ -215,7 +249,20 @@ public final class GovernanceApprovalRegistry {
         now,
         rulesOf(definitions),
         enforcedEntityTypesOf(definitions),
-        triggeringBotUsersOf(definitions));
+        triggeringBotUsersOf(definitions),
+        inheritedChangeEntityTypesOf(definitions));
+  }
+
+  // Entity types an active workflow that starts from change events also starts on when a field
+  // they inherit changes on a parent.
+  private static Set<String> inheritedChangeEntityTypesOf(List<WorkflowDefinition> definitions) {
+    return definitions.stream()
+        .filter(GovernanceApprovalRegistry::startsOnInheritedChanges)
+        .flatMap(
+            definition ->
+                targetEntityTypes(JsonUtils.valueToTree(definition.getTrigger()).path("config"))
+                    .stream())
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private static TriggeringBotUsers triggeringBotUsersOf(List<WorkflowDefinition> definitions) {

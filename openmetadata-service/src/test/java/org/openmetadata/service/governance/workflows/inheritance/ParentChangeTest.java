@@ -11,13 +11,15 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.tasks;
+package org.openmetadata.service.governance.workflows.inheritance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -28,7 +30,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
-class AssigneeSourceChangeTest {
+class ParentChangeTest {
   private static final EntityReference ALICE = user("alice");
   private static final EntityReference BOB = user("bob");
 
@@ -47,13 +49,12 @@ class AssigneeSourceChangeTest {
             new ChangeDescription()
                 .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))));
 
-    AssigneeSourceChange change =
-        AssigneeSourceChange.of(owners, AssigneeSourceChange.Author.PERSON).orElseThrow();
+    ParentChange change = ParentChange.of(owners, ParentChange.Author.PERSON).orElseThrow();
 
     assertEquals("service.db", change.entityFqn());
     assertEquals(Entity.DATABASE, change.entityType());
     assertEquals(0.3, change.version());
-    assertTrue(AssigneeSourceChange.of(reviewers, AssigneeSourceChange.Author.PERSON).isPresent());
+    assertTrue(ParentChange.of(reviewers, ParentChange.Author.PERSON).isPresent());
   }
 
   @Test
@@ -64,7 +65,36 @@ class AssigneeSourceChangeTest {
             new ChangeDescription()
                 .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_PARENT))));
 
-    assertTrue(AssigneeSourceChange.of(moved, AssigneeSourceChange.Author.PERSON).isPresent());
+    assertTrue(ParentChange.of(moved, ParentChange.Author.PERSON).isPresent());
+  }
+
+  @Test
+  void aDomainChangeIsSeenBelowButMovesNoAssignees() {
+    ChangeEvent domains =
+        ownersEvent(
+            List.of(),
+            new ChangeDescription()
+                .withFieldsAdded(List.of(new FieldChange().withName(Entity.FIELD_DOMAINS))));
+
+    ParentChange change = ParentChange.of(domains, ParentChange.Author.PERSON).orElseThrow();
+
+    assertFalse(change.changesAssigneeSources());
+    assertEquals(Set.of(Entity.FIELD_DOMAINS), change.inheritedFields());
+  }
+
+  @Test
+  void aMoveChangesEveryFieldTheChildrenInherit() {
+    ChangeEvent moved =
+        ownersEvent(
+                List.of(),
+                new ChangeDescription()
+                    .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_PARENT))))
+            .withEntityType(Entity.GLOSSARY_TERM);
+
+    ParentChange change = ParentChange.of(moved, ParentChange.Author.PERSON).orElseThrow();
+
+    assertTrue(change.changesAssigneeSources());
+    assertEquals(InheritedFields.inheritableFrom(Entity.GLOSSARY_TERM), change.inheritedFields());
   }
 
   @Test
@@ -76,18 +106,16 @@ class AssigneeSourceChangeTest {
         new ChangeDescription().withFieldsAdded(List.of(ownersField(null, List.of(BOB))));
 
     assertTrue(
-        AssigneeSourceChange.of(
-                ownersEvent(List.of(), description), AssigneeSourceChange.Author.PERSON)
-            .isEmpty());
+        ParentChange.of(ownersEvent(List.of(), description), ParentChange.Author.PERSON).isEmpty());
     assertTrue(
-        AssigneeSourceChange.of(
+        ParentChange.of(
                 ownersEvent(List.of(), owners).withEventType(EventType.ENTITY_CREATED),
-                AssigneeSourceChange.Author.PERSON)
+                ParentChange.Author.PERSON)
             .isEmpty());
     assertTrue(
-        AssigneeSourceChange.of(
+        ParentChange.of(
                 ownersEvent(List.of(), owners).withEntityType(Entity.TASK),
-                AssigneeSourceChange.Author.PERSON)
+                ParentChange.Author.PERSON)
             .isEmpty());
   }
 

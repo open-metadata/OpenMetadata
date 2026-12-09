@@ -6,6 +6,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQU
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_WORKFLOW_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
@@ -174,9 +175,23 @@ public class EventBasedEntityTrigger implements TriggerInterface {
     for (String entityType : entityTypes) {
       for (String signalId :
           signalIdsFor(mainWorkflowName, entityType, triggerDefinition, changeRequestHook)) {
-        addStartEvent(workflowTriggerId, entityType, signalId);
+        addStartEvent(workflowTriggerId, entityType, signalId, false);
+      }
+      if (startsOnInheritedChanges(triggerDefinition, changeRequestHook)) {
+        // Children reached by one parent change are started in pages, so each start only queues
+        // the run: the engine's job executor filters and runs it, and no page waits on a run.
+        addStartEvent(workflowTriggerId, entityType, getInheritedChangeSignalId(entityType), true);
       }
     }
+  }
+
+  // Only a workflow that starts from change events can start on an inherited one; one holding
+  // edits for approval starts from change requests alone.
+  private static boolean startsOnInheritedChanges(
+      EventBasedEntityTriggerDefinition triggerDefinition, boolean changeRequestHook) {
+    return !changeRequestHook
+        && triggerDefinition.getConfig() != null
+        && Boolean.TRUE.equals(triggerDefinition.getConfig().getStartOnInheritedChanges());
   }
 
   // A hook workflow reviews change requests only; it never starts from persisted change events,
@@ -193,7 +208,8 @@ public class EventBasedEntityTrigger implements TriggerInterface {
             .toList();
   }
 
-  private void addStartEvent(String workflowTriggerId, String entityType, String signalId) {
+  private void addStartEvent(
+      String workflowTriggerId, String entityType, String signalId, boolean queued) {
     Signal signal = new SignalBuilder().id(signalId).build();
     SignalEventDefinition signalEventDefinition = new SignalEventDefinition();
     signalEventDefinition.setSignalRef(signal.getId());
@@ -202,6 +218,7 @@ public class EventBasedEntityTrigger implements TriggerInterface {
             workflowTriggerId, String.format("%s-%s-%s", entityType, signalId, "start"));
     StartEvent startEvent = new StartEventBuilder().id(startEventId).build();
     startEvent.getEventDefinitions().add(signalEventDefinition);
+    startEvent.setAsynchronousLeave(queued);
     this.startEvents.add(startEvent);
     this.signals.add(signal);
   }
@@ -257,6 +274,9 @@ public class EventBasedEntityTrigger implements TriggerInterface {
     }
     if (!triggerOutputs.contains(CHANGED_BY_BOT_VARIABLE)) {
       inputParameters.add(passThrough(CHANGED_BY_BOT_VARIABLE));
+    }
+    if (startsOnInheritedChanges(triggerDefinition, changeRequestHook)) {
+      inputParameters.add(passThrough(INHERITED_CHANGE_VARIABLE));
     }
 
     // Dynamically add any additional outputs declared in trigger - Eg updatedBy in
@@ -339,6 +359,14 @@ public class EventBasedEntityTrigger implements TriggerInterface {
     parameter.setSource(getNamespacedVariableName(GLOBAL_NAMESPACE, variable));
     parameter.setTarget(getNamespacedVariableName(GLOBAL_NAMESPACE, variable));
     return parameter;
+  }
+
+  /**
+   * Id of the signal that starts the trigger for an entity of {@code entityType} when a field it
+   * inherits changed on a parent; only a trigger with {@code startOnInheritedChanges} listens.
+   */
+  public static String getInheritedChangeSignalId(String entityType) {
+    return getEntitySignalId(entityType, "InheritedUpdated");
   }
 
   /** Id of the signal a change event of {@code entityType} sends to start the trigger. */

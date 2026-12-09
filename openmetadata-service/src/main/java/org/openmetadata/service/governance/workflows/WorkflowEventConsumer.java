@@ -41,9 +41,10 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
-import org.openmetadata.service.tasks.AssigneeSourceChange;
 import org.openmetadata.service.tasks.DerivedAssigneeRefresh;
 import org.openmetadata.service.util.Registry;
 
@@ -152,7 +153,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
     }
 
     Author author = authorOf(event);
-    refreshDerivedAssignees(event, author);
+    handleParentChange(event, author);
 
     if (author == Author.OTHER_BOT) {
       LOG.debug(
@@ -200,27 +201,59 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
   }
 
   /**
-   * An entity's owners or reviewers changed, by anyone, a bot included: the open tasks whose
-   * assignees were derived from it or from what it passes down are derived again. A failure is
-   * logged and never holds back the workflows this event starts.
+   * A change the entities under this one see - owners, reviewers, inherited fields or a move - by
+   * anyone, a bot included: open tasks whose assignees were derived from it are derived again, and
+   * the workflows that start on inherited changes are started for the entities that inherit it.
+   * A failure is logged and never holds back the workflows this event starts.
    * ADR:2026-12-09-derived-task-assignees-follow-the-entity
    */
-  private static void refreshDerivedAssignees(ChangeEvent event, Author author) {
+  private static void handleParentChange(ChangeEvent event, Author author) {
     try {
-      AssigneeSourceChange.of(
+      ParentChange.of(
               event,
-              new AssigneeSourceChange.Author(
+              new ParentChange.Author(
                   author != Author.OTHER_BOT,
                   author == Author.TRIGGERING_BOT ? event.getUserName() : null))
-          .ifPresent(DerivedAssigneeRefresh::refreshAfter);
+          .ifPresent(
+              change -> {
+                refreshDerivedAssignees(change);
+                startInheritedChangeWorkflows(change);
+              });
     } catch (RuntimeException e) {
-      // Isolation boundary: reading the change and refreshing only re-derive assignees; whatever
-      // they fail on must not fail the event, which would hold back every workflow trigger behind
-      // it.
+      // Isolation boundary: reading what the children see must not fail the event, which would
+      // hold back every workflow trigger behind it.
       LOG.error(
-          "Could not refresh the task assignees derived from {} {}",
+          "Could not read the change {} {} makes for the entities under it",
           event.getEntityType(),
           event.getEntityFullyQualifiedName(),
+          e);
+    }
+  }
+
+  // Each listener is isolated from the other and from the event: a failed refresh still starts the
+  // children's workflows, and neither fails the event.
+  private static void refreshDerivedAssignees(ParentChange change) {
+    if (change.changesAssigneeSources()) {
+      try {
+        DerivedAssigneeRefresh.refreshAfter(change);
+      } catch (RuntimeException e) {
+        LOG.error(
+            "Could not refresh the task assignees derived from {} {}",
+            change.entityType(),
+            change.entityFqn(),
+            e);
+      }
+    }
+  }
+
+  private static void startInheritedChangeWorkflows(ParentChange change) {
+    try {
+      InheritedChangeFanOut.startFor(change);
+    } catch (RuntimeException e) {
+      LOG.error(
+          "Could not start the workflows of the entities under {} {}",
+          change.entityType(),
+          change.entityFqn(),
           e);
     }
   }

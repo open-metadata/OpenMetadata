@@ -1,0 +1,182 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.governance.workflows.inheritance;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.jobs.BackgroundJob;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.EntityDAO.EntityIdFqnPair;
+import org.openmetadata.service.jobs.BackgroundJobException;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.JobHandler;
+import org.openmetadata.service.util.FullyQualifiedName;
+
+/**
+ * Starts the workflows of the entities under a changed parent that inherit the changed fields,
+ * for workflows with {@code startOnInheritedChanges} on. Runs as durable background jobs, one page
+ * of entities each: a job queues the page's runs, then queues the job for the next page, so a
+ * parent with a hundred thousand children never holds a thread, a lost server loses at most one
+ * page's progress, and the change-event consumer is never held up.
+ * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+ */
+@Slf4j
+public class InheritedChangeFanOut implements JobHandler {
+  static final int PAGE_SIZE = 500;
+  // While the engine still has this many runs queued, the next page waits, so a large parent's
+  // children start at the pace the job executor drains them rather than as one burst.
+  static final long MAX_QUEUED_RUNS = 2_000;
+  static final long BACKOFF_MILLIS = 10_000;
+
+  /** One entity type under the parent and the fields it can inherit from it. */
+  public record Scope(String entityType, List<String> fields) {}
+
+  /** A page to start: the parent, the types left to walk, and where the current type stopped. */
+  public record Args(
+      String parentType,
+      UUID parentId,
+      String parentFqn,
+      List<Scope> scopes,
+      String afterHash,
+      String updatedBy,
+      String triggeringBot) {}
+
+  /** Queues the first page when some workflow starts on what the change makes children inherit. */
+  public static void startFor(final ParentChange change) {
+    if (change.author().startsWorkflows()) {
+      final List<Scope> scopes = scopesFor(change);
+      if (!scopes.isEmpty()) {
+        enqueue(
+            new Args(
+                change.entityType(),
+                change.entityId(),
+                change.entityFqn(),
+                scopes,
+                null,
+                change.updatedBy(),
+                change.author().triggeringBot()),
+            null);
+      }
+    }
+  }
+
+  // Types a workflow starts on for inherited changes, that inherit a changed field and, for a bot's
+  // change, that a workflow listing the bot targets.
+  static List<Scope> scopesFor(final ParentChange change) {
+    final Set<String> startingTypes = GovernanceApprovalRegistry.inheritedChangeEntityTypes();
+    final String bot = change.author().triggeringBot();
+    return InheritedFields.reachableFrom(change.entityType(), change.inheritedFields())
+        .entrySet()
+        .stream()
+        .filter(reached -> startingTypes.contains(reached.getKey()))
+        .filter(
+            reached ->
+                bot == null || GovernanceApprovalRegistry.isTriggeringBotOf(reached.getKey(), bot))
+        .map(reached -> new Scope(reached.getKey(), reached.getValue().stream().sorted().toList()))
+        .sorted(Comparator.comparing(Scope::entityType))
+        .toList();
+  }
+
+  @Override
+  public void runJob(final BackgroundJob job) throws BackgroundJobException {
+    final Args args = JsonUtils.convertValue(job.getJobArgs(), Args.class);
+    final Scope scope = args.scopes().getFirst();
+    final List<EntityIdFqnPair> page =
+        Entity.getEntityRepository(scope.entityType())
+            .getDao()
+            .listDescendantsAfter(args.parentFqn(), args.afterHash(), PAGE_SIZE);
+    final InheritedChange change =
+        new InheritedChange(args.parentType(), args.parentId(), scope.fields());
+    final InheritedChangeDispatcher.Author author =
+        new InheritedChangeDispatcher.Author(args.updatedBy(), args.triggeringBot());
+    page.forEach(child -> startQuietly(scope.entityType(), child, change, author));
+    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
+  }
+
+  /**
+   * The page after this one: the rest of the current type while the page was full, then the next
+   * type from its start; none once every type is walked.
+   */
+  static Optional<Args> next(final Args args, final List<EntityIdFqnPair> page) {
+    Optional<Args> next = Optional.empty();
+    if (page.size() == PAGE_SIZE) {
+      next =
+          Optional.of(
+              withPosition(args, args.scopes(), FullyQualifiedName.buildHash(page.getLast().fqn)));
+    } else if (args.scopes().size() > 1) {
+      next = Optional.of(withPosition(args, args.scopes().subList(1, args.scopes().size()), null));
+    }
+    return next;
+  }
+
+  private static Args withPosition(
+      final Args args, final List<Scope> scopes, final String afterHash) {
+    return new Args(
+        args.parentType(),
+        args.parentId(),
+        args.parentFqn(),
+        List.copyOf(scopes),
+        afterHash,
+        args.updatedBy(),
+        args.triggeringBot());
+  }
+
+  private static void startQuietly(
+      final String entityType,
+      final EntityIdFqnPair child,
+      final InheritedChange change,
+      final InheritedChangeDispatcher.Author author) {
+    try {
+      InheritedChangeDispatcher.start(entityType, child.id, child.fqn, change, author);
+    } catch (RuntimeException e) {
+      // Isolation boundary: one entity that cannot be started must not stop the rest of the page.
+      LOG.warn(
+          "Could not start the workflows of {} {} on an inherited change: {}",
+          entityType,
+          child.fqn,
+          e.getMessage(),
+          e);
+    }
+  }
+
+  // Null runs the page as soon as a worker is free.
+  private static Long nextRunAt() {
+    final long queued =
+        WorkflowHandler.getInstance().getManagementService().createJobQuery().count();
+    return queued > MAX_QUEUED_RUNS ? System.currentTimeMillis() + BACKOFF_MILLIS : null;
+  }
+
+  private static void enqueue(final Args args, final Long runAt) {
+    Entity.getJobDAO()
+        .insertJob(
+            BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT,
+            new InheritedChangeFanOut(),
+            JsonUtils.pojoToJson(args),
+            args.updatedBy() != null ? args.updatedBy() : WorkflowEventConsumer.GOVERNANCE_BOT,
+            runAt);
+  }
+
+  @Override
+  public boolean sendStatusToWebSocket() {
+    return false;
+  }
+}
