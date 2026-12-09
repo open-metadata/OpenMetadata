@@ -1,0 +1,46 @@
+# The server draws lineage from an AI application's knowledge bases
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-09 (initial)
+- **Deciders:** Aydin Geeringh
+- **Guard:** `AIApplicationKnowledgeBaseLineageIT`
+- **Related:** [#40168](https://github.com/open-metadata/OpenMetadata/issues/40168), ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage, ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
+
+## Context
+
+An AI application lists its `knowledgeBases`: the vector indexes and document stores it retrieves
+from, such as a Pinecone namespace catalogued as a table or a container of source documents. The
+server stored that list only inside the application's JSON, so the lineage graph never showed what
+an application answers from. Users drew those edges by hand, and a hand-drawn edge stays when its
+knowledge base leaves the list.
+
+## Decision
+
+The server keeps one lineage edge from every knowledge base an application lists into the
+application, following the pattern of ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage.
+
+- **Source.** The edges carry the `KnowledgeBaseLineage` source, so the server removes only its own
+  edges when a knowledge base leaves the list.
+- **When.** An application's edges are reconciled after it is created (single or bulk) and after
+  every update, whether or not the update changed the list. The reconcile reads the stored
+  application, adds the missing edges, then reads it again and removes its own edges from knowledge
+  bases it no longer lists, so the last of two racing saves decides the edges.
+- **Other writers.** An existing edge between the knowledge base and the application with any other
+  source is neither replaced nor removed.
+- **Any entity type.** A knowledge base may be any entity the lineage graph holds. A reference to an
+  entity that does not exist is skipped with a warning, and the other knowledge bases still get
+  their edges.
+- **Data sources.** `dataSources` lists what an application can reach, not what its answers are
+  built from, so it draws no edges.
+- **Authorization.** The edges follow the application's own list, which the application write
+  already authorized, so the server writes them without a separate lineage permission check.
+- **Ordering.** The edges are written after the application's transaction commits, each as its own
+  lineage write, because a lineage write takes its guard locks first in its own transaction. The
+  application save and its edges are therefore not atomic.
+
+## Consequences
+
+Every client that writes an application gets the edges, and a re-save with unchanged knowledge bases
+writes nothing. Each update costs a few reads to reconcile. Reconciling on every update means an
+application saved before this change, or one whose edge write failed, gets its edges at its next
+save of any kind, so no migration backfills them.
