@@ -22,11 +22,12 @@ import {
 } from '@openmetadata/ui-core-components';
 import { WeeklyEmailPreferences } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { map } from 'lodash';
+import { has, map } from 'lodash';
 import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
 import {
+  ALL_EXECUTIONS_KEY,
   EXECUTION_FILTER_RANGE,
   MenuOptions,
 } from '../../../constants/execution.constants';
@@ -91,9 +92,9 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   const isListView = view === PIPELINE_EXECUTION_TABS.LIST_VIEW;
   const searchValue = filters.search ?? '';
   const statusKey = (
-    filters.taskStatus && filters.taskStatus in MenuOptions
+    filters.taskStatus && has(MenuOptions, filters.taskStatus)
       ? filters.taskStatus
-      : 'all'
+      : ALL_EXECUTIONS_KEY
   ) as keyof typeof MenuOptions;
   const status = MenuOptions[statusKey];
   const isStatusFiltered = status !== MenuOptions.all;
@@ -175,7 +176,9 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
 
   const handleMenuClick = useCallback(
     (key: Key) => {
-      setFilters({ taskStatus: key === 'all' ? null : String(key) });
+      setFilters({
+        taskStatus: key === ALL_EXECUTIONS_KEY ? null : String(key),
+      });
       resetPaging();
     },
     [setFilters, resetPaging]
@@ -236,17 +239,29 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   );
 
   useEffect(() => {
-    // A filter reset moves the page before the URL cursor follows it, and the
-    // first page never carries a cursor.
-    const isCursorSettled =
-      Number(pagingCursor.currentPage) === currentPage &&
-      (currentPage > INITIAL_PAGING_VALUE || !pagingCursor.cursorValue);
-    if (!isListView || !isCursorSettled) {
+    // A filter reset moves the page before the URL cursor follows it, the first
+    // page never carries a cursor, and a later page cannot be read without one.
+    const isUrlOnPage = Number(pagingCursor.currentPage) === currentPage;
+    const isLaterPage = currentPage > INITIAL_PAGING_VALUE;
+    const hasCursor = Boolean(pagingCursor.cursorValue);
+    if (!isListView || !isUrlOnPage) {
+      return;
+    }
+    if (isLaterPage && !hasCursor) {
+      resetPaging();
+
       return;
     }
 
-    return loadExecutions(readListPage);
-  }, [isListView, pagingCursor, currentPage, loadExecutions, readListPage]);
+    return isLaterPage === hasCursor ? loadExecutions(readListPage) : undefined;
+  }, [
+    isListView,
+    pagingCursor,
+    currentPage,
+    loadExecutions,
+    readListPage,
+    resetPaging,
+  ]);
 
   useEffect(() => {
     if (isListView) {

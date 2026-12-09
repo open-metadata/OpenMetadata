@@ -244,6 +244,36 @@ describe('Test Execution Component', () => {
     expect(getPipelineStatus).not.toHaveBeenCalled();
   });
 
+  it('Should go back to the first page when a later page has no cursor', () => {
+    mockPaging(3, { currentPage: '3' });
+
+    render(<ExecutionsTab {...mockProps} />);
+
+    expect(getPipelineStatus).not.toHaveBeenCalled();
+    expect(mockHandlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
+  });
+
+  it('Should ignore a URL status that is not a menu option', async () => {
+    mockUrlFilters = { taskStatus: 'constructor' };
+
+    render(<ExecutionsTab {...mockProps} />);
+
+    await waitFor(() =>
+      expect(getPipelineStatus).toHaveBeenCalledWith(
+        'pipelineFQN',
+        pageQuery(),
+        expect.any(AbortSignal)
+      )
+    );
+
+    expect(screen.getByTestId('status-button')).toHaveTextContent(
+      'label.status'
+    );
+  });
+
   it('Should wait for the URL to drop the cursor on the first page', () => {
     mockPaging(1, {
       cursorType: CursorType.BEFORE,
