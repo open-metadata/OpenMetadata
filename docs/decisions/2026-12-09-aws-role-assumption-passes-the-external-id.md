@@ -13,11 +13,14 @@ A cross-account IAM role can require an external ID in its trust policy.
 ## Decision
 
 `AWSBaseConfig.assumeRoleExternalId` is optional and requires a nonblank `assumeRoleArn`.
+Null and empty ARNs select source credentials. A whitespace-only ARN is invalid.
 The shared AWS credentials provider passes a nonblank ID to regional STS and uses the SDK's cache
 for the assumed session. If STS denies the request, credential resolution fails.
 
 Each Bedrock client owns its credentials provider. Closing the provider releases the SDK session
-cache and its STS client. Bedrock uses `collate-bedrock` as its fallback role session name.
+cache and its STS client. Collate's deployment configuration defaults to `collate-bedrock`, which
+is also the Bedrock fallback for a null or blank session name. OpenMetadata configuration that
+omits the session name uses the `AWSBaseConfig` schema default, `OpenMetadataSession`.
 
 ## Consequences
 

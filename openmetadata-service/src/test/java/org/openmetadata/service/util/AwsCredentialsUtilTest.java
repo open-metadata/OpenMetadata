@@ -220,7 +220,7 @@ class AwsCredentialsUtilTest {
     final AWSBaseConfig config =
         new AWSBaseConfig()
             .withEnabled(true)
-            .withAssumeRoleArn(" ")
+            .withAssumeRoleArn("")
             .withAssumeRoleExternalId("customer-external-id");
 
     final var error =
@@ -229,6 +229,18 @@ class AwsCredentialsUtilTest {
             () -> AwsCredentialsUtil.buildCredentialsProvider(config));
 
     assertTrue(error.getMessage().contains("assumeRoleExternalId requires assumeRoleArn"));
+  }
+
+  @Test
+  void rejectsWhitespaceOnlyRoleInsteadOfUsingSourceCredentials() {
+    final AWSBaseConfig config = new AWSBaseConfig().withEnabled(true).withAssumeRoleArn(" ");
+
+    final var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> AwsCredentialsUtil.buildCredentialsProvider(config));
+
+    assertTrue(error.getMessage().contains("assumeRoleArn must be a nonblank IAM role ARN"));
   }
 
   private static AssumeRoleResponse assumedRoleResponse() {

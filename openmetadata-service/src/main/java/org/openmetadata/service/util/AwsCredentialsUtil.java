@@ -67,7 +67,11 @@ public class AwsCredentialsUtil {
 
   private static AwsCredentialsProvider buildCredentialsProvider(
       AWSBaseConfig config, String defaultSessionName) {
-    final boolean assumeRole = StringUtils.isNotBlank(config.getAssumeRoleArn());
+    final String roleArn = config.getAssumeRoleArn();
+    final boolean assumeRole = StringUtils.isNotEmpty(roleArn);
+    if (assumeRole && roleArn.isBlank()) {
+      throw new IllegalArgumentException("assumeRoleArn must be a nonblank IAM role ARN");
+    }
     if (!assumeRole && StringUtils.isNotBlank(config.getAssumeRoleExternalId())) {
       throw new IllegalArgumentException("assumeRoleExternalId requires assumeRoleArn");
     }
