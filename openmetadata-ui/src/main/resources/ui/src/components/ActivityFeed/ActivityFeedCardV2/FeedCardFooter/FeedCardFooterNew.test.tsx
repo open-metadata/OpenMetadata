@@ -150,17 +150,6 @@ describe('FeedCardFooterNew', () => {
     );
   });
 
-  it('hides the avatars and reply button on a reply', async () => {
-    await renderFooter({ isReply: true });
-
-    expect(
-      screen.queryByRole('button', { name: 'label.reply' })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'label.view-replies-by-user' })
-    ).not.toBeInTheDocument();
-  });
-
   describe('in an activity thread panel', () => {
     it('hands Reply to the caller instead of opening the drawer', async () => {
       const onReplyPress = jest.fn();

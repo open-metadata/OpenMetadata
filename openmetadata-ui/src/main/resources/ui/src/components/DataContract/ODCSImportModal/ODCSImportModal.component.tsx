@@ -1328,6 +1328,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
       onOpenChange={(open) => !open && handleReset()}>
       <Modal>
         <Dialog
+          aria-label={getModalTitle(isODCSFormat, t)}
           data-testid="import-contract-modal"
           showCloseButton={!isLoading}
           width={getDialogWidth(yamlContent, Boolean(odcsReport))}

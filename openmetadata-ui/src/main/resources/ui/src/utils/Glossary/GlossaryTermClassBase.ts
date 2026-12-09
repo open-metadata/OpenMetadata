@@ -63,7 +63,6 @@ class GlossaryTermClassBase {
       key: EntityTabs.DATA_OBSERVABILITY,
       children: createElement(LazyDataQualityDashboard, {
         isGovernanceView: true,
-        className: 'data-quality-governance-tab-wrapper',
         hiddenFilters: ['glossaryTerms'],
         initialFilters: props.glossaryTerm.fullyQualifiedName
           ? { glossaryTerms: [props.glossaryTerm.fullyQualifiedName] }

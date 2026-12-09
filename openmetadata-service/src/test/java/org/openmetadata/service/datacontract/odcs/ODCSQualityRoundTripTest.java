@@ -48,7 +48,7 @@ class ODCSQualityRoundTripTest {
     ((ObjectNode) source.at("/schema/0")).withArray("quality").add(rule);
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
     DataContract contract = imported(source);
-    JsonNode exported = exporter.export(contract, version).requireValid();
+    JsonNode exported = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     JsonNode actual = declaration(exported, version, "/schema/0/quality/0");
     assertEquals("OK", actual.path("mustBe").asText());
     assertTrue(actual.path("mustBe").isTextual());
@@ -61,7 +61,8 @@ class ODCSQualityRoundTripTest {
     ((ObjectNode) source.at("/schema/0/properties/0"))
         .withArray("quality")
         .add(sql("column_response", "SELECT result FROM ${table}").put("mustNotBe", "ERROR"));
-    JsonNode document = exporter.export(imported(source), version).requireValid();
+    JsonNode document =
+        exporter.export(imported(source), version, ODCSExportContext.EMPTY).requireValid();
     assertEquals(
         "ERROR",
         declaration(document, version, "/schema/0/properties/0/quality/0")
@@ -82,7 +83,8 @@ class ODCSQualityRoundTripTest {
     ObjectNode rule = sql("item_response", "SELECT 'OK'").put("mustBe", "OK");
     column.putObject("items").put("logicalType", "string").withArray("quality").add(rule);
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
-    JsonNode exported = exporter.export(imported(source), version).requireValid();
+    JsonNode exported =
+        exporter.export(imported(source), version, ODCSExportContext.EMPTY).requireValid();
     assertEquals(rule, declaration(exported, version, "/schema/0/properties/0/items/quality/0"));
   }
 
@@ -101,7 +103,7 @@ class ODCSQualityRoundTripTest {
         .put("mustBe", 0);
     DataContract contract = imported(source);
     assertEquals("\"customer.id\"", contract.getOdcsQualityRules().getFirst().getColumn());
-    JsonNode exported = exporter.export(contract, version).requireValid();
+    JsonNode exported = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     if (version.startsWith("v2")) {
       assertEquals(1, exported.at("/dataset/0/columns").size());
       assertEquals("\"customer.id\"", exported.at("/dataset/0/quality/0/column").asText());
@@ -122,12 +124,12 @@ class ODCSQualityRoundTripTest {
     List<ODCSQualityRule> current = new ArrayList<>(contract.getOdcsQualityRules());
     Collections.reverse(current);
     contract.setOdcsQualityRules(current);
-    JsonNode exported = exporter.export(contract, "v3.1.0").requireValid();
+    JsonNode exported = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals("second", exported.at("/schema/0/quality/0/mustBe").asText());
     assertEquals("first", exported.at("/schema/0/quality/1/mustBe").asText());
     current.getFirst().setMustBe(7.0);
     contract.setOdcsQualityRules(List.of(current.getFirst()));
-    exported = exporter.export(contract, "v3.1.0").requireValid();
+    exported = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals(1, exported.at("/schema/0/quality").size());
     assertEquals(7, exported.at("/schema/0/quality/0/mustBe").asInt());
     assertFalse(exported.toString().contains("SELECT 'first'"));
@@ -149,7 +151,8 @@ class ODCSQualityRoundTripTest {
             source);
     contract.getEntity().setName("renamed_orders");
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           "OK",
           declaration(document, version, "/schema/0/quality/0").path("mustBe").asText(),
@@ -157,7 +160,8 @@ class ODCSQualityRoundTripTest {
     }
     contract.setOdcsQualityRules(List.of());
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertTrue(
           document
               .at(version.startsWith("v2") ? "/dataset/0/quality" : "/schema/0/quality")
@@ -172,7 +176,9 @@ class ODCSQualityRoundTripTest {
     source.putArray("quality");
     DataContract contract = imported(source);
     for (String version : VERSIONS)
-      assertFalse(exporter.export(contract, version).requireValid().has("quality"), version);
+      assertFalse(
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid().has("quality"),
+          version);
   }
 
   @Test
@@ -196,7 +202,8 @@ class ODCSQualityRoundTripTest {
         .put("mustBe", 1);
     DataContract contract = imported(source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertFalse(document.has("quality"), version);
       assertEquals(
           4,
@@ -217,7 +224,8 @@ class ODCSQualityRoundTripTest {
     source
         .withArray("quality")
         .add(sql("response", "SELECT value").put("mustBe", "OK").put("column", "id"));
-    JsonNode document = exporter.export(imported(source), version).requireValid();
+    JsonNode document =
+        exporter.export(imported(source), version, ODCSExportContext.EMPTY).requireValid();
     assertFalse(document.has("quality"));
     JsonNode rule = declaration(document, version, "/schema/0/properties/0/quality/0");
     assertEquals("OK", rule.path("mustBe").asText());
@@ -290,7 +298,8 @@ class ODCSQualityRoundTripTest {
             ODCSImportIssues.discarding(),
             source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertFalse(document.has("quality"));
       assertEquals("OK", declaration(document, version, pointer).path("mustBe").asText(), version);
     }
@@ -302,7 +311,8 @@ class ODCSQualityRoundTripTest {
     ((ObjectNode) source.at("/schema/0"))
         .withArray("quality")
         .add(sql(null, "SELECT '42'").put("mustBe", "42"));
-    JsonNode exported = exporter.export(imported(source), "v3.1.0").requireValid();
+    JsonNode exported =
+        exporter.export(imported(source), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertTrue(exported.at("/schema/0/quality/0/mustBe").isTextual());
   }
 
@@ -328,7 +338,8 @@ class ODCSQualityRoundTripTest {
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
     DataContract contract = imported(source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           1,
           document
@@ -348,7 +359,7 @@ class ODCSQualityRoundTripTest {
         .add(sql("response", "SELECT result").put("mustBe", "OK"));
     DataContract contract = imported(source);
     contract.getOdcsQualityRules().getFirst().setMustBeGreaterThan(5.0);
-    JsonNode document = exporter.export(contract, version).requireValid();
+    JsonNode document = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     JsonNode rule = declaration(document, version, "/schema/0/quality/0");
     assertFalse(rule.has("mustBe"));
     assertEquals(5, rule.path("mustBeGreaterThan").asInt());
@@ -363,7 +374,8 @@ class ODCSQualityRoundTripTest {
     DataContract contract = imported(source);
     assertEquals("orders.live", contract.getOdcsQualityRules().getFirst().getColumn());
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       JsonNode table = document.at(version.startsWith("v2") ? "/dataset/0" : "/schema/0");
       assertEquals(1, table.path("quality").size());
       assertEquals(1, table.path(version.startsWith("v2") ? "columns" : "properties").size());
@@ -388,7 +400,8 @@ class ODCSQualityRoundTripTest {
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
     DataContract contract = imported(source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           1,
           document
@@ -417,7 +430,8 @@ class ODCSQualityRoundTripTest {
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
     DataContract contract = imported(source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           1,
           document
@@ -445,7 +459,8 @@ class ODCSQualityRoundTripTest {
     assertTrue(ODCSPublishedSchema.validate(source).isEmpty());
     DataContract contract = imported(source);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           1,
           document
@@ -458,7 +473,8 @@ class ODCSQualityRoundTripTest {
     contract.getOdcsQualityRules().getFirst().setMustBeBetween(null);
     contract.getOdcsQualityRules().getFirst().setMustBe(7.0);
     for (String version : VERSIONS) {
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       JsonNode actual = declaration(document, version, "/schema/0/quality/0");
       assertEquals(7, actual.path("mustBe").asInt(), version);
       assertFalse(actual.has("mustBeBetween"), version);
@@ -487,7 +503,9 @@ class ODCSQualityRoundTripTest {
     for (String version : VERSIONS) {
       JsonNode arguments =
           declaration(
-                  exporter.export(contract, version).requireValid(), version, "/schema/0/quality/0")
+                  exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid(),
+                  version,
+                  "/schema/0/quality/0")
               .path("arguments");
       assertEquals("external", arguments.path("mustBe").asText(), version);
       assertEquals(JSON.readTree("[1,2]"), arguments.path("mustBeBetween"), version);
@@ -516,7 +534,7 @@ class ODCSQualityRoundTripTest {
       for (String version : List.of("v3.0.0", "v3.0.1", "v3.0.2")) {
         JsonNode properties =
             exporter
-                .export(contract, version)
+                .export(contract, version, ODCSExportContext.EMPTY)
                 .requireValid()
                 .at("/schema/0/quality/0/customProperties");
         assertEquals(id == null ? 1 : 2, properties.size());
@@ -533,7 +551,10 @@ class ODCSQualityRoundTripTest {
     DataContract contract = imported(source);
     for (String version : List.of("v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0")) {
       JsonNode property =
-          exporter.export(contract, version).requireValid().at("/schema/0/properties/0");
+          exporter
+              .export(contract, version, ODCSExportContext.EMPTY)
+              .requireValid()
+              .at("/schema/0/properties/0");
       assertEquals(
           List.of("v3.1.0", "v3.0.2").contains(version), property.has("physicalName"), version);
     }

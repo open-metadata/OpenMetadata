@@ -180,16 +180,16 @@ class ActivityStreamRepositoryTest {
     ActivityStreamRepository repository = new ActivityStreamRepository(dao);
     when(dao.list(0L, 25)).thenReturn(List.of());
     when(dao.count(0L)).thenReturn(0);
-    when(dao.deleteOlderThan(100L)).thenReturn(3);
+    when(dao.deleteOlderThan(100L, 500)).thenReturn(3);
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       assertEquals(List.of(), repository.list(0L, 25));
       assertEquals(0, repository.count(0L));
-      assertEquals(3, repository.deleteOlderThan(100L));
+      assertEquals(3, repository.deleteOlderThan(100L, 500));
 
       verify(dao).list(0L, 25);
       verify(dao).count(0L);
-      verify(dao).deleteOlderThan(100L);
+      verify(dao).deleteOlderThan(100L, 500);
       entityMock.verify(Entity::getConversationRepository, never());
     }
   }

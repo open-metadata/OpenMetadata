@@ -116,7 +116,11 @@ const TitleBreadcrumb: FunctionComponent<TitleBreadcrumbProps> = ({
               <li
                 className="d-flex items-center breadcrumb-item"
                 data-testid="breadcrumb-link"
-                key={link.name}>
+                // Names repeat (a database and its schema both called
+                // `default`) and can be empty; a crumb's level is its identity
+                // and crumbs never reorder.
+                // eslint-disable-next-line react/no-array-index-key
+                key={`${index}-${link.name}`}>
                 {link.imgSrc ? (
                   <img alt="" className="inline h-5 m-r-xs" src={link.imgSrc} />
                 ) : null}

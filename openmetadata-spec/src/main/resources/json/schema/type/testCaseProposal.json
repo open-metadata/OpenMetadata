@@ -1,0 +1,24 @@
+{
+  "$id": "https://open-metadata.org/schema/type/testCaseProposal.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TestCaseProposal",
+  "description": "The suggested value of a TestCase suggestion: the test case to create, the statement that lists the records it counts, and where it comes from. Approving the suggestion creates the test case with those values and nothing else.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.TestCaseProposal",
+  "properties": {
+    "testCase": {
+      "description": "The test case to create, in the shape a request to create a test case takes.",
+      "$ref": "../api/tests/createTestCase.json"
+    },
+    "inspectionQuery": {
+      "description": "The statement that lists the keys of the records the test counts, for a person to read. It is stored on the test case as it is, and no test runner executes it.",
+      "$ref": "basic.json#/definitions/sqlQuery"
+    },
+    "generatedBy": {
+      "description": "Where the test comes from. It carries the identity of the check, the table bindings it was built from and the digest of its content.",
+      "$ref": "../tests/testCase.json#/definitions/generatedBy"
+    }
+  },
+  "required": ["testCase", "inspectionQuery", "generatedBy"],
+  "additionalProperties": false
+}

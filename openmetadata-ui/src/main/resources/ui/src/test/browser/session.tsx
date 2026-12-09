@@ -25,20 +25,23 @@ export const closeToasts = () =>
  * Mounts the app with the real toast host (AppContainer mounts it outside the
  * router), so a save's toast shows.
  */
+export const withToasts = (
+  options: RenderAppOptions = {}
+): RenderAppOptions => ({
+  ...options,
+  wrap: (app) => (
+    <>
+      <ToastProvider />
+      {options.wrap ? options.wrap(app) : app}
+    </>
+  ),
+});
+
 export const renderWithToasts = (
   url: string,
   user?: User,
   options: RenderAppOptions = {}
-) =>
-  renderApp(url, user, {
-    ...options,
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {options.wrap ? options.wrap(app) : app}
-      </>
-    ),
-  });
+) => renderApp(url, user, withToasts(options));
 
 export const closeToastsAfterEach = () => afterEach(closeToasts);
 

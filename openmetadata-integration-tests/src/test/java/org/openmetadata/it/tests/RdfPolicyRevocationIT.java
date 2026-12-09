@@ -41,6 +41,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 
 /**
@@ -303,6 +304,7 @@ public class RdfPolicyRevocationIT extends McpTestBase {
             .withAppId(appId)
             .withAppName(RDF_INDEX_APP)
             .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true))
             .withTimestamp(now)
             .withStartTime(now)
             .withExtension(STATUS);

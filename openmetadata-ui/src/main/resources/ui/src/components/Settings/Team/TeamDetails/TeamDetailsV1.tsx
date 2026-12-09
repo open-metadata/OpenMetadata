@@ -116,7 +116,6 @@ import {
 } from './TeamDetailsV1.interface';
 import { getTabs } from './TeamDetailsV1.utils';
 import TeamHierarchy from './TeamHierarchy';
-import './teams.less';
 import TeamsHeadingLabel from './TeamsHeaderSection/TeamsHeadingLabel.component';
 import TeamsInfo from './TeamsHeaderSection/TeamsInfo.component';
 import { UserTab } from './UserTab/UserTab.component';
@@ -1223,9 +1222,9 @@ const TeamDetailsV1 = ({
 
   const tabsChildrenRender = useCallback(
     (key: TeamsPageTab) => (
-      <Grid className="layout-row layout-grid teams-tabs-content-container">
+      <Grid className="layout-row layout-grid teams-tabs-content-container tw:w-full">
         <Grid.Item
-          className="layout-column teams-scroll-component"
+          className="layout-column teams-scroll-component no-scrollbar tw:max-h-[calc(100vh-120px)] tw:w-full tw:overflow-y-scroll tw:px-5 tw:py-2"
           span={previewAsset ? 18 : 24}>
           {isFetchingAdvancedDetails ? <Loader /> : getTabChildren(key)}
         </Grid.Item>
@@ -1333,7 +1332,7 @@ const TeamDetailsV1 = ({
   }
 
   return (
-    <div className="teams-layout">
+    <div className="teams-layout tw:-my-3">
       <Box
         className="h-full"
         data-testid="team-details-container"

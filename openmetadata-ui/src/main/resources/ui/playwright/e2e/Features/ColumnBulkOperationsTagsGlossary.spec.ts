@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -199,78 +200,86 @@ test.describe('Column Bulk Operations - Tags & Glossary Select in Drawer', () =>
     return drawer;
   };
 
-  test('should select a classification tag from the dropdown inside the drawer', async ({
-    page,
-  }) => {
-    const drawer = await openEditDrawer(page);
-    const tagsField = drawer.getByTestId('tags-field');
+  test(
+    'should select a classification tag from the dropdown inside the drawer',
+    migratedTo.browser(
+      'src/test/browser/glossary/ColumnBulkOperationsTagsGlossary.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const drawer = await openEditDrawer(page);
+      const tagsField = drawer.getByTestId('tags-field');
 
-    await test.step('Open the tags dropdown and search', async () => {
-      const tagInput = tagsField
-        .getByTestId('tag-selector')
-        .locator('input')
-        .first();
-      await tagInput.click();
+      await test.step('Open the tags dropdown and search', async () => {
+        const tagInput = tagsField
+          .getByTestId('tag-selector')
+          .locator('input')
+          .first();
+        await tagInput.click();
 
-      const searchRes = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/search/query') &&
-          r.url().includes('index=tag')
-      );
-      await tagInput.fill('Sensitive');
-      await searchRes;
-    });
+        const searchRes = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/search/query') &&
+            r.url().includes('index=tag')
+        );
+        await tagInput.fill('Sensitive');
+        await searchRes;
+      });
 
-    await test.step('Option renders above the drawer', async () => {
-      // The core listbox is a react-aria popover nested in the drawer's modal,
-      // so it portals to the body yet stays interactive above the drawer.
-      await expect(
-        page.getByTestId(`tag-${CLASSIFICATION_TAG_FQN}`)
-      ).toBeVisible();
-    });
+      await test.step('Option renders above the drawer', async () => {
+        // The core listbox is a react-aria popover nested in the drawer's modal,
+        // so it portals to the body yet stays interactive above the drawer.
+        await expect(
+          page.getByTestId(`tag-${CLASSIFICATION_TAG_FQN}`)
+        ).toBeVisible();
+      });
 
-    await test.step('Clicking the option selects the tag', async () => {
-      await page.getByTestId(`tag-${CLASSIFICATION_TAG_FQN}`).click();
+      await test.step('Clicking the option selects the tag', async () => {
+        await page.getByTestId(`tag-${CLASSIFICATION_TAG_FQN}`).click();
 
-      await expect(
-        tagsField.locator('[data-testid^="selected-tag-"]')
-      ).toHaveCount(1);
-    });
+        await expect(
+          tagsField.locator('[data-testid^="selected-tag-"]')
+        ).toHaveCount(1);
+      });
 
-    await test.step('Close drawer', async () => {
-      await page.keyboard.press('Escape');
-    });
-  });
+      await test.step('Close drawer', async () => {
+        await page.keyboard.press('Escape');
+      });
+    }
+  );
 
-  test('should select a glossary term from the tree dropdown inside the drawer', async ({
-    page,
-  }) => {
-    const drawer = await openEditDrawer(page);
-    const glossaryField = drawer.getByTestId('glossary-terms-field');
-    const termFqn = glossaryTerm.responseData.fullyQualifiedName;
+  test(
+    'should select a glossary term from the tree dropdown inside the drawer',
+    migratedTo.browser(
+      'src/test/browser/glossary/ColumnBulkOperationsTagsGlossary.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const drawer = await openEditDrawer(page);
+      const glossaryField = drawer.getByTestId('glossary-terms-field');
+      const termFqn = glossaryTerm.responseData.fullyQualifiedName;
 
-    await test.step('Open the glossary picker and search', async () => {
-      await openGlossaryPicker(
-        page,
-        glossaryField.getByTestId('glossary-terms-picker')
-      );
-      await searchGlossaryPicker(page, glossaryTerm.randomName);
-    });
+      await test.step('Open the glossary picker and search', async () => {
+        await openGlossaryPicker(
+          page,
+          glossaryField.getByTestId('glossary-terms-picker')
+        );
+        await searchGlossaryPicker(page, glossaryTerm.randomName);
+      });
 
-    await test.step('Term row renders in the picker', async () => {
-      await expect(page.getByTestId(`tree-node-${termFqn}`)).toBeVisible();
-    });
+      await test.step('Term row renders in the picker', async () => {
+        await expect(page.getByTestId(`tree-node-${termFqn}`)).toBeVisible();
+      });
 
-    await test.step('Clicking the term selects it', async () => {
-      await page.getByTestId(`tree-node-${termFqn}`).click();
+      await test.step('Clicking the term selects it', async () => {
+        await page.getByTestId(`tree-node-${termFqn}`).click();
 
-      await expect(
-        glossaryField.getByTestId('glossary-terms-picker')
-      ).toContainText(glossaryTerm.responseData.displayName);
-    });
+        await expect(
+          glossaryField.getByTestId('glossary-terms-picker')
+        ).toContainText(glossaryTerm.responseData.displayName);
+      });
 
-    await test.step('Close drawer', async () => {
-      await page.keyboard.press('Escape');
-    });
-  });
+      await test.step('Close drawer', async () => {
+        await page.keyboard.press('Escape');
+      });
+    }
+  );
 });

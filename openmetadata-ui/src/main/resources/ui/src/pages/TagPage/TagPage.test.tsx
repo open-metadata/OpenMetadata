@@ -11,11 +11,11 @@
  *  limitations under the License.
  */
 
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { EntityTabs } from '../../enums/entity.enum';
 import { useFqn } from '../../hooks/useFqn';
 import { searchQuery } from '../../rest/searchAPI';
-import { getTagByFqn } from '../../rest/tagAPI';
+import { getTagByFqn, patchTag } from '../../rest/tagAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import tagClassBase from '../../utils/TagClassBase';
@@ -49,6 +49,15 @@ const setMockTagPermissions = (
     ...getDerivedPermissionFlags(permissions, false),
   });
 };
+
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
+}));
 
 jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
   useEntityPermissions: (...args: unknown[]) =>
@@ -177,6 +186,11 @@ jest.mock('../../rest/tagAPI', () => ({
   getTagByFqn: jest.fn().mockResolvedValue({
     name: 'NonSensitive',
     fullyQualifiedName: 'PII.NonSensitive',
+  }),
+  patchTag: jest.fn().mockResolvedValue({
+    name: 'NonSensitive',
+    fullyQualifiedName: 'PII.NonSensitive',
+    description: 'Updated',
   }),
 }));
 
@@ -312,6 +326,7 @@ jest.mock(
 );
 
 const mockGenericProvider = jest.fn();
+const mockGenericProviderUpdate = jest.fn();
 
 jest.mock(
   '../../components/Customization/GenericProvider/GenericProvider',
@@ -322,8 +337,12 @@ jest.mock(
 
     return {
       ...actual,
-      GenericProvider: (props: { permissions: unknown }) => {
+      GenericProvider: (props: {
+        permissions: unknown;
+        onUpdate: (tag: unknown) => Promise<void>;
+      }) => {
         mockGenericProvider(props.permissions);
+        mockGenericProviderUpdate.mockImplementation(props.onUpdate);
 
         return actual.GenericProvider(props);
       },
@@ -365,6 +384,27 @@ describe('TagPage', () => {
     expect(header).toContainElement(breadcrumb);
     expect(breadcrumb).toHaveTextContent('label.classification-plural');
     expect(breadcrumb).toHaveTextContent('NonSensitive');
+  });
+
+  it('reloads the feed counts after the tag is updated', async () => {
+    const { getEntityFeedCount } = jest
+      .requireMock('../../hooks/useEntityFeedCounts')
+      .useEntityFeedCounts();
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'PII.NonSensitive' });
+
+    render(<TagPage />);
+
+    await waitFor(() => expect(mockGenericProvider).toHaveBeenCalled());
+    await act(() =>
+      mockGenericProviderUpdate({
+        name: 'NonSensitive',
+        fullyQualifiedName: 'PII.NonSensitive',
+        description: 'Updated',
+      })
+    );
+
+    expect(patchTag).toHaveBeenCalled();
+    expect(getEntityFeedCount).toHaveBeenCalled();
   });
 
   it('should call getTagData and fetchClassificationTagAssets when tagFqn changes', async () => {
@@ -434,18 +474,6 @@ describe('TagPage', () => {
         expect(mockDataQualityDashboard).toHaveBeenCalledWith(
           expect.objectContaining({
             hiddenFilters: expect.arrayContaining(['tags']),
-          })
-        );
-      });
-    });
-
-    it('passes className as data-quality-governance-tab-wrapper to DataQualityDashboard', async () => {
-      render(<TagPage />);
-
-      await waitFor(() => {
-        expect(mockDataQualityDashboard).toHaveBeenCalledWith(
-          expect.objectContaining({
-            className: 'data-quality-governance-tab-wrapper',
           })
         );
       });

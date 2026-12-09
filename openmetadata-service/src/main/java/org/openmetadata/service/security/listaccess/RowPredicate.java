@@ -7,6 +7,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
  * A condition on the rows of one listed entity type. Each leaf reads a row's effective value, with
@@ -67,7 +69,9 @@ public sealed interface RowPredicate {
           ServiceNameAny,
           InResources,
           IsAdminUser,
-          IsBotUser {}
+          IsBotUser,
+          AuditReportVisibleTo,
+          ContextMemoryVisibleTo {}
 
   /** The row has an owner that the condition accepts. */
   sealed interface OwnerMatch extends Cond
@@ -212,6 +216,23 @@ public sealed interface RowPredicate {
 
   /** The target entity is a bot user ({@code isBotUser()}). */
   record IsBotUser() implements Cond {}
+
+  /** Saved audit reports are visible only to admins and their requester ({@code requestedBy.id}). */
+  record AuditReportVisibleTo(UUID requesterId, boolean admin) implements Cond {}
+
+  /** Context memory documents are visible according to shareConfig, statuses, and anchor rules. */
+  record ContextMemoryVisibleTo(
+      SubjectContext subject,
+      List<ContextMemoryStatus> statuses,
+      List<String> pinnedAnchors,
+      Set<String> listingAnchors)
+      implements Cond {
+    public ContextMemoryVisibleTo {
+      statuses = statuses == null ? List.of() : List.copyOf(statuses);
+      pinnedAnchors = pinnedAnchors == null ? List.of() : List.copyOf(pinnedAnchors);
+      listingAnchors = listingAnchors == null ? null : Set.copyOf(listingAnchors);
+    }
+  }
 
   static RowPredicate and(RowPredicate... parts) {
     return and(Arrays.asList(parts));

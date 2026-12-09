@@ -17,6 +17,7 @@ import {
   CUSTOM_PROPERTIES_TYPES,
   FIELD_VALUES_CUSTOM_PROPERTIES,
 } from '../../constant/glossaryImportExport';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
@@ -322,592 +323,643 @@ test.describe('Glossary Bulk Import Export', { tag: '@import-export' }, () => {
     });
   });
 
-  test('Check for Circular Reference in Glossary Import', async ({ page }) => {
-    test.slow();
-    const { apiContext, afterAction } = await getApiContext(page);
-    const circularRefGlossary = new Glossary(`TestCSV-${uuid()}`);
+  test(
+    'Check for Circular Reference in Glossary Import',
+    migratedTo.javaIT('GlossaryResourceIT#importCsv_failsOnlyTheInvalidRows'),
+    async ({ page }) => {
+      test.slow();
+      const { apiContext, afterAction } = await getApiContext(page);
+      const circularRefGlossary = new Glossary(`TestCSV-${uuid()}`);
 
-    try {
-      await test.step('Create glossary for circular reference test', async () => {
-        await circularRefGlossary.create(apiContext);
-      });
+      try {
+        await test.step('Create glossary for circular reference test', async () => {
+          await circularRefGlossary.create(apiContext);
+        });
 
-      await test.step('Import initial glossary terms', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, circularRefGlossary.data.displayName);
+        await test.step('Import initial glossary terms', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(
+            page,
+            circularRefGlossary.data.displayName
+          );
 
-        await selectGlossaryManageItem(page, 'import-button');
+          await selectGlossaryManageItem(page, 'import-button');
 
-        const initialCsvContent = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
+          const initialCsvContent = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
 ,name1,name1,<p>name1</p>,,,,,,user:admin,Approved,,,,
 ,parent,parent,<p>parent</p>,,,,,,user:admin,Approved,,,,
 ${circularRefGlossary.data.name}.parent,child,child,<p>child</p>,,,,,,user:admin,Approved,,,,`;
 
-        const initialCsvBlob = new Blob([initialCsvContent], {
-          type: 'text/csv',
+          const initialCsvBlob = new Blob([initialCsvContent], {
+            type: 'text/csv',
+          });
+          const initialCsvFile = new File(
+            [initialCsvBlob],
+            'initial-terms.csv',
+            {
+              type: 'text/csv',
+            }
+          );
+
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: initialCsvFile.name,
+            mimeType: initialCsvFile.type,
+            buffer: Buffer.from(await initialCsvFile.arrayBuffer()),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+
+          await loader.waitFor({ state: 'hidden' });
+
+          await validateImportStatus(page, {
+            passed: '3',
+            processed: '3',
+            failed: '0',
+          });
+
+          await saveBulkImport(
+            page,
+            'glossaries',
+            `Glossary ${circularRefGlossary.responseData.fullyQualifiedName} details updated successfully`
+          );
         });
-        const initialCsvFile = new File([initialCsvBlob], 'initial-terms.csv', {
-          type: 'text/csv',
-        });
 
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: initialCsvFile.name,
-          mimeType: initialCsvFile.type,
-          buffer: Buffer.from(await initialCsvFile.arrayBuffer()),
-        });
+        await test.step('Import CSV with circular reference and verify error', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(
+            page,
+            circularRefGlossary.data.displayName
+          );
 
-        await startCsvPreviewAndWaitForGrid(page);
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="import-button-description"]');
 
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
-
-        await loader.waitFor({ state: 'hidden' });
-
-        await validateImportStatus(page, {
-          passed: '3',
-          processed: '3',
-          failed: '0',
-        });
-
-        await saveBulkImport(
-          page,
-          'glossaries',
-          `Glossary ${circularRefGlossary.responseData.fullyQualifiedName} details updated successfully`
-        );
-      });
-
-      await test.step('Import CSV with circular reference and verify error', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, circularRefGlossary.data.displayName);
-
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="import-button-description"]');
-
-        const circularCsvContent = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
+          const circularCsvContent = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
 ${circularRefGlossary.data.name}.name1,name1,name1,<p>name1</p>,,,,,,user:admin,Approved,,,,
 ,parent,parent,<p>parent</p>,,,,,,user:admin,Approved,,,,
 ${circularRefGlossary.data.name}.parent,child,child,<p>child</p>,,,,,,user:admin,Approved,,,,`;
 
-        const circularCsvBlob = new Blob([circularCsvContent], {
-          type: 'text/csv',
-        });
-        const circularCsvFile = new File(
-          [circularCsvBlob],
-          'circular-reference.csv',
-          {
+          const circularCsvBlob = new Blob([circularCsvContent], {
             type: 'text/csv',
-          }
-        );
+          });
+          const circularCsvFile = new File(
+            [circularCsvBlob],
+            'circular-reference.csv',
+            {
+              type: 'text/csv',
+            }
+          );
 
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: circularCsvFile.name,
-          mimeType: circularCsvFile.type,
-          buffer: Buffer.from(await circularCsvFile.arrayBuffer()),
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: circularCsvFile.name,
+            mimeType: circularCsvFile.type,
+            buffer: Buffer.from(await circularCsvFile.arrayBuffer()),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+
+          await loader.waitFor({ state: 'hidden' });
+
+          await validateImportStatus(page, {
+            passed: '2',
+            processed: '3',
+            failed: '1',
+          });
+
+          // eslint-disable-next-line om-playwright/no-positional-locator -- glossary grid rows are not keyed by row index
+          const firstRow = page.locator('.rdg-row').first();
+          const errorText = await firstRow
+            .locator('.rdg-cell-details')
+            .textContent();
+
+          expect(errorText).toContain(
+            `Invalid hierarchy: Term '${circularRefGlossary.data.name}.name1' cannot be its own parent`
+          );
         });
-
-        await startCsvPreviewAndWaitForGrid(page);
-
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
-
-        await loader.waitFor({ state: 'hidden' });
-
-        await validateImportStatus(page, {
-          passed: '2',
-          processed: '3',
-          failed: '1',
-        });
-
-        // eslint-disable-next-line om-playwright/no-positional-locator -- glossary grid rows are not keyed by row index
-        const firstRow = page.locator('.rdg-row').first();
-        const errorText = await firstRow
-          .locator('.rdg-cell-details')
-          .textContent();
-
-        expect(errorText).toContain(
-          `Invalid hierarchy: Term '${circularRefGlossary.data.name}.name1' cannot be its own parent`
-        );
-      });
-    } finally {
-      await circularRefGlossary.delete(apiContext);
-      await afterAction();
+      } finally {
+        await circularRefGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // IE-I05: Import validation - missing required fields
-  test('Import validation - missing required fields', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const validationGlossary = new Glossary(`ValidationTest-${uuid()}`);
+  test(
+    'Import validation - missing required fields',
+    migratedTo.javaIT('GlossaryResourceIT#importCsv_failsOnlyTheInvalidRows'),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const validationGlossary = new Glossary(`ValidationTest-${uuid()}`);
 
-    try {
-      await test.step('Create glossary for validation test', async () => {
-        await validationGlossary.create(apiContext);
-      });
+      try {
+        await test.step('Create glossary for validation test', async () => {
+          await validationGlossary.create(apiContext);
+        });
 
-      await test.step('Import CSV with missing required name field', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, validationGlossary.data.displayName);
+        await test.step('Import CSV with missing required name field', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, validationGlossary.data.displayName);
 
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="import-button-description"]');
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="import-button-description"]');
 
-        // CSV with missing name (required field)
-        const missingNameCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
+          // CSV with missing name (required field)
+          const missingNameCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
 ,,,<p>Description without name</p>,,,,,,user:admin,Approved,,,,`;
 
-        const csvBlob = new Blob([missingNameCsv], { type: 'text/csv' });
-        const csvFile = new File([csvBlob], 'missing-name.csv', {
-          type: 'text/csv',
+          const csvBlob = new Blob([missingNameCsv], { type: 'text/csv' });
+          const csvFile = new File([csvBlob], 'missing-name.csv', {
+            type: 'text/csv',
+          });
+
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: csvFile.name,
+            mimeType: csvFile.type,
+            buffer: Buffer.from(await csvFile.arrayBuffer()),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+          await loader.waitFor({ state: 'hidden' });
+
+          // Should show failure due to missing required field
+          await validateImportStatus(page, {
+            passed: '0',
+            processed: '1',
+            failed: '1',
+          });
         });
-
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: csvFile.name,
-          mimeType: csvFile.type,
-          buffer: Buffer.from(await csvFile.arrayBuffer()),
-        });
-
-        await startCsvPreviewAndWaitForGrid(page);
-
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
-        await loader.waitFor({ state: 'hidden' });
-
-        // Should show failure due to missing required field
-        await validateImportStatus(page, {
-          passed: '0',
-          processed: '1',
-          failed: '1',
-        });
-      });
-    } finally {
-      await validationGlossary.delete(apiContext);
-      await afterAction();
+      } finally {
+        await validationGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // IE-I06: Import validation - invalid parent reference
-  test('Import validation - invalid parent reference', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const parentRefGlossary = new Glossary(`ParentRefTest-${uuid()}`);
+  test(
+    'Import validation - invalid parent reference',
+    migratedTo.javaIT('GlossaryResourceIT#importCsv_failsOnlyTheInvalidRows'),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const parentRefGlossary = new Glossary(`ParentRefTest-${uuid()}`);
 
-    try {
-      await test.step('Create glossary for parent ref test', async () => {
-        await parentRefGlossary.create(apiContext);
-      });
+      try {
+        await test.step('Create glossary for parent ref test', async () => {
+          await parentRefGlossary.create(apiContext);
+        });
 
-      await test.step('Import CSV with invalid parent reference', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, parentRefGlossary.data.displayName);
+        await test.step('Import CSV with invalid parent reference', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, parentRefGlossary.data.displayName);
 
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="import-button-description"]');
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="import-button-description"]');
 
-        // CSV with reference to non-existent parent
-        const invalidParentCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
+          // CSV with reference to non-existent parent
+          const invalidParentCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
 ${parentRefGlossary.data.name}.NonExistentParent,childTerm,childTerm,<p>Child with invalid parent</p>,,,,,,user:admin,Approved,,,,`;
 
-        const csvBlob = new Blob([invalidParentCsv], { type: 'text/csv' });
-        const csvFile = new File([csvBlob], 'invalid-parent.csv', {
-          type: 'text/csv',
+          const csvBlob = new Blob([invalidParentCsv], { type: 'text/csv' });
+          const csvFile = new File([csvBlob], 'invalid-parent.csv', {
+            type: 'text/csv',
+          });
+
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: csvFile.name,
+            mimeType: csvFile.type,
+            buffer: Buffer.from(await csvFile.arrayBuffer()),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+          await loader.waitFor({ state: 'hidden' });
+
+          // Should show failure due to invalid parent reference
+          const failedCount = page.getByTestId('failed-count');
+
+          if (await failedCount.isVisible()) {
+            const failedText = await failedCount.textContent();
+
+            expect(parseInt(failedText || '0')).toBeGreaterThan(0);
+          }
         });
-
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: csvFile.name,
-          mimeType: csvFile.type,
-          buffer: Buffer.from(await csvFile.arrayBuffer()),
-        });
-
-        await startCsvPreviewAndWaitForGrid(page);
-
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
-        await loader.waitFor({ state: 'hidden' });
-
-        // Should show failure due to invalid parent reference
-        const failedCount = page.getByTestId('failed-count');
-
-        if (await failedCount.isVisible()) {
-          const failedText = await failedCount.textContent();
-
-          expect(parseInt(failedText || '0')).toBeGreaterThan(0);
-        }
-      });
-    } finally {
-      await parentRefGlossary.delete(apiContext);
-      await afterAction();
+      } finally {
+        await parentRefGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // IE-I08: Import partial success (some pass, some fail)
-  test('Import partial success - some terms pass, some fail', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const partialGlossary = new Glossary(`PartialSuccess-${uuid()}`);
+  test(
+    'Import partial success - some terms pass, some fail',
+    migratedTo.javaIT('GlossaryResourceIT#importCsv_failsOnlyTheInvalidRows'),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const partialGlossary = new Glossary(`PartialSuccess-${uuid()}`);
 
-    try {
-      await test.step('Create glossary for partial success test', async () => {
-        await partialGlossary.create(apiContext);
-      });
+      try {
+        await test.step('Create glossary for partial success test', async () => {
+          await partialGlossary.create(apiContext);
+        });
 
-      await test.step('Import CSV with mixed valid and invalid terms', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, partialGlossary.data.displayName);
+        await test.step('Import CSV with mixed valid and invalid terms', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, partialGlossary.data.displayName);
 
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="import-button-description"]');
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="import-button-description"]');
 
-        // CSV with one valid term and one with circular reference
-        const mixedCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
+          // CSV with one valid term and one with circular reference
+          const mixedCsv = `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension
 ,validTerm,validTerm,<p>This is a valid term</p>,,,,,,user:admin,Approved,,,,
 ${partialGlossary.data.name}.selfRef,selfRef,selfRef,<p>Self-referential term</p>,,,,,,user:admin,Approved,,,,`;
 
-        const csvBlob = new Blob([mixedCsv], { type: 'text/csv' });
-        const csvFile = new File([csvBlob], 'mixed-terms.csv', {
-          type: 'text/csv',
+          const csvBlob = new Blob([mixedCsv], { type: 'text/csv' });
+          const csvFile = new File([csvBlob], 'mixed-terms.csv', {
+            type: 'text/csv',
+          });
+
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: csvFile.name,
+            mimeType: csvFile.type,
+            buffer: Buffer.from(await csvFile.arrayBuffer()),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+          await loader.waitFor({ state: 'hidden' });
+
+          // Should show partial success (some passed, some failed)
+          const passedCount = page.getByTestId('passed-count');
+          const failedCount = page.getByTestId('failed-count');
+
+          if (
+            (await passedCount.isVisible()) &&
+            (await failedCount.isVisible())
+          ) {
+            const passed = await passedCount.textContent();
+
+            // At least one should pass and there should be processing of multiple items
+            expect(parseInt(passed || '0')).toBeGreaterThanOrEqual(1);
+          }
         });
-
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: csvFile.name,
-          mimeType: csvFile.type,
-          buffer: Buffer.from(await csvFile.arrayBuffer()),
-        });
-
-        await startCsvPreviewAndWaitForGrid(page);
-
-        await page.getByRole('button', { name: 'Next' }).click();
-
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
-        await loader.waitFor({ state: 'hidden' });
-
-        // Should show partial success (some passed, some failed)
-        const passedCount = page.getByTestId('passed-count');
-        const failedCount = page.getByTestId('failed-count');
-
-        if (
-          (await passedCount.isVisible()) &&
-          (await failedCount.isVisible())
-        ) {
-          const passed = await passedCount.textContent();
-
-          // At least one should pass and there should be processing of multiple items
-          expect(parseInt(passed || '0')).toBeGreaterThanOrEqual(1);
-        }
-      });
-    } finally {
-      await partialGlossary.delete(apiContext);
-      await afterAction();
+      } finally {
+        await partialGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // IE-E04: Export large glossary (100+ terms)
-  test('Export large glossary with many terms', async ({ page }) => {
-    test.slow(true);
+  test(
+    'Export large glossary with many terms',
+    migratedTo.javaIT(
+      'GlossaryResourceIT#exportCsv_listsEveryTermWithItsParent'
+    ),
+    async ({ page }) => {
+      test.slow(true);
 
-    const { apiContext, afterAction } = await getApiContext(page);
-    const largeGlossary = new Glossary(`LargeExport-${uuid()}`);
-    const terms: GlossaryTerm[] = [];
+      const { apiContext, afterAction } = await getApiContext(page);
+      const largeGlossary = new Glossary(`LargeExport-${uuid()}`);
+      const terms: GlossaryTerm[] = [];
 
-    try {
-      await test.step('Create glossary with many terms', async () => {
-        await largeGlossary.create(apiContext);
+      try {
+        await test.step('Create glossary with many terms', async () => {
+          await largeGlossary.create(apiContext);
 
-        // Create 20 terms (reduced from 100 for test efficiency)
-        for (let i = 0; i < 20; i++) {
-          const term = new GlossaryTerm(
-            largeGlossary,
-            undefined,
-            `ExportTerm${i}`
-          );
-          await term.create(apiContext);
-          terms.push(term);
-        }
-      });
+          // Create 20 terms (reduced from 100 for test efficiency)
+          for (let i = 0; i < 20; i++) {
+            const term = new GlossaryTerm(
+              largeGlossary,
+              undefined,
+              `ExportTerm${i}`
+            );
+            await term.create(apiContext);
+            terms.push(term);
+          }
+        });
 
-      await test.step('Export glossary and verify all terms', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, largeGlossary.data.displayName);
+        await test.step('Export glossary and verify all terms', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, largeGlossary.data.displayName);
 
-        const csvContent = await exportActiveGlossaryCsv(page, apiContext);
+          const csvContent = await exportActiveGlossaryCsv(page, apiContext);
 
-        expect(csvContent).toContain('ExportTerm0');
-        expect(csvContent).toContain('ExportTerm19');
-      });
-    } finally {
-      await largeGlossary.delete(apiContext);
-      await afterAction();
+          expect(csvContent).toContain('ExportTerm0');
+          expect(csvContent).toContain('ExportTerm19');
+        });
+      } finally {
+        await largeGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   // IE-E05: Export maintains hierarchy in CSV
-  test('Export maintains hierarchy structure in CSV', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const hierarchyGlossary = new Glossary(`HierarchyExport-${uuid()}`);
-    let parentTerm: GlossaryTerm;
-    let childTerm: GlossaryTerm;
-    let grandchildTerm: GlossaryTerm;
+  test(
+    'Export maintains hierarchy structure in CSV',
+    migratedTo.javaIT(
+      'GlossaryResourceIT#exportCsv_listsEveryTermWithItsParent'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const hierarchyGlossary = new Glossary(`HierarchyExport-${uuid()}`);
+      let parentTerm: GlossaryTerm;
+      let childTerm: GlossaryTerm;
+      let grandchildTerm: GlossaryTerm;
 
-    try {
-      await test.step('Create glossary with hierarchical terms', async () => {
-        await hierarchyGlossary.create(apiContext);
+      try {
+        await test.step('Create glossary with hierarchical terms', async () => {
+          await hierarchyGlossary.create(apiContext);
 
-        // Create parent term
-        parentTerm = new GlossaryTerm(
-          hierarchyGlossary,
-          undefined,
-          'HierarchyParent'
-        );
-        await parentTerm.create(apiContext);
+          // Create parent term
+          parentTerm = new GlossaryTerm(
+            hierarchyGlossary,
+            undefined,
+            'HierarchyParent'
+          );
+          await parentTerm.create(apiContext);
 
-        // Create child term
-        childTerm = new GlossaryTerm(
-          hierarchyGlossary,
-          parentTerm.responseData.fullyQualifiedName,
-          'HierarchyChild'
-        );
-        await childTerm.create(apiContext);
+          // Create child term
+          childTerm = new GlossaryTerm(
+            hierarchyGlossary,
+            parentTerm.responseData.fullyQualifiedName,
+            'HierarchyChild'
+          );
+          await childTerm.create(apiContext);
 
-        // Create grandchild term
-        grandchildTerm = new GlossaryTerm(
-          hierarchyGlossary,
-          childTerm.responseData.fullyQualifiedName,
-          'HierarchyGrandchild'
-        );
-        await grandchildTerm.create(apiContext);
-      });
+          // Create grandchild term
+          grandchildTerm = new GlossaryTerm(
+            hierarchyGlossary,
+            childTerm.responseData.fullyQualifiedName,
+            'HierarchyGrandchild'
+          );
+          await grandchildTerm.create(apiContext);
+        });
 
-      await test.step('Export and verify hierarchy in CSV', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, hierarchyGlossary.data.displayName);
+        await test.step('Export and verify hierarchy in CSV', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, hierarchyGlossary.data.displayName);
 
-        const csvContent = await exportActiveGlossaryCsv(page, apiContext);
+          const csvContent = await exportActiveGlossaryCsv(page, apiContext);
 
-        // Verify parent column contains hierarchy info
-        expect(csvContent).toContain('parent');
-        // Verify terms are in the export
-        expect(csvContent).toContain('HierarchyParent');
-        expect(csvContent).toContain('HierarchyChild');
-        expect(csvContent).toContain('HierarchyGrandchild');
-      });
-    } finally {
-      await hierarchyGlossary.delete(apiContext);
-      await afterAction();
+          // Verify parent column contains hierarchy info
+          expect(csvContent).toContain('parent');
+          // Verify terms are in the export
+          expect(csvContent).toContain('HierarchyParent');
+          expect(csvContent).toContain('HierarchyChild');
+          expect(csvContent).toContain('HierarchyGrandchild');
+        });
+      } finally {
+        await hierarchyGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Glossary CSV import preserves typed relations', async ({ page }) => {
-    test.slow();
-    const { apiContext, afterAction } = await getApiContext(page);
-    const suffix = uuid();
-    const relGlossary = new Glossary(`TypedRelations_${suffix}`);
-    const target1 = new GlossaryTerm(
-      relGlossary,
-      undefined,
-      `TR_target1_${suffix}`
-    );
-    const target2 = new GlossaryTerm(
-      relGlossary,
-      undefined,
-      `TR_target2_${suffix}`
-    );
-    const target3 = new GlossaryTerm(
-      relGlossary,
-      undefined,
-      `TR_target3_${suffix}`
-    );
+  test(
+    'Glossary CSV import preserves typed relations',
+    migratedTo.javaIT(
+      'GlossaryCsvRelationTypesIT#testCsvRoundTripPreservesRelationTypes'
+    ),
+    async ({ page }) => {
+      test.slow();
+      const { apiContext, afterAction } = await getApiContext(page);
+      const suffix = uuid();
+      const relGlossary = new Glossary(`TypedRelations_${suffix}`);
+      const target1 = new GlossaryTerm(
+        relGlossary,
+        undefined,
+        `TR_target1_${suffix}`
+      );
+      const target2 = new GlossaryTerm(
+        relGlossary,
+        undefined,
+        `TR_target2_${suffix}`
+      );
+      const target3 = new GlossaryTerm(
+        relGlossary,
+        undefined,
+        `TR_target3_${suffix}`
+      );
 
-    try {
-      await test.step('Create glossary and three target terms', async () => {
-        await relGlossary.create(apiContext);
-        await target1.create(apiContext);
-        await target2.create(apiContext);
-        await target3.create(apiContext);
-      });
-
-      const importedTermName = `TR_imported_${uuid()}`;
-      const importedTermFqn = `${relGlossary.data.name}.${importedTermName}`;
-
-      await test.step('Import CSV with synonym/relatedTo/narrower mix', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, relGlossary.data.displayName);
-        // Safety check: parallel test runs can surface a "glossary not found" popup.
-        await closeFirstPopupAlert(page);
-
-        await selectGlossaryManageItem(page, 'import-button');
-
-        const csvContent =
-          `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension\n` +
-          `,${importedTermName},${importedTermName},Imported,,` +
-          `synonym:${target1.responseData.fullyQualifiedName};` +
-          `${target2.responseData.fullyQualifiedName};` +
-          `narrower:${target3.responseData.fullyQualifiedName},,,,user:admin,Approved,,,,`;
-
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: 'typed-relations.csv',
-          mimeType: 'text/csv',
-          buffer: Buffer.from(csvContent),
+      try {
+        await test.step('Create glossary and three target terms', async () => {
+          await relGlossary.create(apiContext);
+          await target1.create(apiContext);
+          await target2.create(apiContext);
+          await target3.create(apiContext);
         });
 
-        await startCsvPreviewAndWaitForGrid(page);
-        await page.getByRole('button', { name: 'Next' }).click();
+        const importedTermName = `TR_imported_${uuid()}`;
+        const importedTermFqn = `${relGlossary.data.name}.${importedTermName}`;
 
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
+        await test.step('Import CSV with synonym/relatedTo/narrower mix', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, relGlossary.data.displayName);
+          // Safety check: parallel test runs can surface a "glossary not found" popup.
+          await closeFirstPopupAlert(page);
 
-        await loader.waitFor({ state: 'hidden' });
+          await selectGlossaryManageItem(page, 'import-button');
 
-        await validateImportStatus(page, {
-          passed: '1',
-          processed: '1',
-          failed: '0',
+          const csvContent =
+            `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension\n` +
+            `,${importedTermName},${importedTermName},Imported,,` +
+            `synonym:${target1.responseData.fullyQualifiedName};` +
+            `${target2.responseData.fullyQualifiedName};` +
+            `narrower:${target3.responseData.fullyQualifiedName},,,,user:admin,Approved,,,,`;
+
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: 'typed-relations.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(csvContent),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+
+          await loader.waitFor({ state: 'hidden' });
+
+          await validateImportStatus(page, {
+            passed: '1',
+            processed: '1',
+            failed: '0',
+          });
+
+          await saveBulkImport(
+            page,
+            'glossaries',
+            `Glossary ${relGlossary.responseData.fullyQualifiedName} details updated successfully`
+          );
         });
 
-        await saveBulkImport(
-          page,
-          'glossaries',
-          `Glossary ${relGlossary.responseData.fullyQualifiedName} details updated successfully`
-        );
-      });
+        await test.step('Verify each relation type via API', async () => {
+          const response = await apiContext.get(
+            `/api/v1/glossaryTerms/name/${encodeURIComponent(
+              importedTermFqn
+            )}?fields=relatedTerms`
+          );
 
-      await test.step('Verify each relation type via API', async () => {
-        const response = await apiContext.get(
-          `/api/v1/glossaryTerms/name/${encodeURIComponent(
-            importedTermFqn
-          )}?fields=relatedTerms`
-        );
+          expect(response.status()).toBe(200);
+          const term = await response.json();
+          expect(term.relatedTerms).toHaveLength(3);
 
-        expect(response.status()).toBe(200);
-        const term = await response.json();
-        expect(term.relatedTerms).toHaveLength(3);
+          const typeByFqn: Record<string, string> = {};
+          for (const rel of term.relatedTerms) {
+            typeByFqn[rel.term.fullyQualifiedName] = rel.relationType;
+          }
 
-        const typeByFqn: Record<string, string> = {};
-        for (const rel of term.relatedTerms) {
-          typeByFqn[rel.term.fullyQualifiedName] = rel.relationType;
-        }
+          expect(typeByFqn[target1.responseData.fullyQualifiedName]).toBe(
+            'synonym'
+          );
+          expect(typeByFqn[target2.responseData.fullyQualifiedName]).toBe(
+            'relatedTo'
+          );
+          expect(typeByFqn[target3.responseData.fullyQualifiedName]).toBe(
+            'narrower'
+          );
+        });
 
-        expect(typeByFqn[target1.responseData.fullyQualifiedName]).toBe(
-          'synonym'
-        );
-        expect(typeByFqn[target2.responseData.fullyQualifiedName]).toBe(
-          'relatedTo'
-        );
-        expect(typeByFqn[target3.responseData.fullyQualifiedName]).toBe(
-          'narrower'
-        );
-      });
+        await test.step('Export and verify CSV emits relation type prefixes', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, relGlossary.data.displayName);
+          await closeFirstPopupAlert(page);
 
-      await test.step('Export and verify CSV emits relation type prefixes', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, relGlossary.data.displayName);
-        await closeFirstPopupAlert(page);
+          const csvContent = await exportActiveGlossaryCsv(page, apiContext);
+          const lines = csvContent.split(/\r?\n/);
+          const importedRow = lines.find((line) =>
+            line.includes(`,${importedTermName},`)
+          );
 
-        const csvContent = await exportActiveGlossaryCsv(page, apiContext);
-        const lines = csvContent.split(/\r?\n/);
-        const importedRow = lines.find((line) =>
-          line.includes(`,${importedTermName},`)
-        );
-
-        expect(importedRow).toBeDefined();
-        expect(importedRow).toContain(
-          `synonym:${target1.responseData.fullyQualifiedName}`
-        );
-        expect(importedRow).toContain(
-          `narrower:${target3.responseData.fullyQualifiedName}`
-        );
-        // relatedTo entries are emitted without a prefix.
-        expect(importedRow).toContain(target2.responseData.fullyQualifiedName);
-      });
-    } finally {
-      await relGlossary.delete(apiContext);
-      await afterAction();
+          expect(importedRow).toBeDefined();
+          expect(importedRow).toContain(
+            `synonym:${target1.responseData.fullyQualifiedName}`
+          );
+          expect(importedRow).toContain(
+            `narrower:${target3.responseData.fullyQualifiedName}`
+          );
+          // relatedTo entries are emitted without a prefix.
+          expect(importedRow).toContain(
+            target2.responseData.fullyQualifiedName
+          );
+        });
+      } finally {
+        await relGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Glossary CSV import rejects unknown relation type', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const suffix = uuid();
-    const relGlossary = new Glossary(`TypedRelationsInvalid_${suffix}`);
-    const target = new GlossaryTerm(
-      relGlossary,
-      undefined,
-      `TR_targetX_${suffix}`
-    );
+  test(
+    'Glossary CSV import rejects unknown relation type',
+    migratedTo.javaIT(
+      'GlossaryCsvRelationTypesIT#testImportGlossaryWithInvalidRelationType'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const suffix = uuid();
+      const relGlossary = new Glossary(`TypedRelationsInvalid_${suffix}`);
+      const target = new GlossaryTerm(
+        relGlossary,
+        undefined,
+        `TR_targetX_${suffix}`
+      );
 
-    try {
-      await test.step('Create glossary and target term', async () => {
-        await relGlossary.create(apiContext);
-        await target.create(apiContext);
-      });
-
-      await test.step('Import CSV with invalid relation type and assert failure', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await selectActiveGlossary(page, relGlossary.data.displayName);
-        await closeFirstPopupAlert(page);
-
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="import-button-description"]');
-
-        const newTermName = `TR_invalid_${uuid()}`;
-        const csvContent =
-          `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension\n` +
-          `,${newTermName},${newTermName},Invalid,,` +
-          `notarealtype:${target.responseData.fullyQualifiedName},,,,user:admin,Approved,,,,`;
-
-        await page.locator('[type="file"]').waitFor({ state: 'attached' });
-        await page.setInputFiles('[type="file"]', {
-          name: 'invalid-relation.csv',
-          mimeType: 'text/csv',
-          buffer: Buffer.from(csvContent),
+      try {
+        await test.step('Create glossary and target term', async () => {
+          await relGlossary.create(apiContext);
+          await target.create(apiContext);
         });
 
-        await startCsvPreviewAndWaitForGrid(page);
-        await page.getByRole('button', { name: 'Next' }).click();
+        await test.step('Import CSV with invalid relation type and assert failure', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await selectActiveGlossary(page, relGlossary.data.displayName);
+          await closeFirstPopupAlert(page);
 
-        const loader = page.locator(
-          '.inovua-react-toolkit-load-mask__background-layer'
-        );
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="import-button-description"]');
 
-        await loader.waitFor({ state: 'hidden' });
+          const newTermName = `TR_invalid_${uuid()}`;
+          const csvContent =
+            `parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension\n` +
+            `,${newTermName},${newTermName},Invalid,,` +
+            `notarealtype:${target.responseData.fullyQualifiedName},,,,user:admin,Approved,,,,`;
 
-        await validateImportStatus(page, {
-          passed: '0',
-          processed: '1',
-          failed: '1',
+          await page.locator('[type="file"]').waitFor({ state: 'attached' });
+          await page.setInputFiles('[type="file"]', {
+            name: 'invalid-relation.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(csvContent),
+          });
+
+          await startCsvPreviewAndWaitForGrid(page);
+          await page.getByRole('button', { name: 'Next' }).click();
+
+          const loader = page.locator(
+            '.inovua-react-toolkit-load-mask__background-layer'
+          );
+
+          await loader.waitFor({ state: 'hidden' });
+
+          await validateImportStatus(page, {
+            passed: '0',
+            processed: '1',
+            failed: '1',
+          });
+
+          const errorCell = page
+            .locator('.rdg-row')
+            .first()
+            .locator('.rdg-cell-details');
+          await errorCell.waitFor({
+            state: 'visible',
+            timeout: ACTION_TIMEOUT,
+          });
+          await expect(errorCell).toContainText('Invalid relation type');
         });
-
-        const errorCell = page
-          .locator('.rdg-row')
-          .first()
-          .locator('.rdg-cell-details');
-        await errorCell.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT });
-        await expect(errorCell).toContainText('Invalid relation type');
-      });
-    } finally {
-      await relGlossary.delete(apiContext);
-      await afterAction();
+      } finally {
+        await relGlossary.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });

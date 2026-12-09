@@ -12,6 +12,7 @@
  */
 import base, { expect, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { UserClass } from '../../support/user/UserClass';
@@ -25,6 +26,10 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 const domain = new Domain();
 const dp = new DataProduct([domain]);
 const consumerUser = new UserClass();
+
+const MIGRATED = migratedTo.browser(
+  'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx'
+);
 
 const test = base.extend<{
   adminPage: Page;
@@ -69,67 +74,73 @@ test.describe(
       await afterAction();
     });
 
-    test('Admin sees add buttons and customize button', async ({
-      adminPage,
-    }) => {
-      test.slow();
+    test(
+      'Admin sees add buttons and customize button',
+      MIGRATED,
+      async ({ adminPage }) => {
+        test.slow();
 
-      await test.step('Navigate to marketplace as admin', async () => {
-        await navigateToMarketplace(adminPage);
-      });
-
-      await test.step('Verify admin action buttons', async () => {
-        await expect(
-          adminPage.getByTestId('add-data-product-btn')
-        ).toBeVisible();
-        await expect(adminPage.getByTestId('add-domain-btn')).toBeVisible();
-      });
-
-      await test.step('Verify greeting banner shows admin name', async () => {
-        await verifyGreetingBanner(adminPage, 'admin');
-      });
-    });
-
-    test('Data consumer does NOT see add buttons', async ({ consumerPage }) => {
-      test.slow();
-
-      await test.step('Navigate to marketplace as consumer', async () => {
-        await consumerPage.goto('/data-marketplace', {
-          waitUntil: 'domcontentloaded',
+        await test.step('Navigate to marketplace as admin', async () => {
+          await navigateToMarketplace(adminPage);
         });
-        await waitForAllLoadersToDisappear(consumerPage);
-      });
 
-      await test.step('Verify add buttons are not visible', async () => {
-        await expect(
-          consumerPage.getByTestId('add-data-product-btn')
-        ).not.toBeVisible();
-        await expect(
-          consumerPage.getByTestId('add-domain-btn')
-        ).not.toBeVisible();
-      });
+        await test.step('Verify admin action buttons', async () => {
+          await expect(
+            adminPage.getByTestId('add-data-product-btn')
+          ).toBeVisible();
+          await expect(adminPage.getByTestId('add-domain-btn')).toBeVisible();
+        });
 
-      await test.step('Verify consumer can still see widgets and greeting', async () => {
-        await expect(
-          consumerPage.getByTestId('marketplace-dp-widget')
-        ).toBeVisible();
-        await expect(
-          consumerPage.getByTestId('marketplace-domains-widget')
-        ).toBeVisible();
-        await expect(
-          consumerPage.getByTestId('marketplace-greeting')
-        ).toBeVisible();
-        await expect(
-          consumerPage.getByTestId('marketplace-search-bar')
-        ).toBeVisible();
-      });
+        await test.step('Verify greeting banner shows admin name', async () => {
+          await verifyGreetingBanner(adminPage, 'admin');
+        });
+      }
+    );
 
-      await test.step('Verify greeting banner shows consumer name', async () => {
-        const name =
-          consumerUser.responseData.displayName ??
-          consumerUser.responseData.name;
-        await verifyGreetingBanner(consumerPage, name);
-      });
-    });
+    test(
+      'Data consumer does NOT see add buttons',
+      MIGRATED,
+      async ({ consumerPage }) => {
+        test.slow();
+
+        await test.step('Navigate to marketplace as consumer', async () => {
+          await consumerPage.goto('/data-marketplace', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(consumerPage);
+        });
+
+        await test.step('Verify add buttons are not visible', async () => {
+          await expect(
+            consumerPage.getByTestId('add-data-product-btn')
+          ).not.toBeVisible();
+          await expect(
+            consumerPage.getByTestId('add-domain-btn')
+          ).not.toBeVisible();
+        });
+
+        await test.step('Verify consumer can still see widgets and greeting', async () => {
+          await expect(
+            consumerPage.getByTestId('marketplace-dp-widget')
+          ).toBeVisible();
+          await expect(
+            consumerPage.getByTestId('marketplace-domains-widget')
+          ).toBeVisible();
+          await expect(
+            consumerPage.getByTestId('marketplace-greeting')
+          ).toBeVisible();
+          await expect(
+            consumerPage.getByTestId('marketplace-search-bar')
+          ).toBeVisible();
+        });
+
+        await test.step('Verify greeting banner shows consumer name', async () => {
+          const name =
+            consumerUser.responseData.displayName ??
+            consumerUser.responseData.name;
+          await verifyGreetingBanner(consumerPage, name);
+        });
+      }
+    );
   }
 );

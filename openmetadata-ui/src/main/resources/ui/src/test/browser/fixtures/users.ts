@@ -138,25 +138,26 @@ export const serveUsers = (
         (u) => u.email === body.email || u.name === body.name
       );
 
-      return taken
-        ? HttpResponse.json(
-            { code: 409, message: 'Entity already exists' },
-            { status: 409 }
-          )
-        : HttpResponse.json(
-            hydrate({
-              ...body,
-              id: `new-${creates.length}`,
-              fullyQualifiedName: body.name,
-              // The server answers with the roles as references.
-              roles: body.roles?.map((id) => ({ id, type: 'role' })),
-              teams: body.teams?.map((id) => ({ id, type: 'team' })),
-              personas: body.personas,
-              defaultPersona: body.defaultPersona,
-              domains: undefined,
-            } as User),
-            { status: 201 }
-          );
+      if (taken) {
+        return HttpResponse.json(
+          { code: 409, message: 'Entity already exists' },
+          { status: 409 }
+        );
+      }
+      const created = hydrate({
+        ...body,
+        id: `new-${creates.length}`,
+        fullyQualifiedName: body.name,
+        // The server answers with the roles as references.
+        roles: body.roles?.map((id) => ({ id, type: 'role' })),
+        teams: body.teams?.map((id) => ({ id, type: 'team' })),
+        personas: body.personas,
+        defaultPersona: body.defaultPersona,
+        domains: undefined,
+      } as User);
+      byId.set(created.id, created);
+
+      return HttpResponse.json(created, { status: 201 });
     }),
     http.put('/api/v1/users/restore', async ({ request }) => {
       const { id } = (await request.json()) as { id: string };

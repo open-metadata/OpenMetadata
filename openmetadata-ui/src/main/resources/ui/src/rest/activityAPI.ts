@@ -48,19 +48,6 @@ export const getActivityEvents = async (params?: ListActivityParams) => {
   return response.data;
 };
 
-export const getEntityActivityById = async (
-  entityType: string,
-  entityId: string,
-  params?: { days?: number; limit?: number; domain?: string }
-) => {
-  const response = await APIClient.get<PagingResponse<ActivityEvent[]>>(
-    `${BASE_URL}/entity/${entityType}/${entityId}`,
-    { params }
-  );
-
-  return response.data;
-};
-
 export const getEntityActivityByFqn = async (
   entityType: string,
   fqn: string,
@@ -131,15 +118,6 @@ export const getActivityByEntityLink = async (
     `${BASE_URL}/about`,
     { params: { entityLink, ...params } }
   );
-
-  return response.data;
-};
-
-export const getActivityCount = async (params?: {
-  days?: number;
-  domain?: string;
-}) => {
-  const response = await APIClient.get<number>(`${BASE_URL}/count`, { params });
 
   return response.data;
 };

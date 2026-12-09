@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 
-import { ChevronRight } from '@openmetadata/ui-core-components/icons';
 import ReactDOM from 'react-dom';
 import type { MentionSuggestionsItem } from '../components/ActivityFeed/FeedEditor/FeedEditor.interface';
 import { EntityUrlMapType, ENTITY_URL_MAP } from '../constants/Feeds.constants';
@@ -24,9 +23,7 @@ import { getRandomColor } from './ColorUtils';
 import { getEntityBreadcrumbs } from './EntityBreadcrumbPureUtils';
 import { getEntityPlaceHolder } from './EntityDisplayPureUtils';
 import { getEntityName } from './EntityNameUtils';
-import { ENTITY_LINK_SEPARATOR } from './EntityPureUtils';
 import { buildMentionLink } from './FeedUtilsPure';
-import { t } from './i18next/LocalUtil';
 import {
   getImageWithResolutionAndFallback,
   ImageQuality,
@@ -162,33 +159,4 @@ export const userMentionItemWithAvatar = (
   );
 
   return wrapper;
-};
-
-/**
- * if entity field is columns::name::description
- * return columns > name > description
- */
-export const getEntityFieldDisplay = (entityField: string) => {
-  if (entityField && entityField.length) {
-    const entityFields = entityField.split(ENTITY_LINK_SEPARATOR);
-    const separator = (
-      <span className="p-x-xss">
-        <ChevronRight
-          className="tw:mt-1 tw:cursor-default tw:text-quaternary tw:align-middle tw:shrink-0"
-          size={14}
-        />
-      </span>
-    );
-
-    return entityFields.map((field, i) => {
-      return (
-        <span key={`field-${field}`}>
-          {t(`label.${field}`, { defaultValue: field })}
-          {i < entityFields.length - 1 ? separator : null}
-        </span>
-      );
-    });
-  }
-
-  return null;
 };

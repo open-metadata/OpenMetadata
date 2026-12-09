@@ -12,22 +12,29 @@
  */
 
 import {
+  Badge,
   Box,
   ButtonUtility,
   Divider,
   Input,
   SelectPopover,
 } from '@openmetadata/ui-core-components';
-import { Search, XCircle } from '@openmetadata/ui-core-components/icons';
-import { isAppleDevice } from '@react-aria/utils';
+import {
+  KeyboardSlash,
+  Search,
+  XCircle,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import type { FormEvent, ReactNode, RefObject } from 'react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReactComponent as IconSuggestionsActive } from '../../../../assets/svg/ic-suggestions-active.svg';
 import { ReactComponent as IconSuggestionsBlue } from '../../../../assets/svg/ic-suggestions-blue.svg';
 import type { SearchIndex } from '../../../../enums/search.enum';
-import { isFocusWithinSearchControl } from './ExploreSearchInput.utils';
+import {
+  isFocusWithinSearchControl,
+  isSearchFocusShortcut,
+} from './ExploreSearchInput.utils';
 
 const Suggestions = lazy(
   () => import('../../../../components/AppBar/Suggestions')
@@ -91,15 +98,7 @@ const NLP_SUGGESTION_ITEM_CLASS = classNames(
   "tw:[&_[data-testid='nlp-suggestions-button']]:px-6!"
 );
 
-const SEARCH_SHORTCUT_CLASS = classNames(
-  'tw:mr-1 tw:flex tw:h-6 tw:min-w-8 tw:shrink-0 tw:items-center',
-  'tw:justify-center tw:rounded-md tw:bg-secondary tw:px-1.5',
-  'tw:text-xs tw:font-medium tw:leading-none tw:text-tertiary'
-);
-
 const SEARCH_PLACEHOLDER_KEY = 'message.explore-search-placeholder';
-
-const getSearchShortcutLabel = () => (isAppleDevice() ? '⌘K' : 'Ctrl+K');
 
 /** Explore's own suggestions, unless the caller supplies its own results. */
 const PopoverBody = ({
@@ -159,8 +158,24 @@ export const ExploreSearchInput = ({
   const { t } = useTranslation();
   const isSearchPopoverOpen =
     isSearchBoxOpen && (Boolean(searchValue) || isNLPActive);
-  const searchShortcutLabel = getSearchShortcutLabel();
   const placeholderText = placeholder ?? t(SEARCH_PLACEHOLDER_KEY);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isDisabled) {
+      return;
+    }
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (!isSearchFocusShortcut(event)) {
+        return;
+      }
+      event.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleShortcut);
+
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [isDisabled]);
 
   return (
     <Box className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3">
@@ -219,6 +234,7 @@ export const ExploreSearchInput = ({
             inputClassName={INPUT_CLASS}
             isDisabled={isDisabled}
             placeholder={placeholderText}
+            ref={inputRef}
             value={searchValue}
             wrapperClassName={INPUT_WRAPPER_CLASS}
             onChange={onSearchChange}
@@ -240,12 +256,21 @@ export const ExploreSearchInput = ({
               onClick={onClearSearch}
             />
           )}
-          <kbd
-            aria-label={`${placeholderText} (${searchShortcutLabel})`}
-            className={SEARCH_SHORTCUT_CLASS}
-            data-testid="explore-search-shortcut">
-            {searchShortcutLabel}
-          </kbd>
+          {!isDisabled && (
+            <kbd
+              aria-hidden
+              className="tw:mr-1 tw:flex tw:items-center"
+              data-testid="explore-search-shortcut">
+              <Badge
+                bordered={false}
+                className="tw:bg-tertiary"
+                color="gray"
+                size="xs"
+                type="color">
+                <KeyboardSlash className="tw:text-fg-quaternary" size={16} />
+              </Badge>
+            </kbd>
+          )}
         </div>
         {/* Non-modal suggestions keep the search input focused and editable. */}
         <SelectPopover

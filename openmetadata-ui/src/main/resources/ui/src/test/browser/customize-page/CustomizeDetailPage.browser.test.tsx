@@ -417,6 +417,10 @@ const addTabWithDescription = async (name: string) => {
     page.getByRole('dialog').getByRole('button', { name: 'Add' })
   );
 
+  // The dialog animates out over the editor; a click during that exit can be
+  // lost, and the Add Widget modal then never opens (a CI run hung on exactly
+  // that). Touch the editor only once the dialog is gone.
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
   await expect.element(editorTab(name)).toBeVisible();
   await expect
     .element(page.getByText(`Customize ${name} Widgets`))
@@ -428,6 +432,9 @@ const addTabWithDescription = async (name: string) => {
       .getByTestId('add-widget-button')
   );
   const modal = page.getByTestId('add-widget-modal');
+
+  await expect.element(modal).toBeVisible();
+
   await userEvent.click(modal.getByTestId('Description-widget'));
   await userEvent.click(modal.getByTestId('add-widget-button'));
 
@@ -489,6 +496,7 @@ const renameTab = async (id: string, name: string) => {
     page.getByRole('dialog').getByRole('button', { name: 'Ok' })
   );
 
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
   await expect.element(editorTab(id)).toHaveTextContent(name);
 };
 
@@ -597,6 +605,29 @@ describe('A persona’s customized details page', suiteTimeout(150_000), () => {
     await openAsPersonaUser(DOMAIN_URL, serveDomain);
 
     for (const name of ['Access Policy', 'Sub Domains', 'Data Products']) {
+      await expect.element(page.getByRole('tab', { name })).toBeVisible();
+    }
+  });
+
+  test('a renamed Data Product tab shows its new name, the others their own', async () => {
+    const store = await openEditor(byLabel('Data Product'));
+    await renameTab('documentation', 'Product Details');
+    await saveLayout('created');
+
+    expect(
+      savedPage(store, PageType.DataProduct)?.tabs?.find(
+        (tab) => tab.id === 'documentation'
+      )?.displayName
+    ).toBe('Product Details');
+
+    await switchToPersonaUser();
+    await byLabel('Data Product').open();
+
+    for (const name of [
+      'Product Details',
+      'Assets',
+      'Activity Feeds & Tasks',
+    ]) {
       await expect.element(page.getByRole('tab', { name })).toBeVisible();
     }
   });

@@ -154,14 +154,21 @@ const packageOf = (id: string) => {
     : scopeOrName;
 };
 
-const relativeId = (id: string) => {
+const relativeId = (root: string, id: string) => {
   const pkg = packageOf(id);
 
-  return pkg ?? path.relative(UI_ROOT, id);
+  return pkg ?? path.relative(root, id);
 };
 
-const moduleKey = (id: string) =>
-  id.startsWith('\0') ? id : path.relative(UI_ROOT, id.split('?')[0]);
+const moduleKey = (root: string, id: string) =>
+  id.startsWith('\0') ? id : path.relative(root, id.split('?')[0]);
+
+export interface BundleGraphReportOptions {
+  /** Module ids in the report are relative to this directory. Defaults to this UI's root. */
+  root?: string;
+  /** Where the report is written. Defaults to {@link BUNDLE_GRAPH_REPORT}. */
+  output?: string;
+}
 
 /**
  * Writes what the index.html entry loads at startup (files, and every npm
@@ -171,9 +178,13 @@ const moduleKey = (id: string) =>
  * ships. Runs in `writeBundle`, after Vite has dropped CSS-only chunks and
  * injected preload lists, so every chunk and byte count matches dist.
  */
-export const bundleGraphReport = (): Plugin => ({
+export const bundleGraphReport = ({
+  root = UI_ROOT,
+  output = BUNDLE_GRAPH_REPORT,
+}: BundleGraphReportOptions = {}): Plugin => ({
   name: 'bundle-graph-report',
   writeBundle(_opts, bundle) {
+    const key = (id: string) => moduleKey(root, id);
     const chunks = Object.values(bundle).flatMap((file) =>
       file.type === 'chunk' ? [file] : []
     );
@@ -212,7 +223,7 @@ export const bundleGraphReport = (): Plugin => ({
       }
       const chain: string[] = [];
       for (let node = entryId; node; node = parent.get(node) ?? '') {
-        const step = relativeId(node);
+        const step = relativeId(root, node);
         if (chain[chain.length - 1] !== step) {
           chain.push(step);
         }
@@ -240,7 +251,7 @@ export const bundleGraphReport = (): Plugin => ({
           chunk.isDynamicEntry && chunk.facadeModuleId?.includes('/src/pages/')
       )
       .map((chunk) => ({
-        module: relativeId(chunk.facadeModuleId as string),
+        module: relativeId(root, chunk.facadeModuleId as string),
         file: chunk.fileName,
       }))
       .sort((a, b) => a.module.localeCompare(b.module));
@@ -254,15 +265,23 @@ export const bundleGraphReport = (): Plugin => ({
         {
           bytes: Buffer.byteLength(chunk.code),
           imports: chunk.imports,
-          modules: chunk.moduleIds.map(moduleKey),
+          modules: chunk.moduleIds.map(key),
         },
       ])
     );
     const moduleGraph: Record<string, string[]> = {};
+    // Lazy `import()` edges, kept apart from the static ones every budget walks,
+    // so the import-cycle metric (#7947) can count both.
+    const lazyModuleGraph: Record<string, string[]> = {};
     for (const id of this.getModuleIds()) {
-      const imported = this.getModuleInfo(id)?.importedIds ?? [];
+      const info = this.getModuleInfo(id);
+      const imported = info?.importedIds ?? [];
       if (imported.length) {
-        moduleGraph[moduleKey(id)] = imported.map(moduleKey);
+        moduleGraph[key(id)] = imported.map(key);
+      }
+      const lazilyImported = info?.dynamicallyImportedIds ?? [];
+      if (lazilyImported.length) {
+        lazyModuleGraph[key(id)] = lazilyImported.map(key);
       }
     }
 
@@ -271,18 +290,18 @@ export const bundleGraphReport = (): Plugin => ({
     const lazyEntries = chunks
       .filter((chunk) => chunk.isDynamicEntry && chunk.facadeModuleId)
       .map((chunk) => ({
-        module: moduleKey(chunk.facadeModuleId as string),
+        module: key(chunk.facadeModuleId as string),
         file: chunk.fileName,
         importers: (
           this.getModuleInfo(chunk.facadeModuleId as string)
             ?.dynamicImporters ?? []
-        ).map(moduleKey),
+        ).map(key),
       }))
       .sort((a, b) => a.module.localeCompare(b.module));
 
-    mkdirSync(path.dirname(BUNDLE_GRAPH_REPORT), { recursive: true });
+    mkdirSync(path.dirname(output), { recursive: true });
     writeFileSync(
-      BUNDLE_GRAPH_REPORT,
+      output,
       JSON.stringify(
         {
           entry: entry.fileName,
@@ -291,6 +310,7 @@ export const bundleGraphReport = (): Plugin => ({
           pages,
           chunks: chunkGraph,
           modules: moduleGraph,
+          lazyModules: lazyModuleGraph,
           lazyEntries,
         },
         null,

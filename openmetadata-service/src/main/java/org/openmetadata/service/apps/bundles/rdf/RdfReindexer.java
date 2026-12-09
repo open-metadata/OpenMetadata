@@ -83,6 +83,12 @@ final class RdfReindexer {
 
     /** Reading {@code entityType} stopped after {@code rowsRead} rows; the rest were not indexed. */
     void onEntityTypeUnreadable(String entityType, long rowsRead, String reason);
+
+    /**
+     * {@code entities} of {@code entityType} were indexed from their stored data because their
+     * fields failed to load, so their authorization fields (for example column tags) may be missing.
+     */
+    void onStoredDataOnly(String entityType, int entities, String reason);
   }
 
   /** Where batches are written; in a run, the single-writer sink. */
@@ -343,6 +349,7 @@ final class RdfReindexer {
       }
     }
     if (storedOnly > 0) {
+      listener.onStoredDataOnly(entityType, storedOnly, storedOnlyReason);
       LOG.warn(
           "RDF reindex indexed {} {} entities with their stored data only; first reason: {}",
           storedOnly,

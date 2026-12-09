@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { many } from '../fixtures/entities';
+import { closeToasts } from '../session';
 import { scaled } from '../timeouts';
 import {
   Asset,
@@ -22,6 +23,9 @@ import {
   PortsSetup,
   TIMEOUT,
 } from './dataProductPorts';
+
+// isolate:false shares the toast queue across files: an earlier suite's toast can cover a target.
+beforeEach(closeToasts);
 
 const warning = () => page.getByTestId('output-port-removal-warning');
 const dialog = () => page.getByRole('dialog');

@@ -13,6 +13,7 @@
 import { http, HttpResponse, ws } from 'msw';
 import AppRouter from '../../../components/AppRouter/AppRouter';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
 import {
   CONFIG_MODE_TO_RUNTIME,
   useAppModeStore,
@@ -62,6 +63,15 @@ export const serveShellChrome = () =>
     http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/kpi', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/services/overview', () =>
+      HttpResponse.json({
+        counts: {},
+        data: [],
+        healthCounts: {},
+        paging: { total: 0 },
+        total: 0,
+      })
+    ),
     http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
       HttpResponse.json({ results: {} })
     ),
@@ -85,4 +95,44 @@ export const mountApp = (url: string, mode: DefaultAppMode) => {
   useAppModeStore.setState({ currentMode: CONFIG_MODE_TO_RUNTIME[mode] });
 
   return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
+};
+
+/**
+ * What the observability pages load: no reports, no incident groups, no
+ * glossaries.
+ */
+export const serveObservability = () => {
+  // Every dataQualityReport request, GET or the POST batch.
+  const reportRequests: string[] = [];
+  worker.use(
+    http.all(
+      '/api/v1/dataQuality/testSuites/dataQualityReport*',
+      ({ request }) => {
+        reportRequests.push(`${request.method} ${request.url}`);
+      }
+    ),
+    http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
+      HttpResponse.json({ data: [], metadata: {} })
+    ),
+    http.post(
+      '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
+      async ({ request }) => {
+        const batch = (await request.json()) as DataQualityReportBatchRequest;
+
+        return HttpResponse.json({
+          results: batch.requests.map(({ key }) => ({
+            key,
+            report: { data: [], metadata: {} },
+          })),
+        });
+      }
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
+      () => HttpResponse.json(EMPTY_LIST)
+    ),
+    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
+  );
+
+  return reportRequests;
 };

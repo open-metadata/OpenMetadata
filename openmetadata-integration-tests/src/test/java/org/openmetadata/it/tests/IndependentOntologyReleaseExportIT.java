@@ -131,7 +131,8 @@ public class IndependentOntologyReleaseExportIT extends OntologyReleaseExportSup
                             new OntologyLiteral().withValue("Gold"),
                             new OntologyLiteral().withValue("Silver")))
                     .withUnit("kg")
-                    .withIsIdentifier(true));
+                    .withIsIdentifier(true)
+                    .withIsDisplayName(true));
     var subclass = client.ontologyAxioms().create(axiom(ontology));
     OntologyRelease release = capture(ontology);
     client.ontologyConcepts().update(concept.getId(), concept.withDisplayName("Later label"));
@@ -187,6 +188,11 @@ public class IndependentOntologyReleaseExportIT extends OntologyReleaseExportSup
               model.getResource("urn:example:customerCode"),
               model.createProperty("https://open-metadata.org/ontology/unitAnnotation"),
               "kg"));
+      assertTrue(
+          model.contains(
+              model.getResource("urn:example:customerCode"),
+              model.createProperty("https://open-metadata.org/ontology/displayNameIntent"),
+              model.createTypedLiteral(true)));
       assertFalse(
           model.contains(
               model.getResource("urn:example:customerCode"), RDF.type, OWL2.FunctionalProperty));

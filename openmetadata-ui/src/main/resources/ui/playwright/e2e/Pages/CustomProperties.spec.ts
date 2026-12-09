@@ -142,15 +142,14 @@ const CP_CARDS = migratedTo.browser(
 const CP_COLUMN = migratedTo.browser(
   `${BROWSER_TESTS}/CustomPropertyColumn.*.browser.test.tsx`
 );
+const CP_OPERATORS = migratedTo.split(
+  `${BROWSER_TESTS}/CustomPropertyAdvancedSearch.Operators.*.browser.test.tsx`,
+  'CustomPropertySearchIT#eachOperatorFindsOrLeavesOutTheDashboard'
+);
 const CP_VALUES = migratedTo.browser(
   `${BROWSER_TESTS}/CustomPropertyValues.*.browser.test.tsx`
 );
-/**
- * Entities whose value and right-panel flows have a browser test. Glossary
- * term and data product have none yet: their pages have their own headers,
- * which the values contract does not mount. Table's all-types value test
- * stays as the end-to-end smoke.
- */
+/** Entities whose value and right-panel flows have a browser test. */
 const CP_VALUES_COVERED = [
   'entity_apiCollection',
   'entity_database',
@@ -166,6 +165,9 @@ const CP_VALUES_COVERED = [
   'entity_metric',
   'entity_chart',
   'entity_apiEndpoint',
+  'entity_glossaryTerm',
+  'entity_dataProduct',
+  'entity_table',
 ];
 
 for (const { type, label, suffixes } of [
@@ -404,8 +406,6 @@ pickEntityMatrix(
       ? [CustomPropertyTypeByName.STRING]
       : valuePropertyTypes;
   const cpValuesMarker = CP_VALUES_COVERED.includes(key) ? CP_VALUES : {};
-  const cpRightPanelMarker =
-    key === 'entity_table' || CP_VALUES_COVERED.includes(key) ? CP_VALUES : {};
   const preparedPropertyTypes =
     key === 'entity_container'
       ? [CustomPropertyTypeByName.STRING, CustomPropertyTypeByName.HYPERLINK_CP]
@@ -1583,7 +1583,7 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('String CP with all operators', async ({ page }) => {
+        test('String CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['string'];
 
@@ -1671,123 +1671,124 @@ pickEntityMatrix(
           await clearAdvancedSearchFilters(page);
         });
 
-        test('String CP with numeric-like string value', async ({
-          browser,
-          page,
-        }) => {
-          test.slow();
-          const numericStringDashboard = new DashboardClass();
+        test(
+          'String CP with numeric-like string value',
+          CP_OPERATORS,
+          async ({ browser, page }) => {
+            test.slow();
+            const numericStringDashboard = new DashboardClass();
 
-          await test.step('Setup dashboard with numeric-like string value', async () => {
-            const { apiContext, afterAction } = await createNewPage(browser);
+            await test.step('Setup dashboard with numeric-like string value', async () => {
+              const { apiContext, afterAction } = await createNewPage(browser);
 
-            await numericStringDashboard.create(apiContext);
+              await numericStringDashboard.create(apiContext);
 
-            await apiContext.patch(
-              `/api/v1/dashboards/${numericStringDashboard.entityResponseData.id}`,
-              {
-                data: [
-                  {
-                    op: 'add',
-                    path: '/extension',
-                    value: { [propertyNames['string']]: '100' },
+              await apiContext.patch(
+                `/api/v1/dashboards/${numericStringDashboard.entityResponseData.id}`,
+                {
+                  data: [
+                    {
+                      op: 'add',
+                      path: '/extension',
+                      value: { [propertyNames['string']]: '100' },
+                    },
+                  ],
+                  headers: {
+                    'Content-Type': 'application/json-patch+json',
                   },
-                ],
-                headers: {
-                  'Content-Type': 'application/json-patch+json',
-                },
-              }
-            );
+                }
+              );
 
-            await afterAction();
-          });
+              await afterAction();
+            });
 
-          await test.step('Equal operator finds dashboard with string value "100"', async () => {
-            await showAdvancedSearchDialog(page);
-            await applyCustomPropertyFilter(
-              page,
-              propertyNames['string'],
-              'equal',
-              '100'
-            );
-            await verifySearchResults(
-              page,
-              numericStringDashboard.entityResponseData.fullyQualifiedName,
-              true,
-              '100'
-            );
-            await clearAdvancedSearchFilters(page);
-          });
+            await test.step('Equal operator finds dashboard with string value "100"', async () => {
+              await showAdvancedSearchDialog(page);
+              await applyCustomPropertyFilter(
+                page,
+                propertyNames['string'],
+                'equal',
+                '100'
+              );
+              await verifySearchResults(
+                page,
+                numericStringDashboard.entityResponseData.fullyQualifiedName,
+                true,
+                '100'
+              );
+              await clearAdvancedSearchFilters(page);
+            });
 
-          await test.step('Not_equal operator excludes dashboard with string value "100"', async () => {
-            await showAdvancedSearchDialog(page);
-            await applyCustomPropertyFilter(
-              page,
-              propertyNames['string'],
-              'not_equal',
-              '100'
-            );
-            await verifySearchResults(
-              page,
-              numericStringDashboard.entityResponseData.fullyQualifiedName,
-              false,
-              '100'
-            );
-            await clearAdvancedSearchFilters(page);
-          });
+            await test.step('Not_equal operator excludes dashboard with string value "100"', async () => {
+              await showAdvancedSearchDialog(page);
+              await applyCustomPropertyFilter(
+                page,
+                propertyNames['string'],
+                'not_equal',
+                '100'
+              );
+              await verifySearchResults(
+                page,
+                numericStringDashboard.entityResponseData.fullyQualifiedName,
+                false,
+                '100'
+              );
+              await clearAdvancedSearchFilters(page);
+            });
 
-          await test.step('Contains operator finds dashboard with partial numeric-like string "10"', async () => {
-            await showAdvancedSearchDialog(page);
-            await applyCustomPropertyFilter(
-              page,
-              propertyNames['string'],
-              'like',
-              '10'
-            );
-            await verifySearchResults(
-              page,
-              numericStringDashboard.entityResponseData.fullyQualifiedName,
-              true,
-              '10'
-            );
-            await clearAdvancedSearchFilters(page);
-          });
+            await test.step('Contains operator finds dashboard with partial numeric-like string "10"', async () => {
+              await showAdvancedSearchDialog(page);
+              await applyCustomPropertyFilter(
+                page,
+                propertyNames['string'],
+                'like',
+                '10'
+              );
+              await verifySearchResults(
+                page,
+                numericStringDashboard.entityResponseData.fullyQualifiedName,
+                true,
+                '10'
+              );
+              await clearAdvancedSearchFilters(page);
+            });
 
-          await test.step('Not contains operator excludes dashboard with partial numeric-like string "10"', async () => {
-            await showAdvancedSearchDialog(page);
-            await applyCustomPropertyFilter(
-              page,
-              propertyNames['string'],
-              'not_like',
-              '10'
-            );
-            await verifySearchResults(
-              page,
-              numericStringDashboard.entityResponseData.fullyQualifiedName,
-              false,
-              '10'
-            );
-            await clearAdvancedSearchFilters(page);
-          });
+            await test.step('Not contains operator excludes dashboard with partial numeric-like string "10"', async () => {
+              await showAdvancedSearchDialog(page);
+              await applyCustomPropertyFilter(
+                page,
+                propertyNames['string'],
+                'not_like',
+                '10'
+              );
+              await verifySearchResults(
+                page,
+                numericStringDashboard.entityResponseData.fullyQualifiedName,
+                false,
+                '10'
+              );
+              await clearAdvancedSearchFilters(page);
+            });
 
-          await test.step('Is not null operator finds dashboard with numeric-like string value', async () => {
-            await showAdvancedSearchDialog(page);
-            await applyCustomPropertyFilter(
-              page,
-              propertyNames['string'],
-              'is_not_null',
-              ''
-            );
-            await verifySearchResults(
-              page,
-              numericStringDashboard.entityResponseData.fullyQualifiedName,
-              true
-            );
-            await clearAdvancedSearchFilters(page);
-          });
-        });
+            await test.step('Is not null operator finds dashboard with numeric-like string value', async () => {
+              await showAdvancedSearchDialog(page);
+              await applyCustomPropertyFilter(
+                page,
+                propertyNames['string'],
+                'is_not_null',
+                ''
+              );
+              await verifySearchResults(
+                page,
+                numericStringDashboard.entityResponseData.fullyQualifiedName,
+                true
+              );
+              await clearAdvancedSearchFilters(page);
+            });
+          }
+        );
 
-        test('Email CP with all operators', async ({ page }) => {
+        test('Email CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['email'];
 
@@ -1858,161 +1859,173 @@ pickEntityMatrix(
           await clearAdvancedSearchFilters(page);
         });
 
-        test('Markdown CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['markdown'];
+        test(
+          'Markdown CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['markdown'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'like',
-            CP_PARTIAL_SEARCH_VALUES.markdown
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'like',
+              CP_PARTIAL_SEARCH_VALUES.markdown
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_like',
-            CP_BASE_VALUES.markdown
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_like',
+              CP_BASE_VALUES.markdown
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('SQL Query CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['sqlQuery'];
+        test(
+          'SQL Query CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['sqlQuery'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'like',
-            CP_PARTIAL_SEARCH_VALUES.sqlQuery
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'like',
+              CP_PARTIAL_SEARCH_VALUES.sqlQuery
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Duration CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['duration'];
+        test(
+          'Duration CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['duration'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'equal',
-            CP_BASE_VALUES.duration
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'equal',
+              CP_BASE_VALUES.duration
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'like',
-            CP_PARTIAL_SEARCH_VALUES.duration
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'like',
+              CP_PARTIAL_SEARCH_VALUES.duration
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Time CP with all operators', async ({ page }) => {
+        test('Time CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['time-cp'];
 
@@ -2074,89 +2087,93 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('Integer CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['integer'];
+        test(
+          'Integer CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['integer'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'equal',
-            CP_BASE_VALUES.integer
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'equal',
+              CP_BASE_VALUES.integer
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_equal',
-            CP_BASE_VALUES.integer
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_equal',
+              CP_BASE_VALUES.integer
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'between',
-            CP_RANGE_VALUES.integer
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'between',
+              CP_RANGE_VALUES.integer
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'not_between', {
-            start: CP_BASE_VALUES.integer - 2,
-            end: CP_BASE_VALUES.integer + 4,
-          });
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'not_between', {
+              start: CP_BASE_VALUES.integer - 2,
+              end: CP_BASE_VALUES.integer + 4,
+            });
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Number CP with all operators', async ({ page }) => {
+        test('Number CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['number'];
 
@@ -2226,61 +2243,65 @@ pickEntityMatrix(
           await clearAdvancedSearchFilters(page);
         });
 
-        test('Timestamp CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['timestamp'];
+        test(
+          'Timestamp CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['timestamp'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'equal',
-            CP_BASE_VALUES.timestamp
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'equal',
+              CP_BASE_VALUES.timestamp
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_equal',
-            CP_BASE_VALUES.timestamp
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_equal',
+              CP_BASE_VALUES.timestamp
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
       });
 
       test.describe('Dashboard CP Advanced Search - Entity References', () => {
@@ -2288,251 +2309,257 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('Entity Reference CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['entityReference'];
-          const containsText =
-            dashboardTopic1.entityResponseData.displayName?.substring(1, 5);
-          const regexpText = `${dashboardTopic1.entityResponseData.displayName?.substring(
-            0,
-            2
-          )}.*${dashboardTopic1.entityResponseData.displayName?.substring(
-            5,
-            7
-          )}.*`;
+        test(
+          'Entity Reference CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['entityReference'];
+            const containsText =
+              dashboardTopic1.entityResponseData.displayName?.substring(1, 5);
+            const regexpText = `${dashboardTopic1.entityResponseData.displayName?.substring(
+              0,
+              2
+            )}.*${dashboardTopic1.entityResponseData.displayName?.substring(
+              5,
+              7
+            )}.*`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'select_equals',
-            dashboardTopic1.entityResponseData.displayName ?? '',
-            'Dashboard',
-            'entityReference'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'select_equals',
+              dashboardTopic1.entityResponseData.displayName ?? '',
+              'Dashboard',
+              'entityReference'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'select_not_equals',
-            dashboardTopic1.entityResponseData.displayName ?? '',
-            'Dashboard',
-            'entityReference'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'select_not_equals',
+              dashboardTopic1.entityResponseData.displayName ?? '',
+              'Dashboard',
+              'entityReference'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'like',
-            containsText ?? ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            containsText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'like',
+              containsText ?? ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              containsText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_like',
-            containsText ?? ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            containsText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_like',
+              containsText ?? ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              containsText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'regexp',
-            regexpText
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            regexpText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'regexp',
+              regexpText
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              regexpText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Entity Reference List CP with all operators', async ({
-          page,
-        }) => {
-          test.slow();
-          const propertyName = propertyNames['entityReferenceList'];
-          const containsText =
-            dashboardTopic1.entityResponseData.displayName?.substring(1, 5);
-          const regexpText = `${dashboardTopic1.entityResponseData.displayName?.substring(
-            0,
-            2
-          )}.*${dashboardTopic1.entityResponseData.displayName?.substring(
-            5,
-            7
-          )}.*`;
+        test(
+          'Entity Reference List CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['entityReferenceList'];
+            const containsText =
+              dashboardTopic1.entityResponseData.displayName?.substring(1, 5);
+            const regexpText = `${dashboardTopic1.entityResponseData.displayName?.substring(
+              0,
+              2
+            )}.*${dashboardTopic1.entityResponseData.displayName?.substring(
+              5,
+              7
+            )}.*`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'select_equals',
-            dashboardTopic1.entityResponseData.displayName ?? '',
-            'Dashboard',
-            'entityReferenceList'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'select_equals',
+              dashboardTopic1.entityResponseData.displayName ?? '',
+              'Dashboard',
+              'entityReferenceList'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'select_equals',
-            dashboardTopic2.entityResponseData.displayName ?? '',
-            'Dashboard',
-            'entityReferenceList'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'select_equals',
+              dashboardTopic2.entityResponseData.displayName ?? '',
+              'Dashboard',
+              'entityReferenceList'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'select_not_equals',
-            dashboardTopic2.entityResponseData.displayName ?? '',
-            'Dashboard',
-            'entityReferenceList'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'select_not_equals',
+              dashboardTopic2.entityResponseData.displayName ?? '',
+              'Dashboard',
+              'entityReferenceList'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'like',
-            containsText ?? ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            containsText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'like',
+              containsText ?? ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              containsText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_like',
-            containsText ?? ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            containsText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_like',
+              containsText ?? ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              containsText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'regexp',
-            regexpText
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            regexpText
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'regexp',
+              regexpText
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              regexpText
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
       });
 
       test.describe('Dashboard CP Advanced Search - Date/Time Fields', () => {
@@ -2540,95 +2567,99 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('DateTime CP with all operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['dateTime-cp'];
+        test(
+          'DateTime CP with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['dateTime-cp'];
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'equal',
-            CP_BASE_VALUES.dateTimeCp,
-            undefined,
-            'dateTime-cp'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'equal',
+              CP_BASE_VALUES.dateTimeCp,
+              undefined,
+              'dateTime-cp'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_equal',
-            CP_BASE_VALUES.dateTimeCp,
-            undefined,
-            'dateTime-cp'
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_equal',
+              CP_BASE_VALUES.dateTimeCp,
+              undefined,
+              'dateTime-cp'
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'between',
-            CP_RANGE_VALUES.dateTimeCp
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'between',
+              CP_RANGE_VALUES.dateTimeCp
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'not_between',
-            CP_RANGE_VALUES.dateTimeCp
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'not_between',
+              CP_RANGE_VALUES.dateTimeCp
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, propertyName, 'is_null', '');
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            propertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              propertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Date CP with all operators', async ({ page }) => {
+        test('Date CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['date-cp'];
 
@@ -2722,7 +2753,7 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('Enum CP with all operators', async ({ page }) => {
+        test('Enum CP with all operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['enum'];
 
@@ -2812,183 +2843,197 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('Time Interval CP with operators', async ({ page }) => {
-          test.slow();
-          const propertyName = propertyNames['timeInterval'];
-          const startPropertyName = `${propertyName} (Start)`;
-          const endPropertyName = `${propertyName} (End)`;
+        test(
+          'Time Interval CP with operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const propertyName = propertyNames['timeInterval'];
+            const startPropertyName = `${propertyName} (Start)`;
+            const endPropertyName = `${propertyName} (End)`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            startPropertyName,
-            'equal',
-            CP_BASE_VALUES.timeInterval.start
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            String(CP_BASE_VALUES.timeInterval.start)
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'equal',
+              CP_BASE_VALUES.timeInterval.start
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              String(CP_BASE_VALUES.timeInterval.start)
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            startPropertyName,
-            'not_equal',
-            CP_BASE_VALUES.timeInterval.start
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            String(CP_BASE_VALUES.timeInterval.start)
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'not_equal',
+              CP_BASE_VALUES.timeInterval.start
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              String(CP_BASE_VALUES.timeInterval.start)
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, startPropertyName, 'between', {
-            start: CP_BASE_VALUES.timeInterval.start - 2,
-            end: CP_BASE_VALUES.timeInterval.start + 4,
-          });
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'between',
+              {
+                start: CP_BASE_VALUES.timeInterval.start - 2,
+                end: CP_BASE_VALUES.timeInterval.start + 4,
+              }
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            startPropertyName,
-            'not_between',
-            {
-              start: CP_BASE_VALUES.timeInterval.start - 2,
-              end: CP_BASE_VALUES.timeInterval.start + 4,
-            }
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'not_between',
+              {
+                start: CP_BASE_VALUES.timeInterval.start - 2,
+                end: CP_BASE_VALUES.timeInterval.start + 4,
+              }
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            startPropertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            startPropertyName,
-            'is_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              startPropertyName,
+              'is_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            endPropertyName,
-            'equal',
-            CP_BASE_VALUES.timeInterval.end
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            String(CP_BASE_VALUES.timeInterval.end)
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              endPropertyName,
+              'equal',
+              CP_BASE_VALUES.timeInterval.end
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              String(CP_BASE_VALUES.timeInterval.end)
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            endPropertyName,
-            'not_equal',
-            CP_BASE_VALUES.timeInterval.end
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            String(CP_BASE_VALUES.timeInterval.end)
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              endPropertyName,
+              'not_equal',
+              CP_BASE_VALUES.timeInterval.end
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              String(CP_BASE_VALUES.timeInterval.end)
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, endPropertyName, 'between', {
-            start: CP_BASE_VALUES.timeInterval.end - 2,
-            end: CP_BASE_VALUES.timeInterval.end + 4,
-          });
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            endPropertyName,
-            'not_between',
-            {
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(page, endPropertyName, 'between', {
               start: CP_BASE_VALUES.timeInterval.end - 2,
               end: CP_BASE_VALUES.timeInterval.end + 4,
-            }
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            });
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            endPropertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              endPropertyName,
+              'not_between',
+              {
+                start: CP_BASE_VALUES.timeInterval.end - 2,
+                end: CP_BASE_VALUES.timeInterval.end + 4,
+              }
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(page, endPropertyName, 'is_null', '');
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              endPropertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
 
-        test('Hyperlink CP with operators', async ({ page }) => {
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              endPropertyName,
+              'is_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
+
+        test('Hyperlink CP with operators', CP_OPERATORS, async ({ page }) => {
           test.slow();
           const propertyName = propertyNames['hyperlink-cp'];
           const urlProperty = `${propertyName} URL`;
@@ -3173,290 +3218,302 @@ pickEntityMatrix(
           await sidebarClick(page, SidebarItem.EXPLORE);
         });
 
-        test('Table CP - Name column with all operators', async ({ page }) => {
-          test.slow();
-          const value = CP_BASE_VALUES.tableCp.rows[0]['Name'];
-          const partialValue = value.substring(1, 4);
-          const basePropertyName = propertyNames['table-cp'];
-          const columnPropertyName = `${basePropertyName} - Name`;
+        test(
+          'Table CP - Name column with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const value = CP_BASE_VALUES.tableCp.rows[0]['Name'];
+            const partialValue = value.substring(1, 4);
+            const basePropertyName = propertyNames['table-cp'];
+            const columnPropertyName = `${basePropertyName} - Name`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'like',
-            partialValue
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            partialValue
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'like',
+              partialValue
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              partialValue
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_like',
-            partialValue
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            partialValue
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_like',
+              partialValue
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              partialValue
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Table CP - Role column with all operators', async ({ page }) => {
-          test.slow();
-          const value = CP_BASE_VALUES.tableCp.rows[0]['Role'];
-          const partialValue = value.substring(1, 4);
-          const basePropertyName = propertyNames['table-cp'];
-          const columnPropertyName = `${basePropertyName} - Role`;
+        test(
+          'Table CP - Role column with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const value = CP_BASE_VALUES.tableCp.rows[0]['Role'];
+            const partialValue = value.substring(1, 4);
+            const basePropertyName = propertyNames['table-cp'];
+            const columnPropertyName = `${basePropertyName} - Role`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'like',
-            partialValue
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            partialValue
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'like',
+              partialValue
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              partialValue
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_like',
-            partialValue
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            partialValue
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_like',
+              partialValue
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              partialValue
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
 
-        test('Table CP - Sr No column with all operators', async ({ page }) => {
-          test.slow();
-          const value = CP_BASE_VALUES.tableCp.rows[1]['Sr No'];
-          const basePropertyName = propertyNames['table-cp'];
-          const columnPropertyName = `${basePropertyName} - Sr No`;
+        test(
+          'Table CP - Sr No column with all operators',
+          CP_OPERATORS,
+          async ({ page }) => {
+            test.slow();
+            const value = CP_BASE_VALUES.tableCp.rows[1]['Sr No'];
+            const basePropertyName = propertyNames['table-cp'];
+            const columnPropertyName = `${basePropertyName} - Sr No`;
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_equal',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_equal',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'like',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'like',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'not_like',
-            value
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false,
-            value
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'not_like',
+              value
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false,
+              value
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            false
-          );
-          await clearAdvancedSearchFilters(page);
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              false
+            );
+            await clearAdvancedSearchFilters(page);
 
-          await showAdvancedSearchDialog(page);
-          await applyCustomPropertyFilter(
-            page,
-            columnPropertyName,
-            'is_not_null',
-            ''
-          );
-          await verifySearchResults(
-            page,
-            responseData.fullyQualifiedName ?? '',
-            true
-          );
-          await clearAdvancedSearchFilters(page);
-        });
+            await showAdvancedSearchDialog(page);
+            await applyCustomPropertyFilter(
+              page,
+              columnPropertyName,
+              'is_not_null',
+              ''
+            );
+            await verifySearchResults(
+              page,
+              responseData.fullyQualifiedName ?? '',
+              true
+            );
+            await clearAdvancedSearchFilters(page);
+          }
+        );
       });
 
       test('Create custom property and configure search for Dashboard', async ({
@@ -3795,7 +3852,7 @@ pickEntityMatrix(
     if (makeInstance !== null) {
       test(
         `Should display custom properties for ${entity.name} in right panel`,
-        cpRightPanelMarker,
+        cpValuesMarker,
         async ({ page }) => {
           const rightPanel = new RightPanelPageObject(page);
           const customProperties = new CustomPropertiesPageObject(rightPanel);
@@ -3826,7 +3883,7 @@ pickEntityMatrix(
 
       test(
         `Should search custom properties for ${entity.name} in right panel`,
-        cpRightPanelMarker,
+        cpValuesMarker,
         async ({ page }) => {
           const rightPanel = new RightPanelPageObject(page);
           const customProperties = new CustomPropertiesPageObject(rightPanel);
@@ -3858,7 +3915,7 @@ pickEntityMatrix(
 
       test(
         `Should clear search and show all properties for ${entity.name} in right panel`,
-        cpRightPanelMarker,
+        cpValuesMarker,
         async ({ page }) => {
           const rightPanel = new RightPanelPageObject(page);
           const customProperties = new CustomPropertiesPageObject(rightPanel);
@@ -3892,7 +3949,7 @@ pickEntityMatrix(
 
       test(
         `Should verify property name is visible for ${entity.name} in right panel`,
-        cpRightPanelMarker,
+        cpValuesMarker,
         async ({ page }) => {
           const rightPanel = new RightPanelPageObject(page);
           const customProperties = new CustomPropertiesPageObject(rightPanel);

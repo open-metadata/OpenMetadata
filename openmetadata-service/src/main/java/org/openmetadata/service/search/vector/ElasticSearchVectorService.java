@@ -193,6 +193,13 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
   }
 
   @Override
+  protected String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildElasticSearchFileAnchorProbe(
+        vector, parameters, rbacFilterJson, knnNumCandidatesMultiplier);
+  }
+
+  @Override
   protected String buildKnnQueryClause(
       float[] vector,
       VectorSearchParameters parameters,

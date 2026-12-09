@@ -6,11 +6,14 @@ import static org.openmetadata.service.apps.scheduler.OmAppJobListener.TRIGGER_T
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
+import org.apache.jena.rdf.model.ModelFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,12 +29,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.data.Dashboard;
+import org.openmetadata.schema.system.EntityError;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
@@ -46,6 +52,7 @@ import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.rebuild.RdfDatasetManager.BuildTarget;
 import org.openmetadata.service.rdf.storage.CompactionResult;
+import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.storage.RdfStorageLowDiskException;
 import org.openmetadata.service.search.SearchRepository;
 import org.quartz.JobDataMap;
@@ -126,7 +133,10 @@ class RdfIndexAppTest {
             List.of(
                 JsonUtils.pojoToJson(pushed),
                 JsonUtils.pojoToJson(
-                    new AppRunRecord().withStatus(AppRunRecord.Status.COMPLETED))));
+                    new AppRunRecord()
+                        .withStatus(AppRunRecord.Status.COMPLETED)
+                        .withSuccessContext(
+                            RdfProjectionStateResolver.successContextForProjection(null, true)))));
     return new RdfProjectionStateResolver(runStore, () -> false).resolve();
   }
 
@@ -1209,11 +1219,22 @@ class RdfIndexAppTest {
     /** Runs the app over tables on an installation that has the given entity types. */
     private EventPublisherJob executeTableRun(
         final boolean recreateIndex, final Set<String> installedEntityTypes) throws Exception {
+      return runEntities("table", recreateIndex, installedEntityTypes, (repository, dao) -> {})
+          .getJobData();
+    }
+
+    /** Runs the app over one entity type whose repository {@code rows} sets up. */
+    private TestableRdfIndexApp runEntities(
+        final String entityType,
+        final boolean recreateIndex,
+        final Set<String> installedEntityTypes,
+        final BiConsumer<EntityRepository<EntityInterface<?>>, EntityDAO<EntityInterface<?>>> rows)
+        throws Exception {
       final TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
       testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
       final EventPublisherJob jobConfig =
           new EventPublisherJob()
-              .withEntities(Set.of("table"))
+              .withEntities(Set.of(entityType))
               .withRecreateIndex(recreateIndex)
               .withStatus(EventPublisherJob.Status.STARTED);
       var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
@@ -1226,6 +1247,7 @@ class RdfIndexAppTest {
       EntityDAO<EntityInterface<?>> entityDAO = mock(EntityDAO.class);
       lenient().when(repository.getDao()).thenReturn(entityDAO);
       lenient().when(entityDAO.listTotalCount()).thenReturn(0);
+      rows.accept(repository, entityDAO);
 
       JobExecutionContext context = mock(JobExecutionContext.class);
       JobDetail jobDetail = mock(JobDetail.class);
@@ -1239,7 +1261,81 @@ class RdfIndexAppTest {
 
         testApp.execute(context);
       }
-      return jobConfig;
+      return testApp;
+    }
+
+    @Test
+    @DisplayName("A full rebuild that loads every entity cleanly stamps the projection current")
+    void aCleanFullRebuildStampsTheProjectionCurrent() throws Exception {
+      final Dashboard dashboard = revenue();
+      final TestableRdfIndexApp app =
+          runEntities(
+              "dashboard",
+              true,
+              Set.of("dashboard"),
+              (repository, dao) ->
+                  onePage(repository, dao, dashboard, new ResultList<>(List.of(dashboard))));
+
+      assertEquals(AppRunRecord.Status.COMPLETED, app.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.READY, resolverAfter(app.pushedRecord).resolve());
+    }
+
+    @Test
+    @DisplayName(
+        "A full rebuild that indexed an entity from stored data only leaves the projection"
+            + " degraded")
+    void aRebuildWithAStoredDataOnlyEntityIsNotStampedCurrent() throws Exception {
+      final Dashboard dashboard = revenue();
+      final EntityError storedOnly =
+          new EntityError().withMessage("owners could not be loaded").withEntity(dashboard);
+      final TestableRdfIndexApp app =
+          runEntities(
+              "dashboard",
+              true,
+              Set.of("dashboard"),
+              (repository, dao) ->
+                  onePage(
+                      repository,
+                      dao,
+                      dashboard,
+                      new ResultList<>(List.of(), List.of(storedOnly), null, null, 1)));
+
+      assertEquals(AppRunRecord.Status.COMPLETED, app.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(app.pushedRecord).resolve());
+    }
+
+    private static Dashboard revenue() {
+      return new Dashboard()
+          .withId(UUID.randomUUID())
+          .withName("revenue")
+          .withFullyQualifiedName("looker.revenue");
+    }
+
+    /** One page holding {@code dashboard}, which loads as {@code loaded} and translates. */
+    private void onePage(
+        final EntityRepository<EntityInterface<?>> repository,
+        final EntityDAO<EntityInterface<?>> dao,
+        final Dashboard dashboard,
+        final ResultList<EntityInterface<?>> loaded) {
+      final String row = JsonUtils.pojoToJson(dashboard);
+      lenient().when(dao.listTotalCount()).thenReturn(1);
+      lenient()
+          .when(dao.listAfter(any(), anyInt(), anyString(), anyString()))
+          .thenReturn(List.of(row), List.of());
+      lenient().when(repository.hydrate(eq(List.of(row)), any(), any())).thenReturn(loaded);
+      lenient()
+          .when(mockRdfRepository.translateEntities(any()))
+          .thenReturn(
+              List.of(
+                  new RdfStorageInterface.EntityWriteRequest(
+                      "dashboard", dashboard.getId(), ModelFactory.createDefaultModel())));
+      lenient().when(repository.getEntityType()).thenReturn("dashboard");
+      lenient().doReturn(Dashboard.class).when(repository).getEntityClass();
+      lenient()
+          .when(repository.getCursorValue(any(), any()))
+          .thenReturn(
+              JsonUtils.pojoToJson(
+                  Map.of("name", dashboard.getName(), "id", dashboard.getId().toString())));
     }
 
     @Test
@@ -1364,6 +1460,126 @@ class RdfIndexAppTest {
       }
 
       verify(mockRdfRepository, never()).clearAllGlossaryTermRelations();
+    }
+
+    @Test
+    @DisplayName(
+        "Non-destructive partial reindex after versioned full rebuild preserves READY;"
+            + " destructive or pre-upgrade partial runs stay DEGRADED")
+    void testPartialReindexAuthProjectionVersionPreservation() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      @SuppressWarnings("unchecked")
+      EntityDAO<EntityInterface<?>> entityDAO = mock(EntityDAO.class);
+      lenient().when(repository.getDao()).thenReturn(entityDAO);
+      lenient().when(entityDAO.listTotalCount()).thenReturn(0);
+
+      AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+      when(collectionDAO.appExtensionTimeSeriesDao()).thenReturn(runStore);
+
+      String currentRunning =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(200L).withStatus(AppRunRecord.Status.RUNNING));
+      String fullVersionedPrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord()
+                  .withStartTime(100L)
+                  .withStatus(AppRunRecord.Status.COMPLETED)
+                  .withSuccessContext(
+                      RdfProjectionStateResolver.successContextForProjection(null, true)));
+      String preUpgradePrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(100L).withStatus(AppRunRecord.Status.COMPLETED));
+
+      // 1. Full versioned rebuild -> non-destructive partial reindex (recreateIndex=false): READY
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, fullVersionedPrior));
+      AppRunRecord incrementalAfterFull = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.READY, resolverAfter(incrementalAfterFull).resolve());
+
+      // 2. Full versioned rebuild -> destructive partial rebuild (recreateIndex=true): DEGRADED
+      AppRunRecord destructivePartial = runPartialReindex(repository, true, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(destructivePartial).resolve());
+
+      // 3. Pre-upgrade graph -> non-destructive partial reindex (recreateIndex=false): DEGRADED
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, preUpgradePrior));
+      AppRunRecord partialOnPreUpgrade = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(partialOnPreUpgrade).resolve());
+    }
+
+    @Test
+    @DisplayName(
+        "Only a full rebuild, or a non-destructive partial run over a current graph, keeps the"
+            + " authorization projection version")
+    void theAuthProjectionVersionFollowsTheRunsScope() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        Set<String> all = Set.of("table", "dashboard");
+        Set<String> partial = Set.of("table");
+
+        // A full rebuild stamps the version; a non-destructive partial run over a current graph
+        // keeps it.
+        assertTrue(appAfterRun(all, true, false).authProjectionCurrentAfterRun());
+        assertTrue(appAfterRun(partial, false, true).authProjectionCurrentAfterRun());
+        // A destructive partial run, or one over a pre-upgrade graph, never does.
+        assertFalse(appAfterRun(partial, true, true).authProjectionCurrentAfterRun());
+        assertFalse(appAfterRun(partial, false, false).authProjectionCurrentAfterRun());
+      }
+    }
+
+    private RdfIndexApp appAfterRun(
+        Set<String> entities, boolean recreateIndex, boolean priorProjectionCurrent)
+        throws Exception {
+      RdfIndexApp app = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      setField(
+          app,
+          "jobData",
+          new EventPublisherJob()
+              .withEntities(entities)
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.COMPLETED));
+      setField(app, "priorAuthProjectionCurrent", priorProjectionCurrent);
+      return app;
+    }
+
+    private static void setField(RdfIndexApp app, String name, Object value) throws Exception {
+      var field = RdfIndexApp.class.getDeclaredField(name);
+      field.setAccessible(true);
+      field.set(app, value);
+    }
+
+    private AppRunRecord runPartialReindex(
+        EntityRepository<EntityInterface<?>> repository, boolean recreateIndex, long startTime)
+        throws Exception {
+      TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      testApp.appRunRecord =
+          new AppRunRecord().withStartTime(startTime).withStatus(AppRunRecord.Status.RUNNING);
+
+      EventPublisherJob jobConfig =
+          new EventPublisherJob()
+              .withEntities(Set.of("table"))
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.STARTED);
+      var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
+      jobDataField.setAccessible(true);
+      jobDataField.set(testApp, jobConfig);
+
+      JobExecutionContext context = mock(JobExecutionContext.class);
+      JobDetail jobDetail = mock(JobDetail.class);
+      when(context.getJobDetail()).thenReturn(jobDetail);
+      when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+      when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        testApp.execute(context);
+      }
+      return testApp.pushedRecord;
     }
   }
 }

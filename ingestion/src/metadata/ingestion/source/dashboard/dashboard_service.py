@@ -187,12 +187,6 @@ class DashboardServiceTopology(ServiceTopology):
                 consumer=["dashboard_service"],
                 clear_context=True,
             ),
-            NodeStage(  # pyright: ignore[reportCallIssue]
-                type_=AddLineageRequest,
-                processor="yield_dashboard_chart_lineage",
-                consumer=["dashboard_service"],
-                nullable=True,
-            ),
             NodeStage(
                 type_=AddLineageRequest,
                 processor="yield_dashboard_lineage",
@@ -481,69 +475,12 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
     def include_direct_chart_lineage(self) -> bool:
         """
         Whether a connector draws lineage straight from a chart's upstream sources to the chart,
-        on top of the lineage to its dashboard. The Dashboard -> Chart stage ignores it.
+        on top of the lineage to its dashboard. The server draws the Dashboard -> Chart edges
+        itself and ignores it.
 
         Only an explicit false turns it off, so an unset value keeps the schema's default of true.
         """
         return self.source_config.includeDirectChartLineage is not False
-
-    def yield_dashboard_chart_lineage(self, _) -> Iterable[Either[OMetaLineageRequest]]:
-        """
-        One Dashboard -> Chart edge per chart the server holds under the dashboard, so the
-        visual hierarchy can be walked through lineage. It is a stage of its own so that a
-        connector replacing yield_dashboard_lineage still draws these edges.
-
-        The charts are read back from the server instead of taken from the context: a chart
-        that was filtered out, failed in the connector or was rejected by the server is not
-        under the dashboard and gets no edge. The read returns chart references, which is
-        all an edge needs, so no chart is fetched on its own.
-        """
-        dashboard_name = self.context.get().dashboard  # pyright: ignore[reportAttributeAccessIssue]
-        if not dashboard_name:
-            return
-        # Flush the sink buffer so the dashboard and its charts are persisted before
-        # they are read back.
-        yield Either(right=Barrier(reason="dashboard_chart_lineage_flush"))  # pyright: ignore[reportCallIssue]
-        yield from self._dashboard_chart_lineage(dashboard_name)
-
-    def _dashboard_chart_lineage(self, dashboard_name: str) -> Iterable[Either[OMetaLineageRequest]]:
-        """The Dashboard -> Chart edges of one dashboard, whose charts the sink has persisted."""
-        try:
-            dashboard_fqn = fqn.build(
-                self.metadata,
-                entity_type=Dashboard,
-                service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
-                dashboard_name=dashboard_name,
-            )
-            dashboard = self.metadata.get_by_name(
-                entity=Dashboard,
-                fqn=dashboard_fqn,  # pyright: ignore[reportArgumentType]
-                fields=["charts"],
-            )
-            if not dashboard or not dashboard.charts:
-                return
-            dashboard_reference = EntityReference(  # pyright: ignore[reportCallIssue]
-                id=dashboard.id,
-                type=LINEAGE_MAP[Dashboard],
-                fullyQualifiedName=model_str(dashboard.fullyQualifiedName),
-            )
-            for chart in dashboard.charts.root:
-                lineage = AddLineageRequest(
-                    edge=EntitiesEdge(
-                        fromEntity=dashboard_reference,
-                        toEntity=chart,
-                        lineageDetails=LineageDetails(source=LineageSource.DashboardLineage),
-                    )
-                )
-                yield from self.yield_lineage_request(Either(right=lineage))  # pyright: ignore[reportCallIssue]
-        except Exception as exc:
-            yield Either(  # pyright: ignore[reportCallIssue]
-                left=StackTraceError(
-                    name=dashboard_name,
-                    error=f"Error to yield dashboard chart lineage for [{dashboard_name}]: {exc}",
-                    stackTrace=traceback.format_exc(),
-                )
-            )
 
     def yield_dashboard_lineage(self, dashboard_details: Any) -> Iterable[Either[OMetaLineageRequest]]:
         """

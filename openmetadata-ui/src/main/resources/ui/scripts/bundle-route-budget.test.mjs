@@ -17,6 +17,7 @@ import {
   checkRouteBudgets,
   formatChain,
   importChain,
+  largestImportCycle,
   routeChunks,
   routeCost,
 } from './bundle-route-budget.mjs';
@@ -262,4 +263,53 @@ test('both checks cover an AI-mode route chunk', () => {
     /^src\/components\/discovery\/Space.tsx statically loads editor/
   );
   assert.match(failures[0], /Space.tsx loads 3050 bytes .*maximum 50/);
+});
+
+test('the largest import cycle counts lazy edges as well as static ones', () => {
+  const graph = {
+    modules: {
+      'src/a.ts': ['src/b.ts'],
+      'src/b.ts': ['src/c.ts'],
+      'src/d.ts': ['src/e.ts'],
+      'src/e.ts': ['src/d.ts'],
+    },
+    // c lazily imports a, closing a three-module cycle larger than d <-> e.
+    lazyModules: { 'src/c.ts': ['src/a.ts'] },
+  };
+
+  assert.deepEqual(largestImportCycle(graph), [
+    'src/a.ts',
+    'src/b.ts',
+    'src/c.ts',
+  ]);
+});
+
+test('the import cycle ignores packages and is empty without one', () => {
+  const graph = {
+    modules: {
+      'src/a.ts': ['node_modules/lib/index.js'],
+      'node_modules/lib/index.js': ['src/a.ts'],
+      'src/b.ts': ['src/c.ts'],
+    },
+  };
+
+  assert.deepEqual(largestImportCycle(graph), []);
+});
+
+test('a graph written before lazy edges were recorded counts static cycles', () => {
+  const graph = {
+    modules: { 'src/a.ts': ['src/b.ts'], 'src/b.ts': ['src/a.ts'] },
+  };
+
+  assert.deepEqual(largestImportCycle(graph), ['src/a.ts', 'src/b.ts']);
+});
+
+test('a long import chain does not overflow the stack', () => {
+  const size = 50000;
+  const modules = {};
+  for (let i = 0; i < size; i++) {
+    modules[`src/m${i}.ts`] = [`src/m${(i + 1) % size}.ts`];
+  }
+
+  assert.equal(largestImportCycle({ modules }).length, size);
 });

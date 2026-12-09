@@ -309,6 +309,8 @@ $$section
   - At least one admin principal is required
   - **Critical:** If a user's email is `john.doe@company.com`, their username will be `john.doe`
   - The username is NOT derived from LDAP CN or UID attributes - only from the email address
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section

@@ -34,6 +34,7 @@ import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { toOwnerRef } from '../../../../../utils/Owner/ownerConversionUtils';
 import UserPopOverCard from '../../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../../common/ProfilePicture/ProfilePicture';
+import { parseActivityValues } from '../../../../discovery/personal-space/InboxPage/inbox.utils';
 
 interface ActivityOwnersFeedProps {
   activity: ActivityEvent;
@@ -49,34 +50,10 @@ function ActivityOwnersFeed({
   const { t } = useTranslation();
 
   const { previousOwner, updatedOwner } = useMemo(() => {
-    let oldOwners: EntityReference[] = [];
-    let newOwners: EntityReference[] = [];
-
-    try {
-      if (activity.oldValue) {
-        const parsed = JSON.parse(activity.oldValue);
-        if (Array.isArray(parsed)) {
-          oldOwners = parsed;
-        } else if (parsed) {
-          oldOwners = [parsed];
-        }
-      }
-    } catch {
-      oldOwners = [];
-    }
-
-    try {
-      if (activity.newValue) {
-        const parsed = JSON.parse(activity.newValue);
-        if (Array.isArray(parsed)) {
-          newOwners = parsed;
-        } else if (parsed) {
-          newOwners = [parsed];
-        }
-      }
-    } catch {
-      newOwners = [];
-    }
+    const oldOwners =
+      parseActivityValues<EntityReference>(activity.oldValue) ?? [];
+    const newOwners =
+      parseActivityValues<EntityReference>(activity.newValue) ?? [];
 
     const oldOwnerIds = new Set(oldOwners.map((o) => o.id));
     const newOwnerIds = new Set(newOwners.map((o) => o.id));

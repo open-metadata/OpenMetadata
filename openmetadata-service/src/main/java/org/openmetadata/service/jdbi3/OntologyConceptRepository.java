@@ -214,6 +214,7 @@ public class OntologyConceptRepository extends OntologyEntityRepository<Ontology
       case Entity.ONTOLOGY_AXIOM -> daoCollection.ontologyAxiomDAO().findEntityById(id);
       case Entity.ONTOLOGY_PROPERTY -> daoCollection.ontologyPropertyDAO().findEntityById(id);
       case Entity.ONTOLOGY_CONCEPT -> daoCollection.ontologyConceptDAO().findEntityById(id);
+      case Entity.ONTOLOGY_SHAPE -> daoCollection.ontologyShapeDAO().findEntityById(id);
       default -> throw new BadRequestException("Unsupported ontology reference source");
     };
   }

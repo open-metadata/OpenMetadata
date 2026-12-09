@@ -1,0 +1,254 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyShapeChecks.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyShapeChecks",
+  "description": "How each constraint of the shapes that target a class is checked on the tables the class binds. A constraint is answered part by part: by a data quality test that finds a violation exactly when a record breaks the part, by nothing because the mapping already holds it, or not at all, and then with the reason. Nothing is created, scheduled or run (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered).",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyShapeChecks",
+  "definitions": {
+    "part": {
+      "description": "One part of a constraint. `range` is `minInclusive` and `maxInclusive` together.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapePart",
+      "enum": ["minCount", "maxCount", "class", "datatype", "range", "in", "pattern"]
+    },
+    "outcome": {
+      "description": "How a part is checked. `check` carries the tests that check it. `heldByMapping` needs no test, because the table bindings already hold the part for every record. `notMapped` means the class binds the property in no column, or the version read has no such property. `notEnforceable` means no test finds exactly the records that break the part, and `reason` says why. `hidden` means the caller may not view a table the answer rests on, or the property the constraint is about.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckOutcome",
+      "enum": ["check", "heldByMapping", "notMapped", "notEnforceable", "hidden"]
+    },
+    "reason": {
+      "description": "Why a part has no exact test. `noIdentityTable`: the class binds the property and has no identity table, so it has no records. `severalTables`: the class binds the property in several columns, and a count over all of them has no test. `boundOnInverse`: the class does not bind the relation and another class binds its inverse. `noJoin` and `joinNotConfirmed`: the relation has no join, or one that is only inferred. `notARelation` and `notADataProperty`: the part asks for the other kind of property. `targetClassNotOnJoin`: the class the part names has no identity table where the join arrives. `subclassOnJoinTable`: a subclass of that class has its identity table there too, and the filter of the class would leave its records out. `valuesAreRecords`: the list names records by IRI. `valueDoesNotFitColumn`: a value does not parse as the data type of the column. `tooManyValues`: the list has more than 1,000 values. `columnTypeNotSupported`: the data type of the column takes no such comparison. `datatypeNotSupported`: the datatype is not one this answer reads. `datatypeMismatch`: nothing shows that every value the column can store is of the datatype, because its data type stores other values on this engine or was not read for it. `patternNotPortable`: the pattern leaves the constructs that are known to be read as SHACL reads them, or is too long for a statement. `columnMissing`: a column of the binding left the table. `otherDatabase`: a table sits in another database than the identity table. `engineNotSupported`: no statement is written for the service type, or none that asks this part. A pattern is matched on Postgres only.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckReason",
+      "enum": [
+        "noIdentityTable",
+        "severalTables",
+        "boundOnInverse",
+        "noJoin",
+        "joinNotConfirmed",
+        "notARelation",
+        "notADataProperty",
+        "targetClassNotOnJoin",
+        "subclassOnJoinTable",
+        "valuesAreRecords",
+        "valueDoesNotFitColumn",
+        "tooManyValues",
+        "columnTypeNotSupported",
+        "datatypeNotSupported",
+        "datatypeMismatch",
+        "patternNotPortable",
+        "columnMissing",
+        "otherDatabase",
+        "engineNotSupported"
+      ]
+    },
+    "readBinding": {
+      "description": "One table binding that a check was built from, with the binding revision of its class.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckBinding",
+      "properties": {
+        "conceptId": {
+          "description": "Id of the class that binds the table.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "assetId": {
+          "description": "Id of the bound table.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "revision": {
+          "description": "Revision of the bindings of the class, as the bindings endpoint returns it.",
+          "type": "integer",
+          "minimum": 0,
+          "existingJavaType": "java.lang.Long"
+        }
+      },
+      "required": ["conceptId", "assetId", "revision"],
+      "additionalProperties": false
+    },
+    "proposalState": {
+      "description": "Whether a check has reached its table as a test case. `none`: no proposal exists. `proposed`: a suggestion task is open. `rejected`: a person rejected the suggestion of the current content. `accepted`: the test case exists.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckProposalState",
+      "enum": ["none", "proposed", "rejected", "accepted"]
+    },
+    "proposal": {
+      "description": "How a check stands as a test on its table. A reference is left out when the caller may not view the task or the test case.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckProposal",
+      "properties": {
+        "state": { "$ref": "#/definitions/proposalState" },
+        "task": {
+          "description": "The suggestion task. Present for `proposed` and `rejected` when the caller may view it.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "testCase": {
+          "description": "The test case. Present for `accepted` when the caller may view it.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "latestResultStatus": {
+          "description": "Status of the latest result of the test case. Absent when it has no result or the caller may not view the test case.",
+          "$ref": "../../tests/basic.json#/definitions/testCaseStatus"
+        },
+        "latestResultTimestamp": {
+          "description": "Time of the latest result of the test case.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        }
+      },
+      "required": ["state"],
+      "additionalProperties": false
+    },
+    "check": {
+      "description": "One data quality test on one table: the test `tableCustomSQLQuery` with a statement written for the part. `testDefinition`, `entityLink` and `parameterValues` are what a request to create a test case takes. The result of the test is 0 violations exactly when every record of the class satisfies the part.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheck",
+      "properties": {
+        "identity": {
+          "description": "Lowercase hex SHA-256 of the shape id, the constraint id, the part, the class id, the table id and the bound column path. It names the check and does not depend on a value of the constraint, so a changed bound keeps it.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "table": {
+          "description": "The table the test belongs to: the one whose binding holds the property, which is a link table when a link table holds a relation.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "columns": {
+          "description": "The columns of that table that hold the values the test reads: the bound column of a data property, or the columns of the join of a relation.",
+          "type": "array",
+          "items": { "$ref": "../../type/ontologyConceptBindings.json#/definitions/columnPath" },
+          "default": []
+        },
+        "testDefinition": {
+          "description": "Fully qualified name of the test definition, which is `tableCustomSQLQuery` for every check.",
+          "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+        },
+        "entityLink": {
+          "description": "The table that the test is created on.",
+          "$ref": "../../type/basic.json#/definitions/entityLink"
+        },
+        "parameterValues": {
+          "description": "The parameters of the test: the statement in `sqlExpression`, with every colon written as a backslash and a colon, then `strategy` `COUNT`, `operator` `<=` and `threshold` `0`. The statement returns one number, the records in violation.",
+          "type": "array",
+          "items": { "$ref": "../../tests/testCase.json#/definitions/testCaseParameterValue" },
+          "default": []
+        },
+        "inspectionQuery": {
+          "description": "The statement that lists the keys of the records in violation, for a person to read.",
+          "$ref": "../../type/basic.json#/definitions/sqlQuery"
+        },
+        "readBindings": {
+          "description": "Every table binding the check read: the identity table of the class, the table that holds the property, and the identity table of the class a `class` part names. All revisions come from one consistent read.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/readBinding" },
+          "default": []
+        },
+        "proposal": {
+          "description": "How the check stands as a test on its table.",
+          "$ref": "#/definitions/proposal"
+        }
+      },
+      "required": [
+        "identity",
+        "table",
+        "columns",
+        "testDefinition",
+        "entityLink",
+        "parameterValues",
+        "inspectionQuery",
+        "readBindings"
+      ],
+      "additionalProperties": false
+    },
+    "checkedPart": {
+      "description": "How one part of a constraint is checked. When the class binds the property in several tables and they do not all give the same answer, the part has one entry for each answer.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyCheckedPart",
+      "properties": {
+        "part": { "$ref": "#/definitions/part" },
+        "outcome": { "$ref": "#/definitions/outcome" },
+        "reason": {
+          "description": "Present exactly when the outcome is `notEnforceable`.",
+          "$ref": "#/definitions/reason"
+        },
+        "checks": {
+          "description": "One test for each table. Present exactly when the outcome is `check`.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/check" },
+          "default": null
+        }
+      },
+      "required": ["part", "outcome"],
+      "additionalProperties": false
+    },
+    "checkedConstraint": {
+      "description": "One constraint of a shape with the answer for each part it states.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyCheckedConstraint",
+      "properties": {
+        "id": {
+          "description": "Id of the constraint within its shape.",
+          "type": "string"
+        },
+        "path": {
+          "description": "IRI of the property the constraint is about. Absent when the caller may not view that property.",
+          "$ref": "../../type/ontologyIri.json"
+        },
+        "parts": {
+          "description": "The parts the constraint states, in the order `minCount`, `maxCount`, `class`, `datatype`, `range`, `in`, `pattern`.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/checkedPart" },
+          "default": []
+        }
+      },
+      "required": ["id", "parts"],
+      "additionalProperties": false
+    },
+    "checkedShape": {
+      "description": "One shape that targets the class.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyCheckedShape",
+      "properties": {
+        "id": {
+          "description": "Id of the shape.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "name": {
+          "description": "Name of the shape.",
+          "$ref": "../../type/basic.json#/definitions/entityName"
+        },
+        "severity": { "$ref": "../../entity/data/ontologyShape.json#/definitions/severity" },
+        "constraints": {
+          "description": "The constraints of the shape, in the order the shape holds them.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/checkedConstraint" },
+          "default": []
+        }
+      },
+      "required": ["id", "name", "severity", "constraints"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "conceptId": {
+      "description": "Id of the class.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "classIri": {
+      "description": "IRI of the class.",
+      "$ref": "../../type/ontologyIri.json"
+    },
+    "version": {
+      "description": "The version of the ontology that the class, its shapes and its properties were read from. Table bindings sit outside versions and are always current.",
+      "$ref": "ontologyStatementPlan.json#/definitions/versionRead"
+    },
+    "shapes": {
+      "description": "The shapes of that version that target the class and that the caller may view, in name order. A shape that targets a parent of the class is not listed.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/checkedShape" },
+      "default": []
+    }
+  },
+  "required": ["conceptId", "classIri", "version", "shapes"],
+  "additionalProperties": false
+}

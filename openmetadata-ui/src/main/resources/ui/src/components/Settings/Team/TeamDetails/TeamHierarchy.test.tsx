@@ -156,4 +156,17 @@ describe('Team Hierarchy page', () => {
 
     expect(totalRows).toHaveLength(5);
   });
+
+  it('gives every draggable row a drag button keyboard users can start a drag from', async () => {
+    renderComponent();
+
+    await screen.findByTestId('team-hierarchy-table');
+    const handles = screen.getAllByRole('button', {
+      name: 'label.move-the-entity',
+    });
+
+    expect(handles).toHaveLength(MOCK_TABLE_DATA.length);
+
+    handles.forEach((handle) => expect(handle).toHaveAttribute('slot', 'drag'));
+  });
 });

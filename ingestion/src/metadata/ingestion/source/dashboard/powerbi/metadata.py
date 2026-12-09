@@ -67,7 +67,7 @@ from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
-from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
+from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
@@ -734,17 +734,6 @@ class PowerbiSource(DashboardServiceSource):
                         display_name=page.displayName or page.name,
                         source_url=self._get_report_url(workspace_id, dashboard_details, page_name=page.name),
                     )
-
-    def yield_dashboard_chart_lineage(self, _) -> Iterable[Either[OMetaLineageRequest]]:
-        """
-        Dashboard -> Chart edges for every dashboard and report of the workspace. One
-        yield_dashboard call yields them all, so the context only names the last one
-        """
-        if not self.state.filtered_dashboards:
-            return
-        yield Either(right=Barrier(reason="dashboard_chart_lineage_flush"))  # pyright: ignore[reportCallIssue]
-        for dashboard in self.state.filtered_dashboards:
-            yield from self._dashboard_chart_lineage(dashboard.id)
 
     def mark_charts_as_deleted(self) -> Iterable[Either]:
         """
@@ -1712,6 +1701,14 @@ class PowerbiSource(DashboardServiceSource):
             if isinstance(table_info_list, list):
                 return table_info_list
 
+            # DirectLake entity partitions expose the source table as a bare name, without its
+            # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+            schema_name = table.source[0].schemaName
+            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
+            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+                return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
+
             return None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error to parse table source: {exc}")
@@ -1786,7 +1783,15 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",

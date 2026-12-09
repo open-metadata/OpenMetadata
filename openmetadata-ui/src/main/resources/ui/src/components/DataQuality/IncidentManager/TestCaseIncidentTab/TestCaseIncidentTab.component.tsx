@@ -49,7 +49,10 @@ import TaskListV1 from '../../../ActivityFeed/ActivityFeedList/TaskListV1.compon
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import Loader from '../../../common/Loader/Loader';
-import './test-case-incident-tab.style.less';
+
+// Viewport minus the navbar, the 60px tab bar and an 8px gap.
+const PANE_CLASS =
+  'tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-1/2 tw:shrink-0 tw:overflow-y-scroll';
 
 type TaskFilter = 'open' | 'close';
 
@@ -258,10 +261,10 @@ const TestCaseIncidentTab = () => {
 
   return (
     <div
-      className="h-full incident-page-issue-tab"
+      className="h-full incident-page-issue-tab tw:flex"
       data-testid="issue-tab-container">
       <div
-        className="left-container"
+        className={classNames('left-container', PANE_CLASS)}
         data-testid="left-container"
         id="left-container">
         <div className="d-flex gap-4 p-sm p-x-lg">
@@ -309,7 +312,12 @@ const TestCaseIncidentTab = () => {
           style={{ height: '2px' }}
         />
       </div>
-      <div className="right-container" data-testid="right-container">
+      <div
+        className={classNames(
+          'right-container tw:overflow-x-hidden tw:border-l tw:border-secondary',
+          PANE_CLASS
+        )}
+        data-testid="right-container">
         {loader}
         {showTaskDetails && selectedTask && (
           <div id="task-panel">

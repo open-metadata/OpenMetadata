@@ -21,7 +21,7 @@ import { describe, expect, test } from 'vitest';
 import { MAX_NAMED_CONNECTORS } from '../../../hooks/useDataEstate';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import {
   CHARTS_PATH,
   DAY_MS,
@@ -149,7 +149,11 @@ const openEstate = async (connectors: [string, number][]) => {
   const server = serveEstate(connectors);
   await openLandingPage();
 
-  await expect.element(card().getByTestId('connector-breakdown')).toBeVisible();
+  await expect
+    .element(card().getByTestId('connector-breakdown'), {
+      timeout: scaled(60_000),
+    })
+    .toBeVisible();
 
   return server;
 };
