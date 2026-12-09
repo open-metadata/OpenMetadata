@@ -92,7 +92,7 @@ final class AlertFixtures {
       String name,
       String consumerClassName,
       List<SubscriptionDestination> destinations) {
-    return created(tableAlertRequest(ns, name, consumerClassName, destinations));
+    return created(ns, tableAlertRequest(ns, name, consumerClassName, destinations));
   }
 
   /** A table alert that matches only the events of {@code tableFqn}. */
@@ -103,6 +103,7 @@ final class AlertFixtures {
       List<SubscriptionDestination> destinations,
       String tableFqn) {
     return created(
+        ns,
         tableAlertRequest(ns, name, consumerClassName, destinations)
             .withInput(onlyTables(List.of(tableFqn))));
   }
@@ -138,8 +139,13 @@ final class AlertFixtures {
         .withDestinations(destinations);
   }
 
-  private static EventSubscription created(CreateEventSubscription request) {
-    return stored(SdkClients.adminClient().eventSubscriptions().create(request).getId());
+  // Tracked, so the alert is hard-deleted after the test: a leftover alert stays a scheduled job
+  // that
+  // reads every later event of its types.
+  private static EventSubscription created(TestNamespace ns, CreateEventSubscription request) {
+    EventSubscription alert = SdkClients.adminClient().eventSubscriptions().create(request);
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
+    return stored(alert.getId());
   }
 
   // Never from a cache: a test thread keeps what it read before, as any thread does.
