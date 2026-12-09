@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -173,12 +174,16 @@ test.describe(
      * 4. Update and verify successful creation
      * 5. Verify Bulk Edit capabilities (Display Name, Tags)
      */
-    test('EditAll and Create User: Complete export-import-validate flow', async ({
-      testCaseEditPage,
-    }) => {
-      test.setTimeout(300_000);
-      await redirectToHomePage(testCaseEditPage);
-      await performE2EExportImportFlow(testCaseEditPage, table, 'edituser');
-    });
+    test(
+      'EditAll and Create User: Complete export-import-validate flow',
+      migratedTo.javaIT(
+        'TestCaseResourceIT#csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate'
+      ),
+      async ({ testCaseEditPage }) => {
+        test.setTimeout(300_000);
+        await redirectToHomePage(testCaseEditPage);
+        await performE2EExportImportFlow(testCaseEditPage, table, 'edituser');
+      }
+    );
   }
 );

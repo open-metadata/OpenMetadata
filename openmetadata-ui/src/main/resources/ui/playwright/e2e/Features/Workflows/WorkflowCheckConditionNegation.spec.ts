@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import { selectOption } from '../../../utils/advancedSearch';
 import { uuid } from '../../../utils/common';
@@ -153,69 +154,78 @@ test.describe(
   'Workflow check condition negation',
   { tag: `${DOMAIN_TAGS.GOVERNANCE}:Workflows` },
   () => {
-    test('a negated tag rule saved through the API reads as "Is Not"', async ({
-      page,
-      createWorkflow,
-    }) => {
-      const name = await createWorkflow({ '!': { and: [tagIs(TAG_FQN)] } });
-      const sidebar = await openCheckNode(page, name);
+    test(
+      'a negated tag rule saved through the API reads as "Is Not"',
+      migratedTo.browser(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+      ),
+      async ({ page, createWorkflow }) => {
+        const name = await createWorkflow({ '!': { and: [tagIs(TAG_FQN)] } });
+        const sidebar = await openCheckNode(page, name);
 
-      await expect(
-        sidebar
-          .getByTestId('advanced-search-operator-select')
-          .locator('input[role="combobox"]')
-      ).toHaveValue('Is Not');
-      await expect(
-        sidebar.getByTestId('query-builder-negated-group')
-      ).not.toBeVisible();
-    });
+        await expect(
+          sidebar
+            .getByTestId('advanced-search-operator-select')
+            .locator('input[role="combobox"]')
+        ).toHaveValue('Is Not');
+        await expect(
+          sidebar.getByTestId('query-builder-negated-group')
+        ).not.toBeVisible();
+      }
+    );
 
-    test('a NOT over several conditions is shown, not dropped', async ({
-      page,
-      createWorkflow,
-    }) => {
-      const name = await createWorkflow({
-        '!': { and: [tagIs(TAG_FQN), tagIs('PII.NonSensitive')] },
-      });
-      const sidebar = await openCheckNode(page, name);
+    test(
+      'a NOT over several conditions is shown, not dropped',
+      migratedTo.browser(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+      ),
+      async ({ page, createWorkflow }) => {
+        const name = await createWorkflow({
+          '!': { and: [tagIs(TAG_FQN), tagIs('PII.NonSensitive')] },
+        });
+        const sidebar = await openCheckNode(page, name);
 
-      await expect(
-        sidebar.getByTestId('query-builder-negated-group')
-      ).toBeVisible();
-      await expect(
-        sidebar.getByText('At least one condition must not match')
-      ).toBeVisible();
-    });
+        await expect(
+          sidebar.getByTestId('query-builder-negated-group')
+        ).toBeVisible();
+        await expect(
+          sidebar.getByText('At least one condition must not match')
+        ).toBeVisible();
+      }
+    );
 
-    test('"Is Not" on tags saves as "no tag is X"', async ({
-      page,
-      createWorkflow,
-    }) => {
-      const name = await createWorkflow({ and: [tagIs(TAG_FQN)] });
-      const sidebar = await openCheckNode(page, name, true);
+    test(
+      '"Is Not" on tags saves as "no tag is X"',
+      migratedTo.browser(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx'
+      ),
+      async ({ page, createWorkflow }) => {
+        const name = await createWorkflow({ and: [tagIs(TAG_FQN)] });
+        const sidebar = await openCheckNode(page, name, true);
 
-      await selectOption(
-        page,
-        sidebar.getByTestId('advanced-search-operator-select'),
-        'Is Not'
-      );
-      await sidebar.getByTestId('save-node-configuration-button').click();
+        await selectOption(
+          page,
+          sidebar.getByTestId('advanced-search-operator-select'),
+          'Is Not'
+        );
+        await sidebar.getByTestId('save-node-configuration-button').click();
 
-      await expect(sidebar).not.toBeVisible();
+        await expect(sidebar).not.toBeVisible();
 
-      const saveResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.url().includes(WORKFLOW_DEFINITIONS_API) &&
-          response.request().method() === 'PUT',
-        'ok'
-      );
-      await page.getByTestId('save-workflow-button').click();
-      const response = await saveResponse;
+        const saveResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.url().includes(WORKFLOW_DEFINITIONS_API) &&
+            response.request().method() === 'PUT',
+          'ok'
+        );
+        await page.getByTestId('save-workflow-button').click();
+        const response = await saveResponse;
 
-      expect(
-        getSavedRules(response.request().postDataJSON() as WorkflowBody)
-      ).toEqual({ and: [{ '!': tagIs(TAG_FQN) }] });
-    });
+        expect(
+          getSavedRules(response.request().postDataJSON() as WorkflowBody)
+        ).toEqual({ and: [{ '!': tagIs(TAG_FQN) }] });
+      }
+    );
   }
 );

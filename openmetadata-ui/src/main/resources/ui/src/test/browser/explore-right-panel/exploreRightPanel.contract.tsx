@@ -45,6 +45,7 @@ import {
   makeContainer,
   makeDashboard,
   makeDashboardDataModel,
+  makeKnowledgePage,
   makeMlModel,
   makePipeline,
   makeSearchIndex,
@@ -89,6 +90,8 @@ export interface PanelConfig {
   make: () => PanelEntity;
   /** The panel's tabs (EntityRightPanelVerticalNav), by test id, in order. */
   tabs: string[];
+  /** The overview's sections, by class; absent = every one of OVERVIEW_SECTIONS. */
+  sections?: string[];
   /** Two of the schema tab's field cards: the one searched for, and another. */
   fields?: [string, string];
   /** Serves the schema tab's own reads; returns the server-side column searches. */
@@ -253,6 +256,21 @@ export const PANEL_ENTITIES = {
     tabs: [OVERVIEW, SCHEMA, LINEAGE, CUSTOM_PROPERTIES],
     fields: ['order_id', 'customer_id'],
   },
+  // DataAssetSummaryPanelV1's knowledge page layout has no tier, domain or
+  // data product section.
+  KnowledgeCenter: {
+    entityType: 'page',
+    tab: 'knowledgePages',
+    endpoint: 'contextCenter/pages',
+    make: makeKnowledgePage,
+    tabs: [OVERVIEW],
+    sections: [
+      'description-section',
+      'tags-section',
+      'owners-section',
+      'glossary-terms-section',
+    ],
+  },
 } satisfies Record<string, PanelConfig>;
 
 export type PanelLabel = keyof typeof PANEL_ENTITIES;
@@ -261,7 +279,7 @@ export type PanelLabel = keyof typeof PANEL_ENTITIES;
 const CUSTOM_PROPERTY = customProperty('string', 'cp-string');
 
 export const panel = () => page.getByTestId('entity-summary-panel-container');
-const section = (name: string) => panel().getByCSS(`.${name}`);
+export const section = (name: string) => panel().getByCSS(`.${name}`);
 
 /** A node of a lineage response, as the search index stores it. */
 export interface LineageNodeDoc {
@@ -502,7 +520,7 @@ export const editTier = async (
         .toHaveTextContent('No Tier assigned'));
 };
 
-const tagChip = (fqn: string) =>
+export const tagChip = (fqn: string) =>
   panel().getByTestId('tags-section-container').getByTestId(`tag-${fqn}`);
 
 /** Toggles a classification tag from the overview to `select`. */
@@ -612,7 +630,7 @@ export const expectEditControls = async (
 
 type TabCheck = (config: PanelConfig, opened: OpenPanel) => Promise<void>;
 
-const OVERVIEW_SECTIONS = [
+export const OVERVIEW_SECTIONS = [
   'description-section',
   'tags-section',
   'tier-section',
@@ -623,9 +641,12 @@ const OVERVIEW_SECTIONS = [
 
 /** What each tab holds once selected. */
 const TAB_CHECKS: Record<string, TabCheck> = {
-  [OVERVIEW]: async () => {
+  [OVERVIEW]: async (config) => {
+    const shown = config.sections ?? OVERVIEW_SECTIONS;
     for (const name of OVERVIEW_SECTIONS) {
-      await expect.element(section(name)).toBeVisible();
+      await (shown.includes(name)
+        ? expect.element(section(name)).toBeVisible()
+        : expect.element(section(name)).not.toBeInTheDocument());
     }
   },
   [SCHEMA]: async (config) => {

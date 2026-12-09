@@ -13,6 +13,7 @@ Base class for ingesting Object Storage services
 """
 
 import json
+import re
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -65,7 +66,6 @@ from metadata.ingestion.source.connections import (
     run_test_connection,
     test_connection_common,
 )
-from metadata.ingestion.source.database.glue.models import Column
 from metadata.readers.dataframe.models import DatalakeTableSchemaWrapper
 from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
@@ -154,6 +154,41 @@ class StorageServiceTopology(ServiceTopology):
             ),
         ],
     )
+
+
+def _resolve_partitioning(
+    entry: MetadataEntry, table_root: str, file_keys: list[str]
+) -> tuple[list[PartitionColumn] | None, bool]:
+    """Partition columns and isPartitioned for one glob-matched table root."""
+    partition_columns = None
+    is_partitioned = bool(entry.isPartitioned)
+    if entry.partitionColumns:
+        # Explicit partition columns are already lightweight
+        # PartitionColumn objects — pass through unchanged.
+        partition_columns = list(entry.partitionColumns)
+        is_partitioned = True
+    elif entry.autoPartitionDetection:
+        detected = detect_hive_partitions(file_keys, table_root) or []
+        # detect_hive_partitions returns full Column objects; the
+        # manifest stores the lightweight PartitionColumn shape.
+        partition_columns = [
+            PartitionColumn(
+                name=col.name.root,
+                dataType=col.dataType,
+                dataTypeDisplay=col.dataTypeDisplay,
+                description=col.description.root if col.description else None,
+            )
+            for col in detected
+        ] or None
+        has_subdirs = any(
+            KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR).rsplit(KEY_SEPARATOR, 1)[0]
+            for k in file_keys
+            if k.startswith(table_root)
+        )
+        is_partitioned = bool(partition_columns) or has_subdirs
+    if entry.partitionFolderPattern and not is_partitioned:
+        is_partitioned = any(KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR) for k in file_keys)
+    return partition_columns, is_partitioned
 
 
 class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
@@ -481,6 +516,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 unstructuredFormats=entry.unstructuredFormats,
                 unstructuredData=entry.unstructuredData,
                 autoPartitionDetection=entry.autoPartitionDetection,
+                partitionFolderPattern=entry.partitionFolderPattern,
                 excludePaths=entry.excludePaths,
                 excludePatterns=entry.excludePatterns,
             )
@@ -513,7 +549,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         *,
         limits: InferenceLimits = NO_LIMITS,
         report: InferenceReport | None = None,
-    ) -> list[Column]:
+    ) -> list[TableColumn]:
         """Extract Column related metadata from s3"""
         data_structure_details, raw_data = fetch_dataframe_first_chunk(
             config_source=config_source,
@@ -565,22 +601,58 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> list[Column] | None:
-        """Get the columns from the file and partition information"""
-        inference_report = InferenceReport()
-        extracted_cols = self.extract_column_definitions(
-            container_name,
-            sample_key,
-            config_source,
-            client,
-            metadata_entry,
-            session,
-            limits=self.inference_limits,
-            report=inference_report,
+    ) -> list[TableColumn] | None:
+        """Single-sample entry point, still called by the Collate ADLS connector"""
+        return self._get_columns_from_samples(
+            container_name, [sample_key], metadata_entry, config_source, client, session
         )
-        inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
+
+    def _get_columns_from_samples(
+        self,
+        container_name: str,
+        sample_keys: list[str],
+        metadata_entry: MetadataEntry,
+        config_source: ConfigSource,
+        client: Any,
+        session: Any = None,
+    ) -> list[TableColumn] | None:
+        """Partition columns plus the columns of the first sample file that yields any"""
+        extracted_cols: list[TableColumn] = []
+        read_errors: list[Exception] = []
+        for sample_key in sample_keys:
+            inference_report = InferenceReport()
+            try:
+                extracted_cols = (
+                    self.extract_column_definitions(
+                        container_name,
+                        sample_key,
+                        config_source,
+                        client,
+                        metadata_entry,
+                        session,
+                        limits=self.inference_limits,
+                        report=inference_report,
+                    )
+                    or []
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not infer columns from [%s/%s]: %s", container_name, sample_key, exc)
+                read_errors.append(exc)
+                extracted_cols = []
+            inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
+            if extracted_cols:
+                break
+        if read_errors and len(read_errors) == len(sample_keys):
+            # every sample failed to parse: surface it the way a single-file read failure always was
+            raise read_errors[-1]
+        if not extracted_cols:
+            self.status.warning(
+                f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
+                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+            )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
-        return partition_cols + (extracted_cols or [])
+        return partition_cols + extracted_cols
 
     def list_keys(self, bucket_name: str, prefix: str) -> Iterable[tuple[str, int]]:
         """List (key, size_bytes) pairs for files under prefix.
@@ -612,6 +684,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         compiled_regex = pattern_to_regex(pattern)
         exclude_paths = set(entry.excludePaths) if entry.excludePaths is not None else DEFAULT_EXCLUDE_PATHS
         exclude_regexes = [pattern_to_regex(ep) for ep in (entry.excludePatterns or [])]
+        partition_folder_regex = re.compile(entry.partitionFolderPattern) if entry.partitionFolderPattern else None
 
         matched: list[tuple[str, int]] = []
         scanned = 0
@@ -657,38 +730,20 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 )
             return
 
-        for table_root, files in group_files_by_table(matched).items():
+        for table_root, files in group_files_by_table(matched, partition_folder_regex).items():
             container_name = table_root.strip(KEY_SEPARATOR)
             if not container_name:
+                logger.warning(
+                    "%s file(s) matched by glob '%s' sit at the root of bucket '%s' and are skipped: "
+                    "a glob container needs a folder to be named after.",
+                    len(files),
+                    pattern,
+                    bucket_name,
+                )
                 continue
             file_keys = [k for k, _ in files]
 
-            partition_columns = None
-            is_partitioned = entry.isPartitioned
-            if entry.partitionColumns:
-                # Explicit partition columns are already lightweight
-                # PartitionColumn objects — pass through unchanged.
-                partition_columns = list(entry.partitionColumns)
-                is_partitioned = True
-            elif entry.autoPartitionDetection:
-                detected = detect_hive_partitions(file_keys, table_root) or []
-                # detect_hive_partitions returns full Column objects; the
-                # manifest stores the lightweight PartitionColumn shape.
-                partition_columns = [
-                    PartitionColumn(
-                        name=col.name.root,
-                        dataType=col.dataType,
-                        dataTypeDisplay=col.dataTypeDisplay,
-                        description=col.description.root if col.description else None,
-                    )
-                    for col in detected
-                ] or None
-                has_subdirs = any(
-                    KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR).rsplit(KEY_SEPARATOR, 1)[0]
-                    for k in file_keys
-                    if k.startswith(table_root)
-                )
-                is_partitioned = bool(partition_columns) or has_subdirs
+            partition_columns, is_partitioned = _resolve_partitioning(entry, table_root, file_keys)
 
             structure_format = entry.structureFormat or infer_structure_format(file_keys[0])
             if not structure_format:

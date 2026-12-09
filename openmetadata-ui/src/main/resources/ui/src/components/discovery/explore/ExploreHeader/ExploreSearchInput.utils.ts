@@ -35,3 +35,16 @@ export const isFocusWithinSearchControl = (
     Boolean(relatedTarget.closest(SEARCH_POPOVER_SELECTOR))
   );
 };
+
+/** "/" focuses the search unless the user is already typing somewhere. */
+export const isSearchFocusShortcut = (event: KeyboardEvent): boolean => {
+  const target = event.target;
+  const isTypingTarget =
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
+  const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+
+  return event.key === '/' && !hasModifier && !isTypingTarget;
+};

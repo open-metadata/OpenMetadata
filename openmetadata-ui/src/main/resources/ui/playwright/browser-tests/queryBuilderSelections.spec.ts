@@ -52,10 +52,19 @@ const bundle = buildSync({
   bundle: true,
   write: false,
   jsx: 'automatic',
-  alias: {
-    react: resolve('node_modules/react'),
-    'react-dom': resolve('node_modules/react-dom'),
-  },
+  alias: Object.fromEntries(
+    [
+      'react',
+      'react-dom',
+      'react-aria',
+      'react-aria-components',
+      'react-stately',
+      '@internationalized/date',
+      '@react-aria/utils',
+      '@react-stately/utils',
+      '@react-types/shared',
+    ].map((name) => [name, resolve('node_modules', name)])
+  ),
   define: { 'process.env.NODE_ENV': '"production"' },
 }).outputFiles[0].text;
 
