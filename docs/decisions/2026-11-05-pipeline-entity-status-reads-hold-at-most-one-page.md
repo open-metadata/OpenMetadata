@@ -1,11 +1,12 @@
 # Requests under /v1/pipelines read a status history at most 1,000 statuses at a time
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-05 (initial)
+- **Revisions:** v1 2026-11-05 (initial) · v2 2026-12-09 (the Executions list reads one page;
+  cursors mark the ends of the range; `before` pages backwards)
 - **Deciders:** harshsoni2024
-- **Guard:** `PipelineStatusPaginationSqlTest` (rows each read loads, on MySQL and PostgreSQL),
-  `PipelineResourceIT.list_pipelineStatuses_pagedByDefault_200_OK`
-- **Related:** #36446 (the status list paged in SQL)
+- **Guard:** `PipelineStatusPaginationSqlIT` (rows each read loads, on MySQL and PostgreSQL),
+  `PipelineResourceIT.list_pipelineStatuses_pagedByDefault_200_OK`, `PipelineExecution.spec.ts`
+- **Related:** #36446 (the status list paged in SQL), #40141 (the Executions list paged on the server)
 
 ## Context
 `GET /v1/pipelines/{fqn}/status` paged in SQL only when the caller sent a positive `limit`. Without
@@ -41,3 +42,20 @@ loaded every run of the last 30 days to average their runtime.
   Executions tab reads every run of the range it shows, one page per request.
 - The maximum and the clients' page size are the same number, so lowering the maximum means
   changing those clients with it.
+
+## Amendment — the Executions list reads one page, and the cursors mark the ends of the range
+
+The Executions tab's list view now reads one page of runs per request and sends its task name
+search and status filter to the server; only the tree view still follows `paging.after` through
+the whole range, because it draws every task across it, and only while the Tree tab is open.
+The status filter is the new `taskStatus` parameter: it keeps a run with a task in one of the given
+statuses and narrows its tasks to those, as `search` does. `status` still matches the run.
+
+A page returns `before` only when a newer status matches the filter and `after` only when an older
+one does, so a client reaches the ends of the range without fetching an empty page. A `before`
+page is scanned oldest first and returned newest first, so it is the page just above the cursor
+rather than the newest page. Clients that stop at a missing `after` or a short page, as the SDKs
+do, are unaffected. The first page no longer carries a `before`; a client polling for newer runs
+anchors on the newest timestamp it holds, and a `before` cursor at that timestamp returns the runs
+just above it.
+

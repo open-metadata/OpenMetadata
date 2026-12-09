@@ -728,6 +728,13 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @QueryParam("search")
           String search,
       @Parameter(
+              description =
+                  "Keep pipeline statuses with a task in one of these execution statuses, and narrow "
+                      + "their tasks to those. Supports multiple comma-separated values",
+              schema = @Schema(type = "string", example = "Failed,Skipped"))
+          @QueryParam("taskStatus")
+          String taskStatus,
+      @Parameter(
               description = "Filter pipeline statuses by minimum duration in milliseconds",
               schema = @Schema(type = "number"))
           @QueryParam("minDuration")
@@ -741,7 +748,17 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
     return repository.getPipelineStatuses(
-        fqn, startTs, endTs, limitParam, before, after, status, search, minDuration, maxDuration);
+        fqn,
+        startTs,
+        endTs,
+        limitParam,
+        before,
+        after,
+        status,
+        search,
+        taskStatus,
+        minDuration,
+        maxDuration);
   }
 
   @DELETE
