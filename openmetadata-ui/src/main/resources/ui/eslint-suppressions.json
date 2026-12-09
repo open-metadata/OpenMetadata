@@ -39,6 +39,11 @@
       "count": 6
     }
   },
+  "playwright/e2e/Features/BulkImport.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 38
+    }
+  },
   "playwright/e2e/Features/BulkImportWithDotInName.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -646,7 +651,7 @@
   },
   "playwright/utils/importUtils.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 18
+      "count": 19
     }
   },
   "playwright/utils/incidentManager.ts": {

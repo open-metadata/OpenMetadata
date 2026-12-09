@@ -15,14 +15,17 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  BULK_IMPORT_EXPORT_SQL_QUERY,
   MAX_COLUMN_NAVIGATION_RETRIES,
   RDG_ACTIVE_CELL_SELECTOR,
 } from '../constant/bulkImportExport';
 import { ACTION_TIMEOUT } from '../constant/common';
+import { CUSTOM_PROPERTIES_ENTITIES } from '../constant/customProperty';
 import {
   CUSTOM_PROPERTIES_TYPES,
   FIELD_VALUES_CUSTOM_PROPERTIES,
 } from '../constant/glossaryImportExport';
+import { GlobalSettingOptions } from '../constant/settings';
 import {
   EntityTypeEndpoint,
   ENTITY_PATH,
@@ -35,6 +38,7 @@ import {
   uuid,
 } from './common';
 import {
+  addCustomPropertiesForEntity,
   fillCustomPropertyEditModal,
   getCustomPropertyWidgetRow,
   openCustomPropertyEditModal,
@@ -42,6 +46,7 @@ import {
 import { setDomain } from './domainPicker';
 import { waitForAllLoadersToDisappear } from './entity';
 import { searchGlossaryPicker } from './glossaryPicker';
+import { settingClick, SettingOptionsType } from './sidebar';
 import { waitForResponseWithStatus } from './waitHelpers';
 
 const IMPORT_GRID_LOAD_MASK_SELECTOR =
@@ -540,6 +545,16 @@ export const fillUserAndTeamOwnerDetails = async (
   await commitOwnerSelection(page, 'owner-select-teams-panel');
 };
 
+export const fillEntityTypeDetails = async (page: Page, entityType: string) => {
+  const option = page.getByRole('option', { name: entityType, exact: true });
+  // A forced cell click can select without focusing, so a bare Enter may not open it.
+  await openActiveCellPopover(page, option, undefined);
+
+  // Picking an option commits it.
+  await option.click();
+  await expect(page.getByTestId('entity-type-select')).toHaveCount(0);
+};
+
 export const fillTagDetails = async (page: Page, tag: string) => {
   const bulkPicker = page.getByTestId('bulk-edit-tags-picker-editor');
   const tagsPicker = page.getByTestId('csv-tags-picker');
@@ -643,6 +658,23 @@ export const fillCertificationDetails = async (
   // Picking a row commits it and closes the editor.
   await option.click();
   await option.waitFor({ state: 'detached' });
+};
+
+export const fillStoredProcedureCode = async (page: Page) => {
+  await openActiveCellPopover(
+    page,
+    page.getByTestId('code-mirror-container'),
+    undefined
+  );
+
+  await page
+    .getByTestId('code-mirror-container')
+    .getByRole('textbox')
+    .fill(BULK_IMPORT_EXPORT_SQL_QUERY);
+
+  await page.getByTestId('save').click();
+
+  await page.getByTestId('schema-modal').waitFor({ state: 'detached' });
 };
 
 // What each bulk-edit custom property type is set to, and the one-line
@@ -1088,6 +1120,22 @@ export const createColumnRowDetailsWithEncloseDot = () => {
   };
 };
 
+export const createStoredProcedureRowDetails = () => {
+  return {
+    name: `playwright,storedprocedure,${uuid()}`,
+    displayName: 'Playwright,StoredProcedure',
+    description: `Playwright StoredProcedure description.
+      Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+      There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    tier: 'Tier1',
+    entityType: 'Stored Procedure',
+    retentionPeriod: '1 year',
+    sourceUrl: 'www.xyz.com',
+    certification: 'Certification.Gold',
+  };
+};
+
 export const fillRowDetails = async (
   row: {
     name: string;
@@ -1189,6 +1237,66 @@ export const fillRowDetails = async (
   }
 };
 
+export const fillColumnDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    dataTypeDisplay: string;
+    dataType: string;
+    arrayDataType: string;
+    dataLength: string;
+    tag: string;
+    glossary: {
+      name: string;
+      parent: string;
+    };
+  },
+  page: Page
+) => {
+  await fillTextInputDetails(page, row.name);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.displayName);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillDescriptionDetails(page, row.description);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataTypeDisplay);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.arrayDataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataLength);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTagDetails(page, row.tag);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillGlossaryTermDetails(page, row.glossary);
+};
+
 /**
  * A bulk edit grid cell by row name and CSV column key (e.g. `column.tags`).
  * The row is pinned by its `rdg-row-<id>` test id, read once with its name
@@ -1268,6 +1376,60 @@ export const pressKeyXTimes = async (
       await activeCell.press(key, { delay: 200 });
     }
   }
+};
+
+export const createCustomPropertiesForEntity = async (
+  page: Page,
+  type: GlobalSettingOptions
+) => {
+  let entity;
+  const propertyListName: Record<string, string> = {};
+
+  switch (type) {
+    case GlobalSettingOptions.DATABASES:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_database;
+
+      break;
+    case GlobalSettingOptions.DATABASE_SCHEMA:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_databaseSchema;
+
+      break;
+    case GlobalSettingOptions.TABLES:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_table;
+
+      break;
+    case GlobalSettingOptions.GLOSSARY_TERM:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_glossaryTerm;
+
+      break;
+    default:
+      break;
+  }
+
+  if (!entity) {
+    return propertyListName;
+  }
+
+  const propertiesList = Object.values(CUSTOM_PROPERTIES_TYPES);
+
+  for (const property of propertiesList) {
+    const propertyName = `pwcustomproperty${entity.name}test${uuid()}`;
+    propertyListName[property] = propertyName;
+
+    await settingClick(page, type as SettingOptionsType, true);
+
+    await addCustomPropertiesForEntity({
+      page,
+      propertyName,
+      customPropertyData: entity,
+      customType: property,
+      tableConfig: {
+        columns: FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.columns,
+      },
+    });
+  }
+
+  return propertyListName;
 };
 
 export const createCustomPropertiesForEntityViaApi = async (
@@ -1369,6 +1531,80 @@ export const createCustomPropertiesForEntityViaApi = async (
   return { propertyListName, cleanup };
 };
 
+export const fillRecursiveEntityTypeFQNDetails = async (
+  fullyQualifiedName: string,
+  entityType: string,
+  page: Page
+) => {
+  await selectActiveRowCellByColumn(page, 'entityType');
+  await fillEntityTypeDetails(page, entityType);
+
+  await selectActiveRowCellByColumn(page, 'fullyQualifiedName');
+  await fillTextInputDetails(page, fullyQualifiedName);
+};
+
+export const fillRecursiveColumnDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    tag: string;
+    glossary: {
+      name: string;
+      parent: string;
+    };
+    fullyQualifiedName: string;
+    entityType: string;
+    dataTypeDisplay: string;
+    dataType: string;
+    arrayDataType: string;
+    dataLength: string;
+  },
+  page: Page
+) => {
+  await selectActiveRowCellByColumn(page, 'name');
+
+  const activeCell = page.locator(RDG_ACTIVE_CELL_SELECTOR);
+  const isActive = await activeCell.isVisible();
+
+  if (isActive) {
+    await fillTextInputDetails(page, row.name);
+  } else {
+    await selectActiveRowCellByColumn(page, 'name');
+    await fillTextInputDetails(page, row.name);
+  }
+
+  await selectActiveRowCellByColumn(page, 'displayName');
+  await fillTextInputDetails(page, row.displayName);
+
+  await selectActiveRowCellByColumn(page, 'description');
+  await fillDescriptionDetails(page, row.description);
+
+  await selectActiveRowCellByColumn(page, 'tags');
+  await fillTagDetails(page, row.tag);
+
+  await selectActiveRowCellByColumn(page, 'glossaryTerms');
+  await fillGlossaryTermDetails(page, row.glossary);
+
+  await selectActiveRowCellByColumn(page, 'entityType');
+  await fillEntityTypeDetails(page, row.entityType);
+
+  await selectActiveRowCellByColumn(page, 'fullyQualifiedName');
+  await fillTextInputDetails(page, row.fullyQualifiedName);
+
+  await selectActiveRowCellByColumn(page, 'column.dataTypeDisplay');
+  await fillTextInputDetails(page, row.dataTypeDisplay);
+
+  await selectActiveRowCellByColumn(page, 'column.dataType');
+  await fillTextInputDetails(page, row.dataType);
+
+  await selectActiveRowCellByColumn(page, 'column.arrayDataType');
+  await fillTextInputDetails(page, row.arrayDataType);
+
+  await selectActiveRowCellByColumn(page, 'column.dataLength');
+  await fillTextInputDetails(page, row.dataLength);
+};
+
 export const firstTimeGridAddRowAction = async (page: Page) => {
   const firstRow = page.getByTestId('rdg-row-0');
   if ((await firstRow.count()) > 0) {
@@ -1403,6 +1639,29 @@ export const firstTimeGridAddRowAction = async (page: Page) => {
     .first();
 
   await expect(lastRowFirstCell).toBeFocused();
+};
+
+export const addGridRowAndSelectFirstCell = async (page: Page) => {
+  const rows = page.locator('.rdg-row');
+  const rowCount = await rows.count();
+
+  await page.click('[data-testid="add-row-btn"]');
+  await expect(rows).toHaveCount(rowCount + 1);
+
+  // The grid assigns a new row the id of the pre-add row count, so the row
+  // just created can be named instead of taken as "the last one" -- which
+  // drifts the moment the grid is sorted or another row is appended.
+  const lastRowFirstCell = page
+    .getByTestId(`rdg-row-${rowCount}`)
+    .locator('.rdg-cell')
+    .first();
+
+  await scrollIntoViewCenter(lastRowFirstCell);
+  await lastRowFirstCell.click();
+  await expect(
+    page.locator(RDG_ACTIVE_CELL_SELECTOR).filter({ visible: true })
+  ).not.toHaveCount(0);
+  await selectActiveRowCellByColumn(page, 'name');
 };
 
 /**
@@ -1452,6 +1711,82 @@ const moveToPrevColumnWithVerification = async (page: Page): Promise<void> => {
     newColIndex = await activeCell.getAttribute('aria-colindex');
     retries++;
   }
+};
+
+export const performDeleteOperationOnEntity = async (page: Page) => {
+  // Display Name Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Description Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Owners Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Tag Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Glossary Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Tier Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Certification Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Retention Period Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Source URL Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Domains Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+};
+
+export const performColumnSelectAndDeleteOperation = async (page: Page) => {
+  const displayNameHeader = page.getByRole('columnheader', {
+    name: 'Display Name',
+  });
+
+  const firstRow = page.getByTestId('rdg-row-0');
+  // eslint-disable-next-line om-playwright/no-positional-locator -- see firstTimeGridAddRowAction: column virtualisation means a column class may not be rendered
+  const firstCell = firstRow.locator('.rdg-cell').nth(1);
+
+  await displayNameHeader.click();
+
+  await expect(firstCell).not.toBeFocused();
+
+  await expect(displayNameHeader).toBeFocused();
+
+  await expect(page.locator('.rdg-cell-range-selections')).toHaveCount(9);
+
+  await page.keyboard.press('Delete');
+
+  await expect(
+    page.getByRole('gridcell', { name: 'Playwright,Database', exact: true })
+  ).not.toBeVisible(); // Display Name cell should be deleted
 };
 
 export const performBulkDownload = async (page: Page, fileName: string) => {

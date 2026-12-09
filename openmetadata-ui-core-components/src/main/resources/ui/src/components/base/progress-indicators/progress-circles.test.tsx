@@ -30,4 +30,18 @@ describe('ProgressBarCircle', () => {
       '25'
     );
   });
+
+  it('takes an accessible name when no visible label gives one', () => {
+    render(
+      <ProgressBarCircle
+        aria-label="Description coverage"
+        size="xxs"
+        value={62}
+      />
+    );
+
+    expect(
+      screen.getByRole('progressbar', { name: 'Description coverage' })
+    ).toBeInTheDocument();
+  });
 });

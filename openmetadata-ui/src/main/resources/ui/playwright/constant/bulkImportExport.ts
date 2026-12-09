@@ -10,5 +10,24 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+export const BULK_IMPORT_EXPORT_SQL_QUERY = `CREATE OR REPLACE PROCEDURE insert_user_data(user_name varchar, email varchar, age int) RETURNS int NOT NULL LANGUAGE SQL AS $$DECLARE user_id INT;BEGIN
+  INSERT INTO users
+              (
+                          NAME,
+                          email,
+                          age
+              )
+              VALUES
+              (
+                          user_name,
+                          email,
+                          age
+              )
+              returning id
+  INTO        user_id;
+
+  RETURN user_id;
+END;$$;`;
+
 export const RDG_ACTIVE_CELL_SELECTOR = '.rdg-cell[aria-selected="true"]';
 export const MAX_COLUMN_NAVIGATION_RETRIES = 10;
