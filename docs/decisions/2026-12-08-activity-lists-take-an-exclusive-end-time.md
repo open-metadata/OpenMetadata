@@ -6,7 +6,8 @@
 - **Guard:** `ActivityResourceIT` ("test_getEntityActivityByFqn_endTsPagesToOlderEvents",
   "test_getUserActivity_endTsReturnsOnlyOlderEvents"), `ActivityStreamRepositoryTest`
   ("userActivityStopsBeforeEndTs", "userActivityHasNoUpperBoundWithoutEndTs",
-  "entityActivityCountStopsBeforeEndTs", "entityActivityCountStartsAtStartTs")
+  "entityActivityCountStopsBeforeEndTs", "entityActivityCountStartsAtStartTs",
+  "userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor", "userActivityFloorsStartTsAtItsNinetyDayCap")
 - **Related:** ADR:2026-11-16-a-capped-inbox-feed-is-cut-at-its-oldest-item
 
 ## Context
@@ -24,8 +25,9 @@ it already has: events that share the oldest timestamp come back again rather th
 The repository represents an absent `endTs` as `Long.MAX_VALUE`, so one query serves both cases.
 
 The same three endpoints also take an optional `startTs`, an inclusive lower bound in epoch
-milliseconds used instead of `days`, as `/my-feed`, `/following` and `/mentions` already do, and
-floored the same way at `MAX_START_TS_DAYS` days ago. A client whose window starts at the beginning of
+milliseconds used instead of `days`, as `/my-feed`, `/following` and `/mentions` already do. It is
+floored at `MAX_PAGE_START_TS_DAYS` (91) days ago: these endpoints cap `days` at 90, where the feeds
+cap it at 30 and floor `startTs` at `MAX_START_TS_DAYS` (31). A client whose window starts at the beginning of
 a day can then count and list exactly that window: `days` counts whole days back from now, so it
 reaches up to a day earlier.
 

@@ -298,6 +298,35 @@ class ActivityStreamRepositoryTest {
     assertEquals(2, countOnly.getPaging().getTotal());
   }
 
+  @Test
+  void userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor() {
+    long startTs = daysAgo(60);
+
+    assertEquals(startTs, userActivityLowerBound(startTs));
+  }
+
+  @Test
+  void userActivityFloorsStartTsAtItsNinetyDayCap() {
+    assertNear(
+        daysAgo(ActivityStreamRepository.MAX_PAGE_START_TS_DAYS),
+        userActivityLowerBound(daysAgo(365)));
+  }
+
+  private static long userActivityLowerBound(Long startTs) {
+    CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
+    SecurityContext securityContext = mock(SecurityContext.class);
+    UUID userId = UUID.randomUUID();
+
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext)) {
+      new ActivityStreamRepository(dao)
+          .getUserActivity(securityContext, userId, new ActivityPage(null, 30, startTs, null, 50));
+    }
+
+    ArgumentCaptor<Long> after = ArgumentCaptor.forClass(Long.class);
+    verify(dao).listByActor(eq(userId.toString()), after.capture(), anyLong(), eq(50));
+    return after.getValue();
+  }
+
   private static long userActivityUpperBound(Long endTs) {
     CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
     SecurityContext securityContext = mock(SecurityContext.class);

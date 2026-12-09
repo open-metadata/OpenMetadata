@@ -96,6 +96,11 @@ public class ActivityResource {
           + "Floored at "
           + ActivityStreamRepository.MAX_START_TS_DAYS
           + " days ago.";
+  private static final String PAGE_START_TS_DESCRIPTION =
+      "Absolute lower bound in epoch millis, inclusive, used instead of `days` when set. "
+          + "Floored at "
+          + ActivityStreamRepository.MAX_PAGE_START_TS_DAYS
+          + " days ago.";
   private static final String END_TS_DESCRIPTION =
       "Exclusive upper bound in epoch millis: only events strictly older are returned. To load "
           + "the next older page, pass the oldest returned event's timestamp + 1 and skip the ids "
@@ -320,7 +325,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
-      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
@@ -368,7 +373,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
-      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
@@ -598,7 +603,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
-      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(description = "Maximum number of events to return")
           @DefaultValue("50")

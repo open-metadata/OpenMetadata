@@ -71,6 +71,8 @@ public class ActivityStreamRepository {
   private static final String NO_TEAM_ID = new UUID(0L, 0L).toString();
   // 30-day window cap on `days`, plus one day for a window that starts at the start of a day.
   public static final int MAX_START_TS_DAYS = 31;
+  // The same for the entity and user activity pages, whose `days` cap is 90.
+  public static final int MAX_PAGE_START_TS_DAYS = 91;
   // Stands in for an absent end time, so one query serves bounded and unbounded windows.
   private static final long NO_END_TIME = Long.MAX_VALUE;
 
@@ -801,20 +803,23 @@ public class ActivityStreamRepository {
     return Instant.now().minus(days, ChronoUnit.DAYS).toEpochMilli();
   }
 
-  /**
-   * Lower bound for the activity window: {@code startTs} when set, floored at {@link
-   * #MAX_START_TS_DAYS} so it cannot reach past the {@code days} cap; else {@code now - days}.
-   */
+  /** The 30-day feeds' lower bound: {@code startTs} floored at {@link #MAX_START_TS_DAYS}. */
   private long afterTimestamp(int days, Long startTs) {
-    return startTs != null
-        ? Math.max(startTs, afterTimestamp(MAX_START_TS_DAYS))
-        : afterTimestamp(days);
+    return afterTimestamp(days, startTs, MAX_START_TS_DAYS);
+  }
+
+  /**
+   * Lower bound for the activity window: {@code startTs} when set, floored at {@code floorDays}
+   * ago so it cannot reach past the endpoint's {@code days} cap; else {@code now - days}.
+   */
+  private long afterTimestamp(int days, Long startTs, int floorDays) {
+    return startTs != null ? Math.max(startTs, afterTimestamp(floorDays)) : afterTimestamp(days);
   }
 
   /** The page's lower bound up to its end time, or without an upper bound when it has none. */
   private TimeRange rangeOf(ActivityPage page) {
     return new TimeRange(
-        afterTimestamp(page.days(), page.startTs()),
+        afterTimestamp(page.days(), page.startTs(), MAX_PAGE_START_TS_DAYS),
         Objects.requireNonNullElse(page.endTs(), NO_END_TIME));
   }
 
