@@ -12,10 +12,8 @@
       "projects": ["Basic"],
       "specs": [
         "playwright/e2e/Auth/Login.spec.ts",
-        "playwright/e2e/Flow/Navbar.spec.ts",
         "playwright/e2e/Features/Dashboards.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageControls.spec.ts",
-        "playwright/e2e/Pages/DataMarketplace.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     }
@@ -457,13 +455,11 @@
       "specs": [
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
-        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
-        "playwright/e2e/Pages/Policies.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts"
+        "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
     {
@@ -529,12 +525,10 @@
       ]
     },
     {
+      "_comment": "Core components reach every page. The Navbar and Data Marketplace specs that sampled them moved to browser tests, so it maps to no spec; the smoke specs still run on every pull request.",
       "sources": ["openmetadata-ui-core-components/**"],
       "projects": ["chromium", "Basic"],
-      "specs": [
-        "playwright/e2e/Flow/Navbar.spec.ts",
-        "playwright/e2e/Pages/DataMarketplace.spec.ts"
-      ]
+      "specs": []
     },
     {
       "sources": [
@@ -542,7 +536,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/DataMarketplace.spec.ts",
         "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts"
       ]
     },
@@ -582,8 +575,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Auth/Login.spec.ts",
-        "playwright/e2e/Flow/Navbar.spec.ts"
+        "playwright/e2e/Auth/Login.spec.ts"
       ]
     },
     {
@@ -689,7 +681,6 @@
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
         "playwright/e2e/Features/AdvancedSearch.spec.ts",
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
         "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts",
         "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts"
       ]
@@ -832,8 +823,7 @@
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/ActivityAPI.spec.ts",
         "playwright/e2e/Features/ActivityStream.spec.ts",
-        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts"
+        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts"
       ]
     },
     {
@@ -860,12 +850,9 @@
       "projects": ["chromium", "Data Insight", "Basic"],
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
         "playwright/e2e/Features/NavigationBlocker.spec.ts",
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
-        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
         "playwright/e2e/Pages/DataInsight.spec.ts"
       ]
@@ -903,10 +890,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
-        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts",
-        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts"
+        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
       ]
     },
     {
@@ -1011,7 +995,7 @@
       ]
     },
     {
-      "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
+      "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree. The CustomizeDetailPage and CustomizeNavigationNewItems specs moved to browser tests, so it maps to no spec.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizeAppModeSidebarPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizeDetailsPage/**",
@@ -1021,10 +1005,7 @@
         "openmetadata-ui/src/main/resources/ui/src/enums/CustomizeDetailPage.enum.ts"
       ],
       "projects": ["chromium", "Data Insight"],
-      "specs": [
-        "playwright/e2e/Features/CustomizeDetailPage.spec.ts",
-        "playwright/e2e/Features/CustomizeNavigationNewItems.spec.ts"
-      ]
+      "specs": []
     },
     {
       "_comment": "TagsUtils builds the classification page's tag table actions (edit / delete / enable) and shared tag helpers used by the tag pages.",
@@ -1057,7 +1038,6 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
-        "playwright/e2e/Features/CustomizeDetailPage.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1157,7 +1137,6 @@
       "specs": [
         "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
         "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/AnnouncementEntity.spec.ts",
         "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
       ]
     },
@@ -1219,12 +1198,12 @@
       ]
     },
     {
-      "_comment": "Settings modal Applications panel: installed apps, marketplace and install flow.",
+      "_comment": "Settings modal Applications panel: installed apps, marketplace and install flow. Its Playwright specs moved to browser tests, so it maps to no spec.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/applications/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/ApplicationsSettingsModal.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Settings modal Governance panel: glossary term relations and intake forms.",
@@ -1268,7 +1247,6 @@
       ],
       "projects": ["chromium", "Basic", "GlobalSettings", "Ingestion"],
       "specs": [
-        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
@@ -1293,7 +1271,6 @@
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
@@ -1588,13 +1565,11 @@
         "playwright/e2e/Features/AIMode/ProfileNotificationTab.spec.ts",
         "playwright/e2e/Features/AIMode/CustomPropertiesPanel.spec.ts",
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
-        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Features/ProfileGovernance.spec.ts",
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Teams.spec.ts"
       ]
@@ -1607,7 +1582,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/AccessControlSettings.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts"
       ]
@@ -1631,7 +1605,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
@@ -1702,12 +1675,12 @@
       ]
     },
     {
-      "_comment": "The Context Center icon in the classic left sidebar (also the Context Center asset and knowledge-page logo). Navbar.spec.ts walks the classic sidebar that renders it; its stroke weight is otherwise only visible to the visual-regression baselines.",
+      "_comment": "The Context Center icon in the classic left sidebar (also the Context Center asset and knowledge-page logo). Its stroke weight is visible only to the visual-regression baselines, and the Navbar checks that walked the sidebar moved to browser tests, so it maps to no spec.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/assets/svg/context-center.svg"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Flow/Navbar.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
@@ -1759,12 +1732,12 @@
       ]
     },
     {
-      "_comment": "The asset health widget's data hook on the table page; its spec reads the widget's rows.",
+      "_comment": "The asset health widget's data hook on the table page. Its Playwright specs moved to browser tests, so it maps to no spec.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/DataAssets/AssetHealthWidget/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/AssetHealthWidget.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Data contract browser tests run under vitest.browser.config.ts with the network mocked and ship in neither the server nor the UI bundle, so no change to them can alter a spec outcome.",
@@ -1813,12 +1786,12 @@
       ]
     },
     {
-      "_comment": "TopicClassBase supplies the Topic page's customizable widget list.",
+      "_comment": "TopicClassBase supplies the Topic page's customizable widget list. Its Playwright specs moved to browser tests, so it maps to no spec.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/utils/TopicClassBase.ts"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/CustomizeDetailPage.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Change request review: the Pending Changes preview and the change request store.",

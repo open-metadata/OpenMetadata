@@ -11,49 +11,15 @@
  *  limitations under the License.
  */
 import { APIRequestContext, expect, Page } from '@playwright/test';
-import { startCase } from 'lodash';
 import { SidebarItem } from '../constant/sidebar';
 import { redirectToHomePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
 import { sidebarClick } from './sidebar';
-import { waitForResponseWithStatus } from './waitHelpers';
 
 export const navigateToMarketplace = async (page: Page) => {
   await redirectToHomePage(page);
   await sidebarClick(page, SidebarItem.DATA_MARKETPLACE);
   await waitForAllLoadersToDisappear(page);
-};
-
-export const searchMarketplace = async (page: Page, term: string) => {
-  const searchWrapper = page.getByTestId('marketplace-search-input');
-  await expect(searchWrapper).toBeVisible();
-  const searchInput = searchWrapper.locator('input');
-  await searchInput.clear();
-  await searchInput.fill(term);
-
-  const searchResponse = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.request().method() === 'GET' &&
-      response.url().includes('/api/v1/search/query'),
-    200
-  );
-  await searchInput.press('Enter');
-  await searchResponse;
-};
-
-export const closeSearchPopover = async (page: Page) => {
-  const searchWrapper = page.getByTestId('marketplace-search-input');
-  const searchInput = searchWrapper.locator('input');
-  await searchInput.clear();
-  await expect(page.locator('.marketplace-search-results')).not.toBeVisible();
-};
-
-export const verifyGreetingBanner = async (page: Page, displayName: string) => {
-  await expect(page.getByTestId('marketplace-greeting')).toBeVisible();
-  await expect(page.getByTestId('greeting-text')).toContainText(
-    startCase(displayName)
-  );
 };
 
 /**
