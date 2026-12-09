@@ -23,10 +23,17 @@ import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import ContextCenterSubNavSections from './ContextCenterSubNavSections';
 import MainPanel from './MainPanel';
-import { buildMainNavItems, resolveActiveSubNavKey } from './navConfig';
+import {
+  buildMainNavItems,
+  buildSubNavs,
+  resolveActiveSubNavKey,
+} from './navConfig';
 import Rail, { RailItem } from './Rail';
 import './sidebar.less';
-import { filterSubNavConfig } from './sidebarCustomization';
+import {
+  applySubNavEntryPaths,
+  filterSubNavConfig,
+} from './sidebarCustomization';
 import SubPanel from './SubPanel';
 import SubRail from './SubRail';
 import { useContextCenterBadges } from './useContextCenterBadges';
@@ -48,9 +55,20 @@ const Sidebar: React.FC = () => {
 
   // Apply the selected persona's sidebar customization (order + visibility +
   // top-level/More split) to the module-derived nav items.
-  const { nodes: mainNavNodes, hiddenSubNavIds } =
+  const { nodes: customizedNodes, hiddenSubNavIds } =
     useCustomizedMainNav(mainNavItems);
   const { isAdminUser } = useAuth();
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const mainNavNodes = useMemo(
+    () =>
+      applySubNavEntryPaths(
+        customizedNodes,
+        subNavs,
+        hiddenSubNavIds,
+        Boolean(isAdminUser)
+      ),
+    [customizedNodes, subNavs, hiddenSubNavIds, isAdminUser]
+  );
 
   // Derive the sub-nav from the STICKY active module (kept in sync with the URL
   // by `useSyncActiveModule`), not the raw pathname: module-less shared pages

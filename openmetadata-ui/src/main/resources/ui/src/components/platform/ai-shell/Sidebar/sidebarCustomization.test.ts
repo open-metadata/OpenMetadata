@@ -19,6 +19,7 @@ import {
 } from './navConfig';
 import {
   applySidebarCustomization,
+  applySubNavEntryPaths,
   filterSubNavConfig,
   getDefaultSidebarNavigation,
   getHiddenSubNavItemIds,
@@ -207,5 +208,72 @@ describe('filterSubNavConfig', () => {
     expect(
       keysOf(filterSubNavConfig(config, new Set(['govern.tags']), true))
     ).toEqual(['glossary', 'workflows']);
+  });
+});
+
+describe('applySubNavEntryPaths', () => {
+  const govern: MainNavItem = {
+    key: 'govern',
+    icon: Icon,
+    labelKey: 'label.governance',
+    action: { kind: 'navigate', path: '/glossary' },
+    subNav: 'govern',
+  };
+  const subNavs: Record<string, SubNavConfig> = {
+    govern: {
+      key: 'govern',
+      titleKey: 'label.governance',
+      rootPath: '/glossary',
+      sections: [
+        {
+          items: [
+            { key: 'glossary', labelKey: 'label.glossary', path: '/glossary' },
+            { key: 'tags', labelKey: 'label.tags', path: '/tags' },
+          ],
+        },
+      ],
+    },
+  };
+  const entryPaths = (nodes: MainNavNode[]) =>
+    nodes.flatMap((node) =>
+      node.type === 'item'
+        ? [node.item.action.path]
+        : node.children.map((child) => child.action.path)
+    );
+
+  it('opens the first visible sub-item when the default one is hidden', () => {
+    const nodes: MainNavNode[] = [
+      { type: 'item', item: govern },
+      { type: 'more', children: [govern] },
+    ];
+
+    expect(
+      entryPaths(
+        applySubNavEntryPaths(
+          nodes,
+          subNavs,
+          new Set(['govern.glossary']),
+          true
+        )
+      )
+    ).toEqual(['/tags', '/tags']);
+  });
+
+  it('keeps the default entry when it is visible, or when nothing else is', () => {
+    const nodes: MainNavNode[] = [{ type: 'item', item: govern }];
+
+    expect(
+      entryPaths(applySubNavEntryPaths(nodes, subNavs, new Set(), true))
+    ).toEqual(['/glossary']);
+    expect(
+      entryPaths(
+        applySubNavEntryPaths(
+          nodes,
+          subNavs,
+          new Set(['govern.glossary', 'govern.tags']),
+          true
+        )
+      )
+    ).toEqual(['/glossary']);
   });
 });

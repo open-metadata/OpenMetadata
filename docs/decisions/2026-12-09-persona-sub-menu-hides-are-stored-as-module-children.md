@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial)
 - **Deciders:** Harshit Shah
-- **Guard:** `sidebarCustomization.test.ts` (`getHiddenSubNavItemIds`, `filterSubNavConfig`) and
+- **Guard:** `sidebarCustomization.test.ts` (`getHiddenSubNavItemIds`, `filterSubNavConfig`,
+  `applySubNavEntryPaths`) and
   `CustomizeAppModeSidebarPage.utils.test.ts` (`sub-nav items`)
 - **Related:** Slack report: AI-mode persona cannot hide Workflows but keep Glossary under Governance
 
@@ -25,7 +26,9 @@ Separately, `SubNavItem.adminOnly` hides a sub-item from non-admins. Use it when
 is wrapped in `AdminProtectedRoute`, so the menu never offers a page the user cannot open.
 
 ## Consequences
-Persona hides are navigation, not access control: a hidden page stays reachable by URL. Hiding a
-module's default sub-item (Glossary for Governance) leaves the module's main entry pointing at it.
+When a module's default sub-item is hidden (Glossary for Governance), the module's main entry opens
+its first visible sub-item instead (`applySubNavEntryPaths`). Persona hides are navigation, not
+access control: a hidden page stays reachable by URL, and access is governed by policies and the
+route's own guard.
 Collate modules that define their own sub-menu get persona hiding through the shared sidebar, but
 must set `adminOnly` on their own admin-only items.

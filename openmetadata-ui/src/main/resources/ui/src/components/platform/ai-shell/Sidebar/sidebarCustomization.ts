@@ -212,3 +212,56 @@ export const filterSubNavConfig = (
     ),
   })),
 });
+
+const withEntryPath = (
+  item: MainNavItem,
+  subNavs: Record<string, SubNavConfig>,
+  hiddenIds: Set<string>,
+  isAdminUser: boolean
+): MainNavItem => {
+  const subNav = item.subNav ? subNavs[item.subNav] : undefined;
+  if (!subNav) {
+    return item;
+  }
+
+  const pathsOf = (config: SubNavConfig) =>
+    config.sections.flatMap((section) =>
+      section.items.flatMap((subItem) => (subItem.path ? [subItem.path] : []))
+    );
+  const visiblePaths = pathsOf(
+    filterSubNavConfig(subNav, hiddenIds, isAdminUser)
+  );
+  const defaultPath = item.action.path;
+  const isDefaultHidden =
+    pathsOf(subNav).includes(defaultPath) &&
+    !visiblePaths.includes(defaultPath);
+
+  return isDefaultHidden && visiblePaths.length
+    ? { ...item, action: { kind: 'navigate', path: visiblePaths[0] } }
+    : item;
+};
+
+/**
+ * Points a module's entry at its first visible sub-item when the sub-item it
+ * normally opens (Governance → Glossary) is hidden for this user, so the main
+ * nav never lands on a page the sub-menu no longer lists.
+ */
+export const applySubNavEntryPaths = (
+  nodes: MainNavNode[],
+  subNavs: Record<string, SubNavConfig>,
+  hiddenIds: Set<string>,
+  isAdminUser: boolean
+): MainNavNode[] =>
+  nodes.map((node) =>
+    node.type === 'item'
+      ? {
+          ...node,
+          item: withEntryPath(node.item, subNavs, hiddenIds, isAdminUser),
+        }
+      : {
+          ...node,
+          children: node.children.map((item) =>
+            withEntryPath(item, subNavs, hiddenIds, isAdminUser)
+          ),
+        }
+  );

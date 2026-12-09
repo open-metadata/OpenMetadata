@@ -17,6 +17,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { type UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
+import { ROUTES } from '../../../../constants/constants';
 import { governModule } from '../../../governance/govern/govern.module';
 import { OBSERVABILITY_ROUTES } from '../../../observability/observability.constants';
 import ObservabilityLayout from '../../../observability/ObservabilityLayout/ObservabilityLayout';
@@ -25,12 +26,14 @@ import { AppModule, Intent, SubNavItem } from '../AppModule.types';
 import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import Sidebar from './Sidebar';
+import { MainNavNode } from './sidebarCustomization';
 
 // Module-scoped values read by the hoisted jest.mock factories at call time
 // (i.e. during render), so per-test reassignment takes effect.
 let mockModules: AppModule[] = [];
 let mockPermissions: UIPermission | undefined;
 let mockHiddenSubNavIds = new Set<string>();
+let mockNodes: MainNavNode[] = [];
 let mockIsAdminUser = true;
 
 jest.mock('../sharedAppModules', () => ({
@@ -39,7 +42,7 @@ jest.mock('../sharedAppModules', () => ({
 
 jest.mock('./useCustomizedMainNav', () => ({
   useCustomizedMainNav: () => ({
-    nodes: [],
+    nodes: mockNodes,
     hiddenSubNavIds: mockHiddenSubNavIds,
   }),
 }));
@@ -54,7 +57,20 @@ jest.mock('./useContextCenterBadges', () => ({
 
 jest.mock('./MainPanel', () => ({
   __esModule: true,
-  default: () => <div data-testid="ask-main-panel" />,
+  default: ({ nodes }: { nodes: MainNavNode[] }) => (
+    <div data-testid="ask-main-panel">
+      {nodes.map((node) =>
+        node.type === 'item' ? (
+          <a
+            data-testid={`main-nav-${node.item.key}`}
+            href={node.item.action.path}
+            key={node.item.key}>
+            {node.item.key}
+          </a>
+        ) : null
+      )}
+    </div>
+  ),
 }));
 
 // The main nav is railed inside a sub-context; stub the Rail so this focused
@@ -174,6 +190,7 @@ beforeEach(() => {
   mockModules = [observabilityModule];
   mockPermissions = permissionsWith(true);
   mockHiddenSubNavIds = new Set();
+  mockNodes = [];
   mockIsAdminUser = true;
   useActiveModuleStore.setState({ activeModule: 'observability' });
   localStorage.clear();
@@ -406,5 +423,27 @@ describe('Sidebar sub-menu visibility', () => {
     expect(screen.getByTestId('ask-sub-panel-item-tags')).toBeVisible();
     expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
     expect(screen.queryByTestId('ask-sub-panel-item-metrics')).toBeNull();
+  });
+
+  it('opens Governance on its first visible sub-item when Glossary is hidden', () => {
+    mockHiddenSubNavIds = new Set(['govern.glossary']);
+    mockNodes = [
+      {
+        type: 'item',
+        item: {
+          key: 'govern',
+          icon: governModule.icon as NonNullable<AppModule['icon']>,
+          labelKey: governModule.labelKey,
+          action: { kind: 'navigate', path: governModule.defaultPath },
+          subNav: 'govern',
+        },
+      },
+    ];
+    renderGovern();
+
+    expect(screen.getByTestId('main-nav-govern')).toHaveAttribute(
+      'href',
+      ROUTES.ONTOLOGY_EXPLORER
+    );
   });
 });
