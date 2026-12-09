@@ -14,14 +14,11 @@
 package org.openmetadata.service.tasks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -36,49 +33,27 @@ class AssigneeSourceChangeTest {
   private static final EntityReference BOB = user("bob");
 
   @Test
-  void replacingTheOwnersRecoversTheOnesBeforeTheChange() {
-    ChangeEvent event =
+  void anOwnerOrReviewerChangeIsReadWithItsEntityAndVersion() {
+    ChangeEvent owners =
         ownersEvent(
-            List.of(BOB),
-            new ChangeDescription()
-                .withFieldsAdded(List.of(ownersField(null, List.of(BOB))))
-                .withFieldsDeleted(List.of(ownersField(List.of(ALICE), null))));
-
-    AssigneeSourceChange change =
-        AssigneeSourceChange.of(event, AssigneeSourceChange.Author.PERSON).orElseThrow();
-
-    assertTrue(change.ownersChanged());
-    assertEquals(Set.of(ALICE.getId()), ids(change.previousOwners()));
-  }
-
-  @Test
-  void addingAnOwnerKeepsTheOnesAlreadyThere() {
-    ChangeEvent event =
-        ownersEvent(
-            List.of(ALICE, BOB),
-            new ChangeDescription().withFieldsAdded(List.of(ownersField(null, List.of(BOB)))));
-
-    assertEquals(
-        Set.of(ALICE.getId()),
-        ids(
-            AssigneeSourceChange.of(event, AssigneeSourceChange.Author.PERSON)
-                .orElseThrow()
-                .previousOwners()));
-  }
-
-  @Test
-  void aReviewerChangeIsNoOwnerChange() {
-    ChangeEvent event =
+                List.of(BOB),
+                new ChangeDescription()
+                    .withFieldsAdded(List.of(ownersField(null, List.of(BOB))))
+                    .withFieldsDeleted(List.of(ownersField(List.of(ALICE), null))))
+            .withCurrentVersion(0.3);
+    ChangeEvent reviewers =
         ownersEvent(
             List.of(ALICE),
             new ChangeDescription()
                 .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))));
 
     AssigneeSourceChange change =
-        AssigneeSourceChange.of(event, AssigneeSourceChange.Author.PERSON).orElseThrow();
+        AssigneeSourceChange.of(owners, AssigneeSourceChange.Author.PERSON).orElseThrow();
 
-    assertFalse(change.ownersChanged());
     assertEquals("service.db", change.entityFqn());
+    assertEquals(Entity.DATABASE, change.entityType());
+    assertEquals(0.3, change.version());
+    assertTrue(AssigneeSourceChange.of(reviewers, AssigneeSourceChange.Author.PERSON).isPresent());
   }
 
   @Test
@@ -125,9 +100,5 @@ class AssigneeSourceChangeTest {
 
   private static EntityReference user(String name) {
     return new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName(name);
-  }
-
-  private static Set<UUID> ids(List<EntityReference> references) {
-    return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 }

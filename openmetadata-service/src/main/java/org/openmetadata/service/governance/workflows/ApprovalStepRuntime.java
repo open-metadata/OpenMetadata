@@ -17,8 +17,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.FlowableListener;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
+import org.flowable.bpmn.model.UserTask;
 import org.flowable.engine.TaskService;
 import org.flowable.identitylink.api.IdentityLink;
 import org.flowable.identitylink.api.IdentityLinkType;
@@ -27,6 +29,7 @@ import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalAssigneeRules;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.SetApprovalAssigneesImpl;
@@ -43,6 +46,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public final class ApprovalStepRuntime {
   private static final String ASSIGNEE_RULE_FIELD = "assigneesExpr";
   private static final String ASSIGNEES_VARIABLE_FIELD = "assigneesVarNameExpr";
+  private static final String APPROVAL_THRESHOLD_FIELD = "approvalThresholdExpr";
+  private static final String REJECTION_THRESHOLD_FIELD = "rejectionThresholdExpr";
+  private static final String PARTIAL_DECISIONS_FIELD = "partialDecisionsExpr";
+  // CreateTask reads a node without a threshold as one approval or rejection.
+  private static final int UNSET_THRESHOLD = 1;
   private static final String TASK_REVIEWERS_VARIABLE = "taskReviewers";
   private static final String APPROVAL_THRESHOLD_VARIABLE = "approvalThreshold";
   private static final String REJECTION_THRESHOLD_VARIABLE = "rejectionThreshold";
@@ -65,13 +73,32 @@ public final class ApprovalStepRuntime {
       List<String> taskReviewers,
       Set<String> voterEntityLinks,
       Votes votes,
+      NodeThresholds configured,
       ChangeRequestRun changeRequest) {
 
     /** Whether the step reviews a change request, whose own policy then follows the thresholds. */
     public boolean reviewsChangeRequest() {
       return changeRequest != null;
     }
+
+    /**
+     * Whether the change request's catalog counts the reviewers' agreement change by change, so the
+     * step itself closes on the first resolution, as {@code CreateTask} set it up.
+     */
+    public boolean catalogCounts() {
+      return reviewsChangeRequest() && configured.partialDecisions();
+    }
   }
+
+  /**
+   * The thresholds the step's node was deployed with, before any cap, and the run's approval mode:
+   * what a step opened now would start from.
+   */
+  public record NodeThresholds(
+      int approvalThreshold,
+      int rejectionThreshold,
+      String approvalMode,
+      boolean partialDecisions) {}
 
   /** The thresholds the step closes at and the votes it has counted so far. */
   public record Votes(
@@ -82,16 +109,6 @@ public final class ApprovalStepRuntime {
    * task waits on it, it has no assignee rule, or it copied the task's own assignees.
    */
   public static Optional<ApprovalStep> read(final UUID taskId) {
-    return readStep(taskId, true);
-  }
-
-  /** The step holding the task, whether its rule chose its list or it copied the task's own. */
-  public static Optional<ApprovalStep> readHolding(final UUID taskId) {
-    return readStep(taskId, false);
-  }
-
-  private static Optional<ApprovalStep> readStep(
-      final UUID taskId, final boolean chosenByRuleOnly) {
     final WorkflowHandler handler = WorkflowHandler.getInstance();
     final Task runtimeTask = handler.flowableTaskOf(taskId);
     Optional<ApprovalStep> step = Optional.empty();
@@ -99,7 +116,7 @@ public final class ApprovalStepRuntime {
       final String node = handler.getParentActivityId(runtimeTask.getExecutionId());
       step =
           deployedNode(runtimeTask.getProcessDefinitionId(), node)
-              .flatMap(deployed -> stepOf(runtimeTask, deployed, chosenByRuleOnly));
+              .flatMap(deployed -> stepOf(runtimeTask, deployed));
     }
     return step;
   }
@@ -196,20 +213,26 @@ public final class ApprovalStepRuntime {
     }
   }
 
-  /** The assignee rule a node was deployed with and the variable it publishes its list in. */
-  private record DeployedNode(AssigneeRule rule, String assigneesVariable) {}
+  /**
+   * The assignee rule a node was deployed with, the variable it publishes its list in, and the
+   * thresholds and partial-decision setting its task was created with.
+   */
+  private record DeployedNode(
+      AssigneeRule rule,
+      String assigneesVariable,
+      int approvalThreshold,
+      int rejectionThreshold,
+      boolean partialDecisions) {}
 
   private static Optional<ApprovalStep> stepOf(
-      final Task runtimeTask, final DeployedNode deployed, final boolean chosenByRuleOnly) {
+      final Task runtimeTask, final DeployedNode deployed) {
     final Map<String, Object> variables =
         WorkflowHandler.getInstance().getTaskService().getVariables(runtimeTask.getId());
     final boolean chosenByRule =
         Boolean.TRUE.equals(
             variables.get(
                 SetApprovalAssigneesImpl.chosenByRuleVariable(deployed.assigneesVariable())));
-    return chosenByRule || !chosenByRuleOnly
-        ? Optional.of(stepOf(runtimeTask, deployed, variables))
-        : Optional.empty();
+    return chosenByRule ? Optional.of(stepOf(runtimeTask, deployed, variables)) : Optional.empty();
   }
 
   private static ApprovalStep stepOf(
@@ -229,6 +252,11 @@ public final class ApprovalStepRuntime {
             WorkflowHandler.parseThresholdValue(variables.get(REJECTION_THRESHOLD_VARIABLE)),
             (int) userNames(variables.get(APPROVERS_VARIABLE)).count(),
             (int) userNames(variables.get(REJECTERS_VARIABLE)).count()),
+        new NodeThresholds(
+            deployed.approvalThreshold(),
+            deployed.rejectionThreshold(),
+            userName(variables.get(WorkflowStartVariables.APPROVAL_MODE)).findFirst().orElse(null),
+            deployed.partialDecisions()),
         ChangeRequestRun.fromVariables(variables).orElse(null));
   }
 
@@ -246,19 +274,50 @@ public final class ApprovalStepRuntime {
         ? subProcess.findAllSubFlowElementInFlowMapOfType(ServiceTask.class).stream()
             .filter(ApprovalStepRuntime::setsApprovalAssignees)
             .findFirst()
-            .map(
-                task ->
-                    new DeployedNode(
-                        AssigneeRule.from(field(task, ASSIGNEE_RULE_FIELD)),
-                        field(task, ASSIGNEES_VARIABLE_FIELD)))
+            .map(task -> deployedNode(task, createTaskFields(subProcess)))
         : Optional.empty();
   }
 
-  private static String field(final ServiceTask task, final String name) {
-    return task.getFieldExtensions().stream()
+  private static DeployedNode deployedNode(
+      final ServiceTask assigneeTask, final List<FieldExtension> createTaskFields) {
+    return new DeployedNode(
+        AssigneeRule.from(field(assigneeTask, ASSIGNEE_RULE_FIELD)),
+        field(assigneeTask, ASSIGNEES_VARIABLE_FIELD),
+        threshold(createTaskFields, APPROVAL_THRESHOLD_FIELD),
+        threshold(createTaskFields, REJECTION_THRESHOLD_FIELD),
+        Boolean.parseBoolean(value(createTaskFields, PARTIAL_DECISIONS_FIELD).orElse(null)));
+  }
+
+  // The fields of the listener that creates the step's task, which carry the node's thresholds.
+  private static List<FieldExtension> createTaskFields(final SubProcess subProcess) {
+    return subProcess.findAllSubFlowElementInFlowMapOfType(UserTask.class).stream()
+        .flatMap(userTask -> userTask.getTaskListeners().stream())
+        .filter(listener -> CreateTask.class.getName().equals(listener.getImplementation()))
+        .findFirst()
+        .map(FlowableListener::getFieldExtensions)
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "Approval node %s has no task-creating listener"
+                        .formatted(subProcess.getId())));
+  }
+
+  private static int threshold(final List<FieldExtension> fields, final String name) {
+    return value(fields, name)
+        .filter(text -> text.chars().allMatch(Character::isDigit) && !text.isEmpty())
+        .map(Integer::parseInt)
+        .orElse(UNSET_THRESHOLD);
+  }
+
+  private static Optional<String> value(final List<FieldExtension> fields, final String name) {
+    return fields.stream()
         .filter(field -> name.equals(field.getFieldName()))
         .map(FieldExtension::getStringValue)
-        .findFirst()
+        .findFirst();
+  }
+
+  private static String field(final ServiceTask task, final String name) {
+    return value(task.getFieldExtensions(), name)
         .orElseThrow(
             () ->
                 new IllegalStateException(

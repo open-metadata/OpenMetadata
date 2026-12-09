@@ -1,7 +1,7 @@
 # A suggestion task with no owner goes to the service owners, then the domain owners, then the admins
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-20 (initial) · v2 2026-11-23 (the server, not the migration, deploys the workflow) · v3 2026-12-09 (open tasks follow later owner changes)
+- **Revisions:** v1 2026-11-20 (initial) · v2 2026-11-23 (the server, not the migration, deploys the workflow)
 - **Deciders:** Shreyansh Verma
 - **Guard:** `SetApprovalAssigneesImplTest`, `SuggestionTaskOwnerFallbackMigrationTest`, `MigrationArchitectureTest`, `WorkflowTaskAssigneesIT`
 - **Related:** ADR:2026-10-22-agent-glossary-proposals-are-decided-through-the-approval-workflow, ADR:2026-11-11-a-data-migration-carries-its-own-logic, ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts, #38297, open-metadata/openmetadata-collate#8552
@@ -50,13 +50,3 @@ until a node turns `cascadeOwners` on.
 v2 2026-11-23. The 2.1.1 migration deployed the workflow itself, as a named exception in
 `MigrationArchitectureTest`. It now only changes the row, and the server deploys the changed
 workflow on its next start (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts).
-
-## Amendment — 2026-12-09: open tasks follow later owner changes
-
-Assignees are no longer resolved only once. When the owners the task's rule reads change, on the
-asset itself or on a parent it inherits them from, an open task whose assignees are still the list
-its rule chose is derived again by the same rule
-(ADR:2026-12-09-derived-task-assignees-follow-the-entity). An owner added after a suggestion task
-went to the service owners, the domain owners or the admins therefore receives it. A task a person
-reassigned keeps its assignees.
-

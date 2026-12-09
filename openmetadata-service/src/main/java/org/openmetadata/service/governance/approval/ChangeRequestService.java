@@ -307,8 +307,12 @@ public final class ChangeRequestService {
    * that task, as {@link #attachTask} links it.
    * ADR:2026-12-09-derived-task-assignees-follow-the-entity
    */
-  public static void lowerReviewThresholds(
-      UUID changeRequestId, int revisionNumber, UUID taskId, int ableToApprove, int ableToReject) {
+  public static void followReviewThresholds(
+      UUID changeRequestId,
+      int revisionNumber,
+      UUID taskId,
+      int approvalThreshold,
+      int rejectionThreshold) {
     ChangeRequest snapshot = dao().changeRequestDAO().findById(changeRequestId);
     if (snapshot != null) {
       EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
@@ -322,22 +326,15 @@ public final class ChangeRequestService {
                   .changeRequestDAO()
                   .update(
                       locked.withReviewPolicy(
-                          lowered(locked.getReviewPolicy(), ableToApprove, ableToReject)));
+                          new ReviewPolicy()
+                              .withApprovalThreshold(approvalThreshold)
+                              .withRejectionThreshold(rejectionThreshold)
+                              .withPartialDecisions(
+                                  locked.getReviewPolicy().getPartialDecisions())));
             }
             return locked;
           });
     }
-  }
-
-  private static ReviewPolicy lowered(ReviewPolicy policy, int ableToApprove, int ableToReject) {
-    return new ReviewPolicy()
-        .withApprovalThreshold(lowered(policy.getApprovalThreshold(), ableToApprove))
-        .withRejectionThreshold(lowered(policy.getRejectionThreshold(), ableToReject))
-        .withPartialDecisions(policy.getPartialDecisions());
-  }
-
-  private static Integer lowered(Integer threshold, int ableToVote) {
-    return threshold == null ? null : Math.max(1, Math.min(threshold, ableToVote));
   }
 
   /** Whether {@code revisionNumber} is still the active revision of an open request. */

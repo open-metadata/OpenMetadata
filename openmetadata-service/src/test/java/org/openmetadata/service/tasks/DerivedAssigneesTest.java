@@ -26,43 +26,82 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
+import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.NodeThresholds;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
+import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 
 class DerivedAssigneesTest {
   private static final String ALICE = "<#E::user::alice>";
   private static final String BOB = "<#E::user::bob>";
 
+  private static final NodeThresholds TWO_TO_APPROVE = new NodeThresholds(2, 2, null, false);
+
   @Test
   void aThresholdDropsToTheUsersStillAbleToReachIt() {
-    Votes capped = DerivedAssignees.cappedThresholds(List.of(ALICE), new Votes(3, 2, 1, 0));
+    Votes capped =
+        DerivedAssignees.thresholds(
+            List.of(ALICE), new NodeThresholds(3, 2, null, false), new Votes(3, 2, 1, 0), false);
 
     assertEquals(2, capped.approvalThreshold());
     assertEquals(1, capped.rejectionThreshold());
   }
 
   @Test
-  void aThresholdIsNeverRaised() {
-    Votes capped = DerivedAssignees.cappedThresholds(List.of(ALICE, BOB), new Votes(1, 1, 0, 0));
+  void aThresholdLoweredWhenReviewersLeftComesBackWhenTheyReturn() {
+    Votes lowered =
+        DerivedAssignees.thresholds(List.of(ALICE), TWO_TO_APPROVE, new Votes(2, 2, 0, 0), false);
+    Votes restored =
+        DerivedAssignees.thresholds(List.of(ALICE, BOB), TWO_TO_APPROVE, lowered, false);
+
+    assertEquals(1, lowered.approvalThreshold());
+    assertEquals(2, restored.approvalThreshold());
+    assertEquals(2, restored.rejectionThreshold());
+  }
+
+  @Test
+  void aThresholdNeverExceedsTheNodes() {
+    Votes capped =
+        DerivedAssignees.thresholds(
+            List.of(ALICE, BOB),
+            new NodeThresholds(1, 1, null, false),
+            new Votes(1, 1, 0, 0),
+            false);
 
     assertEquals(1, capped.approvalThreshold());
     assertEquals(1, capped.rejectionThreshold());
   }
 
   @Test
+  void everyAssigneeMustApproveUnderAllAssigneesMode() {
+    Votes all =
+        DerivedAssignees.thresholds(
+            List.of(ALICE, BOB),
+            new NodeThresholds(1, 1, WorkflowStartVariables.APPROVAL_MODE_ALL_ASSIGNEES, false),
+            new Votes(1, 1, 1, 0),
+            false);
+
+    assertEquals(3, all.approvalThreshold());
+  }
+
+  @Test
   void anEmptyListIsNotCapped() {
-    Votes empty = DerivedAssignees.cappedThresholds(List.of(), new Votes(3, 3, 0, 0));
+    Votes empty =
+        DerivedAssignees.thresholds(
+            List.of(), new NodeThresholds(3, 3, null, false), new Votes(1, 1, 0, 0), false);
 
     assertEquals(3, empty.approvalThreshold());
     assertEquals(3, empty.rejectionThreshold());
   }
 
   @Test
-  void aStepWithoutThresholdsKeepsNone() {
-    Votes capped = DerivedAssignees.cappedThresholds(List.of(ALICE), new Votes(null, null, 0, 0));
+  void aStepWhoseRequestCountsAgreementInItsCatalogClosesOnEachResolution() {
+    Votes catalog =
+        DerivedAssignees.thresholds(
+            List.of(ALICE, BOB), new NodeThresholds(2, 2, null, true), new Votes(1, 1, 0, 0), true);
 
-    assertEquals(null, capped.approvalThreshold());
-    assertEquals(null, capped.rejectionThreshold());
+    assertEquals(1, catalog.approvalThreshold());
+    assertEquals(1, catalog.rejectionThreshold());
   }
 
   @Test
@@ -85,6 +124,7 @@ class DerivedAssigneesTest {
         List.of(),
         voters,
         new Votes(1, 1, 0, 0),
+        new NodeThresholds(1, 1, null, false),
         null);
   }
 
@@ -105,28 +145,21 @@ class DerivedAssigneesTest {
   void aStepWithNobodyLeftIsApprovedUnlessARejectionDecidesIt() {
     assertEquals(
         DerivedAssignees.Outcome.APPROVE_AUTOMATICALLY,
-        DerivedAssignees.outcome(
-            List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 1, 0), true));
+        DerivedAssignees.outcome(List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 1, 0)));
     assertEquals(
         DerivedAssignees.Outcome.KEEP,
-        DerivedAssignees.outcome(
-            List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 0, 1), true));
+        DerivedAssignees.outcome(List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 0, 1)));
   }
 
   @Test
   void anyOtherStepTakesTheDerivedList() {
     assertEquals(
         DerivedAssignees.Outcome.REASSIGN,
-        DerivedAssignees.outcome(
-            List.of(), EmptyAssigneeStrategy.WAIT, new Votes(1, 1, 0, 0), true));
+        DerivedAssignees.outcome(List.of(), EmptyAssigneeStrategy.WAIT, new Votes(1, 1, 0, 0)));
     assertEquals(
         DerivedAssignees.Outcome.REASSIGN,
         DerivedAssignees.outcome(
-            List.of(), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 0), false));
-    assertEquals(
-        DerivedAssignees.Outcome.REASSIGN,
-        DerivedAssignees.outcome(
-            List.of(ALICE), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 1), true));
+            List.of(ALICE), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 1)));
   }
 
   @Test

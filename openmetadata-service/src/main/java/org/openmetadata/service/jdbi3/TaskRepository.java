@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -611,7 +610,8 @@ public class TaskRepository extends EntityRepository<Task> {
     try {
       List<EntityReference> owners = Entity.getOwners(about);
       if (!nullOrEmpty(owners)) {
-        List<EntityReference> expandedAssignees = ownerAssignees(owners, task.getCreatedBy());
+        List<EntityReference> expandedAssignees =
+            withoutCreator(expandTeamsToUsers(owners), task.getCreatedBy());
         task.setAssignees(expandedAssignees);
         LOG.debug(
             "Task {} defaulting assignees to entity owners: {}",
@@ -627,24 +627,6 @@ public class TaskRepository extends EntityRepository<Task> {
     }
   }
 
-  /**
-   * The assignees a task gets from owners when it is created without any: the owners with teams
-   * expanded to their members, without the task's creator.
-   */
-  public List<EntityReference> ownerAssignees(
-      List<EntityReference> owners, EntityReference creator) {
-    return withoutCreator(expandTeamsToUsers(owners, this::appendTeamMembers), creator);
-  }
-
-  /**
-   * As {@link #ownerAssignees}, for a task already open: a team whose members cannot be read fails
-   * the call rather than counting as a team without members, which would drop them for good.
-   */
-  public List<EntityReference> ownerAssigneesStrictly(
-      List<EntityReference> owners, EntityReference creator) {
-    return withoutCreator(expandTeamsToUsers(owners, this::appendTeamMembersStrictly), creator);
-  }
-
   private static List<EntityReference> withoutCreator(
       List<EntityReference> owners, EntityReference creator) {
     final UUID creatorId = creator == null ? null : creator.getId();
@@ -652,26 +634,16 @@ public class TaskRepository extends EntityRepository<Task> {
         owners.stream().filter(owner -> !owner.getId().equals(creatorId)).toList());
   }
 
-  private List<EntityReference> expandTeamsToUsers(
-      List<EntityReference> refs, BiConsumer<EntityReference, List<EntityReference>> teamMembers) {
+  private List<EntityReference> expandTeamsToUsers(List<EntityReference> refs) {
     List<EntityReference> expanded = new ArrayList<>();
     for (EntityReference ref : refs) {
       if (Entity.TEAM.equals(ref.getType())) {
-        teamMembers.accept(ref, expanded);
+        appendTeamMembers(ref, expanded);
       } else {
         expanded.add(ref);
       }
     }
     return dedupById(expanded);
-  }
-
-  private void appendTeamMembersStrictly(EntityReference teamRef, List<EntityReference> expanded) {
-    try {
-      Team team = Entity.getEntity(Entity.TEAM, teamRef.getId(), "users", Include.NON_DELETED);
-      expanded.addAll(listOrEmpty(team.getUsers()));
-    } catch (EntityNotFoundException e) {
-      LOG.debug("Owning team {} no longer exists", teamRef.getFullyQualifiedName());
-    }
   }
 
   private void appendTeamMembers(EntityReference teamRef, List<EntityReference> expanded) {

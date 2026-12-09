@@ -37,5 +37,6 @@ threshold they started with.
 
 When an open approval task's assignees are derived again because the entity's owners or reviewers
 changed (ADR:2026-12-09-derived-task-assignees-follow-the-entity), its thresholds are capped by the
-same rule, counting the users now asked plus those who already voted that way. A refresh only
-lowers a threshold, never raises it back toward the node's configured value.
+same rule from the node's configured thresholds, counting the users now asked plus those who
+already voted that way. A threshold lowered while reviewers were missing therefore comes back when
+they return, and never exceeds what the node configured.

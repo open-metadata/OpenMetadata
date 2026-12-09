@@ -77,6 +77,10 @@ public class DerivedTaskAssigneesIT {
   private static final Duration POLL = Duration.ofSeconds(2);
   private static final Duration HOLD = Duration.ofSeconds(15);
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String REVIEWERS_RULE =
+      "{\"addReviewers\": true, \"addOwners\": false, \"candidates\": []}";
+  private static final String OWNERS_RULE =
+      "{\"addReviewers\": false, \"addOwners\": true, \"candidates\": []}";
 
   private static SharedEntities shared() {
     return SharedEntities.get();
@@ -143,6 +147,52 @@ public class DerivedTaskAssigneesIT {
 
     awaitAssignees(followed.getId(), Set.of(shared().USER2.getId()));
     holdAssignees(handled.getId(), Set.of(shared().USER3.getId()));
+  }
+
+  @Test
+  void enforceReviewNeedingTwoApprovals_needsTwoAgainOnceASecondReviewerReturns(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
+    GlossaryTerm term = createTerm(glossary, null, "two_again", List.of(), List.of());
+    WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
+    patch(
+        SdkClients.adminClient(),
+        Entity.GLOSSARY_TERM,
+        term.getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held until two approve\"}]");
+    Task task =
+        awaitReviewTask(
+            term.getFullyQualifiedName(),
+            review.getId(),
+            Set.of(shared().USER1.getId(), shared().USER2.getId()));
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1));
+    awaitReviewTask(term.getFullyQualifiedName(), review.getId(), Set.of(shared().USER1.getId()));
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER3));
+    awaitReviewTask(
+        term.getFullyQualifiedName(),
+        review.getId(),
+        Set.of(shared().USER1.getId(), shared().USER3.getId()));
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(), task, "approve", TaskResolutionType.Approved, null);
+
+    // One approval no longer closes it: the threshold lowered while one reviewer was left is back.
+    awaitAssignees(task.getId(), Set.of(shared().USER3.getId()));
+    assertEquals(TaskEntityStatus.Open, readTask(task.getId()).getStatus());
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(), task, "approve", TaskResolutionType.Approved, null);
+    Awaitility.await("the held edit is published by the second approval")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient()
+                    .glossaryTerms()
+                    .get(term.getId().toString())
+                    .getDescription(),
+            "held until two approve"::equals);
   }
 
   @Test
@@ -252,34 +302,15 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
-  void databaseOwnerChange_movesTableTaskItsWorkflowRuleAssignedThroughSchema(TestNamespace ns)
+  void databaseOwnerChange_movesTableReviewItsRuleAssignedThroughSchema(TestNamespace ns)
       throws Exception {
     Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
-    Task task = createDescriptionTask(ns, hierarchy.table(), List.of());
-    assertEquals(Set.of(shared().USER1.getId()), ids(task.getAssignees()));
+    Task review = openTableReview(ns, hierarchy.table(), shared().USER1);
 
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
 
-    awaitAssignees(task.getId(), Set.of(shared().USER2.getId()));
-  }
-
-  @Test
-  void tablesOwnOwnerRemoved_movesTaskCopiedFromItToTheInheritedOwner(TestNamespace ns)
-      throws Exception {
-    Hierarchy hierarchy = createHierarchy(ns, shared().USER1, shared().USER3);
-    replaceOwners(
-        SdkClients.adminClient(), Entity.TABLE, hierarchy.table().getId(), shared().USER2);
-    Task copied = createDescriptionTask(ns, hierarchy.table(), List.of());
-    assertEquals(Set.of(shared().USER2.getId()), ids(copied.getAssignees()));
-
-    patch(
-        SdkClients.adminClient(),
-        Entity.TABLE,
-        hierarchy.table().getId(),
-        "[{\"op\":\"replace\",\"path\":\"/owners\",\"value\":[]}]");
-
-    awaitAssignees(copied.getId(), Set.of(shared().USER3.getId()));
+    awaitAssignees(review.getId(), Set.of(shared().USER2.getId()));
   }
 
   @Test
@@ -292,36 +323,36 @@ public class DerivedTaskAssigneesIT {
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE_SCHEMA, ownedSchema.getId(), shared().USER3);
     Table ownedTable = TableTestFactory.createSimple(ns, ownedSchema.getFullyQualifiedName());
-    Task inheritingTask = createDescriptionTask(ns, inheriting.table(), List.of());
-    Task ownedTask = createDescriptionTask(ns, ownedTable, List.of());
-    assertEquals(Set.of(shared().USER3.getId()), ids(ownedTask.getAssignees()));
+    Task inheritingReview = openTableReview(ns, inheriting.table(), shared().USER1);
+    Task ownedReview = openTableReview(ns, ownedTable, shared().USER3);
 
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE, inheriting.database().getId(), shared().USER2);
 
-    awaitAssignees(inheritingTask.getId(), Set.of(shared().USER2.getId()));
-    holdAssignees(ownedTask.getId(), Set.of(shared().USER3.getId()));
+    awaitAssignees(inheritingReview.getId(), Set.of(shared().USER2.getId()));
+    holdAssignees(ownedReview.getId(), Set.of(shared().USER3.getId()));
   }
 
   @Test
-  void ownerChange_neverMovesAHandPickedTask(TestNamespace ns) throws Exception {
+  void ownerChange_leavesTasksNoEntityWorkflowHolds(TestNamespace ns) throws Exception {
     Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
-    Task pickedOther = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER3));
-    Task pickedOldOwner = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER1));
-    Task derived = createDescriptionTask(ns, hierarchy.table(), List.of());
+    Task review = openTableReview(ns, hierarchy.table(), shared().USER1);
+    Task described = createDescriptionTask(ns, hierarchy.table(), List.of());
+    Task picked = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER3));
+    Set<UUID> describedAssignees = ids(described.getAssignees());
 
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
 
-    awaitAssignees(derived.getId(), Set.of(shared().USER2.getId()));
-    holdAssignees(pickedOther.getId(), Set.of(shared().USER3.getId()));
-    holdAssignees(pickedOldOwner.getId(), Set.of(shared().USER1.getId()));
+    awaitAssignees(review.getId(), Set.of(shared().USER2.getId()));
+    holdAssignees(described.getId(), describedAssignees);
+    holdAssignees(picked.getId(), Set.of(shared().USER3.getId()));
   }
 
   @Test
-  void ingestionBotOwnerChange_movesTableTaskToo(TestNamespace ns) throws Exception {
+  void ingestionBotOwnerChange_movesTableReviewToo(TestNamespace ns) throws Exception {
     Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
-    Task task = createDescriptionTask(ns, hierarchy.table(), List.of());
+    Task review = openTableReview(ns, hierarchy.table(), shared().USER1);
 
     replaceOwners(
         SdkClients.ingestionBotClient(),
@@ -329,7 +360,20 @@ public class DerivedTaskAssigneesIT {
         hierarchy.database().getId(),
         shared().USER2);
 
-    awaitAssignees(task.getId(), Set.of(shared().USER2.getId()));
+    awaitAssignees(review.getId(), Set.of(shared().USER2.getId()));
+  }
+
+  /** Opens an owner review of a description edit on the table, held under an Enforce workflow. */
+  private Task openTableReview(TestNamespace ns, Table table, User expectedOwner) throws Exception {
+    WorkflowDefinition review =
+        deployReview(ns, Entity.TABLE, table.getFullyQualifiedName(), OWNERS_RULE, 1);
+    patch(
+        SdkClients.adminClient(),
+        Entity.TABLE,
+        table.getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held for the owner\"}]");
+    return awaitReviewTask(
+        table.getFullyQualifiedName(), review.getId(), Set.of(expectedOwner.getId()));
   }
 
   private record Hierarchy(
@@ -435,19 +479,25 @@ public class DerivedTaskAssigneesIT {
   /** An Enforce review of the one term that needs two approvals from its reviewers. */
   private WorkflowDefinition deployTwoApprovalReview(TestNamespace ns, String termFqn)
       throws Exception {
-    String name = "Wf" + ns.shortPrefix("twoapprovals");
+    return deployReview(ns, Entity.GLOSSARY_TERM, termFqn, REVIEWERS_RULE, 2);
+  }
+
+  private WorkflowDefinition deployReview(
+      TestNamespace ns, String entityType, String fqn, String assigneeRule, int threshold)
+      throws Exception {
+    String name = "Wf" + ns.shortPrefix("review" + UUID.randomUUID().toString().substring(0, 8));
     String json =
         """
         {
           "name": "%s",
-          "displayName": "Two-approval review",
-          "description": "Holds description edits until two reviewers approve.",
+          "displayName": "Description review",
+          "description": "Holds description edits until the review approves them.",
           "config": {"storeStageStatus": true},
           "trigger": {
             "type": "eventBasedEntity",
             "config": {
               "approvalMode": "Enforce",
-              "entityTypes": ["glossaryTerm"],
+              "entityTypes": ["%s"],
               "events": ["Updated"],
               "exclude": [],
               "include": ["description"],
@@ -458,8 +508,8 @@ public class DerivedTaskAssigneesIT {
           "nodes": [
             {"type": "startEvent", "subType": "startEvent", "name": "Start"},
             {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
-             "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
-                        "approvalThreshold": 2, "rejectionThreshold": 2, "stageId": "review",
+             "config": {"assignees": %s,
+                        "approvalThreshold": %d, "rejectionThreshold": %d, "stageId": "review",
                         "stageDisplayName": "Review", "taskStatus": "Open",
                         "assigneeStrategy": "reviewers-and-assignees",
                         "transitionMetadata": [
@@ -480,7 +530,13 @@ public class DerivedTaskAssigneesIT {
           ]
         }
         """
-            .formatted(name, ChangeRequestITSupport.filterScopedTo(Entity.GLOSSARY_TERM, termFqn));
+            .formatted(
+                name,
+                entityType,
+                ChangeRequestITSupport.filterScopedTo(entityType, fqn),
+                assigneeRule,
+                threshold,
+                threshold);
     WorkflowDefinition workflow =
         ns.trackRoot(
             Entity.WORKFLOW_DEFINITION,

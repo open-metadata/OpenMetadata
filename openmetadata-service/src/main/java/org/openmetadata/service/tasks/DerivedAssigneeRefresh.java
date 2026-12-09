@@ -18,11 +18,11 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -30,30 +30,25 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
+import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
-import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowRerun;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
-import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 import org.openmetadata.service.util.FreshReadScope;
-import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Keeps the assignees an open task derived from an entity in step with that entity after its owners
  * or reviewers change, including a change it inherits from a parent: a Database's owners reach the
  * tasks of the Tables under it, a Glossary's reviewers the tasks of its terms. A task is derived
  * again only while it still holds exactly what its derivation gave, so one a person reassigned is
- * left alone (ADR:2026-12-09-derived-task-assignees-follow-the-entity):
- *
- * <ul>
- *   <li>an approval step's assignees, while they are the list its rule published, less the voters;
- *   <li>assignees copied from owners at creation, while they are the owners the entity had before
- *       the change.
- * </ul>
+ * left alone (ADR:2026-12-09-derived-task-assignees-follow-the-entity). Only an entity workflow's
+ * approval step is derived again, while its task holds the list the step's rule published, less the
+ * voters.
  */
 @Slf4j
 public final class DerivedAssigneeRefresh {
@@ -74,22 +69,16 @@ public final class DerivedAssigneeRefresh {
       do {
         page = repository.listOpenTasksUnder(change.entityFqn(), afterId, PAGE_SIZE);
         page.stream()
-            .filter(stored -> mayHoldDerivedAssignees(stored, change))
+            .filter(DerivedAssigneeRefresh::mayHoldDerivedAssignees)
             .forEach(stored -> refreshQuietly(repository, stored, change));
         afterId = page.isEmpty() ? afterId : page.getLast().getId().toString();
       } while (page.size() == PAGE_SIZE);
     }
   }
 
-  /**
-   * A task no workflow run holds can only hold a copy of its own entity's owners, so one about
-   * another entity is passed over before it is read in full. The stored row keeps only the hash of
-   * what it is about; the full check runs once the task is read.
-   */
-  private static boolean mayHoldDerivedAssignees(
-      final Task stored, final AssigneeSourceChange change) {
-    return stored.getWorkflowInstanceId() != null
-        || FullyQualifiedName.buildHash(change.entityFqn()).equals(stored.getAboutFqnHash());
+  // A task no workflow run holds has no step to follow, so it is passed over before it is read.
+  private static boolean mayHoldDerivedAssignees(final Task stored) {
+    return stored.getWorkflowInstanceId() != null;
   }
 
   private static void refreshQuietly(
@@ -103,21 +92,18 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
+  /**
+   * Only an entity workflow's approval step follows the entity: it is the workflow that listens to
+   * the entity's change events. A change the task's own workflow starts on again opens a new task
+   * that supersedes this one, and moving this one as well would notify the new assignees twice.
+   */
   private static void refresh(
       final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
-    // Only a task a workflow run holds has a step to read; the rest skip the workflow engine.
-    final Optional<ApprovalStep> step =
-        task.getWorkflowInstanceId() == null
-            ? Optional.empty()
-            : ApprovalStepRuntime.read(task.getId());
-    if (step.isPresent()) {
-      // A change the task's own workflow starts on again opens a new task that supersedes this one;
-      // moving this one as well would notify the new assignees twice.
-      if (!WorkflowRerun.rerunsFor(task, change)) {
-        refreshApprovalStep(repository, task, step.get());
-      }
-    } else if (copiedFromPreviousOwners(repository, task, change)) {
-      refreshCopiedOwners(repository, task);
+    if (TaskWorkflowLifecycleResolver.isEntityEventWorkflowStrictly(
+        task.getWorkflowDefinitionId())) {
+      ApprovalStepRuntime.read(task.getId())
+          .filter(step -> !WorkflowRerun.rerunsFor(task, change))
+          .ifPresent(step -> refreshApprovalStep(repository, task, step));
     }
   }
 
@@ -150,19 +136,19 @@ public final class DerivedAssigneeRefresh {
 
   /**
    * A change request decides its review by its own stored policy, capped at the reviewers who could
-   * vote when the review opened; it is lowered with the step's thresholds, or the new reviewers
-   * could never reach it.
+   * vote when the review opened; it follows the step's assignees, or the new reviewers could never
+   * reach it.
    */
   private static void followChangeRequest(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
     if (step.reviewsChangeRequest() && !derived.links().isEmpty()) {
-      final int asked = derived.links().size();
-      ChangeRequestService.lowerReviewThresholds(
+      final Votes policy = DerivedAssignees.requestThresholds(derived.links(), step);
+      ChangeRequestService.followReviewThresholds(
           step.changeRequest().changeRequestId(),
           step.changeRequest().revisionNumber(),
           task.getId(),
-          asked + step.votes().approvals(),
-          asked + step.votes().rejections());
+          policy.approvalThreshold(),
+          policy.rejectionThreshold());
     }
   }
 
@@ -174,15 +160,20 @@ public final class DerivedAssigneeRefresh {
   /**
    * The task row already holds the derived list, but the step or its change request may not, when a
    * refresh committed the row and then failed on the engine or the request: bring both in line so
-   * the task keeps following the rule. The request's policy is only ever lowered, so asking again is
-   * harmless.
+   * the task keeps following the rule. Setting the request's policy again is harmless.
    */
   private static void syncStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
-    if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))) {
+    if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))
+        || !sameThresholds(step.votes(), derived.thresholds())) {
       ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
     }
     followChangeRequest(task, step, derived);
+  }
+
+  private static boolean sameThresholds(final Votes current, final Votes derived) {
+    return Objects.equals(current.approvalThreshold(), derived.approvalThreshold())
+        && Objects.equals(current.rejectionThreshold(), derived.rejectionThreshold());
   }
 
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */
@@ -190,73 +181,6 @@ public final class DerivedAssigneeRefresh {
     final Set<String> expected = new LinkedHashSet<>(step.publishedEntityLinks());
     expected.removeAll(step.voterEntityLinks());
     return expected.equals(links(task.getAssignees()));
-  }
-
-  /**
-   * A task opened without assignees copies its own entity's own owners, so only a task about the
-   * changed entity itself can hold a copy of the owners the change replaced; on any other task the
-   * same users were picked by hand. An entity workflow's approval says where its list came from
-   * only through the step's rule, so one opened before steps published their choice is left alone.
-   */
-  private static boolean copiedFromPreviousOwners(
-      final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
-    return change.ownersChanged()
-        && isAbout(task, change)
-        && !TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId())
-        && !Boolean.FALSE.equals(task.getUseEntityOwnerFallback())
-        && !change.previousOwners().isEmpty()
-        && sameAssignees(
-            task.getAssignees(),
-            repository.ownerAssigneesStrictly(change.previousOwners(), task.getCreatedBy()));
-  }
-
-  private static boolean isAbout(final Task task, final AssigneeSourceChange change) {
-    return change.entityType().equals(task.getAbout().getType())
-        && change.entityFqn().equals(task.getAbout().getFullyQualifiedName());
-  }
-
-  /**
-   * The owners a task opened now would be given: the entity's own owners, as a task copies them;
-   * when it has none, the owners it inherits for a task a workflow runs, which that workflow's rule
-   * assigns from its owner fallback.
-   */
-  private static List<EntityReference> currentOwnerAssignees(
-      final TaskRepository repository, final Task task) {
-    List<EntityReference> owners = listOrEmpty(Entity.getOwners(task.getAbout()));
-    if (owners.isEmpty() && task.getWorkflowInstanceId() != null) {
-      final EntityInterface<?> about =
-          Entity.getEntity(task.getAbout(), Entity.FIELD_OWNERS, Include.NON_DELETED);
-      owners = listOrEmpty(about.getOwners());
-    }
-    return repository.ownerAssigneesStrictly(owners, task.getCreatedBy());
-  }
-
-  /**
-   * A task copied from owners gets the owners now. The step that holds it, if any, follows: its
-   * candidates, its published list and its thresholds, as for a step whose rule chose its list.
-   */
-  private static void refreshCopiedOwners(final TaskRepository repository, final Task task) {
-    final List<EntityReference> owners = currentOwnerAssignees(repository, task);
-    if (!owners.isEmpty() && write(repository, task, owners)) {
-      mirrorTaskWorkflowAssignees(task, owners);
-      final List<String> links = List.copyOf(links(owners));
-      ApprovalStepRuntime.readHolding(task.getId())
-          .ifPresent(
-              step ->
-                  ApprovalStepRuntime.apply(
-                      step, links, DerivedAssignees.cappedThresholds(links, step.votes())));
-    }
-  }
-
-  // A task workflow carries the task's assignees into each stage; the next stage must not bring
-  // back the owners the refresh replaced.
-  private static void mirrorTaskWorkflowAssignees(
-      final Task task, final List<EntityReference> assignees) {
-    if (task.getWorkflowInstanceId() != null) {
-      WorkflowHandler.getInstance()
-          .setProcessVariable(
-              task.getId(), WorkflowStartVariables.TASK_ASSIGNEES, JsonUtils.pojoToJson(assignees));
-    }
   }
 
   /**
@@ -282,6 +206,12 @@ public final class DerivedAssigneeRefresh {
 
   private static void resolveAutomatically(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
+    // A change request is decided by its recorded decisions, not by the task: record the automatic
+    // approval as the step does when it opens with nobody to ask, so the commit publishes it.
+    if (step.reviewsChangeRequest()) {
+      ApprovalDecisionService.recordAutomaticApproval(
+          step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
+    }
     ApprovalStepRuntime.prepareAutomaticApproval(step);
     try {
       repository.resolveTaskWithWorkflow(

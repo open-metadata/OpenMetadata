@@ -20,7 +20,9 @@ import java.util.Set;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
+import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.NodeThresholds;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalAssigneeRules;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -31,6 +33,8 @@ import org.openmetadata.service.resources.feeds.MessageParser;
  * did when the step opened (ADR:2026-11-25-an-approval-never-goes-to-its-requester).
  */
 record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
+  // A change request that counts agreement in its catalog closes its step on each resolution.
+  private static final int CATALOG_COUNTS = 1;
 
   /** What the refresh does with the step. */
   enum Outcome {
@@ -53,27 +57,18 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
             ? without(ApprovalAssigneeRules.adminsStrictly(), excluded)
             : fromRule;
     return new DerivedAssignees(
-        List.copyOf(links),
-        cappedThresholds(links, step.votes()),
-        outcome(
-            links,
-            strategy,
-            step.votes(),
-            TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId())));
+        List.copyOf(links), thresholds(links, step), outcome(links, strategy, step.votes()));
   }
 
   /**
-   * An entity workflow's step under the {@code none} strategy with nobody left to ask is approved,
-   * as it would have been had it opened with nobody to ask, unless a rejection already cast decides
-   * it: then it is left as it is. Any other step takes the derived list.
+   * A step under the {@code none} strategy with nobody left to ask is approved, as it would have
+   * been had it opened with nobody to ask, unless a rejection already cast decides it: then it is
+   * left as it is. Any other step takes the derived list.
    */
   static Outcome outcome(
-      final List<String> links,
-      final EmptyAssigneeStrategy strategy,
-      final Votes votes,
-      final boolean entityEventWorkflow) {
+      final List<String> links, final EmptyAssigneeStrategy strategy, final Votes votes) {
     final Outcome outcome;
-    if (links.isEmpty() && strategy == EmptyAssigneeStrategy.NONE && entityEventWorkflow) {
+    if (links.isEmpty() && strategy == EmptyAssigneeStrategy.NONE) {
       outcome = votes.rejections() == 0 ? Outcome.APPROVE_AUTOMATICALLY : Outcome.KEEP;
     } else {
       outcome = Outcome.REASSIGN;
@@ -102,26 +97,56 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
     return kept;
   }
 
+  /** The thresholds the step closes at with these assignees, as a step opened now would set them. */
+  static Votes thresholds(final List<String> links, final ApprovalStep step) {
+    return thresholds(links, step.configured(), step.votes(), step.catalogCounts());
+  }
+
   /**
-   * A threshold never exceeds the users still able to reach it: those asked now plus those who
-   * already voted that way. Links are users, every team expanded; an empty list is not capped, as at creation
-   * (ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters). A refresh only ever lowers a
-   * threshold.
+   * Recomputed from the node's configured thresholds, as at creation, so a threshold lowered when
+   * reviewers left comes back when reviewers return: never above the users still able to reach it,
+   * those asked now plus those who already voted that way. Links are users, every team expanded; an
+   * empty list is not capped, as at creation. A step whose change request counts agreement in its
+   * catalog closes on its first resolution
+   * (ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters).
    */
-  static Votes cappedThresholds(final List<String> links, final Votes votes) {
+  static Votes thresholds(
+      final List<String> links,
+      final NodeThresholds node,
+      final Votes votes,
+      final boolean catalogCounts) {
+    final int ableToApprove = links.size() + votes.approvals();
+    final int ableToReject = links.size() + votes.rejections();
+    final int approval =
+        CreateTask.modeApprovalThreshold(
+            node.approvalMode(), node.approvalThreshold(), ableToApprove);
     final boolean cappable = !links.isEmpty();
     return new Votes(
-        cappable
-            ? cap(votes.approvalThreshold(), links.size() + votes.approvals())
-            : votes.approvalThreshold(),
-        cappable
-            ? cap(votes.rejectionThreshold(), links.size() + votes.rejections())
-            : votes.rejectionThreshold(),
+        catalogCounts
+            ? CATALOG_COUNTS
+            : cappable ? CreateTask.capAtUsersAbleToVote(approval, ableToApprove) : approval,
+        catalogCounts
+            ? CATALOG_COUNTS
+            : cappable
+                ? CreateTask.capAtUsersAbleToVote(node.rejectionThreshold(), ableToReject)
+                : node.rejectionThreshold(),
         votes.approvals(),
         votes.rejections());
   }
 
-  private static Integer cap(final Integer threshold, final int ableToVote) {
-    return threshold == null ? null : Math.max(1, Math.min(threshold, ableToVote));
+  /**
+   * The thresholds the change request's own policy decides by with these assignees: the node's
+   * configured ones capped at the users able to reach them, as {@code CreateTask.reviewPolicy} sets
+   * them when the review opens.
+   */
+  static Votes requestThresholds(final List<String> links, final ApprovalStep step) {
+    final NodeThresholds node = step.configured();
+    final Votes votes = step.votes();
+    return new Votes(
+        CreateTask.capAtUsersAbleToVote(node.approvalThreshold(), links.size() + votes.approvals()),
+        CreateTask.capAtUsersAbleToVote(
+            node.rejectionThreshold(), links.size() + votes.rejections()),
+        votes.approvals(),
+        votes.rejections());
   }
 }
