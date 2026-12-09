@@ -107,8 +107,42 @@ describe('GlossaryTermPropertiesFormSection', () => {
     expect(screen.getByTestId('property-name-0')).toBeInTheDocument();
   });
 
+  it.each([
+    [false, false],
+    [true, true],
+  ])(
+    'offers adding a property below inherited ones only with CreateProperty (granted: %s)',
+    (granted, offered) => {
+      render(<Harness canCreateProperty={granted} />);
+
+      expect(screen.queryByTestId('add-property-row') !== null).toBe(offered);
+      expect(
+        screen.queryByText('message.glossary-term-properties-create-note') !==
+          null
+      ).toBe(offered);
+      expect(
+        screen.getByTestId('glossary-term-properties-section')
+      ).toBeInTheDocument();
+    }
+  );
+
+  it('names the property and allowed values fields for screen readers', async () => {
+    render(<Harness canCreateProperty />);
+
+    await user.click(screen.getByTestId('add-property-row'));
+    await user.click(screen.getByRole('button', { name: /label.type/ }));
+    await user.click(await screen.findByRole('option', { name: 'label.enum' }));
+
+    expect(screen.getByRole('textbox', { name: 'label.property-name' })).toBe(
+      screen.getByTestId('property-name-0')
+    );
+    expect(screen.getByRole('textbox', { name: 'label.allowed-values' })).toBe(
+      screen.getByTestId('property-enum-values-0')
+    );
+  });
+
   it('lists what the term gets with its source and an empty value field', () => {
-    render(<Harness />);
+    render(<Harness canCreateProperty />);
 
     const row = screen.getByTestId('inherited-property-regulatoryScope');
     const fromGlossary = screen.getByTestId('inherited-property-steward');
@@ -167,7 +201,7 @@ describe('GlossaryTermPropertiesFormSection', () => {
   });
 
   it('submits the declared properties and values as create fields', async () => {
-    render(<Harness />);
+    render(<Harness canCreateProperty />);
 
     await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));
@@ -196,7 +230,7 @@ describe('GlossaryTermPropertiesFormSection', () => {
   });
 
   it('blocks submit when a row repeats an inherited name', async () => {
-    render(<Harness />);
+    render(<Harness canCreateProperty />);
 
     await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));
@@ -210,7 +244,7 @@ describe('GlossaryTermPropertiesFormSection', () => {
   });
 
   it('ignores a row left blank', async () => {
-    render(<Harness />);
+    render(<Harness canCreateProperty />);
 
     await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));

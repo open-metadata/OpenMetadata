@@ -218,6 +218,7 @@ const GlossaryTermPropertiesFormSection = ({
             <Box align="start" gap={2}>
               <div className="tw:min-w-0 tw:flex-1">
                 <Input
+                  aria-label={t('label.property-name')}
                   hint={
                     rowErrors.displayName
                       ? t(
@@ -264,6 +265,7 @@ const GlossaryTermPropertiesFormSection = ({
             </Box>
             {row.datatype === GlossaryTermPropertyDatatype.Enum && (
               <Input
+                aria-label={t('label.allowed-values')}
                 hint={
                   rowErrors.enumValues
                     ? t(rowErrors.enumValues.key, rowErrors.enumValues.values)
@@ -309,12 +311,14 @@ const GlossaryTermPropertiesFormSection = ({
         );
       })}
 
-      <Box align="start" direction="col" gap={2}>
-        {addPropertyButton}
-        <Typography color="secondary" size="text-xs">
-          {t('message.glossary-term-properties-create-note')}
-        </Typography>
-      </Box>
+      {canCreateProperty && (
+        <Box align="start" direction="col" gap={2}>
+          {addPropertyButton}
+          <Typography color="secondary" size="text-xs">
+            {t('message.glossary-term-properties-create-note')}
+          </Typography>
+        </Box>
+      )}
     </Box>
   );
 };
