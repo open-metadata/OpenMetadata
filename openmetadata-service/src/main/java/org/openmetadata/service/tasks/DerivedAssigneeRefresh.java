@@ -143,9 +143,15 @@ public final class DerivedAssigneeRefresh {
     return expected.equals(links(task.getAssignees()));
   }
 
+  /**
+   * A task opened without assignees copies its own entity's own owners, so only a task about the
+   * changed entity itself can hold a copy of the owners the change replaced; on any other task the
+   * same users were picked by hand.
+   */
   private static boolean copiedFromPreviousOwners(
       final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
     return change.ownersChanged()
+        && isAbout(task, change)
         && !Boolean.FALSE.equals(task.getUseEntityOwnerFallback())
         && !change.previousOwners().isEmpty()
         && sameAssignees(
@@ -153,12 +159,25 @@ public final class DerivedAssigneeRefresh {
             repository.ownerAssignees(change.previousOwners(), task.getCreatedBy()));
   }
 
-  /** The entity's owners now, inherited ones included: whom a task opened now would be given. */
+  private static boolean isAbout(final Task task, final AssigneeSourceChange change) {
+    return change.entityType().equals(task.getAbout().getType())
+        && change.entityFqn().equals(task.getAbout().getFullyQualifiedName());
+  }
+
+  /**
+   * The owners a task opened now would be given: the entity's own owners, as a task copies them;
+   * when it has none, the owners it inherits for a task a workflow runs, which that workflow's rule
+   * assigns from its owner fallback.
+   */
   private static List<EntityReference> currentOwnerAssignees(
       final TaskRepository repository, final Task task) {
-    final EntityInterface<?> about =
-        Entity.getEntity(task.getAbout(), Entity.FIELD_OWNERS, Include.NON_DELETED);
-    return repository.ownerAssignees(listOrEmpty(about.getOwners()), task.getCreatedBy());
+    List<EntityReference> owners = listOrEmpty(Entity.getOwners(task.getAbout()));
+    if (owners.isEmpty() && task.getWorkflowInstanceId() != null) {
+      final EntityInterface<?> about =
+          Entity.getEntity(task.getAbout(), Entity.FIELD_OWNERS, Include.NON_DELETED);
+      owners = listOrEmpty(about.getOwners());
+    }
+    return repository.ownerAssignees(owners, task.getCreatedBy());
   }
 
   /**

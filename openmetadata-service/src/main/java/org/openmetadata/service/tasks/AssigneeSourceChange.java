@@ -40,6 +40,7 @@ import org.openmetadata.service.Entity;
  * it in {@code triggeringBot}).
  */
 public record AssigneeSourceChange(
+    String entityType,
     String entityFqn,
     boolean ownersChanged,
     List<EntityReference> previousOwners,
@@ -68,6 +69,7 @@ public record AssigneeSourceChange(
     return relevant
         ? Optional.of(
             new AssigneeSourceChange(
+                event.getEntityType(),
                 event.getEntityFullyQualifiedName(),
                 namesField(change, Entity.FIELD_OWNERS),
                 previousOwners(event, change),

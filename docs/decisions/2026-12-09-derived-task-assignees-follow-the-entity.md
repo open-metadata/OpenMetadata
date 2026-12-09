@@ -33,19 +33,24 @@ have left.
      assignees). They are derived again with the rule the running node was deployed with, applied
      to the entity as it is, without the requester and without the voters; votes already cast stay.
      The published variable, the runtime task's candidates and the thresholds follow the new list.
-   - **Assignees copied from owners at creation** (a task opened without assignees copies the
-     entity's own owners) while they equal the entity's own owners before the change, read from the
-     change event without the owners it inherits, teams expanded, without the creator. They become
-     the entity's owners now, inherited ones included: whom a task opened now would reach. A child
-     with owners of its own is not reached by a parent's change. A hand pick identical to the old
-     owners cannot be told apart from "assigned to the owners" and moves with them.
+   - **Assignees copied from owners at creation** (a task opened without assignees copies its
+     own entity's own owners), on a task about the changed entity itself, while they equal that
+     entity's own owners before the change, read from the change event without the owners it
+     inherits, teams expanded, without the creator. They become the owners a task opened now would
+     be given: the entity's own owners, or, when it has none and a workflow runs the task, the owners
+     it inherits, which that workflow's rule assigns from its owner fallback. A task about another
+     entity never holds such a copy, so a parent's change never moves a hand pick on a child. A hand
+     pick on the entity itself identical to its old owners cannot be told apart from "assigned to
+     the owners" and moves with them.
    - Any other task — reassigned by hand, or opened before steps published their choice — is left
      alone.
    - An approval step's task about the changed entity itself is left to its own workflow when that
      workflow starts again on this change (Default mode, listens to `Updated`, include/exclude admits
      a changed field, its filter keeps the entity, and the change's author starts it): the new run
      supersedes the task, and moving it as well would notify the new assignees twice. An Enforce
-     workflow never starts again from a change event, so its task is moved.
+     workflow never starts again from a change event, so its task is moved. A custom workflow whose
+     new run ends before it opens a task leaves the old one with its old assignees; the seeded
+     workflows close it through their status change.
 3. When a step's rule finds nobody, the node's empty-assignee strategy decides as it did when the
    step opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, `none` approves an
    entity workflow's step automatically (recorded as `NoAssignees`) and leaves a task workflow's task

@@ -100,6 +100,19 @@ public final class ApprovalStepRuntime {
    */
   public static void apply(
       final ApprovalStep step, final List<String> assigneeLinks, final Votes thresholds) {
+    // One engine command, so the list, the candidates and the thresholds change together or not at
+    // all: a step left with a threshold above the users able to vote could never close.
+    WorkflowHandler.getInstance()
+        .getManagementService()
+        .executeCommand(
+            commandContext -> {
+              applyInCommand(step, assigneeLinks, thresholds);
+              return null;
+            });
+  }
+
+  private static void applyInCommand(
+      final ApprovalStep step, final List<String> assigneeLinks, final Votes thresholds) {
     final TaskService taskService = WorkflowHandler.getInstance().getTaskService();
     taskService.setVariable(
         step.runtimeTaskId(), step.assigneesVariable(), JsonUtils.pojoToJson(assigneeLinks));

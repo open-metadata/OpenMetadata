@@ -223,14 +223,17 @@ public class DerivedTaskAssigneesIT {
   @Test
   void ownerChange_neverMovesAHandPickedTask(TestNamespace ns) throws Exception {
     Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
-    Task picked = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER3));
+    Task pickedOther = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER3));
+    Task pickedOldOwner = createDescriptionTask(ns, hierarchy.table(), List.of(shared().USER1));
     Task derived = createDescriptionTask(ns, hierarchy.table(), List.of());
 
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
 
     awaitAssignees(derived.getId(), Set.of(shared().USER2.getId()));
-    assertEquals(Set.of(shared().USER3.getId()), ids(readTask(picked.getId()).getAssignees()));
+    assertEquals(Set.of(shared().USER3.getId()), ids(readTask(pickedOther.getId()).getAssignees()));
+    assertEquals(
+        Set.of(shared().USER1.getId()), ids(readTask(pickedOldOwner.getId()).getAssignees()));
   }
 
   @Test
