@@ -260,10 +260,42 @@ class ActivityStreamRepositoryTest {
       countOnly =
           new ActivityStreamRepository(dao)
               .getEntityActivityById(
-                  securityContext, Entity.TABLE, tableId, new ActivityPage(null, 30, 1_000L, 0));
+                  securityContext,
+                  Entity.TABLE,
+                  tableId,
+                  new ActivityPage(null, 30, null, 1_000L, 0));
     }
 
     assertEquals(3, countOnly.getPaging().getTotal());
+  }
+
+  @Test
+  void entityActivityCountStartsAtStartTs() {
+    CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    SecurityContext securityContext = mock(SecurityContext.class);
+    UUID tableId = UUID.randomUUID();
+    long startTs = daysAgo(3);
+    when(collectionDAO.relationshipDAO())
+        .thenReturn(mock(CollectionDAO.EntityRelationshipDAO.class));
+    when(dao.countByEntity(
+            eq(Entity.TABLE), eq(tableId.toString()), eq(startTs), eq(Long.MAX_VALUE)))
+        .thenReturn(2);
+
+    ResultList<ActivityEvent> countOnly;
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext);
+        MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      countOnly =
+          new ActivityStreamRepository(dao)
+              .getEntityActivityById(
+                  securityContext,
+                  Entity.TABLE,
+                  tableId,
+                  new ActivityPage(null, 30, startTs, null, 0));
+    }
+
+    assertEquals(2, countOnly.getPaging().getTotal());
   }
 
   private static long userActivityUpperBound(Long endTs) {
@@ -273,7 +305,7 @@ class ActivityStreamRepositoryTest {
 
     try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext)) {
       new ActivityStreamRepository(dao)
-          .getUserActivity(securityContext, userId, new ActivityPage(null, 30, endTs, 50));
+          .getUserActivity(securityContext, userId, new ActivityPage(null, 30, null, endTs, 50));
     }
 
     ArgumentCaptor<Long> before = ArgumentCaptor.forClass(Long.class);

@@ -169,10 +169,11 @@ public class ActivityStreamRepository {
   public record FeedWindow(String domain, int days, Long startTs, int limit) {}
 
   /**
-   * A page of one entity's or one user's activity: domain filter, look-back, an optional end time
-   * (epoch millis, exclusive) and page size.
+   * A page of one entity's or one user's activity: domain filter, look-back, an optional start time
+   * (epoch millis, inclusive, used instead of the look-back), an optional end time (epoch millis,
+   * exclusive) and page size.
    */
-  public record ActivityPage(String domain, int days, Long endTs, int limit) {}
+  public record ActivityPage(String domain, int days, Long startTs, Long endTs, int limit) {}
 
   /** Event timestamps from {@code after}, inclusive, to {@code before}, exclusive. */
   public record TimeRange(long after, long before) {
@@ -810,10 +811,11 @@ public class ActivityStreamRepository {
         : afterTimestamp(days);
   }
 
-  /** {@code now - days} up to the page's end time, or without an upper bound when it has none. */
+  /** The page's lower bound up to its end time, or without an upper bound when it has none. */
   private TimeRange rangeOf(ActivityPage page) {
     return new TimeRange(
-        afterTimestamp(page.days()), Objects.requireNonNullElse(page.endTs(), NO_END_TIME));
+        afterTimestamp(page.days(), page.startTs()),
+        Objects.requireNonNullElse(page.endTs(), NO_END_TIME));
   }
 
   private ResultList<ActivityEvent> result(List<ActivityEvent> events) {

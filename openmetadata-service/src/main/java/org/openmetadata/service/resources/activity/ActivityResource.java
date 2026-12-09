@@ -320,6 +320,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
@@ -333,7 +334,10 @@ public class ActivityResource {
     authorizeTargetView(
         securityContext, new ResourceContext<>(entityType, entityId, null, Include.ALL));
     return activityStreamRepository.getEntityActivityById(
-        securityContext, entityType, entityId, new ActivityPage(domain, days, endTs, limit));
+        securityContext,
+        entityType,
+        entityId,
+        new ActivityPage(domain, days, startTs, endTs, limit));
   }
 
   @GET
@@ -364,6 +368,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
@@ -377,7 +382,7 @@ public class ActivityResource {
           int limit) {
     authorizeTargetView(securityContext, new ResourceContext<>(entityType, null, fqn, Include.ALL));
     return activityStreamRepository.getEntityActivityByFqn(
-        securityContext, entityType, fqn, new ActivityPage(domain, days, endTs, limit));
+        securityContext, entityType, fqn, new ActivityPage(domain, days, startTs, endTs, limit));
   }
 
   @GET
@@ -593,6 +598,7 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
       @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(description = "Maximum number of events to return")
           @DefaultValue("50")
@@ -603,7 +609,7 @@ public class ActivityResource {
     return viewableOnly(
         securityContext,
         activityStreamRepository.getUserActivity(
-            securityContext, userId, new ActivityPage(domain, days, endTs, limit)));
+            securityContext, userId, new ActivityPage(domain, days, startTs, endTs, limit)));
   }
 
   @GET

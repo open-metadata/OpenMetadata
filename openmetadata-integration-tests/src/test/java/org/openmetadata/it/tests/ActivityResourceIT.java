@@ -801,6 +801,29 @@ public class ActivityResourceIT {
             .getPaging()
             .getTotal(),
         "the count-only response must honour endTs");
+    assertEquals(
+        List.of(middle.getId(), oldest.getId()),
+        feedIds(
+            client,
+            path,
+            Map.of(
+                "startTs", String.valueOf(oldest.getTimestamp()), "endTs", endTsAfter(middle))),
+        "startTs must keep an event at startTs itself");
+    assertEquals(
+        1,
+        activityPage(
+                client,
+                path,
+                Map.of(
+                    "limit",
+                    "0",
+                    "startTs",
+                    String.valueOf(middle.getTimestamp()),
+                    "endTs",
+                    endTsAfter(middle)))
+            .getPaging()
+            .getTotal(),
+        "the count-only response must start at startTs, not at a whole number of days back");
   }
 
   // ==================== User Activity Tests ====================
