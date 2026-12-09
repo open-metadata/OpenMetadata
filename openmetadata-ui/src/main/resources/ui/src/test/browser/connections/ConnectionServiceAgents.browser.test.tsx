@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
+import { currentUrl } from '../renderWithApp';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -58,7 +59,10 @@ const openService = async (name: string, i: number) => {
     ...serviceAgentsHandlers([agent]),
     stream.handler
   );
-  await mountApp(`/connections/databaseServices/${name}`, DefaultAppMode.AI);
+  await mountApp(
+    `/connections/databaseServices/${encodeURIComponent(name)}`,
+    DefaultAppMode.AI
+  );
 
   await expect
     .element(page.getByTestId('service-details-scroll-container'), firstRender)
@@ -141,6 +145,82 @@ describe('Connection service details: agents', suiteTimeout(90_000), () => {
     );
 
     await expect.poll(() => triggered).toEqual([agent.id]);
+  });
+
+  it('adds an agent through the in-app form, encoding a spaced name once', async () => {
+    const name = 'escaped service';
+    const serviceReads: string[] = [];
+    const recordServiceRead = ({ request }: { request: Request }) => {
+      if (request.url.includes('/api/v1/services/databaseServices/name/')) {
+        serviceReads.push(new URL(request.url).pathname);
+      }
+    };
+    worker.events.on('request:start', recordServiceRead);
+    onTestFinished(() =>
+      worker.events.removeListener('request:start', recordServiceRead)
+    );
+    await openService(name, 8);
+    await openAgentsTab();
+
+    await userEvent.click(page.getByRole('button', { name: /add agent/i }));
+    await userEvent.click(
+      page.getByRole('menuitem', { name: /add metadata agent/i })
+    );
+
+    await expect
+      .poll(currentUrl)
+      .toMatch(
+        new RegExp(
+          `^/connections/service/databaseServices/${encodeURIComponent(
+            name
+          )}/add-ingestion/`
+        )
+      );
+    await expect
+      .element(page.getByTestId('add-ingestion-container'), firstRender)
+      .toBeVisible();
+    expect(serviceReads.at(-1)).toBe(
+      `/api/v1/services/databaseServices/name/${encodeURIComponent(name)}`
+    );
+  });
+
+  it('edits an agent through the in-app form', async () => {
+    const { agent, service } = await openService('edit-service', 9);
+    await openAgentsTab();
+
+    await userEvent.click(
+      agentCard(agent.fullyQualifiedName ?? '').getByTestId('more-actions')
+    );
+    await userEvent.click(page.getByTestId('edit-button'));
+
+    await expect
+      .poll(currentUrl)
+      .toMatch(
+        new RegExp(
+          `^/connections/service/databaseServices/${service.name}/edit-ingestion/`
+        )
+      );
+  });
+
+  it('redirects a classic /service agents URL into Connections', async () => {
+    const summary = makeServiceSummary('legacy-service', 10);
+    const service = databaseServiceFor(summary);
+    worker.use(
+      ...serviceDetailsHandlers(summary),
+      ...serviceAgentsHandlers([]),
+      serveProgressStream(service).handler
+    );
+
+    await mountApp(
+      `/service/databaseServices/${service.name}/agents/metadata`,
+      DefaultAppMode.AI
+    );
+
+    await expect
+      .poll(currentUrl, firstRender)
+      .toMatch(
+        new RegExp(`^/connections/databaseServices/${service.name}/agents`)
+      );
   });
 
   it('shows an agent discovered on the stream, running, without a reload', async () => {
