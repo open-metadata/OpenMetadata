@@ -131,3 +131,22 @@ class TestDbtCertificationWinsOverOrdinaryTags:
 
         assert [model_str(tag.tagFQN) for tag in links[MODEL_FQN].datamodel.tags] == ["Certification.Bronze"]
         assert _certification_patches(source) == []
+
+
+class TestDbtCertificationValue:
+    @pytest.mark.parametrize("declared", ["Gold", "Certification.Gold"])
+    def test_a_name_with_or_without_the_classification_is_accepted(self, declared):
+        source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=declared))
+
+        assert _certification_patches(source) == [(MODEL_FQN, "Certification.Gold")]
+
+    @pytest.mark.parametrize("declared", ["Tier.Gold", "Tier.Tier1", "PII.Gold"])
+    def test_a_tag_of_another_classification_is_not_applied(self, declared):
+        source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=declared))
+
+        assert _certification_patches(source) == []
+
+    def test_a_removed_certification_does_not_clear_the_stored_one(self):
+        source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=None))
+
+        assert source.metadata.patch.call_args_list == []

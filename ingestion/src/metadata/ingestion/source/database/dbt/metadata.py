@@ -308,8 +308,10 @@ class DbtSource(DbtServiceSource):
 
     def get_dbt_certification(self, manifest_node: Any) -> AssetCertification | None:
         """
-        Extracts certification from meta.openmetadata.certification and returns AssetCertification.
-        Sets the expiry date to the implicit default which is also applied when using the OpenMetadata UI (+3 months)
+        Reads meta.openmetadata.certification as a tag of the Certification classification,
+        given as <name> or Certification.<name>. The server stamps appliedDate and expiryDate
+        from its validity period; the dates sent here only satisfy the schema.
+        See ADR:2026-12-09-dbt-meta-certification-sets-the-table-certification.
         """
         try:
             if not manifest_node or not hasattr(manifest_node, "meta") or not manifest_node.meta:
@@ -319,9 +321,16 @@ class DbtSource(DbtServiceSource):
             if dbt_meta_info.openmetadata:
                 certification = manifest_node.meta.get("openmetadata", {}).get("certification")
                 if certification:
+                    parts = fqn.split(certification)
+                    if len(parts) > 2 or (len(parts) == 2 and parts[0] != CERTIFICATION_CLASSIFICATION):
+                        logger.warning(
+                            f"Skipping dbt certification {certification!r}: "
+                            f"expected <name> or {CERTIFICATION_CLASSIFICATION}.<name>"
+                        )
+                        return None
                     tag_label = get_tag_label(
                         metadata=self.metadata,
-                        tag_name=certification.split(fqn.FQN_SEPARATOR)[-1],
+                        tag_name=parts[-1],
                         classification_name=CERTIFICATION_CLASSIFICATION,
                     )
                     expiry_date = datetime.now() + relativedelta(months=3)
