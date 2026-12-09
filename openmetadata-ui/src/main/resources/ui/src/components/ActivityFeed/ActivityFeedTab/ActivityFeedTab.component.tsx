@@ -73,7 +73,6 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import ActivityDateFilter from '../../discovery/personal-space/InboxPage/components/ActivityDateFilter';
-import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
@@ -175,7 +174,7 @@ const startFeedCountRequests = ({
   activity: isUserEntity
     ? undefined
     : getEntityActivityByFqn(entityType, fqn, {
-        days: getActivityLookbackDays(startTs),
+        startTs,
         limit: 0,
         domain,
       }),
