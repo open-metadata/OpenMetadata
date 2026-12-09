@@ -380,7 +380,7 @@ export default defineConfig({
       // so the mid-run backend `authenticationConfiguration`
       // mutations this suite performs can't race feature specs.
       testMatch: ['**/Auth/**/*.spec.ts'],
-      // Login.spec.ts and LoginConfiguration.spec.ts read
+      // Login.spec.ts reads
       // `playwright/.auth/admin.json` (written by auth.setup.ts) via
       // test.use({storageState}), so the setup project must run
       // before this one. Per-provider SsoScenarios legs that mutate

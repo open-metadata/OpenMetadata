@@ -23,6 +23,7 @@ import {
   ObservabilityCreationDetails,
 } from '../../constant/alert.interface';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { Domain } from '../../support/domain/Domain';
 import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -236,103 +237,89 @@ test.beforeEach(async ({ page }) => {
   await visitObservabilityAlertPage(page);
 });
 
-test('Pipeline Alert', async ({ page }) => {
-  test.slow();
-  const ALERT_NAME = generateAlertName();
+test(
+  'Pipeline Alert',
+  migratedTo.split(
+    'src/test/browser/alerts/AlertForm.browser.test.tsx',
+    'EventSubscriptionResourceIT#test_enableDisableSubscription'
+  ),
+  async ({ page }) => {
+    test.slow();
+    const ALERT_NAME = generateAlertName();
 
-  await test.step('Create alert', async () => {
-    data.alertDetails = await createAlert({
-      page,
-      alertName: ALERT_NAME,
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-      user: user1,
-      createButtonId: 'create-observability',
-      selectId: 'Owner Name',
-      addTrigger: true,
-    });
-  });
-
-  await test.step('Verify diagnostic info tab', async () => {
-    await visitObservabilityAlertPage(page);
-    await visitAlertDetailsPage(page, data.alertDetails);
-
-    const diagnosticTab = page.getByRole('tab', { name: /diagnostic info/i });
-    const diagnosticInfoResponse = page.waitForResponse(
-      `/api/v1/events/subscriptions/**/diagnosticInfo`
-    );
-    await diagnosticTab.click();
-    await diagnosticInfoResponse;
-    await waitForAllLoadersToDisappear(page);
-
-    // The Status row comes first, so its help icon is the first stop after the tab.
-    const diagnosticHelp = page.getByRole('button', {
-      name: /whether the alert is enabled/i,
-    });
-    await diagnosticTab.focus();
-    await page.keyboard.press('Tab');
-    await expect(diagnosticHelp).toBeFocused();
-    await expect
-      .poll(() =>
-        diagnosticHelp.evaluate((element) => {
-          const style = getComputedStyle(element);
-
-          return (
-            element.matches(':focus-visible') &&
-            Number.parseFloat(style.outlineWidth) >= 2 &&
-            style.outlineStyle !== 'none' &&
-            !/rgba\([^)]*,\s*0\)|transparent/.test(style.outlineColor)
-          );
-        })
-      )
-      .toBe(true);
-    await expect(
-      page.getByRole('tooltip', { name: /whether the alert is enabled/i })
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-  });
-
-  await test.step('Check created alert details', async () => {
-    await visitObservabilityAlertPage(page);
-    await visitAlertDetailsPage(page, data.alertDetails);
-
-    // Verify alert details
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-  });
-
-  await test.step('Edit alert', async () => {
-    await editObservabilityAlert({
-      page,
-      alertDetails: data.alertDetails,
-      sourceName: SOURCE_NAME_2,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_2,
-      user: user1,
-      domain,
-      pipeline,
+    await test.step('Create alert', async () => {
+      data.alertDetails = await createAlert({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: SOURCE_NAME_1,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_1,
+        user: user1,
+        createButtonId: 'create-observability',
+        selectId: 'Owner Name',
+        addTrigger: true,
+      });
     });
 
-    // Click save
-    const updateAlert = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/events/subscriptions') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-    await updateAlert.then(async (response) => {
-      data.alertDetails = await response.json();
+    await test.step('Verify diagnostic info tab', async () => {
+      await visitObservabilityAlertPage(page);
+      await visitAlertDetailsPage(page, data.alertDetails);
 
-      test.expect(response.status()).toEqual(200);
+      const diagnosticTab = page.getByRole('tab', { name: /diagnostic info/i });
+      const diagnosticInfoResponse = page.waitForResponse(
+        `/api/v1/events/subscriptions/**/diagnosticInfo`
+      );
+      await diagnosticTab.click();
+      await diagnosticInfoResponse;
+      await waitForAllLoadersToDisappear(page);
 
-      // Verify the edited alert changes
+      // The Status row comes first, so its help icon is the first stop after the tab.
+      const diagnosticHelp = page.getByRole('button', {
+        name: /whether the alert is enabled/i,
+      });
+      await diagnosticTab.focus();
+      await page.keyboard.press('Tab');
+      await expect(diagnosticHelp).toBeFocused();
+      await expect
+        .poll(() =>
+          diagnosticHelp.evaluate((element) => {
+            const style = getComputedStyle(element);
+
+            return (
+              element.matches(':focus-visible') &&
+              Number.parseFloat(style.outlineWidth) >= 2 &&
+              style.outlineStyle !== 'none' &&
+              !/rgba\([^)]*,\s*0\)|transparent/.test(style.outlineColor)
+            );
+          })
+        )
+        .toBe(true);
+      await expect(
+        page.getByRole('tooltip', { name: /whether the alert is enabled/i })
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+    });
+
+    await test.step('Check created alert details', async () => {
+      await visitObservabilityAlertPage(page);
+      await visitAlertDetailsPage(page, data.alertDetails);
+
+      // Verify alert details
       await verifyAlertDetails({ page, alertDetails: data.alertDetails });
     });
-  });
 
-  await test.step('Switch the alert off and back on from its form', async () => {
-    const saveAlert = async () => {
-      const update = waitForResponseWithStatus(
+    await test.step('Edit alert', async () => {
+      await editObservabilityAlert({
+        page,
+        alertDetails: data.alertDetails,
+        sourceName: SOURCE_NAME_2,
+        sourceDisplayName: SOURCE_DISPLAY_NAME_2,
+        user: user1,
+        domain,
+        pipeline,
+      });
+
+      // Click save
+      const updateAlert = waitForResponseWithStatus(
         page,
         (response) =>
           response.url().includes('/api/v1/events/subscriptions') &&
@@ -340,39 +327,60 @@ test('Pipeline Alert', async ({ page }) => {
         200
       );
       await page.click('[data-testid="save-button"]');
+      await updateAlert.then(async (response) => {
+        data.alertDetails = await response.json();
 
-      return (await update).json();
-    };
+        test.expect(response.status()).toEqual(200);
 
-    await visitEditAlertPage(page, data.alertDetails, false);
-    const enabledSwitch = page.getByRole('switch', { name: 'Enabled' });
-    const enabledDescription = page.getByTestId('alert-enabled-description');
-    await expect(enabledSwitch).toBeChecked();
-    await expect(page.locator('#displayName')).toBeEnabled();
-    await expect(enabledDescription).toContainText('sends notifications');
+        // Verify the edited alert changes
+        await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      });
+    });
 
-    await enabledSwitch.press('Space');
-    await expect(enabledSwitch).not.toBeChecked();
-    await expect(page.locator('#displayName')).toBeDisabled();
-    await expect(enabledDescription).toContainText('It sends nothing');
-    await expect(page.getByTestId('save-button')).toBeEnabled();
-    expect((await saveAlert()).enabled).toBe(false);
+    await test.step('Switch the alert off and back on from its form', async () => {
+      const saveAlert = async () => {
+        const update = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.url().includes('/api/v1/events/subscriptions') &&
+            response.request().method() === 'PATCH',
+          200
+        );
+        await page.click('[data-testid="save-button"]');
 
-    await visitEditAlertPage(page, data.alertDetails, false);
-    await expect(enabledSwitch).not.toBeChecked();
-    await expect(page.locator('#displayName')).toBeDisabled();
+        return (await update).json();
+      };
 
-    await enabledSwitch.press('Space');
-    await expect(enabledSwitch).toBeChecked();
-    await expect(page.locator('#displayName')).toBeEnabled();
-    await expect(enabledDescription).toContainText('sends notifications');
-    expect((await saveAlert()).enabled).toBe(true);
-  });
+      await visitEditAlertPage(page, data.alertDetails, false);
+      const enabledSwitch = page.getByRole('switch', { name: 'Enabled' });
+      const enabledDescription = page.getByTestId('alert-enabled-description');
+      await expect(enabledSwitch).toBeChecked();
+      await expect(page.locator('#displayName')).toBeEnabled();
+      await expect(enabledDescription).toContainText('sends notifications');
 
-  await test.step('Delete alert', async () => {
-    await deleteAlert(page, data.alertDetails, false);
-  });
-});
+      await enabledSwitch.press('Space');
+      await expect(enabledSwitch).not.toBeChecked();
+      await expect(page.locator('#displayName')).toBeDisabled();
+      await expect(enabledDescription).toContainText('It sends nothing');
+      await expect(page.getByTestId('save-button')).toBeEnabled();
+      expect((await saveAlert()).enabled).toBe(false);
+
+      await visitEditAlertPage(page, data.alertDetails, false);
+      await expect(enabledSwitch).not.toBeChecked();
+      await expect(page.locator('#displayName')).toBeDisabled();
+
+      await enabledSwitch.press('Space');
+      await expect(enabledSwitch).toBeChecked();
+      await expect(page.locator('#displayName')).toBeEnabled();
+      await expect(enabledDescription).toContainText('sends notifications');
+      expect((await saveAlert()).enabled).toBe(true);
+    });
+
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails, false);
+    });
+  }
+);
 
 // Test names must be known at module load, but filter/action values must use
 // FQNs that only exist after entity creation. Declare the source list statically
@@ -393,45 +401,49 @@ const observabilityDetailsBySource = new Map<
 >();
 
 for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
-  test(`${sourceDisplayName} alert`, async ({ page }) => {
-    test.slow();
-    const alertDetails = observabilityDetailsBySource.get(source);
-    if (!alertDetails) {
-      throw new Error(
-        `Observability creation details missing for source "${source}". ` +
-          `Was beforeAll set up correctly?`
-      );
-    }
-    const { filters, actions } = alertDetails;
-    const ALERT_NAME = generateAlertName();
+  test(
+    `${sourceDisplayName} alert`,
+    migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+    async ({ page }) => {
+      test.slow();
+      const alertDetails = observabilityDetailsBySource.get(source);
+      if (!alertDetails) {
+        throw new Error(
+          `Observability creation details missing for source "${source}". ` +
+            `Was beforeAll set up correctly?`
+        );
+      }
+      const { filters, actions } = alertDetails;
+      const ALERT_NAME = generateAlertName();
 
-    await test.step('Create alert', async () => {
-      await createCommonObservabilityAlert({
-        page,
-        alertName: ALERT_NAME,
-        sourceName: source,
-        sourceDisplayName: sourceDisplayName,
-        alertDetails,
-        filters: filters,
-        actions: actions,
+      await test.step('Create alert', async () => {
+        await createCommonObservabilityAlert({
+          page,
+          alertName: ALERT_NAME,
+          sourceName: source,
+          sourceDisplayName: sourceDisplayName,
+          alertDetails,
+          filters: filters,
+          actions: actions,
+        });
+
+        // Click save
+        data.alertDetails = await saveAlertAndVerifyResponse(page);
       });
 
-      // Click save
-      data.alertDetails = await saveAlertAndVerifyResponse(page);
-    });
+      await test.step('Check created alert details', async () => {
+        await visitObservabilityAlertPage(page);
+        await visitAlertDetailsPage(page, data.alertDetails);
 
-    await test.step('Check created alert details', async () => {
-      await visitObservabilityAlertPage(page);
-      await visitAlertDetailsPage(page, data.alertDetails);
+        // Verify alert details
+        await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      });
 
-      // Verify alert details
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
-    });
-
-    await test.step('Delete alert', async () => {
-      await deleteAlert(page, data.alertDetails, false);
-    });
-  });
+      await test.step('Delete alert', async () => {
+        await deleteAlert(page, data.alertDetails, false);
+      });
+    }
+  );
 }
 
 test('delivers table schema changes to an external webhook', async ({
