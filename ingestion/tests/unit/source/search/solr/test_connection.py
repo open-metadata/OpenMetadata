@@ -103,3 +103,13 @@ def test_test_connection_runs_expected_steps():
     assert result is mock_steps.return_value
     _, kwargs = mock_steps.call_args
     assert set(kwargs["test_fn"].keys()) == {"CheckAccess", "GetSearchIndexes"}
+
+
+def test_close_releases_the_http_session():
+    conn = SolrConnection(_config())
+    session = conn.client.session
+    session.close = MagicMock()
+
+    conn.close()
+
+    session.close.assert_called_once()

@@ -36,7 +36,7 @@ class SolrConnection(BaseConnection[SolrConnectionConfig, SolrClient]):
     def _get_client(self) -> SolrClient:
         connection = self.service_connection
         verify_ssl, cert = self._resolve_ssl(connection)
-        return SolrClient(
+        client = SolrClient(
             base_url=str(connection.hostPort),
             username=connection.username,
             password=(connection.password.get_secret_value() if connection.password else None),
@@ -44,6 +44,8 @@ class SolrConnection(BaseConnection[SolrConnectionConfig, SolrClient]):
             cert=cert,
             timeout=connection.connectionTimeoutSecs or THREE_MIN,
         )
+        self._on_close(client.close)
+        return client
 
     def _resolve_ssl(self, connection: SolrConnectionConfig) -> tuple[bool | str | None, str | tuple[str, str] | None]:
         """
