@@ -22,11 +22,8 @@ import {
   mountApp,
   serveShellChrome,
 } from '../../test/browser/app-mode/appMode';
-import {
-  makeServiceSummary,
-  serviceDetailsHandlers,
-} from '../../test/browser/connections/connections';
 import { many, uid } from '../../test/browser/fixtures/entities';
+import { makeDatabaseService } from '../../test/browser/fixtures/services';
 import { EMPTY_LIST, worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
@@ -36,7 +33,12 @@ import { scaled } from '../../test/browser/timeouts';
 // list and pages it on screen: more agents than one 100-row request, and far more than one page.
 const AGENT_COUNT = 105;
 const PAGE_SIZE = 15;
-const SERVICE = makeServiceSummary('agents-paging-service', 0);
+const SERVICE = {
+  ...makeDatabaseService(),
+  name: 'agents-paging-service',
+  displayName: 'agents-paging-service',
+  fullyQualifiedName: 'agents-paging-service',
+};
 
 const PIPELINES = many(
   AGENT_COUNT,
@@ -93,7 +95,10 @@ const servePipelinePages = () => {
     http.get('/api/v1/governance/workflowInstances', () =>
       HttpResponse.json(EMPTY_LIST)
     ),
-    ...serviceDetailsHandlers(SERVICE)
+    http.get('/api/v1/services/databaseServices/name/:fqn', () =>
+      HttpResponse.json(SERVICE)
+    ),
+    http.get('/api/v1/databases', () => HttpResponse.json(EMPTY_LIST))
   );
 
   return requests;
