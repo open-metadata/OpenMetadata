@@ -51,14 +51,9 @@ import org.flowable.engine.ManagementService;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.job.api.Job;
-import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
-import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -186,18 +181,17 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
  *
  * <p>Every workflow a test deploys either never runs on its own (a periodic batch that is never
  * scheduled, a no-op trigger) or has a trigger filter or batch query that admits only entities the
- * test created, so the class runs next to other classes. It holds the hook-workflow lock because
+ * test created, and every workflow name is the test's own, so the class and its methods run next
+ * to other tests. It holds the hook-workflow lock because
  * some tests deploy Enforce workflows, and the tableColumn custom-property lock because one test
  * adds a custom property to that type.
  */
-@Execution(ExecutionMode.SAME_THREAD)
 @ResourceLock(
     value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
     mode = ResourceAccessMode.READ_WRITE)
 @ResourceLock(
     value = SharedResourceLocks.TABLE_COLUMN_CUSTOM_PROPERTIES,
     mode = ResourceAccessMode.READ_WRITE)
-@TestMethodOrder(OrderAnnotation.class)
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
@@ -217,7 +211,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(1)
   void test_listWorkflowDefinitions(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -232,11 +225,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(2)
   void test_createAndGetWorkflowDefinition(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
-    Map<String, Object> createRequest = buildMinimalWorkflowRequest("testWorkflow");
+    Map<String, Object> createRequest = buildMinimalWorkflowRequest(ns.prefix("testWorkflow"));
     String createResponse =
         client
             .getHttpClient()
@@ -247,7 +239,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     JsonNode created = MAPPER.readTree(createResponse);
     assertTrue(created.has("id"));
     assertTrue(created.has("name"));
-    assertEquals("testWorkflow", created.get("name").asText());
+    assertEquals(ns.prefix("testWorkflow"), created.get("name").asText());
 
     // Track the created workflow for cleanup
     trackWorkflowFromJson(created);
@@ -268,11 +260,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(3)
   void test_getWorkflowDefinitionByName(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
-    String workflowName = "getByNameWorkflow";
+    String workflowName = ns.prefix("getByNameWorkflow");
     Map<String, Object> createRequest = buildMinimalWorkflowRequest(workflowName);
     String createResponse =
         client
@@ -302,7 +293,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(4)
   void test_updateWorkflowDefinition(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -358,8 +348,12 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     awaitOpenApprovalTaskForEntity(tag.getFullyQualifiedName());
 
     String workflowInstanceId = triggerRootInstance(workflowName).getBusinessKey();
-    List<String> processInstanceIds = processInstanceIdsForBusinessKey(workflowInstanceId);
-    assertEquals(2, processInstanceIds.size(), "Trigger and main workflow should both be running");
+    // The open task is visible before Flowable commits the run's process rows.
+    List<String> processInstanceIds =
+        await("trigger and main workflow of " + workflowInstanceId + " to be running")
+            .atMost(Duration.ofSeconds(10))
+            .until(
+                () -> processInstanceIdsForBusinessKey(workflowInstanceId), ids -> ids.size() == 2);
     String deadExecutorLockOwner = "dead-executor-%s".formatted(UUID.randomUUID());
     awaitNoAsyncJobs(processInstanceIds);
     lockProcessInstances(processInstanceIds, deadExecutorLockOwner);
@@ -539,7 +533,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(5)
   void test_deleteWorkflowDefinition(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -574,7 +567,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(6)
   void test_listWorkflowDefinitionsWithPagination(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -931,7 +923,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(13)
   void test_CreateWorkflowWithoutEntityTypes(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -984,7 +975,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(14)
   void test_SuspendAndResumeWorkflow(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1859,7 +1849,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(25)
   void test_DataCompletenessWorkflow_SDK(TestNamespace ns, TestInfo test) throws Exception {
     LOG.info("Starting test_DataCompletenessWorkflow_SDK");
 
@@ -2371,7 +2360,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(29)
   void test_EntitySpecificFiltering(TestNamespace ns) throws Exception {
     LOG.info("Starting test_EntitySpecificFiltering");
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2699,7 +2687,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(30)
   void test_SuspendNonExistentWorkflow(TestInfo test) {
     LOG.info("Starting test_SuspendNonExistentWorkflow");
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2717,7 +2704,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(31)
   void test_UnauthorizedSuspendResume(TestInfo test) {
     LOG.info("Starting test_UnauthorizedSuspendResume");
     OpenMetadataClient adminClient = SdkClients.adminClient();
@@ -2952,7 +2938,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
    * its approval task was adopted by the default lifecycle, and approving it never finished the run.
    */
   @Test
-  @Order(224)
   void test_longWorkflowNameKeepsItsApprovalTaskAndCompletesItsRun() throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
     assertWorkflowEventConsumerIsActive(client);
@@ -3220,7 +3205,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     Task task =
         awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), shared.USER1.getId());
     String workflowInstanceId = task.getWorkflowInstanceId().toString();
-    assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    // The open task is visible before Flowable commits the run's process rows.
+    await("the process of " + workflowInstanceId + " to be running")
+        .atMost(Duration.ofSeconds(10))
+        .until(() -> !processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
     // The run's business key alone narrows the lookup to this task, so finding it never falls back
     // to the unindexed match on the customTaskId variable.
     assertEquals(
@@ -5454,7 +5442,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(42)
   void test_CheckChangeDescriptionTask(TestNamespace ns) throws Exception {
     LOG.info("Starting test_CheckChangeDescriptionTask");
     OpenMetadataClient client = SdkClients.adminClient();
@@ -6296,7 +6283,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
    * succeeds, and Flowable routes the signal (task closes as Approved rather than staying Open).
    */
   @Test
-  @Order(210)
   void test_UserApprovalTask_EmptyTransitionMetadata_TaskResolvesWithDefaultTransitions(
       TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -6459,7 +6445,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   @Test
-  @Order(211)
   void test_ColumnCustomPropertyChange_TriggersWorkflow(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     // Tier.Tier1 is seeded and server-wide: read it, never create it.
@@ -6698,7 +6683,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
       }""";
 
   @Test
-  @Order(221)
   void test_sameOwnerApprovesConsecutiveGates(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     OpenMetadataClient ownerClient = SdkClients.user1Client();
@@ -6842,7 +6826,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
       }""";
 
   @Test
-  @Order(222)
   void test_lifecyclePlaybookEnrolsAssetsWithoutReviewersInDraft(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
