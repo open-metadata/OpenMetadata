@@ -1,7 +1,7 @@
 # Apache Solr is cataloged as SearchServiceType `Solr`, one SearchIndex per collection, over HTTP only
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-09 (listing follows the mode Solr reports; no fallback to cores on SolrCloud)
 - **Deciders:** @myacoub91
 - **Guard:** `ingestion/tests/unit/topology/search/test_solr.py` and `ingestion/tests/unit/source/search/solr/test_client.py` (mapping and HTTP-only discovery); the `searchServiceType` enum in `openmetadata-spec/.../searchService.json` (the contract)
 - **Related:** #35625, PR #38949
@@ -40,3 +40,19 @@ ZooKeeper client is added.
 - The `Solr` enum value and connection schema are now a cross-component contract: removing or
   renaming either is a breaking change to stored services and must be migrated, not edited in
   place.
+
+## Amendment: listing follows the mode Solr reports
+
+The v1 decision listed collections through the Collections API and fell back to the Cores API on any
+error. On SolrCloud the Cores API returns shard replicas (for example `books_shard1_replica_n1`), and
+only those hosted on the node asked, so a permission error or a transient failure ingested replicas
+as indexes and soft-deleted the real collections.
+
+Listing now follows the `mode` Solr reports in `admin/info/system`:
+
+- `solrcloud`: collections come from the Collections API (`CLUSTERSTATUS` during ingestion, `LIST` in
+  Test Connection). A listing error fails the run; it never falls back to the Cores API.
+- `std` (standalone): every core is a user-facing index, listed through the Cores API.
+
+The connector still needs no mode setting from the user and no ZooKeeper client.
+
