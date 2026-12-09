@@ -806,8 +806,7 @@ public class ActivityResourceIT {
         feedIds(
             client,
             path,
-            Map.of(
-                "startTs", String.valueOf(oldest.getTimestamp()), "endTs", endTsAfter(middle))),
+            Map.of("startTs", String.valueOf(oldest.getTimestamp()), "endTs", endTsAfter(middle))),
         "startTs must keep an event at startTs itself");
     assertEquals(
         1,
