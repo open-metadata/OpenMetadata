@@ -433,6 +433,54 @@ describe('Sidebar sub-menu visibility', () => {
     );
   });
 
+  it('drops a section whose every item the user lacks permission for', () => {
+    mockPermissions = permissionsWith(false);
+    mockModules = [
+      {
+        ...governModule,
+        subNav: {
+          key: 'govern',
+          titleKey: 'label.governance',
+          rootPath: '/glossary',
+          sections: [
+            {
+              items: [
+                {
+                  key: 'glossary',
+                  labelKey: 'label.glossary',
+                  path: '/glossary',
+                },
+              ],
+            },
+            {
+              headerKey: 'label.quick-action-plural',
+              items: [
+                {
+                  key: 'add-bundle-suite',
+                  labelKey: 'label.add-bundle-suite',
+                  intent: Intent.AddBundleSuite,
+                  requiredPermission: {
+                    resource: ResourceEntity.TEST_SUITE,
+                    operation: Operation.Create,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+    useActiveModuleStore.setState({ activeModule: 'govern' });
+    render(
+      <MemoryRouter initialEntries={['/glossary']}>
+        <Sidebar />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
+    expect(screen.queryByText('label.quick-action-plural')).toBeNull();
+  });
+
   it('drops Governance from the main nav when the persona hid every sub-item', () => {
     mockHiddenSubNavIds = new Set(
       governModule.subNav?.sections.flatMap((section) =>

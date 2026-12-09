@@ -29,8 +29,8 @@ stored list mirrors what the editor showed.
 When a module's default sub-item is hidden (Glossary for Governance), the module's main entry opens
 its first visible sub-item instead. When every sub-item is hidden, the module leaves the main nav,
 as if the module itself were hidden, rather than opening a hidden page beside an empty sub-menu
-(`applySubNavVisibility`). A sub-menu section left with no items loses its header too
-(`filterSubNavConfig`).
+(`applySubNavVisibility`). A sub-menu section left with no items loses its header too, whether a
+persona hide (`filterSubNavConfig`) or a missing permission (`SubPanel`) emptied it.
 Renaming a sub-item's key drops its stored hide: the old id matches nothing, so the item shows
 again for that persona until an admin hides it again. Treat sub-item keys as stable. Persona hides are navigation, not
 access control: a hidden page stays reachable by URL, and access is governed by policies and the
