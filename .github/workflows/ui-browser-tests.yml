@@ -362,6 +362,8 @@ jobs:
           path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
           if-no-files-found: ignore
           retention-days: 30
+      # Every run reports its failed tests with their errors; a pull request
+      # also gets the coverage of the lines it changed (HEAD^1 is its base).
       - name: Write the report
         if: always() && needs.select.result == 'success'
         working-directory: ${{ env.UI_DIR }}

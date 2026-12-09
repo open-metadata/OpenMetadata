@@ -26,7 +26,15 @@ before scanning.
    `prefer-read-only-props`, …) are not enabled until the cost of typed linting in CI is measured.
    `no-alphabetical-sort` and `prefer-read-only-props` report nothing without type information.
 4. UI coverage is published as a trend by `ui-coverage-trend.yml`. It reports line coverage per layer
-   and combined, and is never gated.
+   and combined, and is never gated. Its browser figure comes from the `browser-coverage` artifact of
+   `ui-browser-tests.yml`, which both workflows must keep agreeing on:
+   - uploaded only from a full run (`mode == 'all'`) on `main`, and only when every shard wrote a
+     blob, so a partial run is never read as the whole suite;
+   - uploaded even when browser tests fail (`reportOnFailure` still writes coverage), so the trend
+     does not fall back to an older run without saying so;
+   - kept 30 days, so a week with no UI change, which starts no full run, still has a figure.
+
+   The trend names the run its browser figure came from.
 5. The UI is not analysed by SonarCloud. The Java and Python analyses are unaffected.
 
 ## Consequences

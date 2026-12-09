@@ -758,34 +758,14 @@
       "count": 1
     }
   },
-  "src/components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditor.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
   "src/components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
-  "src/components/ActivityFeed/ActivityFeedList/ActivityFeedListV1New.component.tsx": {
-    "react/no-unused-prop-types": {
       "count": 1
     }
   },
   "src/components/ActivityFeed/ActivityFeedList/TaskListV1.component.tsx": {
     "react/no-unused-prop-types": {
       "count": 1
-    }
-  },
-  "src/components/ActivityFeed/ActivityFeedPanel/FeedPanelBodyV1.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
-  "src/components/ActivityFeed/ActivityFeedPanel/FeedPanelBodyV1New.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 2
     }
   },
   "src/components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel.tsx": {
@@ -1685,6 +1665,19 @@
   },
   "src/components/discovery/personal-space/Profile/tabs/sso/SsoProviderGrid.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/governance/glossary/GlossaryReview/ProposalCard.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/governance/glossary/GlossaryReview/ProposalEvidence.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 3
+    },
+    "sonarjs/prefer-native-lodash-alternative": {
       "count": 1
     }
   },
