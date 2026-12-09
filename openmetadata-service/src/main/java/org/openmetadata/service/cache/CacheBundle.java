@@ -109,9 +109,9 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
       registerInvalidatable(
           org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver.invalidator());
       cacheInvalidationPubSub = new CacheInvalidationPubSub(cacheConfig);
-      // Messages sent while this pod was not subscribed are lost, so it drops the cached policies
-      // and user contexts one of them could have changed (e.g. a domain delete).
-      cacheInvalidationPubSub.setResubscribedHandler(SubjectCache::invalidateAll);
+      // Messages sent while this pod was not subscribed are lost, so it drops what a missed
+      // user-context signal would have (e.g. a domain delete); policies expire on their own TTL.
+      cacheInvalidationPubSub.setResubscribedHandler(SubjectCache::invalidateAllUserContexts);
       cacheInvalidationPubSub.setHandler(
           msg -> {
             try {
