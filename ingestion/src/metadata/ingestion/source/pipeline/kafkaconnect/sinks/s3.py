@@ -50,7 +50,7 @@ class S3SinkResolver(DefaultResolver):
         bucket = config.get(BUCKET_KEY)
         topic_names = self._topic_names(config, topics)
         if not bucket or not topic_names:
-            logger.debug(f"S3 sink names no {BUCKET_KEY} or no topic; resolving its target from the config keys")
+            logger.debug("S3 sink names no %s or no topic; resolving its target from the config keys", BUCKET_KEY)
             return super().resolve_datasets(config, topics)
 
         topics_dir = (config.get(TOPICS_DIR_KEY, DEFAULT_TOPICS_DIR) or "").strip("/")

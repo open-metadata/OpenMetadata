@@ -839,8 +839,10 @@ class KafkaconnectSource(PipelineServiceSource):
             storage_entity = self._get_container_by_name(parent_path, dataset_details.parent_container)
             if storage_entity:
                 logger.info(
-                    f"Container '{dataset_details.container_name}' not found, using its parent directory "
-                    f"'{parent_path}': {model_str(storage_entity.fullyQualifiedName)}"
+                    "Container '%s' not found, using its parent directory '%s': %s",
+                    dataset_details.container_name,
+                    parent_path,
+                    model_str(storage_entity.fullyQualifiedName),
                 )
                 return storage_entity
         return None
@@ -1958,8 +1960,10 @@ class KafkaconnectSource(PipelineServiceSource):
                     )
                     lineage_type = "STORAGE SINK" if is_storage_sink else "SINK"
                     logger.info(
-                        f"Creating {lineage_type} lineage: {model_str(matched_topic_entity.fullyQualifiedName)} "
-                        f"→ {model_str(current_dataset_entity.fullyQualifiedName)}"
+                        "Creating %s lineage: %s → %s",
+                        lineage_type,
+                        model_str(matched_topic_entity.fullyQualifiedName),
+                        model_str(current_dataset_entity.fullyQualifiedName),
                     )
                 else:
                     # SOURCE: table → topic
@@ -1968,8 +1972,9 @@ class KafkaconnectSource(PipelineServiceSource):
                         matched_topic_entity,
                     )
                     logger.info(
-                        f"Creating SOURCE lineage: {model_str(current_dataset_entity.fullyQualifiedName)} "
-                        f"→ {model_str(matched_topic_entity.fullyQualifiedName)}"
+                        "Creating SOURCE lineage: %s → %s",
+                        model_str(current_dataset_entity.fullyQualifiedName),
+                        model_str(matched_topic_entity.fullyQualifiedName),
                     )
 
                 # Build column-level lineage (best effort - don't fail entity-level lineage)
