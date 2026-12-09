@@ -25,6 +25,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.TriggerEntityFilter;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The active governance workflows that own an entity type's lifecycle stage. A workflow owns the
@@ -97,8 +98,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
         || GOVERNANCE_BOT.equals(entity.getImpersonatedBy());
   }
 
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits. Outside a transaction it clears at once.
   public static void invalidate() {
-    ACTIVE_STAGE_WORKFLOWS.invalidate();
+    PostCommitActionQueue.runOrDefer(ACTIVE_STAGE_WORKFLOWS::invalidate);
   }
 
   /**
