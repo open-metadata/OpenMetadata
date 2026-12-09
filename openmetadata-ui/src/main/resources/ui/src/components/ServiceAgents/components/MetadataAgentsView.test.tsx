@@ -291,6 +291,20 @@ describe('MetadataAgentsView', () => {
       expect(screen.getByTestId('page-indicator')).toHaveTextContent(
         'label.page 1 label.of 1'
       );
+      // Written back, so the URL cannot jump the view to page 3 once the list grows again.
+      expect(mockHandlePageChange).toHaveBeenCalledWith(1);
+    });
+
+    it('should keep a deep-linked page while the list has not loaded', () => {
+      render(viewWithAgents([], false, pagingAt(3)));
+
+      expect(mockHandlePageChange).not.toHaveBeenCalled();
+    });
+
+    it('should leave the page alone when it is within the list', () => {
+      render(viewWithAgents(makeAgents(20), false, pagingAt(2)));
+
+      expect(mockHandlePageChange).not.toHaveBeenCalled();
     });
 
     it('should ask for the next page from the pager', () => {

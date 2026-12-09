@@ -67,6 +67,7 @@ const ServiceAgentsTab = ({
     metadataAgents,
     refreshAgentsList,
   } = agentsState;
+  const { handlePageChange: handleIngestionPageChange } = ingestionPagingInfo;
 
   const [AiAgentsWidget] = extensionRegistry
     .getContributions<AiAgentsWidgetContribution>(
@@ -101,9 +102,9 @@ const ServiceAgentsTab = ({
   const handleSubTabChange = useCallback(
     (key: Key) => {
       setSubTab(key as ServiceAgentSubTabs);
-      ingestionPagingInfo.handlePageChange(INITIAL_PAGING_VALUE);
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
     },
-    [ingestionPagingInfo]
+    [handleIngestionPageChange]
   );
 
   const renderRunAction: RenderRunAction | undefined = runActions.length

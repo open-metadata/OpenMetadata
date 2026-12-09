@@ -13,7 +13,14 @@
 
 import { Code01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, ReactNode, useCallback, useMemo, useState } from 'react';
+import {
+  FC,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DISABLED } from '../../../constants/constants';
@@ -128,6 +135,14 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     () => agents.slice((page - 1) * pageSize, page * pageSize),
     [agents, page, pageSize]
   );
+  // Write the clamped page back, so the URL does not keep a page past the end that the view would
+  // jump back to once the list grows again. An empty list is skipped: before the first response it
+  // would wipe a deep-linked page.
+  useEffect(() => {
+    if (agents.length > 0 && currentPage > lastPage) {
+      handlePageChange(lastPage);
+    }
+  }, [agents.length, currentPage, lastPage, handlePageChange]);
   const handleAgentsPageChange = useCallback(
     ({ currentPage: nextPage }: PagingHandlerParams) =>
       handlePageChange(nextPage),
