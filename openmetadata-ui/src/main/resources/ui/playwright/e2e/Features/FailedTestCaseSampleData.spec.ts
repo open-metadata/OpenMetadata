@@ -12,6 +12,7 @@
  */
 
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
@@ -28,6 +29,9 @@ import {
   visitDataQualityTab,
 } from '../../utils/testCases';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
+
+const RESULTS_BROWSER_TEST =
+  'src/test/browser/data-quality/test-case-details/TestCaseResults.browser.test.tsx';
 
 // use the admin user to login
 test.use({
@@ -88,9 +92,17 @@ const createTestCaseWithSampleData = async (
   return testCase;
 };
 
+const SAMPLE_DELETE_MIGRATION = migratedTo.split(
+  RESULTS_BROWSER_TEST,
+  'TestCaseResourceIT#put_and_delete_failedRowSample_200'
+);
+
 test(
   'FailedTestCaseSampleData',
-  PLAYWRIGHT_INGESTION_TAG_OBJ,
+  {
+    ...SAMPLE_DELETE_MIGRATION,
+    tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag, ...SAMPLE_DELETE_MIGRATION.tag],
+  },
   async ({ page }) => {
     const { apiContext } = await getApiContext(page);
     const table = new TableClass();
@@ -217,9 +229,17 @@ test.describe('Failed rows sample fetch gating', () => {
     await afterAction();
   });
 
+  const fetchGatingMigration = migratedTo.split(
+    RESULTS_BROWSER_TEST,
+    'TestCaseResourceIT#test_failedRowsSampleAcceptedWhenPassingWithinThreshold'
+  );
+
   test(
     'gates the sample fetch on failed rows including passing runs within threshold',
-    PLAYWRIGHT_INGESTION_TAG_OBJ,
+    {
+      ...fetchGatingMigration,
+      tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag, ...fetchGatingMigration.tag],
+    },
     async ({ page }) => {
       await test.step('passing within threshold shows the stored rows after navigation and reload', async () => {
         const sampleResponse = waitForResponseWithStatus(

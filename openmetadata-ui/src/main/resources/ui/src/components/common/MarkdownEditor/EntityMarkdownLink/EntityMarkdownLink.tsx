@@ -12,6 +12,7 @@
  */
 
 import React, { useMemo } from 'react';
+import { defaultUrlTransform } from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -35,6 +36,15 @@ export const DOCUMENT_LINK_PREFIX = '#document/';
 // An external link (docs, GitHub, …) opens in a new tab so the page it sits on,
 // such as a chat conversation, stays put.
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//i;
+
+// Types with no page of their own: getEntityLink would give them its Table
+// fallback, a page that does not exist, so their reference keeps its hover card
+// but does not navigate.
+const PAGELESS_ENTITY_TYPES = new Set<string>([
+  EntityType.TEST_DEFINITION,
+  EntityType.INCIDENT,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
+]);
 
 const parseEntityLink = (href: string): ParsedEntityLink => {
   if (!href || !href.startsWith('#')) {
@@ -113,16 +123,19 @@ const EntityLinkAnchor: React.FC<{
     }
   };
 
+  const linkClassName = `entity-markdown-link ${className || ''}`;
+
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      <Link
-        className={`entity-markdown-link ${className || ''}`}
-        to={entityPath}
-        onClick={handleClick}>
-        {children}
-      </Link>
+      {PAGELESS_ENTITY_TYPES.has(entityInfo.entityType) ? (
+        <span className={linkClassName}>{children}</span>
+      ) : (
+        <Link className={linkClassName} to={entityPath} onClick={handleClick}>
+          {children}
+        </Link>
+      )}
     </EntityPopOverCard>
   );
 };
@@ -135,12 +148,13 @@ const ResolvedEntityLink: React.FC<EntityMarkdownLinkProps> = ({
   const parsedLink = useMemo(() => parseEntityLink(href || ''), [href]);
 
   if (!parsedLink.isEntityLink || !parsedLink.entityInfo) {
-    const isExternal = EXTERNAL_LINK_PATTERN.test(href ?? '');
+    const safeHref = href && defaultUrlTransform(href);
+    const isExternal = EXTERNAL_LINK_PATTERN.test(safeHref ?? '');
 
     return (
       <a
         className={className}
-        href={href}
+        href={safeHref}
         {...(isExternal && { rel: 'noopener noreferrer', target: '_blank' })}>
         {children}
       </a>
