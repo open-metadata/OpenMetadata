@@ -22,7 +22,7 @@ import {
   TextArea,
   Toggle,
 } from '@openmetadata/ui-core-components';
-import { FileCheck02 } from '@openmetadata/ui-core-components/icons';
+import { DataAssetRules } from '@openmetadata/ui-core-components/icons';
 import { Registry } from '@rjsf/utils';
 import { AxiosError } from 'axios';
 import { noop } from 'lodash';
@@ -433,7 +433,7 @@ export const useSemanticsRuleList = ({
       <CreatePlaceholder
         buttonId="add-widget-button"
         heading={t('label.data-asset-rules')}
-        icon={<FileCheck02 />}
+        icon={<DataAssetRules />}
         onCreate={handleAddDataAssetRule}
       />
     </div>
