@@ -1181,67 +1181,77 @@ test.describe(
       }
     );
 
-    test('Test Cases list filter — Data Product', async ({ page }) => {
-      const dataProductDisplayName =
-        dataProduct.responseData.displayName ?? dataProduct.data.displayName;
-      const dataProductName = dataProduct.data.name;
+    test(
+      'Test Cases list filter — Data Product',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-cases/TestCasesList.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const dataProductDisplayName =
+          dataProduct.responseData.displayName ?? dataProduct.data.displayName;
+        const dataProductName = dataProduct.data.name;
 
-      await test.step('Navigate to DQ Test Cases tab', async () => {
-        await page.goto('/data-quality/test-cases');
-        await waitForAllLoadersToDisappear(page);
-      });
+        await test.step('Navigate to DQ Test Cases tab', async () => {
+          await page.goto('/data-quality/test-cases');
+          await waitForAllLoadersToDisappear(page);
+        });
 
-      await test.step('Add Data Product advanced filter', async () => {
-        const dataProductOptionsRes = page.waitForResponse(
-          '/api/v1/search/query?*index=dataProduct*'
-        );
-        await page.click('[data-testid="advanced-filter"]');
-        await page.getByTestId('advanced-filter-option-dataProductFqn').click();
-        await dataProductOptionsRes;
+        await test.step('Add Data Product advanced filter', async () => {
+          const dataProductOptionsRes = page.waitForResponse(
+            '/api/v1/search/query?*index=dataProduct*'
+          );
+          await page.click('[data-testid="advanced-filter"]');
+          await page
+            .getByTestId('advanced-filter-option-dataProductFqn')
+            .click();
+          await dataProductOptionsRes;
 
-        await expect(
-          page.getByTestId('data-product-select-filter')
-        ).toBeVisible();
-      });
+          await expect(
+            page.getByTestId('data-product-select-filter')
+          ).toBeVisible();
+        });
 
-      await test.step('Select data product and verify API carries dataProductFqn', async () => {
-        const dataProductInput = page
-          .getByTestId('data-product-select-filter')
-          .getByRole('combobox');
-        const dataProductOptionsRes = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/search/query') &&
-            r.url().includes('index=dataProduct') &&
-            r.url().includes(encodeURIComponent(dataProductName))
-        );
-        await dataProductInput.click();
-        await dataProductInput.fill(dataProductName);
-        await dataProductOptionsRes;
+        await test.step('Select data product and verify API carries dataProductFqn', async () => {
+          const dataProductInput = page
+            .getByTestId('data-product-select-filter')
+            .getByRole('combobox');
+          const dataProductOptionsRes = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/search/query') &&
+              r.url().includes('index=dataProduct') &&
+              r.url().includes(encodeURIComponent(dataProductName))
+          );
+          await dataProductInput.click();
+          await dataProductInput.fill(dataProductName);
+          await dataProductOptionsRes;
 
-        const filterApiRes = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/dataQuality/testCases/search/list') &&
-            r.url().includes('dataProductFqn')
-        );
-        await page
-          .getByRole('listbox')
-          .getByRole('option', { name: dataProductDisplayName, exact: true })
-          .click();
-        await filterApiRes;
-      });
+          const filterApiRes = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/dataQuality/testCases/search/list') &&
+              r.url().includes('dataProductFqn')
+          );
+          await page
+            .getByRole('listbox')
+            .getByRole('option', { name: dataProductDisplayName, exact: true })
+            .click();
+          await filterApiRes;
+        });
 
-      await test.step('Remove Data Product filter', async () => {
-        const getTestCases = page.waitForResponse(
-          '/api/v1/dataQuality/testCases/search/list?*'
-        );
-        await page.click('[data-testid="advanced-filter"]');
-        await page.getByTestId('advanced-filter-option-dataProductFqn').click();
-        await getTestCases;
+        await test.step('Remove Data Product filter', async () => {
+          const getTestCases = page.waitForResponse(
+            '/api/v1/dataQuality/testCases/search/list?*'
+          );
+          await page.click('[data-testid="advanced-filter"]');
+          await page
+            .getByTestId('advanced-filter-option-dataProductFqn')
+            .click();
+          await getTestCases;
 
-        await expect(
-          page.getByTestId('data-product-select-filter')
-        ).not.toBeVisible();
-      });
-    });
+          await expect(
+            page.getByTestId('data-product-select-filter')
+          ).not.toBeVisible();
+        });
+      }
+    );
   }
 );
