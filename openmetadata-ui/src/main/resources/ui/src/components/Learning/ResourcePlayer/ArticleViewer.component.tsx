@@ -30,6 +30,7 @@ import Loader from '../../common/Loader/Loader';
 import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import {
   ARTICLE_CARD_CLASS,
+  ARTICLE_STATE_CLASS,
   PLAYER_MAX_HEIGHT_CLASS,
   PLAYER_PADDING_CLASS,
 } from './ResourcePlayer.constants';
@@ -87,12 +88,17 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
         <Card
           className={`article-viewer-loading ${ARTICLE_CARD_CLASS}`}
           variant="muted">
-          <Card.Content className="tw:flex tw:min-h-100 tw:items-center tw:justify-center">
-            <Box align="center" direction="col" gap={2}>
-              <Loader />
-              <Typography className="tw:text-brand-secondary">
-                {t('label.loading-article')}
-              </Typography>
+          <Card.Content>
+            <Box
+              align="center"
+              className={ARTICLE_STATE_CLASS}
+              justify="center">
+              <Box align="center" direction="col" gap={2}>
+                <Loader />
+                <Typography className="tw:text-brand-secondary">
+                  {t('label.loading-article')}
+                </Typography>
+              </Box>
             </Box>
           </Card.Content>
         </Card>
@@ -109,23 +115,28 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
         <Card
           className={`article-viewer-error ${ARTICLE_CARD_CLASS}`}
           variant="muted">
-          <Card.Content className="tw:flex tw:min-h-100 tw:items-center tw:justify-center">
-            <Alert
-              rightContent={
-                <Button
-                  color="link-color"
-                  href={getSafeHttpUrl(resource.source.url)}
-                  iconLeading={LinkExternal01}
-                  rel="noopener noreferrer"
-                  size="sm"
-                  target="_blank">
-                  {t('label.open-original')}
-                </Button>
-              }
-              title={t('message.failed-to-load-article')}
-              variant="error">
-              {error}
-            </Alert>
+          <Card.Content>
+            <Box
+              align="center"
+              className={ARTICLE_STATE_CLASS}
+              justify="center">
+              <Alert
+                rightContent={
+                  <Button
+                    color="link-color"
+                    href={getSafeHttpUrl(resource.source.url)}
+                    iconLeading={LinkExternal01}
+                    rel="noopener noreferrer"
+                    size="sm"
+                    target="_blank">
+                    {t('label.open-original')}
+                  </Button>
+                }
+                title={t('message.failed-to-load-article')}
+                variant="error">
+                {error}
+              </Alert>
+            </Box>
           </Card.Content>
         </Card>
       </Box>

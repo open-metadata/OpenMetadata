@@ -26,3 +26,6 @@ export const PLAYER_LOADING_CLASS =
   'tw:absolute tw:top-1/2 tw:left-1/2 tw:z-1 tw:-translate-1/2';
 
 export const ARTICLE_CARD_CLASS = 'tw:w-full tw:max-w-300';
+// Loading and error states keep the panel at 400px tall: 376px inside the
+// 12px top and bottom Card.Content padding.
+export const ARTICLE_STATE_CLASS = 'tw:min-h-94';

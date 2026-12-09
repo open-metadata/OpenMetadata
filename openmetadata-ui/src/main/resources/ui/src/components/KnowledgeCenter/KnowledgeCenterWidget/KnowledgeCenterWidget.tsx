@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Box, Typography } from '@openmetadata/ui-core-components';
+import { Box, Grid, Typography } from '@openmetadata/ui-core-components';
 import {
   Article,
   ContextCenter,
@@ -101,9 +101,12 @@ const KnowledgeCenterWidget = ({
 
   const articlesContent = useMemo(() => {
     return (
-      <div className="entity-list-body tw:m-0 tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto tw:p-5">
-        <div
-          className="cards-scroll-container tw:grid tw:content-start tw:gap-2"
+      <Box
+        className="entity-list-body tw:m-0 tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-5"
+        direction="col">
+        <Grid
+          className="cards-scroll-container tw:content-start"
+          gap="2"
           style={{
             gridTemplateColumns: isFullSizeWidget
               ? 'repeat(3, 1fr)'
@@ -155,8 +158,8 @@ const KnowledgeCenterWidget = ({
               </Box>
             );
           })}
-        </div>
-      </div>
+        </Grid>
+      </Box>
     );
   }, [data, isFullSizeWidget]);
 
@@ -211,9 +214,11 @@ const KnowledgeCenterWidget = ({
       header={widgetHeader}
       loading={isLoading}>
       <div className="knowledge-center-widget-container d-flex flex-column h-full">
-        <div className="widget-content flex-1 knowledge-center-widget h-full tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden">
+        <Box
+          className="widget-content flex-1 knowledge-center-widget h-full tw:min-h-0 tw:overflow-hidden"
+          direction="col">
           {isEmpty(data) ? emptyState : articlesContent}
-        </div>
+        </Box>
         {!isEmpty(data) && !isFullSizeWidget && footer}
       </div>
     </WidgetWrapper>
