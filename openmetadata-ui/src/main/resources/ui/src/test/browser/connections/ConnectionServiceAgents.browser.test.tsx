@@ -15,9 +15,9 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
+import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { closeToastsAfterEach, withToasts } from '../session';
-import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   databaseServiceFor,
