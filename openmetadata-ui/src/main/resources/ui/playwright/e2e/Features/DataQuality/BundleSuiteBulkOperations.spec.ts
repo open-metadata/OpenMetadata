@@ -12,6 +12,7 @@
  */
 
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { BundleTestSuiteClass } from '../../../support/entity/BundleTestSuiteClass';
 import { TableClass } from '../../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage, uuid } from '../../../utils/common';
@@ -31,6 +32,9 @@ import {
   waitForTestCasesToBeIndexed,
 } from '../../../utils/dataQuality';
 import { test } from '../../fixtures/pages';
+
+const TEST_CASES_LIST_BROWSER_TEST =
+  'src/test/browser/data-quality/test-cases/TestCasesList.browser.test.tsx';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -119,56 +123,67 @@ test('Create new Bundle Suite with bulk selected test cases', async ({
   });
 });
 
-test('Add test case to existing Bundle Suite', async ({ page }) => {
-  await test.step('Navigate and select test case', async () => {
+test(
+  'Add test case to existing Bundle Suite',
+  migratedTo.split(
+    TEST_CASES_LIST_BROWSER_TEST,
+    'TestCaseResourceIT#test_bulkAddTestCasesToLogicalTestSuiteByIds'
+  ),
+  async ({ page }) => {
+    await test.step('Navigate and select test case', async () => {
+      await navigateToDataQualityTestCases(page);
+      await searchAndSelectTestCase(page, uniqueTestCase);
+      await verifyTestCaseSelectionCount(page, 1);
+    });
+
+    await test.step('Add to existing bundle suite', async () => {
+      await openAddToExistingBundleSuiteModal(page);
+      await selectExistingBundleSuite(page, existingBundleSuiteName);
+      await submitAddToExistingBundleSuite(page);
+    });
+
+    await test.step('Verify test case added to bundle suite', async () => {
+      await verifyBundleSuitePageLoaded(page, existingBundleSuiteName, 1);
+    });
+  }
+);
+
+test(
+  'Bulk selection operations',
+  migratedTo.browser(TEST_CASES_LIST_BROWSER_TEST),
+  async ({ page }) => {
     await navigateToDataQualityTestCases(page);
-    await searchAndSelectTestCase(page, uniqueTestCase);
-    await verifyTestCaseSelectionCount(page, 1);
-  });
 
-  await test.step('Add to existing bundle suite', async () => {
-    await openAddToExistingBundleSuiteModal(page);
-    await selectExistingBundleSuite(page, existingBundleSuiteName);
-    await submitAddToExistingBundleSuite(page);
-  });
+    await test.step('Verify button not visible when no selection', async () => {
+      await expect(
+        page.getByTestId('add-selected-to-bundle-suite')
+      ).not.toBeVisible();
+    });
 
-  await test.step('Verify test case added to bundle suite', async () => {
-    await verifyBundleSuitePageLoaded(page, existingBundleSuiteName, 1);
-  });
-});
+    await test.step('Select test cases and verify button appears', async () => {
+      await selectTestCasesByCheckbox(page, 2);
+      await verifyTestCaseSelectionCount(page, 2);
+    });
 
-test('Bulk selection operations', async ({ page }) => {
-  await navigateToDataQualityTestCases(page);
+    await test.step('Clear selection and verify button hidden', async () => {
+      await page.getByTestId('bulk-clear-test-case-selection').click();
+      await expect(
+        page.getByTestId('add-selected-to-bundle-suite')
+      ).not.toBeVisible();
+    });
 
-  await test.step('Verify button not visible when no selection', async () => {
-    await expect(
-      page.getByTestId('add-selected-to-bundle-suite')
-    ).not.toBeVisible();
-  });
+    await test.step('Select all and unselect all', async () => {
+      const selectAllCheckbox = page.locator('thead label[slot="selection"]');
+      await selectAllCheckbox.click();
+      await expect(page.getByText(/\d+ test case\(s\) selected/)).toBeVisible();
+      await expect(
+        page.getByTestId('add-selected-to-bundle-suite')
+      ).toBeVisible();
 
-  await test.step('Select test cases and verify button appears', async () => {
-    await selectTestCasesByCheckbox(page, 2);
-    await verifyTestCaseSelectionCount(page, 2);
-  });
-
-  await test.step('Clear selection and verify button hidden', async () => {
-    await page.getByTestId('bulk-clear-test-case-selection').click();
-    await expect(
-      page.getByTestId('add-selected-to-bundle-suite')
-    ).not.toBeVisible();
-  });
-
-  await test.step('Select all and unselect all', async () => {
-    const selectAllCheckbox = page.locator('thead label[slot="selection"]');
-    await selectAllCheckbox.click();
-    await expect(page.getByText(/\d+ test case\(s\) selected/)).toBeVisible();
-    await expect(
-      page.getByTestId('add-selected-to-bundle-suite')
-    ).toBeVisible();
-
-    await selectAllCheckbox.click();
-    await expect(
-      page.getByTestId('add-selected-to-bundle-suite')
-    ).not.toBeVisible();
-  });
-});
+      await selectAllCheckbox.click();
+      await expect(
+        page.getByTestId('add-selected-to-bundle-suite')
+      ).not.toBeVisible();
+    });
+  }
+);
