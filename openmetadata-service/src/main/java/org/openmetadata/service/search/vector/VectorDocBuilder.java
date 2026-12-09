@@ -284,7 +284,7 @@ public class VectorDocBuilder {
             entity,
             entityType,
             entity.getId().toString(),
-            computeFingerprintForEntity(entity, body),
+            computeFingerprintForEntity(entity, body, semanticBody),
             buildMetaLightText(entity, entityType),
             buildSemanticMetaLightText(entity, entityType),
             TextChunkManager.chunk(body),
@@ -645,7 +645,7 @@ public class VectorDocBuilder {
     String semanticMetaLight = buildSemanticMetaLightText(entity, entityType);
     String semanticBody =
         OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
-    String fingerprint = computeFingerprintForEntity(entity, body);
+    String fingerprint = computeFingerprintForEntity(entity, body, semanticBody);
 
     List<String> chunks = TextChunkManager.chunk(body);
     int chunkCount = chunks.size();
@@ -704,12 +704,25 @@ public class VectorDocBuilder {
   }
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
+    final String entityType = entity.getEntityReference().getType();
+    final String semanticBody =
+        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
+    return computeFingerprintForEntity(entity, body, semanticBody);
+  }
+
+  private static String computeFingerprintForEntity(
+      EntityInterface<?> entity, String body, String semanticBody) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
     // Live writers, staged rebuilds and ontology release checks share the process's embedding
     // configuration.
     String prefix = VertexAIEmbeddingClient.fingerprintPrefix(LlmConfigHolder.get());
+    final boolean chunksChanged =
+        TextChunkManager.hasChangedChunks(body)
+            || (!Objects.equals(body, semanticBody)
+                && TextChunkManager.hasChangedChunks(semanticBody));
+    final String chunkingVersion = chunksChanged ? "chunkUnitsV1|" : "";
     return TextChunkManager.computeFingerprint(
-        prefix + metaLight + "|" + body + shareConfigPart(entity));
+        chunkingVersion + prefix + metaLight + "|" + body + shareConfigPart(entity));
   }
 
   /**
