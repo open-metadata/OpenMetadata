@@ -28,10 +28,13 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.io.StringReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -40,7 +43,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.*;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
@@ -948,5 +956,75 @@ class LineageRepositoryTest {
     org.mockito.Mockito.verify(relationshipDAO)
         .deleteLineageBySourcePipeline(
             entityId, LineageDetails.Source.OPEN_LINEAGE.value(), Relationship.UPSTREAM.ordinal());
+  }
+
+  @Test
+  void testExportCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(edgeBetweenNamedEntities());
+
+    String csv =
+        new LineageRepository().exportCsvAsync("db.schema.from", 1, 1, null, "table", false);
+
+    assertEntityDisplayNames(csv);
+  }
+
+  @Test
+  void testExportByEntityCountCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(edgeBetweenNamedEntities());
+
+    String csv =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*");
+
+    assertEntityDisplayNames(csv);
+  }
+
+  private static SearchLineageResult edgeBetweenNamedEntities() {
+    UUID fromId = UUID.randomUUID();
+    UUID toId = UUID.randomUUID();
+    EsLineageData edge =
+        new EsLineageData()
+            .withFromEntity(new RelationshipRef().withId(fromId))
+            .withToEntity(new RelationshipRef().withId(toId));
+    return new SearchLineageResult()
+        .withNodes(
+            Map.of(
+                "from", lineageNode(fromId, "db.schema.from", "Orders"),
+                "to", lineageNode(toId, "db.schema.to", "Revenue")))
+        .withUpstreamEdges(Map.of("edge", edge))
+        .withDownstreamEdges(Map.of());
+  }
+
+  private static NodeInformation lineageNode(UUID id, String fqn, String displayName) {
+    return new NodeInformation()
+        .withEntity(
+            Map.of("id", id.toString(), "fullyQualifiedName", fqn, "displayName", displayName));
+  }
+
+  private static void assertEntityDisplayNames(String csv) throws Exception {
+    List<CSVRecord> records =
+        CSVFormat.DEFAULT
+            .builder()
+            .setHeader()
+            .setSkipHeaderRecord(true)
+            .build()
+            .parse(new StringReader(csv))
+            .getRecords();
+    assertEquals(1, records.size());
+    CSVRecord row = records.getFirst();
+    assertEquals("db.schema.from", row.get("fromEntityFQN"));
+    assertEquals("Orders", row.get("fromEntityDisplayName"));
+    assertEquals("Revenue", row.get("toEntityDisplayName"));
   }
 }
