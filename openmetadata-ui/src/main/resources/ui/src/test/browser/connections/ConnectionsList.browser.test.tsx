@@ -46,19 +46,19 @@ const rowNames = () =>
 const renderAiMode = async (url: string) => {
   const { handlers, workspace } = connectionsHandlers(ESTATE);
   worker.use(...handlers);
-  await mountApp(url, DefaultAppMode.AI);
+  const screen = await mountApp(url, DefaultAppMode.AI);
 
-  return workspace;
+  return { screen, workspace };
 };
 
 const openConnections = async (url = '/connections') => {
-  const workspace = await renderAiMode(url);
+  const mounted = await renderAiMode(url);
 
   await expect
     .element(page.getByTestId('connections-results'), firstRender)
     .toBeVisible();
 
-  return workspace;
+  return mounted;
 };
 
 const switchToList = async () => {
@@ -107,13 +107,15 @@ describe('Connections list', suiteTimeout(90_000), () => {
   });
 
   it('keeps the list view across a parameter-free navigation', async () => {
-    await openConnections();
+    const { screen } = await openConnections();
     await switchToList();
 
     await expect.poll(currentUrl).toContain('viewMode=list');
 
     // The choice is a stored preference, so a fresh mount without the query
-    // parameter still opens the list.
+    // parameter still opens the list. Unmount first: render() appends a new
+    // container, and the old tree's list view would satisfy the assertion.
+    await screen.unmount();
     await openConnections('/connections');
 
     await expect
@@ -200,7 +202,7 @@ describe('Connections list', suiteTimeout(90_000), () => {
 
   it('the sidebar Connections item opens the list', async () => {
     worker.use(...serviceDetailsHandlers(OTHER));
-    const workspace = await renderAiMode(
+    const { workspace } = await renderAiMode(
       `/connections/databaseServices/${OTHER.name}`
     );
 
