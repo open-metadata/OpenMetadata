@@ -13,21 +13,18 @@ Solr REST client.
 
 Talks to a Solr instance over its HTTP admin and schema APIs. The same client
 works for a standalone Solr and for SolrCloud (point ``base_url`` at any node of
-the cluster); collections are discovered through the Collections API with a
-fallback to the Cores API for standalone instances.
+the cluster). Indexes are SolrCloud collections or standalone cores, chosen by
+the mode Solr reports.
 """
 
 from typing import Any
 
 import requests
 
-from metadata.utils.logger import ingestion_logger
-
-logger = ingestion_logger()
-
 COLLECTIONS_LIST = "admin/collections"
 CORES_STATUS = "admin/cores"
 SYSTEM_INFO = "admin/info/system"
+SOLR_CLOUD_MODE = "solrcloud"
 
 
 class SolrClient:
@@ -69,20 +66,22 @@ class SolrClient:
         """Reach the instance and read its system information (access check)."""
         return self._get(SYSTEM_INFO)
 
-    def list_collections(self) -> list[str]:
-        """
-        List collection names.
+    def get_mode(self) -> str | None:
+        """Solr's own run mode from system info: ``solrcloud`` or ``std``."""
+        return self.get_system_info().get("mode")
 
-        SolrCloud answers the Collections API; a standalone Solr does not, so we
-        fall back to the Cores API and return the core names instead.
+    def list_collections(self, mode: str | None = None) -> list[str]:
         """
-        try:
+        List the indexes a Solr user works with.
+
+        On SolrCloud these are collections, and errors propagate: the Cores API
+        there lists internal shard replicas, and only those hosted on the node
+        asked, so it must never stand in for a failed collection listing. On a
+        standalone Solr every core is a user-facing index.
+        """
+        if (mode or self.get_mode()) == SOLR_CLOUD_MODE:
             payload = self._get(COLLECTIONS_LIST, params={"action": "LIST"})
-            collections = payload.get("collections")
-            if collections:
-                return list(collections)
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.debug("Collections API unavailable (%s); falling back to the Cores API", exc)
+            return list(payload.get("collections") or [])
         cores = self._get(CORES_STATUS, params={"action": "STATUS"})
         return list((cores.get("status") or {}).keys())
 
