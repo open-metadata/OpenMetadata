@@ -44,8 +44,8 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * {@code include} fields (opt-in), the {@code exclude} fields (used when {@code include} is empty),
  * and the workflow's entity {@code filter}.
  *
- * <p>Rules are held in one snapshot. A workflow change made on this server replaces it at once; each
- * server also re-validates it against the workflow-definition epoch (row count and latest update)
+ * <p>Rules are held in one snapshot. A workflow change made on this server replaces it once the
+ * change commits; each server also re-validates it against the workflow-definition epoch (row count and latest update)
  * at most every few seconds, so a workflow created or changed on another server gates here within
  * that interval. Resolution failures refuse the write rather than letting it publish ungated.
  */
@@ -57,7 +57,8 @@ public final class GovernanceApprovalRegistry {
   private static final String TRIGGERING_BOTS = "triggeringBots";
 
   // Each server re-reads the stored workflow definitions at most this often, so an ordinary write
-  // does not query them. A workflow change made on this server applies at once (invalidate()).
+  // does not query them. A workflow change made on this server applies once it commits
+  // (invalidate()).
   private static final long RECHECK_MILLIS = 5_000L;
 
   private record Snapshot(

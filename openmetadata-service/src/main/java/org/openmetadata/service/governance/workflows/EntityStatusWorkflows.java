@@ -47,8 +47,8 @@ public final class EntityStatusWorkflows implements StageOwnership {
   private static final Set<String> STAGE_FIELD_NAMES = Set.of("status", Entity.FIELD_ENTITY_STATUS);
   private static final String FIELD_NAME_CONFIG = "fieldName";
 
-  // The active workflows that own a stage. A workflow change on this server invalidates it at
-  // once; the expiry bounds how long another server acts on a stale copy.
+  // The active workflows that own a stage. A workflow change on this server invalidates it once
+  // the change commits; the expiry bounds how long another server acts on a stale copy.
   private static final InvalidatingCache<List<WorkflowDefinition>> ACTIVE_STAGE_WORKFLOWS =
       new InvalidatingCache<>(
           Duration.ofSeconds(30), EntityStatusWorkflows::loadActiveStageWorkflows);
