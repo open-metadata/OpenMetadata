@@ -80,6 +80,19 @@ class GlossaryTermPropertyPermissionsTest {
   }
 
   @Test
+  void aBotPutThatSendsAnEmptyListKeepsTheStoredValueAndChangesNothing() {
+    final Map<String, List<String>> stored = Map.of("a", List.of("1"));
+    final Map<String, List<String>> sent = Map.of("a", List.of());
+
+    final Map<String, List<String>> after =
+        GlossaryTermPropertyPermissions.valuesAfterPut(stored, sent, true);
+
+    assertEquals(stored, after);
+    assertFalse(GlossaryTermPropertyPermissions.changesValues(stored, after));
+    assertEquals(Map.of(), GlossaryTermPropertyPermissions.valuesAfterPut(stored, sent, false));
+  }
+
+  @Test
   void editAllCoversAllFourPropertyOperations() {
     assertTrue(OperationContext.isEditOperation(MetadataOperation.CREATE_PROPERTY));
     assertTrue(OperationContext.isEditOperation(MetadataOperation.EDIT_PROPERTY));
