@@ -13,13 +13,9 @@
 
 package org.openmetadata.service.jdbi3;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
-
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
-import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.KnowledgeBaseLineageSync;
@@ -69,21 +65,7 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
   public void prepare(AIApplication aiApplication, boolean update) {
     // Entity references in modelConfigurations are stored as-is without validation
     // as they may reference external LLM models
-    requireCompleteKnowledgeBases(aiApplication);
     AIAssetStatusSync.sync(aiApplication);
-  }
-
-  // A PATCH skips schema validation, which would otherwise refuse these. A knowledge base with no
-  // id or type draws no edge and passes no EditLineage check, so it is refused rather than kept.
-  private static void requireCompleteKnowledgeBases(AIApplication aiApplication) {
-    for (EntityReference knowledgeBase : listOrEmpty(aiApplication.getKnowledgeBases())) {
-      if (knowledgeBase.getId() == null || nullOrEmpty(knowledgeBase.getType())) {
-        throw new IllegalArgumentException(
-            String.format(
-                "Every knowledge base of AI application '%s' needs an id and a type",
-                aiApplication.getName()));
-      }
-    }
   }
 
   @Override

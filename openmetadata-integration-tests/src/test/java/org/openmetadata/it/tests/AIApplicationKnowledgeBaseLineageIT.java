@@ -56,6 +56,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
+import org.openmetadata.service.jdbi3.EntityRepository;
 
 /**
  * The server keeps one lineage edge from every knowledge base an AI application lists into the
@@ -352,6 +353,49 @@ public class AIApplicationKnowledgeBaseLineageIT {
                 .create(
                     create(ns.prefix("assistant"))
                         .withKnowledgeBases(List.of(policies.getEntityReference()))));
+  }
+
+  /** As DELETE /v1/lineage, removing the edge needs EditLineage on the application end. */
+  @Test
+  void aDenyOnEditLineageOfApplicationsKeepsTheirKnowledgeBasesListed(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant", policies.getEntityReference());
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(
+        rule(ns, "denyapp", Entity.AI_APPLICATION, List.of(MetadataOperation.EDIT_LINEAGE))
+            .withEffect(Rule.Effect.DENY));
+    OpenMetadataClient caller = clientFor(ns, "keeper", rules);
+
+    AIApplication fetched = caller.aiApplications().get(application.getId().toString());
+    fetched.setKnowledgeBases(List.of());
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> caller.aiApplications().update(application.getId(), fetched));
+    assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
+  }
+
+  /** Only an entry a write adds must be complete, so one stored earlier blocks no other edit. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void anIncompleteKnowledgeBaseStoredEarlierLeavesTheApplicationEditable(TestNamespace ns) {
+    AIApplication application = application(ns, "assistant");
+    EntityRepository<AIApplication> repository =
+        (EntityRepository<AIApplication>) Entity.getEntityRepository(Entity.AI_APPLICATION);
+    AIApplication stored = repository.getDao().findEntityById(application.getId());
+    stored.setKnowledgeBases(
+        List.of(new EntityReference().withType(Entity.TABLE).withFullyQualifiedName("legacy")));
+    repository.getDao().update(stored);
+    EntityRepository.invalidateCacheForEntity(
+        Entity.AI_APPLICATION, application.getId(), application.getFullyQualifiedName());
+
+    AIApplication fetched =
+        SdkClients.adminClient().aiApplications().get(application.getId().toString());
+    fetched.setDescription("edited around an incomplete knowledge base");
+    AIApplication updated =
+        SdkClients.adminClient().aiApplications().update(application.getId(), fetched);
+
+    assertEquals("edited around an incomplete knowledge base", updated.getDescription());
   }
 
   private static void patch(OpenMetadataClient client, String path, String patch) {

@@ -14,6 +14,7 @@
 package org.openmetadata.service.resources.ai;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.AI_APPLICATION;
 
 import jakarta.json.JsonPatch;
@@ -34,13 +35,14 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.util.JsonPatchUtils;
 
 /**
- * The server draws a lineage edge from every knowledge base an AI application lists, so listing
- * one writes lineage between that asset and the application: it needs EditLineage on both, as
- * {@code PUT /v1/lineage} needs on an edge's ends. A reference counts as listed only with the same
- * ID and type, so giving a listed ID another type is checked too. Taking one off the list needs
- * nothing more, as it only removes the edge the server drew, and a knowledge base since deleted
- * can still leave the list. Shared by {@link AIApplicationResource} and the MCP {@code
- * create_entity} tool so both refuse the same writes.
+ * The server keeps a lineage edge from every knowledge base an AI application lists, so changing
+ * the list writes lineage. Any change needs EditLineage on the application, and each knowledge base
+ * it adds needs EditLineage too, as {@code PUT} and {@code DELETE /v1/lineage} need on an edge's
+ * ends. Taking one off the list needs nothing on that asset, so a knowledge base since deleted can
+ * still leave. A reference counts as listed only with the same ID and type, so giving a listed ID
+ * another type is an addition. An added reference must carry both, as a PATCH skips the schema
+ * check; entries already stored are left as they are. Shared by {@link AIApplicationResource} and
+ * the MCP {@code create_entity} tool so both refuse the same writes.
  * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
  */
 public final class KnowledgeBaseLineageAuthorizer {
@@ -48,28 +50,37 @@ public final class KnowledgeBaseLineageAuthorizer {
 
   private KnowledgeBaseLineageAuthorizer() {}
 
-  /** Authorizes the knowledge bases {@code written} lists that {@code stored} (null on create) did not. */
+  /** Authorizes the change from {@code stored} (null on create) to {@code written}. */
   public static void authorize(
       final Authorizer authorizer,
       final SecurityContext securityContext,
       final AIApplication stored,
       final AIApplication written) {
-    final List<EntityReference> storedKnowledgeBases =
-        stored == null ? List.of() : stored.getKnowledgeBases();
-    final List<EntityReference> added =
-        addedKnowledgeBases(storedKnowledgeBases, written.getKnowledgeBases());
-    if (!added.isEmpty()) {
+    final List<EntityReference> before = stored == null ? List.of() : stored.getKnowledgeBases();
+    final List<EntityReference> added = notListedIn(before, written.getKnowledgeBases());
+    requireComplete(written, added);
+    if (!added.isEmpty() || !notListedIn(written.getKnowledgeBases(), before).isEmpty()) {
       authorizer.authorize(
           securityContext, editLineage(AI_APPLICATION), application(stored, written));
-      for (final EntityReference knowledgeBase : added) {
-        authorizer.authorize(
-            securityContext,
-            editLineage(knowledgeBase.getType()),
-            new ResourceContext<>(
-                knowledgeBase.getType(),
-                knowledgeBase.getId(),
-                knowledgeBase.getFullyQualifiedName()));
-      }
+    }
+    for (final EntityReference knowledgeBase : added) {
+      authorizer.authorize(
+          securityContext,
+          editLineage(knowledgeBase.getType()),
+          new ResourceContext<>(
+              knowledgeBase.getType(),
+              knowledgeBase.getId(),
+              knowledgeBase.getFullyQualifiedName()));
+    }
+  }
+
+  static void requireComplete(final AIApplication written, final List<EntityReference> added) {
+    if (added.stream()
+        .anyMatch(reference -> reference.getId() == null || nullOrEmpty(reference.getType()))) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Every knowledge base added to AI application '%s' needs an id and a type",
+              written.getName()));
     }
   }
 
@@ -106,18 +117,13 @@ public final class KnowledgeBaseLineageAuthorizer {
         || JsonUtils.extractPatchedFields(patch).contains(KNOWLEDGE_BASES);
   }
 
-  /**
-   * The knowledge bases in {@code written} that {@code stored} does not list with the same ID and
-   * type. A reference without an ID or type is refused when the application is saved, so it needs
-   * no check here.
-   */
-  static List<EntityReference> addedKnowledgeBases(
-      final List<EntityReference> stored, final List<EntityReference> written) {
-    final Set<Listed> listed =
-        listOrEmpty(stored).stream().map(Listed::of).collect(Collectors.toSet());
-    return listOrEmpty(written).stream()
-        .filter(reference -> reference.getId() != null && reference.getType() != null)
-        .filter(reference -> !listed.contains(Listed.of(reference)))
+  /** The references in {@code references} that {@code listed} does not hold with the same ID and type. */
+  static List<EntityReference> notListedIn(
+      final List<EntityReference> listed, final List<EntityReference> references) {
+    final Set<Listed> keys =
+        listOrEmpty(listed).stream().map(Listed::of).collect(Collectors.toSet());
+    return listOrEmpty(references).stream()
+        .filter(reference -> !keys.contains(Listed.of(reference)))
         .toList();
   }
 
