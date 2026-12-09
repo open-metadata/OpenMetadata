@@ -20944,6 +20944,11 @@
                           "title": "Connection Arguments",
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionArguments"
                         },
+                        "searchIndexFilterPattern": {
+                          "title": "Default Search Index Filter Pattern",
+                          "description": "Regex to only fetch search indexes that matches the pattern.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"

@@ -27,7 +27,11 @@ export interface SolrConnection {
     /**
      * Password to connect to Solr.
      */
-    password?:                   string;
+    password?: string;
+    /**
+     * Regex to only fetch search indexes that matches the pattern.
+     */
+    searchIndexFilterPattern?:   FilterPattern;
     sslConfig?:                  Config;
     supportsMetadataExtraction?: boolean;
     /**
@@ -43,6 +47,22 @@ export interface SolrConnection {
      * Client SSL verification. Make sure to configure the SSLConfig if enabled.
      */
     verifySSL?: VerifySSL;
+}
+
+/**
+ * Regex to only fetch search indexes that matches the pattern.
+ *
+ * Regex to only fetch entities that matches the pattern.
+ */
+export interface FilterPattern {
+    /**
+     * List of strings/regex patterns to match and exclude only database entities that match.
+     */
+    excludes?: string[];
+    /**
+     * List of strings/regex patterns to match and include only database entities that match.
+     */
+    includes?: string[];
 }
 
 /**

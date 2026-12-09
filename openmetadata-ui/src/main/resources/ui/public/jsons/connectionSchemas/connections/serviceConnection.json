@@ -37223,6 +37223,29 @@
                       },
                       "title": "Connection Arguments"
                     },
+                    "searchIndexFilterPattern": {
+                      "title": "Default Search Index Filter Pattern",
+                      "description": "Regex to only fetch search indexes that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "supportsMetadataExtraction": {
                       "description": "Supports Metadata Extraction.",
                       "type": "boolean",
@@ -75930,6 +75953,29 @@
                         }
                       },
                       "title": "Connection Arguments"
+                    },
+                    "searchIndexFilterPattern": {
+                      "title": "Default Search Index Filter Pattern",
+                      "description": "Regex to only fetch search indexes that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "supportsMetadataExtraction": {
                       "description": "Supports Metadata Extraction.",
