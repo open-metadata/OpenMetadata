@@ -136,6 +136,27 @@ class TemplateSandboxTest {
     assertTrue(result instanceof List<?>);
   }
 
+  @Test
+  void aTemplateRenderedAgainUsesTheNewData() throws Exception {
+    TemplateSandbox sandbox = new TemplateSandbox(List.of());
+
+    String first = sandbox.render("Hello {{name}}", Map.of("name", "Ada"));
+    String second = sandbox.render("Hello {{name}}", Map.of("name", "Grace"));
+
+    assertEquals("Hello Ada", first);
+    assertEquals("Hello Grace", second);
+  }
+
+  @Test
+  void aRefusedTemplateIsRefusedEveryTime() {
+    TemplateSandbox sandbox = new TemplateSandbox(List.of());
+
+    assertThrows(RuntimeException.class, () -> sandbox.check("{{unknownHelper name}}"));
+    assertThrows(
+        RuntimeException.class,
+        () -> sandbox.render("{{unknownHelper name}}", Map.of("name", "Ada")));
+  }
+
   private static RuntimeException refusal(SandboxHelperRegistry registry) {
     return assertThrows(
         RuntimeException.class, () -> registry.registerHelper("late", (context, options) -> ""));
