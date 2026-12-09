@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Button } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
@@ -359,7 +359,7 @@ const DataProductsPage = () => {
               {t('label.go-back')}
             </Button>
           }
-          icon={<Database01 />}
+          icon={<Database />}
           title={t('message.no-entity-found-for-name', {
             entity: t('label.data-product'),
             name: dataProductFqn,
