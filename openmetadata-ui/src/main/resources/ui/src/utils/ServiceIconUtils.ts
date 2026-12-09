@@ -26,6 +26,7 @@ import opensearch from '@openmetadata/ui-core-components/svg/icons-custom/open-s
 import googledrive from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-google-drive.svg';
 import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-mlflow.svg';
 import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
+import solr from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-solr.svg';
 import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
 import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
 import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
@@ -126,7 +127,6 @@ import amazons3 from '../assets/img/service-icon-amazon-s3.svg';
 import gcs from '../assets/img/service-icon-gcs.webp';
 
 // Search services
-import solr from '../assets/img/service-icon-solr.svg';
 
 // Metadata services
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
