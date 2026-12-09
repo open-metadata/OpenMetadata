@@ -38,6 +38,8 @@
       "import": "./dist/icons/index.es.js",
       "require": "./dist/icons/index.cjs.js"
     },
+    "./svg/icons/*.svg": "./icons/*.svg",
+    "./svg/icons-custom/*.svg": "./icons-custom/*.svg",
     "./icon": {
       "types": "./dist/types/src/icon/index.d.ts",
       "import": "./dist/icon/index.es.js",
@@ -51,6 +53,8 @@
   },
   "files": [
     "dist",
+    "icons-custom",
+    "icons",
     "src/styles/globals.css",
     "src/locale",
     "README.md",

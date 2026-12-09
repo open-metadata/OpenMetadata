@@ -997,7 +997,12 @@ class GlobalSettingsClassBase {
             description: t(
               'message.governance-workflow-definitions-description'
             ),
-            isProtected: Boolean(isAdminUser),
+            isProtected:
+              Boolean(isAdminUser) ||
+              userPermissions.hasViewPermissions(
+                ResourceEntity.WORKFLOW_DEFINITION,
+                permissions
+              ),
             key: `${GlobalSettingsMenuCategory.GOVERNANCE}.${GlobalSettingOptions.WORKFLOW_DEFINITIONS}`,
             icon: Workflow,
           },

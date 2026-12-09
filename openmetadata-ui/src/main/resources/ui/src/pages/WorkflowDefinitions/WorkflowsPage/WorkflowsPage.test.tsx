@@ -24,6 +24,14 @@ import workflowClassBase from '../../../utils/WorkflowClassBase';
 import WorkflowsPage from './WorkflowsPage';
 
 const mockNavigate = jest.fn();
+const CREATE_WORKFLOW_PERMISSION = {
+  workflowDefinition: { Create: true },
+};
+let mockPermissions: Record<string, Record<string, boolean>> = {};
+
+jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
+  usePermissionProvider: () => ({ permissions: mockPermissions }),
+}));
 
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -305,8 +313,46 @@ describe('WorkflowsPage on OSS', () => {
   });
 });
 
+describe('WorkflowsPage create button', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockPermissions = {};
+  });
+
+  it('stays hidden on OpenMetadata even when the role grants Create', async () => {
+    mockPermissions = CREATE_WORKFLOW_PERMISSION;
+    mockGetWorkflowDefinitions.mockResolvedValue(WORKFLOWS);
+    renderPage();
+
+    expect(
+      await screen.findByTestId('pw-oss-test-workflow')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('create-workflow-button')
+    ).not.toBeInTheDocument();
+  });
+
+  it('stays hidden where creation is allowed but the role lacks Create', async () => {
+    jest.spyOn(workflowClassBase, 'getCapabilities').mockReturnValue({
+      ...workflowClassBase.getCapabilities(),
+      allowCreateWorkflow: true,
+    });
+    mockPermissions = { workflowDefinition: { ViewAll: true } };
+    mockGetWorkflowDefinitions.mockResolvedValue(WORKFLOWS);
+    renderPage();
+
+    expect(
+      await screen.findByTestId('pw-oss-test-workflow')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('create-workflow-button')
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe('WorkflowsPage create form', () => {
   const openCreateForm = async () => {
+    mockPermissions = CREATE_WORKFLOW_PERMISSION;
     jest.spyOn(workflowClassBase, 'getCapabilities').mockReturnValue({
       ...workflowClassBase.getCapabilities(),
       allowCreateWorkflow: true,

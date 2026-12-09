@@ -339,6 +339,14 @@ const ColumnBulkOperationsPage = withPageSuspenseFallback(
 
 const AuthenticatedAppRouter: FunctionComponent = () => {
   const { permissions } = usePermissionProvider();
+  const workflowViewPermission = useMemo(
+    () =>
+      userPermissions.hasViewPermissions(
+        ResourceEntity.WORKFLOW_DEFINITION,
+        permissions
+      ),
+    [permissions]
+  );
   const { t } = useTranslation();
   const { plugins } = useApplicationsProvider();
 
@@ -392,7 +400,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowsListPage />
           </AdminProtectedRoute>
         }
@@ -400,7 +408,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowBuilderPage />
           </AdminProtectedRoute>
         }

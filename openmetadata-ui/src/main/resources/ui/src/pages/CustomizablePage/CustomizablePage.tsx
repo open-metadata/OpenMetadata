@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Grid } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database as DatabaseIcon } from '@openmetadata/ui-core-components/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSettingsLink } from '../../utils/SettingsModalLinkUtils';
 
@@ -536,7 +536,7 @@ const CustomizablePageContent = () => {
                   }}
                 />
               }
-              icon={<Database01 />}
+              icon={<DatabaseIcon />}
             />
           </div>
         </Grid.Item>
