@@ -285,12 +285,9 @@
       "specs": [
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
         "playwright/e2e/Features/IncidentManager*.spec.ts",
-        "playwright/e2e/Features/FailedTestCaseSampleData.spec.ts",
         "playwright/e2e/Features/CustomMetric.spec.ts",
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/VersionPages/TestCaseVersionPage.spec.ts",
         "playwright/e2e/Features/AIMode/Observability*.spec.ts",
         "playwright/e2e/Features/AIMode/IncidentGroups.spec.ts",
         "playwright/e2e/Features/AIMode/TestCase*.spec.ts"
@@ -547,7 +544,6 @@
         "playwright/e2e/Flow/NotificationAlerts.spec.ts",
         "playwright/e2e/Flow/ObservabilityAlerts.spec.ts",
         "playwright/e2e/Flow/AlertRecipients.spec.ts",
-        "playwright/e2e/Flow/AlertSeveralSources.spec.ts",
         "playwright/e2e/Features/AIMode/Ai*Alert*.spec.ts"
       ]
     },
@@ -1002,7 +998,6 @@
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
-        "playwright/e2e/Features/IncidentManagerPagination.spec.ts",
         "playwright/e2e/Flow/ObservabilityAlerts.spec.ts",
         "playwright/e2e/Flow/NotificationAlerts.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
@@ -1053,9 +1048,6 @@
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Dimensionality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
-        "playwright/e2e/Features/DataQuality/ProfilerIngestionForm.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
         "playwright/e2e/Features/ServiceAgentsDeploymentSummary.spec.ts",
         "playwright/e2e/Features/ServiceAgentsLiveProgress.spec.ts",
@@ -1192,7 +1184,6 @@
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
@@ -1286,10 +1277,7 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/DataQuality/CertificationFilter.spec.ts",
-        "playwright/e2e/Features/DataQuality/DataObservabilityGovernanceTab.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQualityDashboard.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionFilters.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/ExploreFilterComposition.spec.ts",
         "playwright/e2e/Features/ExploreQuickFilters.spec.ts",
@@ -1987,9 +1975,6 @@
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Dimensionality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
-        "playwright/e2e/Features/DataQuality/ProfilerIngestionForm.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
         "playwright/e2e/Features/SSOConfiguration.spec.ts",
         "playwright/e2e/Features/ServiceAgentsDeploymentSummary.spec.ts",
@@ -2007,7 +1992,6 @@
         "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
@@ -2106,7 +2090,7 @@
       ]
     },
     {
-      "_comment": "ConfirmationModal, its props and unit test. The generated map sends ConfirmationModal.tsx to the first three specs (through its testIds); TestSuiteDetailsPage.spec.ts is added because it asserts the destructive confirm on bulk remove.",
+      "_comment": "ConfirmationModal, its props and unit test. The generated map sends ConfirmationModal.tsx to these specs through its testIds.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/ConfirmationModal/ConfirmationModal.tsx",
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/ConfirmationModal/ConfirmationModal.interface.ts",
@@ -2116,17 +2100,20 @@
       "specs": [
         "playwright/e2e/Features/DataQuality/TestCaseSoftDeleteRestore.spec.ts",
         "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts",
-        "playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"
+        "playwright/e2e/Pages/SearchSettings.spec.ts"
       ]
     },
     {
-      "_comment": "The AI-mode bundle test suite page and its test case search. TestSuiteDetailsPage.spec.ts runs the suite search in Classic and AI mode; the generated map reaches only the shared classic components it renders.",
+      "_comment": "The AI-mode bundle test suite page and its test case search. The AI-mode Observability specs open the suite page and TestSuite.spec.ts opens a bundle suite in Classic mode; the generated map reaches only the shared classic components it renders.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/observability/TestSuiteDetail/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"]
+      "specs": [
+        "playwright/e2e/Features/AIMode/Observability.spec.ts",
+        "playwright/e2e/Features/AIMode/ObservabilityLayout.spec.ts",
+        "playwright/e2e/Pages/TestSuite.spec.ts"
+      ]
     },
     {
       "_comment": "The AI-mode test case Run now / Retry controls. Only the AI-mode detail page and the run execution error banner render them, so the generated map does not reach them.",
@@ -2174,13 +2161,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/observability/TestLibrary/**"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/AIMode/Observability.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionFilters.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionPermissions.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionSortAndSearch.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestLibrary.spec.ts"
-      ]
+      "specs": ["playwright/e2e/Features/AIMode/Observability.spec.ts"]
     },
     {
       "sources": [
