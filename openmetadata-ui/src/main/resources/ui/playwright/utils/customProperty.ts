@@ -332,10 +332,6 @@ export const getCustomPropertyWidgetRow = (
     .getByTestId('custom-properties-widget')
     .getByTestId(`custom-property-${propertyName}-row`);
 
-/** Every row edit icon in the Custom Properties side widget. */
-export const getCustomPropertyWidgetEditIcons = (scope: Page | Locator) =>
-  scope.getByTestId('custom-properties-widget').getByTestId('edit-icon');
-
 export const setValueForProperty = async (data: {
   page: Page;
   propertyName: string;
