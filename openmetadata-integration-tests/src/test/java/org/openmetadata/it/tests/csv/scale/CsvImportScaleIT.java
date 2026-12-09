@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.it.tests;
+package org.openmetadata.it.tests.csv.scale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
