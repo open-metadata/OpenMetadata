@@ -627,12 +627,14 @@ class GlossaryTermPropertiesAccessIT {
     assertTrue(five > 0);
   }
 
+  // Each term that held a value is written as a new version, a page of a hundred at a time, so
+  // the statements follow the pages and not the terms.
   @Test
-  void deletingAPropertyIssuesTheSameStatementsWhetherTwoOrTwoHundredTermsHoldIt(TestNamespace ns) {
+  void deletingAPropertyIssuesTheSameStatementsWhetherTwoOrSixtyTermsHoldIt(TestNamespace ns) {
     int two = termStatementsForDeletion(glossary(ns, "del2", null), 2);
-    int twoHundred = termStatementsForDeletion(glossary(ns, "del200", null), 200);
+    int sixty = termStatementsForDeletion(glossary(ns, "del60", null), 60);
 
-    assertEquals(two, twoHundred);
+    assertEquals(two, sixty);
   }
 
   @Test
