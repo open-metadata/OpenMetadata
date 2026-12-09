@@ -15,6 +15,7 @@ export enum EntityType {
   TABLE = 'table',
   TABLE_COLUMN = 'tableColumn',
   TOPIC = 'topic',
+  TOPIC_FIELD = 'topicField',
   CLASSIFICATION = 'classification',
   DASHBOARD = 'dashboard',
   PIPELINE = 'pipeline',
