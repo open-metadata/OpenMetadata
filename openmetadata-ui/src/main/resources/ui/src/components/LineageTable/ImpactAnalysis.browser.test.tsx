@@ -25,11 +25,11 @@ import { page, userEvent } from 'vitest/browser';
 import { EdgeDetails } from '../../interface/lineage.interface';
 import {
   columnEdge,
-  LINEAGE_ROOT,
   LineageDoc,
   lineageImpactUrl,
   LineageNode,
   lineageTable,
+  LINEAGE_ROOT,
   serveLineage,
 } from '../../test/browser/fixtures/lineage';
 import { worker } from '../../test/browser/msw';
