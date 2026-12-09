@@ -13,6 +13,8 @@ A cross-account IAM role can require an external ID in its trust policy.
 ## Decision
 
 `AWSBaseConfig.assumeRoleExternalId` is optional and requires a nonblank `assumeRoleArn`.
+The server configuration binds `AWS_IAM_ROLE_ARN`, `AWS_IAM_ROLE_EXTERNAL_ID`, and
+`AWS_IAM_ROLE_SESSION_NAME` under `llmConfiguration.bedrock.awsConfig`.
 Null and empty ARNs select source credentials. A whitespace-only ARN is invalid.
 The shared AWS credentials provider passes a nonblank ID to regional STS and uses the SDK's cache
 for the assumed session. If STS denies the request, credential resolution fails.
