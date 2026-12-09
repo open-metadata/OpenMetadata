@@ -31,7 +31,7 @@ import { ImagePopoverContentProps } from '../image/ImageComponent.interface';
 import AttachmentPlaceholder from './AttachmentComponents/AttachmentPlaceholder';
 import FileAttachment from './AttachmentComponents/FileAttachment';
 import ImageAttachment from './AttachmentComponents/ImageAttachment';
-import '../../block-editor.css';
+import './file-node.less';
 
 const MediaPlayer: FC<{
   isVideo: boolean;

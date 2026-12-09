@@ -24,6 +24,7 @@ import {
   nodeDOMAtCoords,
   nodePosAtDOM,
 } from '../Extensions/BlockAndDragDrop/helpers';
+import './block-menu.less';
 
 const ACTION_CLASS = classNames(
   'action tw:flex tw:cursor-pointer tw:items-center tw:gap-2 tw:border-none tw:bg-transparent tw:px-3 tw:py-1',

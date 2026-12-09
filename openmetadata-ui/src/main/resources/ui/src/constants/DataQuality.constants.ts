@@ -101,7 +101,7 @@ export const DQ_FILTER_KEYS = {
 
 /**
  * Compact description editor for the test case and bundle suite forms. The
- * `!` beats block-editor.css, whose unlayered bar-menu rules are more specific.
+ * `!` beats block-editor.less, whose unlayered bar-menu rules are more specific.
  */
 export const COMPACT_RICH_TEXT_EDITOR_CLASS = [
   'tw:[&_.om-block-editor]:max-h-30!',
