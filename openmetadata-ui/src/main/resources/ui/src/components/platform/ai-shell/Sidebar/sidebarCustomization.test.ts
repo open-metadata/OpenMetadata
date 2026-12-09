@@ -11,10 +11,17 @@
  *  limitations under the License.
  */
 import { NavigationItem } from '../../../../generated/system/ui/uiCustomization';
-import { IconComponent, MainNavItem, MORE_NAV_KEY } from './navConfig';
+import {
+  IconComponent,
+  MainNavItem,
+  MORE_NAV_KEY,
+  SubNavConfig,
+} from './navConfig';
 import {
   applySidebarCustomization,
+  filterSubNavConfig,
   getDefaultSidebarNavigation,
+  getHiddenSubNavItemIds,
   MainNavNode,
 } from './sidebarCustomization';
 
@@ -130,5 +137,75 @@ describe('applySidebarCustomization', () => {
     const nodes = applySidebarCustomization(items, customization, VISIBLE);
 
     expect(nodes.some((n) => n.type === 'more')).toBe(false);
+  });
+});
+
+const navItem = (
+  id: string,
+  isHidden = false,
+  children?: NavigationItem[]
+): NavigationItem => ({ id, pageId: id, title: id, isHidden, children });
+
+describe('getHiddenSubNavItemIds', () => {
+  it('collects hidden sub-items of top-level modules and of modules under More', () => {
+    const hidden = getHiddenSubNavItemIds([
+      navItem('govern', false, [
+        navItem('govern.glossary'),
+        navItem('govern.workflows', true),
+      ]),
+      navItem(MORE_NAV_KEY, false, [
+        navItem('a', true),
+        navItem('obs', false, [navItem('obs.alerts', true)]),
+      ]),
+    ]);
+
+    // A hidden module under More is a module hide, not a sub-item hide.
+    expect([...hidden]).toEqual(['govern.workflows', 'obs.alerts']);
+  });
+
+  it('is empty without a customization', () => {
+    expect(getHiddenSubNavItemIds(null).size).toBe(0);
+  });
+});
+
+describe('filterSubNavConfig', () => {
+  const config: SubNavConfig = {
+    key: 'govern',
+    titleKey: 'label.governance',
+    rootPath: '/glossary',
+    sections: [
+      {
+        items: [
+          { key: 'glossary', labelKey: 'label.glossary', path: '/glossary' },
+          { key: 'tags', labelKey: 'label.tags', path: '/tags' },
+          {
+            key: 'workflows',
+            labelKey: 'label.workflow-plural',
+            path: '/workflows',
+            adminOnly: true,
+          },
+        ],
+      },
+    ],
+  };
+  const keysOf = (filtered: SubNavConfig) =>
+    filtered.sections.flatMap((section) => section.items.map((i) => i.key));
+
+  it('drops admin-only items for non-admins only', () => {
+    expect(keysOf(filterSubNavConfig(config, new Set(), false))).toEqual([
+      'glossary',
+      'tags',
+    ]);
+    expect(keysOf(filterSubNavConfig(config, new Set(), true))).toEqual([
+      'glossary',
+      'tags',
+      'workflows',
+    ]);
+  });
+
+  it('drops items the persona hid', () => {
+    expect(
+      keysOf(filterSubNavConfig(config, new Set(['govern.tags']), true))
+    ).toEqual(['glossary', 'workflows']);
   });
 });

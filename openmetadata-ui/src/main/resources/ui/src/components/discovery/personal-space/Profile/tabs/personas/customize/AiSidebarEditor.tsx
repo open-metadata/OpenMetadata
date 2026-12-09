@@ -27,6 +27,7 @@ import { NavigationItem } from '../../../../../../../generated/system/ui/uiCusto
 import {
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
+  getSidebarSubNavNodes,
   getSidebarTreeData,
   moveSidebarNode,
   moveSidebarNodeToRoot,
@@ -45,6 +46,7 @@ import {
 } from '../../../../../../platform/ai-shell/Sidebar/appModeSidebar.constants';
 import {
   buildMainNavItems,
+  buildSubNavs,
   MORE_NAV_KEY,
 } from '../../../../../../platform/ai-shell/Sidebar/navConfig';
 import { CustomizeEditorProps } from './customizeEditor.types';
@@ -58,6 +60,7 @@ const AiSidebarEditor = ({
   const { t } = useTranslation();
   const modules = useAllAppModules();
   const items = useMemo(() => buildMainNavItems(modules), [modules]);
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
 
   const storedNavigation = useMemo(
     () =>
@@ -88,14 +91,15 @@ const AiSidebarEditor = ({
           storedNavigation,
           APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
         ),
-        getSidebarHiddenKeys(items, storedNavigation)
+        getSidebarHiddenKeys(items, storedNavigation),
+        subNavs
       ),
-    [items, storedNavigation]
+    [items, storedNavigation, subNavs]
   );
 
   const current = useMemo(
-    () => getSidebarNavigationItems(items, treeData, hiddenKeys),
-    [items, treeData, hiddenKeys]
+    () => getSidebarNavigationItems(items, treeData, hiddenKeys, subNavs),
+    [items, treeData, hiddenKeys, subNavs]
   );
 
   const canSave = useMemo(
@@ -180,8 +184,15 @@ const AiSidebarEditor = ({
     });
   }, [handleSave, handleReset, canSave, isSaving, onActionsChange]);
 
-  const renderNode = (node: SidebarTreeNode, depth = 1) => {
+  const renderNode = (
+    node: SidebarTreeNode,
+    depth = 1,
+    isSubNavRow = false
+  ) => {
     const Icon = node.navIcon;
+    const subNavRows = isSubNavRow
+      ? []
+      : getSidebarSubNavNodes(items, subNavs, node.key);
 
     return (
       <Tree.Item
@@ -193,19 +204,25 @@ const AiSidebarEditor = ({
           className={classNames(
             // The core indents by `marginLeft`; padding keeps the hover fill and divider full width.
             'tw:ml-0! tw:h-10 tw:rounded-none tw:py-0 tw:pr-3.5',
-            depth > 1 ? 'tw:pl-10' : 'tw:pl-4'
+            {
+              'tw:pl-4': depth === 1,
+              'tw:pl-10': depth === 2,
+              'tw:pl-16': depth > 2,
+            }
           )}
-          hasChildItems={Boolean(node.children?.length)}>
+          hasChildItems={Boolean(node.children?.length || subNavRows.length)}>
           <Box
             align="center"
             className="tw:w-full tw:justify-between tw:group"
             direction="row">
             <Box align="center" direction="row" gap={2}>
-              <Tree.DragButton
-                aria-label={t('label.move')}
-                className="tw:opacity-0 tw:group-hover:opacity-100 tw:focus-visible:opacity-100"
-                data-testid="ai-sidebar-drag-handle"
-              />
+              {isSubNavRow ? null : (
+                <Tree.DragButton
+                  aria-label={t('label.move')}
+                  className="tw:opacity-0 tw:group-hover:opacity-100 tw:focus-visible:opacity-100"
+                  data-testid="ai-sidebar-drag-handle"
+                />
+              )}
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
               )}
@@ -222,6 +239,7 @@ const AiSidebarEditor = ({
           </Box>
         </Tree.ItemContent>
         {node.children?.map((child) => renderNode(child, depth + 1))}
+        {subNavRows.map((row) => renderNode(row, depth + 1, true))}
       </Tree.Item>
     );
   };

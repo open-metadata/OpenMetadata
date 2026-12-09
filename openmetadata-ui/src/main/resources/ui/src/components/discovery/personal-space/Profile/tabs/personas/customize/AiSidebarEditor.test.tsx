@@ -252,6 +252,61 @@ describe('AiSidebarEditor', () => {
     expect(onDocumentSaved).toHaveBeenCalledWith(document);
   });
 
+  it('hides a single sub-nav item without hiding its module', async () => {
+    leftSidebarClassBase.setAppModeModules([
+      buildModule({
+        id: 'govern',
+        labelKey: 'label.governance',
+        subNav: {
+          key: 'govern',
+          titleKey: 'label.governance',
+          rootPath: '/glossary',
+          sections: [
+            {
+              items: [
+                {
+                  key: 'glossary',
+                  labelKey: 'label.glossary',
+                  path: '/glossary',
+                },
+                {
+                  key: 'workflows',
+                  labelKey: 'label.workflow-plural',
+                  path: '/workflows',
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ]);
+    (createDocument as jest.Mock).mockResolvedValue(buildDocument());
+    renderEditor();
+
+    fireEvent.click(
+      screen
+        .getByRole('row', { name: 'label.governance' })
+        .querySelector('[slot="chevron"]') as Element
+    );
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'label.workflow-plural' })
+    );
+    await act(async () => {
+      await latestActions().onSave();
+    });
+
+    const [govern]: NavigationItem[] = (createDocument as jest.Mock).mock
+      .calls[0][0].data[APP_MODE_SIDEBAR_CUSTOMIZATION_KEY];
+
+    expect(govern.isHidden).toBe(false);
+    expect(
+      govern.children?.map(({ id, isHidden }) => ({ id, isHidden }))
+    ).toEqual([
+      { id: 'govern.glossary', isHidden: false },
+      { id: 'govern.workflows', isHidden: true },
+    ]);
+  });
+
   it('shows an error and does not notify listeners when saving fails', async () => {
     const error = new Error('boom');
     const listener = jest.fn();

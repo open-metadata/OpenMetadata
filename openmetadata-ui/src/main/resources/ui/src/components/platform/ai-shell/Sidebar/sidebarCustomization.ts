@@ -13,7 +13,12 @@
 
 import { isEmpty } from 'lodash';
 import { NavigationItem } from '../../../../generated/system/ui/uiCustomization';
-import { MainNavItem, MORE_NAV_KEY, MORE_NAV_LABEL_KEY } from './navConfig';
+import {
+  MainNavItem,
+  MORE_NAV_KEY,
+  MORE_NAV_LABEL_KEY,
+  SubNavConfig,
+} from './navConfig';
 
 /**
  * A rendered top-level nav node: either a regular nav item, or the "More"
@@ -157,3 +162,53 @@ export const applySidebarCustomization = (
 
   return [...nodes, ...appended];
 };
+
+/**
+ * Stored id of a sub-nav item. Sub-item keys are only unique within their
+ * sub-nav (several modules have a `glossary` or `overview` entry), so the id
+ * carries the sub-nav key too.
+ * ADR:2026-12-09-persona-sub-menu-hides-are-stored-as-module-children
+ */
+export const getSubNavItemId = (subNavKey: string, itemKey: string): string =>
+  `${subNavKey}.${itemKey}`;
+
+/**
+ * Ids of the sub-nav items a persona hid. They are stored as `children` of
+ * their module's top-level entry, which may itself sit under "More".
+ */
+export const getHiddenSubNavItemIds = (
+  customization: NavigationItem[] | null | undefined
+): Set<string> => {
+  const hidden = new Set<string>();
+  const visit = (navItems: NavigationItem[], isSubNav: boolean) =>
+    navItems.forEach((navItem) => {
+      if (isSubNav && navItem.isHidden) {
+        hidden.add(navItem.id);
+      }
+      visit(navItem.children ?? [], navItem.id !== MORE_NAV_KEY);
+    });
+  visit(customization ?? [], false);
+
+  return hidden;
+};
+
+/**
+ * Drops the sub-nav items a persona hid, and admin-only items for
+ * non-admins. Sections keep their header even when emptied, matching the
+ * permission filter in `SubPanel`.
+ */
+export const filterSubNavConfig = (
+  config: SubNavConfig,
+  hiddenIds: Set<string>,
+  isAdminUser: boolean
+): SubNavConfig => ({
+  ...config,
+  sections: config.sections.map((section) => ({
+    ...section,
+    items: section.items.filter(
+      (item) =>
+        !hiddenIds.has(getSubNavItemId(config.key, item.key)) &&
+        (!item.adminOnly || isAdminUser)
+    ),
+  })),
+});

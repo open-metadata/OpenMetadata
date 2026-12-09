@@ -84,6 +84,13 @@ export interface SubNavItem {
     resource: ResourceEntity;
     operation: Operation;
   };
+
+  /**
+   * Hide this item from non-admin users. Set it when the target route is
+   * wrapped in `AdminProtectedRoute`, so the menu never offers a page the
+   * user cannot open.
+   */
+  adminOnly?: boolean;
 }
 
 export interface SubNavSection {
