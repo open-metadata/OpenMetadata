@@ -12,35 +12,22 @@
  */
 
 import { expect, Page } from '@playwright/test';
-import {
-  ALERT_MASKED_SECRET,
-  ALERT_UPDATED_DESCRIPTION,
-} from '../constant/alert';
+import { ALERT_MASKED_SECRET } from '../constant/alert';
 import { AlertDetails } from '../constant/alert.interface';
 import { SidebarItem } from '../constant/sidebar';
-import { Domain } from '../support/domain/Domain';
-import { DashboardClass } from '../support/entity/DashboardClass';
 import { TableClass } from '../support/entity/TableClass';
 import { UserClass } from '../support/user/UserClass';
 import {
   addEntityFQNFilter,
   addEventTypeFilter,
-  addMultipleFilters,
   checkRecentEventDetails,
   inputBasicAlertInformation,
-  replaceAlertSource,
   saveAlertAndVerifyResponse,
   sourceLabelOf,
   visitAlertDetailsPage,
-  visitEditAlertPage,
   waitForRecentEventsToFinishExecution,
 } from './alert';
-import {
-  clickOutside,
-  fillDescriptionBox,
-  getDescriptionBox,
-  redirectToHomePage,
-} from './common';
+import { clickOutside, redirectToHomePage } from './common';
 import { selectComboBoxOption, selectDropdownOption } from './destination';
 import { waitForAllLoadersToDisappear } from './entity';
 import { addExternalDestination } from './observabilityAlert';
@@ -224,229 +211,6 @@ export const addInternalDestination = async ({
     testId: `destination-type-select-${destinationNumber}`,
     optionName: type,
   });
-};
-
-export const editSingleFilterAlert = async ({
-  page,
-  alertDetails,
-  sourceName,
-  sourceDisplayName,
-  user1,
-  user2,
-  domain,
-  dashboard,
-}: {
-  page: Page;
-  alertDetails: AlertDetails;
-  sourceName: string;
-  sourceDisplayName: string;
-  user1: UserClass;
-  user2: UserClass;
-  domain: Domain;
-  dashboard: DashboardClass;
-}) => {
-  await visitEditAlertPage(page, alertDetails);
-
-  // Update description
-  await getDescriptionBox(page).clear();
-  await fillDescriptionBox(page, ALERT_UPDATED_DESCRIPTION);
-
-  // Update source
-  await replaceAlertSource({ page, sourceName, sourceDisplayName });
-
-  // Filters should reset after source change
-  await expect(page.getByTestId('filter-select-0')).not.toBeAttached();
-
-  await addMultipleFilters({
-    page,
-    user1,
-    user2,
-    domain,
-    dashboard,
-  });
-
-  await page.getByTestId('connection-timeout-input').clear();
-  await page.fill('[data-testid="connection-timeout-input"]', '26');
-
-  await page.getByTestId('read-timeout-input').clear();
-  await page.fill('[data-testid="read-timeout-input"]', '26');
-
-  // Add owner GChat destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'G Chat',
-  });
-
-  // Add team Slack destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Teams',
-    type: 'Slack',
-    typeId: 'Team-select',
-    searchText: 'Organization',
-  });
-
-  // Add user email destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 2,
-    category: 'Users',
-    type: 'Email',
-    typeId: 'User-select',
-    searchText: user1.getUserDisplayName(),
-  });
-};
-
-export const createAlertWithMultipleFilters = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-  user1,
-  user2,
-  domain,
-  dashboard,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-  user1: UserClass;
-  user2: UserClass;
-  domain: Domain;
-  dashboard: DashboardClass;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  await addMultipleFilters({
-    page,
-    user1,
-    user2,
-    domain,
-    dashboard,
-  });
-
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Followers',
-    type: 'Email',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Email',
-    input: 'test@example.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 2,
-    category: 'G Chat',
-    input: 'https://gchat.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 3,
-    category: 'Webhook',
-    input: 'https://webhook.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 4,
-    category: 'Ms Teams',
-    input: 'https://msteams.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 5,
-    category: 'Slack',
-    input: 'https://slack.com',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
-};
-
-export const createTaskAlert = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Mentions',
-    type: 'Email',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Assignees',
-    type: 'Email',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
-};
-
-export const createConversationAlert = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  // Select Destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'Email',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
 };
 
 export const checkAlertConfigDetails = async ({
