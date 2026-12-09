@@ -605,6 +605,36 @@ describe('GlossaryTermProperties on a glossary', () => {
     );
   });
 
+  it('offers no edit action to a user who can only edit property values', () => {
+    mockContext.permissions = {
+      ...MOCK_PERMISSIONS,
+      EditAll: false,
+      EditPropertyValues: true,
+    } as typeof MOCK_PERMISSIONS;
+    renderProperties(salesGlossary, 'glossary');
+
+    expect(screen.getByTestId('glossary-properties')).toBeInTheDocument();
+    expect(screen.queryByTestId(/^edit-property-/)).not.toBeInTheDocument();
+  });
+
+  it('words the delete impact in terms of the glossary, not child terms', async () => {
+    (getGlossaryPropertyImpact as jest.Mock).mockResolvedValue({
+      termsWithValues: 2,
+      termsWithValuesSample: [{ id: 'a', type: 'glossaryTerm', name: 'Phone' }],
+    });
+    echoTranslations();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderProperties(salesGlossary, 'glossary');
+
+    await user.click(screen.getByTestId('delete-property-steward'));
+
+    expect(
+      await screen.findByText(
+        'message.glossary-term-property-delete-impact-glossary{"count":2,"terms":"Phone"}'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('hides every action from a viewer without property permissions', () => {
     mockContext.permissions = { ...MOCK_PERMISSIONS, EditAll: false };
     renderProperties(salesGlossary, 'glossary');

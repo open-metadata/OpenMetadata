@@ -191,7 +191,10 @@ const GlossaryTermPropertiesCard = ({
               <GlossaryTermPropertyRow
                 canDeleteDefinition={canDeleteProperty && !isVersionView}
                 canEditDefinition={canEditProperty && !isVersionView}
-                canEditValue={canEditPropertyValues && !isVersionView}
+                // A glossary holds definitions only, so there is no value to edit on its rows.
+                canEditValue={
+                  !isGlossary && canEditPropertyValues && !isVersionView
+                }
                 entry={entry}
                 isGlossary={isGlossary}
                 onDelete={setDeleteName}
