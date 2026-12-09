@@ -36,7 +36,7 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
 }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
-  // Same rule as VideoPlayer: only another origin's http(s) URL is safe to frame.
+  // Same rule as VideoPlayer: refuse non-web and same-origin URLs.
   const tourUrl = getSafeEmbedUrl(url);
 
   const handleLoad = useCallback(() => {
