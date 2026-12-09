@@ -10,9 +10,11 @@
 #  limitations under the License.
 """Test the Solr source and schema parser."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from metadata.generated.schema.api.data.createSearchIndex import (
     CreateSearchIndexRequest,
@@ -21,8 +23,12 @@ from metadata.generated.schema.entity.data.searchIndex import DataType, SearchIn
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
+from metadata.ingestion.source.search.solr.client import SolrClient
 from metadata.ingestion.source.search.solr.metadata import SolrSource
-from metadata.ingestion.source.search.solr.parser import parse_solr_schema
+from metadata.ingestion.source.search.solr.parser import (
+    build_solr_index_settings,
+    parse_solr_schema,
+)
 
 MOCK_SOLR_CONFIG = {
     "source": {
@@ -106,11 +112,66 @@ def solr_source() -> SolrSource:
     return source
 
 
-def test_get_search_index_list_yields_collection_names(solr_source):
-    solr_source.client = MagicMock()
-    solr_source.client.list_collections.return_value = ["books", "movies"]
+CLUSTER_STATUS = {
+    "collections": {
+        "books": {
+            "shards": {"shard1": {}, "shard2": {}},
+            "replicationFactor": 1,
+            "configName": "_default",
+            "router": {"name": "compositeId"},
+            "health": "GREEN",
+        },
+        "movies": {"shards": {"shard1": {}}},
+    },
+    "aliases": {"catalog": "books,movies", "other": "movies"},
+}
 
-    assert list(solr_source.get_search_index_list()) == [{"name": "books"}, {"name": "movies"}]
+
+def _solr_http(routes: dict) -> SolrClient:
+    """A real SolrClient whose HTTP layer answers from ``routes`` (path[?ACTION] -> JSON or HTTP status)."""
+    client = SolrClient(base_url="http://localhost:8983/solr")
+
+    def get(url, params=None, timeout=None):
+        action = (params or {}).get("action")
+        answer = routes[url.split("/solr/", 1)[1] + (f"?{action}" if action else "")]
+        response = requests.Response()
+        response.url = url
+        response.status_code = answer if isinstance(answer, int) else 200
+        if not isinstance(answer, int):
+            response._content = json.dumps(answer).encode()
+        return response
+
+    client.session.get = get
+    return client
+
+
+def test_get_search_index_list_on_solrcloud_reads_collections_and_aliases(solr_source):
+    solr_source.client = _solr_http(
+        {"admin/info/system": {"mode": "solrcloud"}, "admin/collections?CLUSTERSTATUS": {"cluster": CLUSTER_STATUS}}
+    )
+
+    indexes = list(solr_source.get_search_index_list())
+
+    assert [index["name"] for index in indexes] == ["books", "movies"]
+    assert indexes[0]["aliases"] == ["catalog"]
+    assert indexes[1]["aliases"] == ["catalog", "other"]
+
+
+def test_get_search_index_list_on_standalone_lists_cores(solr_source):
+    solr_source.client = _solr_http(
+        {"admin/info/system": {"mode": "std"}, "admin/cores?STATUS": {"status": {"products": {}}}}
+    )
+
+    assert list(solr_source.get_search_index_list()) == [{"name": "products", "mode": "std"}]
+
+
+def test_get_search_index_list_fails_when_solrcloud_listing_is_forbidden(solr_source):
+    solr_source.client = _solr_http(
+        {"admin/info/system": {"mode": "solrcloud"}, "admin/collections?CLUSTERSTATUS": 403}
+    )
+
+    with pytest.raises(requests.HTTPError):
+        list(solr_source.get_search_index_list())
 
 
 def test_yield_search_index_reports_schema_failure_and_keeps_index(solr_source):
@@ -123,15 +184,38 @@ def test_yield_search_index_reports_schema_failure_and_keeps_index(solr_source):
     assert "local_solr.movies" in solr_source.index_source_state
 
 
-def test_yield_search_index_builds_request(solr_source):
+def test_yield_search_index_builds_request_with_settings(solr_source):
     solr_source.client = MagicMock()
-    solr_source.client.get_schema.return_value = MOCK_SCHEMA
-    result = next(solr_source.yield_search_index({"name": "books"})).right
+    solr_source.client.get_schema.return_value = {**MOCK_SCHEMA, "uniqueKey": "id"}
+    details = {
+        "name": "books",
+        "mode": "solrcloud",
+        "collection": CLUSTER_STATUS["collections"]["books"],
+        "aliases": ["catalog"],
+    }
+
+    result = next(solr_source.yield_search_index(details)).right
 
     assert isinstance(result, CreateSearchIndexRequest)
     assert result.name.root == "books"
     assert result.service.root == "local_solr"
     assert SearchIndexField(name="id", dataType=DataType.KEYWORD, dataTypeDisplay="string") in result.fields
+    assert result.searchIndexSettings.root == {
+        "mode": "solrcloud",
+        "uniqueKey": "id",
+        "schemaName": "books",
+        "numShards": "2",
+        "replicationFactor": "1",
+        "configName": "_default",
+        "router": "compositeId",
+        "aliases": "catalog",
+    }
+
+
+def test_build_solr_index_settings_leaves_out_run_to_run_values():
+    settings = build_solr_index_settings({"collection": CLUSTER_STATUS["collections"]["books"]}, {})
+
+    assert "health" not in settings
 
 
 def test_sample_data_is_attached_to_the_index_being_processed(solr_source):

@@ -23,6 +23,7 @@ from metadata.generated.schema.entity.data.searchIndex import (
     IndexType,
     SearchIndex,
     SearchIndexSampleData,
+    SearchIndexSettings,
 )
 from metadata.generated.schema.entity.services.connections.search.solrConnection import (
     SolrConnection,
@@ -39,7 +40,11 @@ from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.search_index_data import OMetaIndexSampleData
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.search.search_service import SearchServiceSource
-from metadata.ingestion.source.search.solr.parser import parse_solr_schema
+from metadata.ingestion.source.search.solr.client import SOLR_CLOUD_MODE
+from metadata.ingestion.source.search.solr.parser import (
+    build_solr_index_settings,
+    parse_solr_schema,
+)
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
 
@@ -65,9 +70,21 @@ class SolrSource(SearchServiceSource):
         return cls(config, metadata)
 
     def get_search_index_list(self) -> Iterable[dict]:
-        """List Solr collections; schemas are fetched per index after filtering."""
-        for collection in self.client.list_collections():
-            yield {"name": collection}
+        """List collections (SolrCloud) or cores (standalone); schemas are fetched after filtering."""
+        mode = self.client.get_mode()
+        if mode != SOLR_CLOUD_MODE:
+            for core in self.client.list_collections(mode):
+                yield {"name": core, "mode": mode}
+            return
+        cluster = self.client.get_cluster_status()
+        aliases = cluster.get("aliases") or {}
+        for name, collection in (cluster.get("collections") or {}).items():
+            yield {
+                "name": name,
+                "mode": mode,
+                "collection": collection,
+                "aliases": sorted(alias for alias, targets in aliases.items() if name in str(targets).split(",")),
+            }
 
     def get_search_index_name(self, search_index_details: dict) -> str | None:
         return search_index_details.get("name")
@@ -95,11 +112,13 @@ class SolrSource(SearchServiceSource):
                 )
             )
             return
+        settings = build_solr_index_settings(search_index_details, schema)
         search_index_request = CreateSearchIndexRequest(
             name=EntityName(index_name),
             displayName=index_name,
             service=FullyQualifiedEntityName(self.context.get().search_service),
             fields=parse_solr_schema(schema),
+            searchIndexSettings=SearchIndexSettings(settings) if settings else None,
             indexType=IndexType.Index,
         )
         yield Either(right=search_index_request)

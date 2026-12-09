@@ -85,6 +85,11 @@ class SolrClient:
         cores = self._get(CORES_STATUS, params={"action": "STATUS"})
         return list((cores.get("status") or {}).keys())
 
+    def get_cluster_status(self) -> dict[str, Any]:
+        """SolrCloud collections, with their layout and aliases, from CLUSTERSTATUS."""
+        payload = self._get(COLLECTIONS_LIST, params={"action": "CLUSTERSTATUS"})
+        return payload.get("cluster") or {}
+
     def get_schema(self, collection: str) -> dict[str, Any]:
         """Return the raw Solr schema for a collection/core."""
         payload = self._get(f"{collection}/schema")

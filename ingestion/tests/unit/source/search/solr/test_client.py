@@ -115,6 +115,13 @@ def test_list_collections_on_empty_solrcloud_returns_no_cores():
     assert "admin/cores?STATUS" not in calls
 
 
+def test_get_cluster_status_returns_cluster_section():
+    cluster = {"collections": {"books": {"shards": {}}}, "aliases": {"catalog": "books"}}
+    client, _ = _solr({"admin/collections?CLUSTERSTATUS": {"cluster": cluster}})
+
+    assert client.get_cluster_status() == cluster
+
+
 def test_get_schema_returns_schema_section():
     client = _client()
     client.session.get.return_value = _response({"schema": {"fields": [{"name": "id"}]}})

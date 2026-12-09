@@ -9,7 +9,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 """
-Utilities to parse a Solr schema into OpenMetadata SearchIndexField models.
+Utilities to parse Solr schema and cluster payloads into OpenMetadata models.
 """
 
 import traceback
@@ -85,3 +85,32 @@ def parse_solr_schema(schema: dict[str, Any] | None) -> list[SearchIndexField]:
         logger.warning("Unable to parse the Solr schema fields: %s", exc)
 
     return field_models
+
+
+def build_solr_index_settings(details: dict[str, Any], schema: dict[str, Any] | None) -> dict[str, str]:
+    """
+    Settings for one collection or core.
+
+    Only values that stay the same between runs are kept, so re-ingestion does
+    not create a new entity version: document counts, size, uptime and replica
+    health are left out.
+    """
+    settings: dict[str, str] = {}
+    schema = schema or {}
+    if details.get("mode"):
+        settings["mode"] = details["mode"]
+    for key, setting in (("uniqueKey", "uniqueKey"), ("name", "schemaName"), ("version", "schemaVersion")):
+        if schema.get(key) is not None:
+            settings[setting] = str(schema[key])
+    collection = details.get("collection") or {}
+    if collection:
+        settings["numShards"] = str(len(collection.get("shards") or {}))
+        for key in ("replicationFactor", "configName"):
+            if collection.get(key) is not None:
+                settings[key] = str(collection[key])
+        router = (collection.get("router") or {}).get("name")
+        if router:
+            settings["router"] = router
+    if details.get("aliases"):
+        settings["aliases"] = ",".join(details["aliases"])
+    return settings
