@@ -300,6 +300,46 @@ public final class ChangeRequestService {
     return reviewable;
   }
 
+  /**
+   * Lowers the thresholds of the review task {@code taskId} to the reviewers still able to reach
+   * them, after the task's assignees were derived again; never raises them. Read and written under
+   * the entity and request locks, and only while the request is still reviewing that revision with
+   * that task, as {@link #attachTask} links it.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  public static void lowerReviewThresholds(
+      UUID changeRequestId, int revisionNumber, UUID taskId, int ableToApprove, int ableToReject) {
+    ChangeRequest snapshot = dao().changeRequestDAO().findById(changeRequestId);
+    if (snapshot != null) {
+      EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
+      repository.executeInTransaction(
+          () -> {
+            ChangeRequest locked = lockForUpdate(repository, snapshot);
+            if (reviewsActiveRevision(locked, revisionNumber)
+                && taskId.equals(locked.getTaskId())
+                && locked.getReviewPolicy() != null) {
+              dao()
+                  .changeRequestDAO()
+                  .update(
+                      locked.withReviewPolicy(
+                          lowered(locked.getReviewPolicy(), ableToApprove, ableToReject)));
+            }
+            return locked;
+          });
+    }
+  }
+
+  private static ReviewPolicy lowered(ReviewPolicy policy, int ableToApprove, int ableToReject) {
+    return new ReviewPolicy()
+        .withApprovalThreshold(lowered(policy.getApprovalThreshold(), ableToApprove))
+        .withRejectionThreshold(lowered(policy.getRejectionThreshold(), ableToReject))
+        .withPartialDecisions(policy.getPartialDecisions());
+  }
+
+  private static Integer lowered(Integer threshold, int ableToVote) {
+    return threshold == null ? null : Math.max(1, Math.min(threshold, ableToVote));
+  }
+
   /** Whether {@code revisionNumber} is still the active revision of an open request. */
   public static boolean isActiveRevision(UUID changeRequestId, int revisionNumber) {
     ChangeRequest request = dao().changeRequestDAO().findById(changeRequestId);

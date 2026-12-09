@@ -30,6 +30,7 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
@@ -124,7 +125,7 @@ public final class DerivedAssigneeRefresh {
       final TaskRepository repository, final Task task, final ApprovalStep step) {
     final DerivedAssignees derived = DerivedAssignees.of(task, step);
     if (holdsDerived(task, derived)) {
-      syncStep(step, derived);
+      syncStep(task, step, derived);
     } else if (holdsWhatTheRulePublished(task, step)) {
       switch (derived.outcome()) {
         case APPROVE_AUTOMATICALLY -> approveAutomatically(repository, task, step);
@@ -143,6 +144,25 @@ public final class DerivedAssigneeRefresh {
       final DerivedAssignees derived) {
     if (write(repository, task, references(derived.links()))) {
       ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
+      followChangeRequest(task, step, derived);
+    }
+  }
+
+  /**
+   * A change request decides its review by its own stored policy, capped at the reviewers who could
+   * vote when the review opened; it is lowered with the step's thresholds, or the new reviewers
+   * could never reach it.
+   */
+  private static void followChangeRequest(
+      final Task task, final ApprovalStep step, final DerivedAssignees derived) {
+    if (step.reviewsChangeRequest() && !derived.links().isEmpty()) {
+      final int asked = derived.links().size();
+      ChangeRequestService.lowerReviewThresholds(
+          step.changeRequest().changeRequestId(),
+          step.changeRequest().revisionNumber(),
+          task.getId(),
+          asked + step.votes().approvals(),
+          asked + step.votes().rejections());
     }
   }
 
@@ -156,9 +176,11 @@ public final class DerivedAssigneeRefresh {
    * row and then failed to update the workflow engine: bring the step in line so the task keeps
    * following the rule.
    */
-  private static void syncStep(final ApprovalStep step, final DerivedAssignees derived) {
+  private static void syncStep(
+      final Task task, final ApprovalStep step, final DerivedAssignees derived) {
     if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))) {
       ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
+      followChangeRequest(task, step, derived);
     }
   }
 
@@ -172,12 +194,14 @@ public final class DerivedAssigneeRefresh {
   /**
    * A task opened without assignees copies its own entity's own owners, so only a task about the
    * changed entity itself can hold a copy of the owners the change replaced; on any other task the
-   * same users were picked by hand.
+   * same users were picked by hand. An entity workflow's approval says where its list came from
+   * only through the step's rule, so one opened before steps published their choice is left alone.
    */
   private static boolean copiedFromPreviousOwners(
       final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
     return change.ownersChanged()
         && isAbout(task, change)
+        && !TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId())
         && !Boolean.FALSE.equals(task.getUseEntityOwnerFallback())
         && !change.previousOwners().isEmpty()
         && sameAssignees(

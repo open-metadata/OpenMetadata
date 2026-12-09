@@ -40,6 +40,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -49,12 +50,15 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -121,6 +125,42 @@ public class DerivedTaskAssigneesIT {
 
     awaitAssignees(followed.getId(), Set.of(shared().USER2.getId()));
     holdAssignees(handled.getId(), Set.of(shared().USER3.getId()));
+  }
+
+  @Test
+  void enforceReviewNeedingTwoApprovals_isPublishedByTheOneReviewerLeft(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
+    GlossaryTerm term = createTerm(glossary, null, "two_approvals", List.of(), List.of());
+    WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
+    patch(
+        SdkClients.adminClient(),
+        Entity.GLOSSARY_TERM,
+        term.getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held for two approvals\"}]");
+    Task task =
+        awaitReviewTask(
+            term.getFullyQualifiedName(),
+            review.getId(),
+            Set.of(shared().USER1.getId(), shared().USER2.getId()));
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER3));
+    awaitReviewTask(term.getFullyQualifiedName(), review.getId(), Set.of(shared().USER3.getId()));
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(), task, "approve", TaskResolutionType.Approved, null);
+
+    Awaitility.await("the held edit is published by the one reviewer left")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient()
+                    .glossaryTerms()
+                    .get(term.getId().toString())
+                    .getDescription(),
+            "held for two approvals"::equals);
   }
 
   @Test
@@ -372,6 +412,102 @@ public class DerivedTaskAssigneesIT {
       case Entity.TABLE -> client.tables().patch(id.toString(), json);
       default -> throw new IllegalArgumentException("Unsupported type %s".formatted(entityType));
     }
+  }
+
+  /** An Enforce review of the one term that needs two approvals from its reviewers. */
+  private WorkflowDefinition deployTwoApprovalReview(TestNamespace ns, String termFqn)
+      throws Exception {
+    String name = "Wf" + ns.shortPrefix("twoapprovals");
+    String json =
+        """
+        {
+          "name": "%s",
+          "displayName": "Two-approval review",
+          "description": "Holds description edits until two reviewers approve.",
+          "config": {"storeStageStatus": true},
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "approvalMode": "Enforce",
+              "entityTypes": ["glossaryTerm"],
+              "events": ["Updated"],
+              "exclude": [],
+              "include": ["description"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+            {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+             "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
+                        "approvalThreshold": 2, "rejectionThreshold": 2, "stageId": "review",
+                        "stageDisplayName": "Review", "taskStatus": "Open",
+                        "assigneeStrategy": "reviewers-and-assignees",
+                        "transitionMetadata": [
+                          {"id": "approve", "label": "Approve", "targetStageId": "approved",
+                           "targetTaskStatus": "Approved", "resolutionType": "Approved",
+                           "formRef": "approve", "requiresComment": false},
+                          {"id": "reject", "label": "Reject", "targetStageId": "rejected",
+                           "targetTaskStatus": "Rejected", "resolutionType": "Rejected",
+                           "formRef": "reject", "requiresComment": true}]},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+          ],
+          "edges": [
+            {"from": "Start", "to": "Approve"},
+            {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+            {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(name, ChangeRequestITSupport.filterScopedTo(Entity.GLOSSARY_TERM, termFqn));
+    WorkflowDefinition workflow =
+        ns.trackRoot(
+            Entity.WORKFLOW_DEFINITION,
+            SdkClients.adminClient()
+                .workflowDefinitions()
+                .create(JsonUtils.readValue(json, CreateWorkflowDefinition.class)));
+    Awaitility.await("workflow %s deployed".formatted(name))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                Boolean.TRUE.equals(
+                    SdkClients.adminClient()
+                        .workflowDefinitions()
+                        .get(workflow.getId().toString(), "deployed")
+                        .getDeployed()));
+    return workflow;
+  }
+
+  /** The open task the given workflow holds about exactly this entity, once it has these users. */
+  private Task awaitReviewTask(String aboutFqn, UUID workflowId, Set<UUID> expectedAssignees) {
+    Map<String, String> filters =
+        Map.of(
+            "limit",
+            "100",
+            "status",
+            TaskEntityStatus.Open.value(),
+            "aboutEntity",
+            aboutFqn,
+            "fields",
+            "assignees,about");
+    return Awaitility.await("review on %s assigned to %s".formatted(aboutFqn, expectedAssignees))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
+                    .filter(task -> aboutFqn.equals(task.getAbout().getFullyQualifiedName()))
+                    .filter(task -> workflowId.equals(task.getWorkflowDefinitionId()))
+                    .findFirst()
+                    .map(task -> readTask(task.getId()))
+                    .orElse(null),
+            task -> task != null && expectedAssignees.equals(ids(task.getAssignees())));
   }
 
   /** The one open task about exactly this entity, once its assignees are the expected users. */

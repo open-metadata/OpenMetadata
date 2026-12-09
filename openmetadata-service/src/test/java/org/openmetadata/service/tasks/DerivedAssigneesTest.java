@@ -84,7 +84,8 @@ class DerivedAssigneesTest {
         true,
         List.of(),
         voters,
-        new Votes(1, 1, 0, 0));
+        new Votes(1, 1, 0, 0),
+        null);
   }
 
   private static Task task(String... userNames) {

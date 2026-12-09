@@ -24,6 +24,7 @@ import org.flowable.task.api.Task;
 import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalAssigneeRules;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.SetApprovalAssigneesImpl;
@@ -61,7 +62,14 @@ public final class ApprovalStepRuntime {
       boolean ownersAssignable,
       List<String> taskReviewers,
       Set<String> voterEntityLinks,
-      Votes votes) {}
+      Votes votes,
+      ChangeRequestRun changeRequest) {
+
+    /** Whether the step reviews a change request, whose own policy then follows the thresholds. */
+    public boolean reviewsChangeRequest() {
+      return changeRequest != null;
+    }
+  }
 
   /** The thresholds the step closes at and the votes it has counted so far. */
   public record Votes(
@@ -213,7 +221,8 @@ public final class ApprovalStepRuntime {
             WorkflowHandler.parseThresholdValue(variables.get(APPROVAL_THRESHOLD_VARIABLE)),
             WorkflowHandler.parseThresholdValue(variables.get(REJECTION_THRESHOLD_VARIABLE)),
             (int) userNames(variables.get(APPROVERS_VARIABLE)).count(),
-            (int) userNames(variables.get(REJECTERS_VARIABLE)).count()));
+            (int) userNames(variables.get(REJECTERS_VARIABLE)).count()),
+        ChangeRequestRun.fromVariables(variables).orElse(null));
   }
 
   // The rule the running node was deployed with, which a later edit of the workflow definition

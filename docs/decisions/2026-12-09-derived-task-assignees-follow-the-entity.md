@@ -36,14 +36,16 @@ have left.
      to the entity as it is, without the requester and without the voters; votes already cast stay.
      The published variable, the runtime task's candidates and the thresholds follow the new list.
    - **Assignees copied from owners at creation** (a task opened without assignees copies its
-     own entity's own owners), on a task about the changed entity itself, while they equal that
+     own entity's own owners), on a task about the changed entity itself that no entity workflow's
+     approval step holds, while they equal that
      entity's own owners before the change, read from the change event without the owners it
      inherits, teams expanded, without the creator. They become the owners a task opened now would
      be given: the entity's own owners, or, when it has none and a workflow runs the task, the owners
      it inherits, which that workflow's rule assigns from its owner fallback. A task about another
      entity never holds such a copy, so a parent's change never moves a hand pick on a child. A hand
      pick on the entity itself identical to its old owners cannot be told apart from "assigned to
-     the owners" and moves with them.
+     the owners" and moves with them. When the entity is left with no owners at all, the task keeps the
+     assignees it has.
    - Any other task — reassigned by hand, or opened before steps published their choice — is left
      alone.
    - An approval step's task about the changed entity itself is left to its own workflow when that
@@ -64,7 +66,8 @@ have left.
    the users still able to reach it.
 4. The write happens under the task's row lock and only while the task is as it was read, so a
    concurrent reassignment wins. It is recorded as the governance bot's change, so the new assignees
-   are notified. The step follows after the row commits; a step left behind by a failure there is
+   are notified. The step follows after the row commits, and so does a change request's stored
+   review policy, lowered like the step's thresholds so its new reviewers can still decide it; a step left behind by a failure there is
    brought back in line by the next refresh that finds the row already holding the derived list. A
    failure is logged and never fails the change event.
 5. The parent's change is not part of a child task's approval preview: the preview and its
