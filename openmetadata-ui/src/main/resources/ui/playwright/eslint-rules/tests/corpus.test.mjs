@@ -81,8 +81,9 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // through selectTestType in the DataContracts, AddTestCaseNewFlow,
     // Dimensionality, TableLevelTests and TestSuiteMultiPipeline specs removes
     // five more. The task workflow helper targets the transition comment by
-    // its accessible name, one more.
-    'om-playwright/no-positional-locator': 504,
+    // its accessible name, one more. Deleting the Platform UI tests
+    // migrated to browser tests and Java ITs removes 28 more.
+    'om-playwright/no-positional-locator': 476,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 14,
