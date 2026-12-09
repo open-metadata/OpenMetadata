@@ -245,8 +245,20 @@ public class McpSdkUpgradeTest {
     List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
 
     assertThat(tools)
-        .allSatisfy(
-            tool -> assertThat(tool.inputSchema()).doesNotContainKeys("description", "examples"));
+        .allSatisfy(tool -> assertThat(tool.inputSchema()).doesNotContainKey("description"));
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .extracting(McpSchema.Tool::name)
+        .containsExactly("search_metadata");
+    assertThat(tools)
+        .filteredOn(tool -> "search_metadata".equals(tool.name()))
+        .singleElement()
+        .satisfies(
+            tool ->
+                assertThat(tool.inputSchema())
+                    .containsEntry(
+                        "examples",
+                        List.of(Map.of("query", "customer", "entityType", "table", "size", 5))));
     assertThat(tools)
         .filteredOn(tool -> "semantic_search".equals(tool.name()))
         .singleElement()

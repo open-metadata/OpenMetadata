@@ -15,8 +15,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 @Slf4j
 public class McpUtils {
 
-  // tools.json parameters carry a top-level description and examples that clients have never
-  // received. See ADR:2026-11-06-mcp-tool-schemas-leave-out-the-tools-json-doc-keys.
+  // Legacy descriptions and examples stay in the source file.
+  // See ADR:2026-11-06-mcp-tool-schemas-leave-out-the-tools-json-doc-keys.
   private static final Set<String> DOC_ONLY_SCHEMA_KEYS = Set.of("description", "examples");
   private static final Map<String, Object> NO_ARGUMENTS_SCHEMA = Map.of("type", "object");
 
@@ -87,6 +87,10 @@ public class McpUtils {
             Objects.requireNonNullElse(
                 JsonUtils.getMap(toolDef.get("parameters")), NO_ARGUMENTS_SCHEMA));
     schema.keySet().removeAll(DOC_ONLY_SCHEMA_KEYS);
+    Object examples = toolDef.get("inputSchemaExamples");
+    if (examples != null) {
+      schema.put("examples", examples);
+    }
     McpSchema.Tool.Builder builder =
         McpSchema.Tool.builder(name, schema).title(title).description(description);
     McpSchema.ToolAnnotations annotations = buildToolAnnotations(toolDef, title);

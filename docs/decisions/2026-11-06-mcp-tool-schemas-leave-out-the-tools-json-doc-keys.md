@@ -1,7 +1,7 @@
 # MCP tool schemas leave out the tools.json doc keys
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial)
+- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-09 (allow an explicit callable example)
 - **Deciders:** @Vishnuujain
 - **Guard:** `McpSdkUpgradeTest.toolSchemasLeaveOutOnlyTheDocOnlyKeys`
 - **Related:** #37248, #37066
@@ -23,5 +23,12 @@ is sent as written. A tool without `parameters` gets `{"type": "object"}`.
 ## Consequences
 
 `tools/list` keeps the size and shape clients saw on SDK 1.x, and the examples stay documentation in
-the file. Sending them to models is an open choice in #37248; doing it means taking the key out of
-the set in `McpUtils` and updating the Guard test.
+the file. Sending them to models was left open in #37248.
+
+## Amendment (2026-12-09)
+
+For #37272, `search_metadata` publishes one example a client can copy directly to
+`tools/call`. A tool can supply top-level `inputSchemaExamples` to populate
+`inputSchema.examples` after the documentation keys have been removed. The example contains
+only accepted arguments. Keeping callable examples separate preserves the existing documentation
+and keeps every other tool's advertised schema unchanged.
