@@ -38,3 +38,15 @@ export const getHoverCardViewMoreHref = (
 
   return href;
 };
+
+/**
+ * View more for a type OpenMetadata has no page for: none, rather than the
+ * Table fallback route, unless a downstream build routes the type
+ * (`hasEntityLink`), as Collate does for its AI asset pages.
+ */
+export const getRoutedViewMoreHref =
+  (entityType: string) =>
+  (fqn: string): string | undefined =>
+    entityUtilClassBase.hasEntityLink(entityType)
+      ? entityUtilClassBase.getEntityLink(entityType, fqn)
+      : undefined;
