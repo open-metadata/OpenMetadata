@@ -25,7 +25,7 @@ import {
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, lowerCase } from 'lodash';
-import { ReactNode, useMemo } from 'react';
+import { Fragment, ReactNode, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CONTRACT_CARD_HEADER_CONTAINER_CLASS,
@@ -42,11 +42,20 @@ import {
   SlaValidation,
 } from '../../../generated/entity/datacontract/dataContractResult';
 import { getContractStatusType } from '../../../utils/DataContract/DataContractUtils';
+import {
+  ContractDiffStatus,
+  ContractListDiffEntry,
+  diffContractList,
+  splitTaggedSentence,
+} from '../../../utils/DataContract/DataContractVersionUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import Fqn from '../../../utils/Fqn';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
+import { DIFF_TEXT_CLASS } from '../../data-contract/ContractDiffText/ContractDiffText.constants';
 
 const SLA_ICON_SIZE = 16;
 
@@ -67,21 +76,32 @@ const REFRESH_SOURCE_LABEL: Record<RefreshedAtSource, string> = {
   [RefreshedAtSource.LifeCycle]: 'label.life-cycle',
 };
 
+interface SlaEntry {
+  key: string;
+  i18nKey: string;
+  values: { label: string; data: string };
+}
+
 const ContractSLA: React.FC<{
   contract: DataContract;
   latestContractResults?: DataContractResult;
   contractStatus?: string;
-}> = ({ contract, latestContractResults, contractStatus }) => {
+  /**
+   * The SLA of the version this one is compared with (`{}` when it had none). Set only on the
+   * version page; it marks what changed between the two.
+   */
+  previousSla?: DataContract['sla'];
+}> = ({ contract, latestContractResults, contractStatus, previousSla }) => {
   const { t, i18n } = useTranslation();
   const { data: tableData } = useGenericContext();
   const slaValidation = latestContractResults?.slaValidation;
 
   const tableColumnNameMap = useMemo(() => {
-    const columns = (tableData as Table).columns;
+    const columns = (tableData as Table | undefined)?.columns;
     if (!isEmpty(columns)) {
       const tableColumnNamesObject = new Map<string, string>();
 
-      columns.forEach((item) =>
+      columns?.forEach((item) =>
         tableColumnNamesObject.set(
           item.fullyQualifiedName ?? '',
           getEntityName(item)
@@ -94,109 +114,150 @@ const ContractSLA: React.FC<{
     return null;
   }, [tableData]);
 
+  const getSlaEntries = useCallback(
+    (sla?: DataContract['sla']): SlaEntry[] => {
+      const entries: SlaEntry[] = [];
+
+      const frequency = sla?.refreshFrequency;
+      if (frequency) {
+        const { interval, unit } = frequency;
+        const minuteLabel =
+          interval === 1 ? 'label.minute-lowercase' : 'label.minute-plural';
+        const description =
+          unit === RefreshFrequencyUnit.Minute
+            ? `${new Intl.NumberFormat(i18n.language).format(interval)} ${t(
+                minuteLabel
+              )}`
+            : `${interval} ${lowerCase(unit)}`;
+        entries.push({
+          key: DATA_CONTRACT_SLA.REFRESH_FREQUENCY,
+          i18nKey: 'message.freshness-sla-description',
+          values: { label: t('label.freshness'), data: description },
+        });
+      }
+
+      if (sla?.availabilityTime) {
+        entries.push({
+          key: DATA_CONTRACT_SLA.TIME_AVAILABILITY,
+          i18nKey: 'message.completeness-sla-description',
+          values: {
+            label: t('label.completeness'),
+            data: `${sla.availabilityTime}`,
+          },
+        });
+      }
+
+      if (sla?.maxLatency) {
+        entries.push({
+          key: DATA_CONTRACT_SLA.MAX_LATENCY,
+          i18nKey: 'message.latency-sla-description',
+          values: {
+            label: t('label.latency'),
+            data: `${sla.maxLatency.value} ${lowerCase(sla.maxLatency.unit)}`,
+          },
+        });
+      }
+
+      if (sla?.retention) {
+        entries.push({
+          key: DATA_CONTRACT_SLA.RETENTION,
+          i18nKey: 'message.retention-sla-description',
+          values: {
+            label: t('label.retention'),
+            data: `${sla.retention.period} ${lowerCase(sla.retention.unit)}`,
+          },
+        });
+      }
+
+      if (sla?.columnName) {
+        // The version page has no table data to resolve the column's display name from.
+        entries.push({
+          key: DATA_CONTRACT_SLA.COLUMN_NAME,
+          i18nKey: 'message.column-name-sla-description',
+          values: {
+            label: t('label.column'),
+            data:
+              tableColumnNameMap?.get(sla.columnName) ??
+              Fqn.split(sla.columnName).at(-1) ??
+              sla.columnName,
+          },
+        });
+      }
+
+      return entries;
+    },
+    [i18n.language, t, tableColumnNameMap]
+  );
+
+  const renderChangedSentence = useCallback(
+    (item: SlaEntry, status: ContractDiffStatus, previous?: SlaEntry) => {
+      const parts = splitTaggedSentence(t(item.i18nKey, item.values)).map(
+        ({ text, bold, start }) => {
+          const content =
+            previous && text === item.values.data ? (
+              <ContractDiffText
+                previousValue={previous.values.data}
+                value={text}
+              />
+            ) : (
+              text
+            );
+
+          return bold ? (
+            <strong
+              className={status === 'unchanged' ? 'tw:text-primary' : undefined}
+              key={start}>
+              {content}
+            </strong>
+          ) : (
+            <Fragment key={start}>{content}</Fragment>
+          );
+        }
+      );
+
+      return status === 'unchanged' ? (
+        parts
+      ) : (
+        <span
+          className={DIFF_TEXT_CLASS[status]}
+          data-testid={`diff-${status}`}>
+          {parts}
+        </span>
+      );
+    },
+    [t]
+  );
+
   const renderSLAData = useMemo(() => {
-    if (isEmpty(contract.sla)) {
-      return [];
-    }
+    const currentEntries = getSlaEntries(contract.sla);
+    const entries: ContractListDiffEntry<SlaEntry>[] =
+      previousSla === undefined
+        ? currentEntries.map((item) => ({ item, status: 'unchanged' }))
+        : diffContractList(
+            getSlaEntries(previousSla),
+            currentEntries,
+            (entry) => entry.key
+          );
 
-    const slaList = [];
+    return entries.map(({ item, previous, status }) => {
+      const isUnchanged =
+        status === 'unchanged' &&
+        (previous === undefined || previous.values.data === item.values.data);
 
-    const frequency = contract.sla?.refreshFrequency;
-    if (frequency) {
-      const { interval, unit } = frequency;
-      const minuteLabel =
-        interval === 1 ? 'label.minute-lowercase' : 'label.minute-plural';
-      const description =
-        unit === RefreshFrequencyUnit.Minute
-          ? `${new Intl.NumberFormat(i18n.language).format(interval)} ${t(
-              minuteLabel
-            )}`
-          : `${interval} ${lowerCase(unit)}`;
-      slaList.push({
-        key: DATA_CONTRACT_SLA.REFRESH_FREQUENCY,
-        label: (
+      return {
+        key: item.key,
+        label: isUnchanged ? (
           <Transi18next
-            i18nKey="message.freshness-sla-description"
+            i18nKey={item.i18nKey}
             renderElement={<strong className="tw:text-primary" />}
-            values={{
-              label: t('label.freshness'),
-              data: description,
-            }}
+            values={item.values}
           />
+        ) : (
+          renderChangedSentence(item, status, previous)
         ),
-      });
-    }
-
-    if (contract.sla?.availabilityTime) {
-      slaList.push({
-        key: DATA_CONTRACT_SLA.TIME_AVAILABILITY,
-        label: (
-          <Transi18next
-            i18nKey="message.completeness-sla-description"
-            renderElement={<strong className="tw:text-primary" />}
-            values={{
-              label: t('label.completeness'),
-              data: `${contract.sla?.availabilityTime}`,
-            }}
-          />
-        ),
-      });
-    }
-
-    if (contract.sla?.maxLatency) {
-      slaList.push({
-        key: DATA_CONTRACT_SLA.MAX_LATENCY,
-        label: (
-          <Transi18next
-            i18nKey="message.latency-sla-description"
-            renderElement={<strong className="tw:text-primary" />}
-            values={{
-              label: t('label.latency'),
-              data: `${contract.sla?.maxLatency?.value} ${lowerCase(
-                contract.sla?.maxLatency?.unit
-              )}`,
-            }}
-          />
-        ),
-      });
-    }
-
-    if (contract.sla?.retention) {
-      slaList.push({
-        key: DATA_CONTRACT_SLA.RETENTION,
-        label: (
-          <Transi18next
-            i18nKey="message.retention-sla-description"
-            renderElement={<strong className="tw:text-primary" />}
-            values={{
-              label: t('label.retention'),
-              data: `${contract.sla?.retention?.period} ${lowerCase(
-                contract.sla?.retention?.unit
-              )}`,
-            }}
-          />
-        ),
-      });
-    }
-
-    if (contract.sla?.columnName) {
-      slaList.push({
-        key: DATA_CONTRACT_SLA.COLUMN_NAME,
-        label: (
-          <Transi18next
-            i18nKey="message.column-name-sla-description"
-            renderElement={<strong className="tw:text-primary" />}
-            values={{
-              label: t('label.column'),
-              data: tableColumnNameMap?.get(contract.sla?.columnName ?? ''),
-            }}
-          />
-        ),
-      });
-    }
-
-    return slaList;
-  }, [contract.sla, i18n.language, t, tableColumnNameMap]);
+      };
+    });
+  }, [contract.sla, previousSla, getSlaEntries, renderChangedSentence]);
 
   const renderOutcomeIcon = (key: string): ReactNode => {
     const outcomeOf = SLA_CHECK_OUTCOME[key];

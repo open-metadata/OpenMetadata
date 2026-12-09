@@ -150,8 +150,33 @@ export const getUpdatedContractDetails = (
   ]);
 };
 
+export const getContractYamlContent = (contract: DataContract) =>
+  dump(getUpdatedContractDetails(contract, contract));
+
+// `name` first, so every schema column still opens with `- name:` for the diff's hunk headers.
+const compareContractKeys = (a: string, b: string) => {
+  if (a === b) {
+    return 0;
+  }
+  if (a === 'name') {
+    return -1;
+  }
+  if (b === 'name') {
+    return 1;
+  }
+
+  return a.localeCompare(b);
+};
+
+// Stored versions do not keep a stable key order, so the version diff sorts keys to compare
+// like with like instead of reporting reordered blocks as removed and re-added.
+export const getContractDiffYamlContent = (contract: DataContract) =>
+  dump(getUpdatedContractDetails(contract, contract), {
+    sortKeys: compareContractKeys,
+  });
+
 export const downloadContractYamlFile = (contract: DataContract) => {
-  const data = dump(getUpdatedContractDetails(contract, contract));
+  const data = getContractYamlContent(contract);
   const element = document.createElement('a');
   const file = new Blob([data], { type: 'text/plain' });
   element.textContent = 'download-file';

@@ -29,8 +29,14 @@ import {
   RowFilter,
 } from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
+import {
+  diffContractList,
+  diffNestedContractList,
+  splitContractClassification,
+} from '../../../utils/DataContract/DataContractVersionUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
 
 const renderRowFilterValues = (filter: RowFilter) =>
   filter.values?.map((item, index) => (
@@ -41,16 +47,21 @@ const renderRowFilterValues = (filter: RowFilter) =>
 
 const ContractSecurityCard: React.FC<{
   security?: ContractSecurity;
-}> = ({ security }) => {
+  /**
+   * The security of the version this one is compared with (`{}` when it had none). Set only on
+   * the version page; it marks what changed between the two.
+   */
+  previousSecurity?: ContractSecurity;
+}> = ({ security, previousSecurity }) => {
   const { t } = useTranslation();
   const { data: tableData } = useGenericContext();
 
   const tableColumnNameMap = useMemo(() => {
-    const columns = (tableData as Table).columns;
+    const columns = (tableData as Table | undefined)?.columns;
     if (!isEmpty(columns)) {
       const tableColumnNamesObject = new Map<string, string>();
 
-      columns.forEach((item) =>
+      columns?.forEach((item) =>
         tableColumnNamesObject.set(
           item.fullyQualifiedName ?? '',
           getEntityName(item)
@@ -63,9 +74,37 @@ const ContractSecurityCard: React.FC<{
     return null;
   }, [tableData]);
 
+  const isDiffView = previousSecurity !== undefined;
+
+  const classificationEntries = useMemo(
+    () =>
+      diffContractList(
+        splitContractClassification(
+          isDiffView
+            ? previousSecurity?.dataClassification
+            : security?.dataClassification
+        ),
+        splitContractClassification(security?.dataClassification),
+        (item) => item
+      ),
+    [isDiffView, previousSecurity, security?.dataClassification]
+  );
+
+  const policyEntries = useMemo(
+    () =>
+      diffContractList(
+        isDiffView ? previousSecurity?.policies : security?.policies,
+        security?.policies,
+        (policy) => policy.accessPolicy ?? ''
+      ),
+    [isDiffView, previousSecurity, security?.policies]
+  );
+
   const renderSecurityPolicies = useMemo(() => {
-    return security?.policies?.map((policy, index) => (
-      <Card className="contract-security-policy-card tw:mb-5 tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums">
+    return policyEntries.map(({ item: policy, previous, status }, index) => (
+      <Card
+        className="contract-security-policy-card tw:mb-5 tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums"
+        key={policy.accessPolicy ?? index}>
         <div
           className={classNames(
             'tw:-mb-px tw:flex tw:min-h-12 tw:items-center tw:border-b',
@@ -83,7 +122,10 @@ const ContractSecurityCard: React.FC<{
               data-testid={`contract-security-access-policy-${index}`}
               size="text-sm"
               weight="medium">
-              {policy.accessPolicy || NO_DATA_PLACEHOLDER}
+              <ContractDiffText
+                status={status}
+                value={policy.accessPolicy || NO_DATA_PLACEHOLDER}
+              />
             </Typography>
           </div>
         </div>
@@ -98,7 +140,12 @@ const ContractSecurityCard: React.FC<{
 
             {isEmpty(policy.identities)
               ? NO_DATA_PLACEHOLDER
-              : policy.identities?.map((identity) => (
+              : diffNestedContractList(
+                  policy.identities,
+                  previous?.identities,
+                  status,
+                  (identity) => identity
+                ).map(({ item: identity, status: identityStatus }) => (
                   <Badge
                     bordered={false}
                     className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
@@ -107,7 +154,10 @@ const ContractSecurityCard: React.FC<{
                     key={identity}
                     size="sm"
                     type="color">
-                    {identity}
+                    <ContractDiffText
+                      status={identityStatus}
+                      value={identity}
+                    />
                   </Badge>
                 ))}
           </div>
@@ -124,32 +174,63 @@ const ContractSecurityCard: React.FC<{
                   {t('label.row-filter-plural')}
                 </Typography>
 
-                {policy.rowFilters?.map((filter, filterIndex) => {
-                  return (
-                    <Badge
-                      bordered={false}
-                      className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
-                      color="gray"
-                      data-testid={`contract-security-rowFilter-${index}-${filterIndex}`}
-                      key={filter.columnName}
-                      size="sm"
-                      type="color">
-                      {`${
-                        tableColumnNameMap?.get(filter.columnName ?? '') ??
-                        filter.columnName ??
-                        NO_DATA_PLACEHOLDER
-                      } = `}
-                      {renderRowFilterValues(filter)}
-                    </Badge>
-                  );
-                })}
+                {diffNestedContractList(
+                  policy.rowFilters,
+                  previous?.rowFilters,
+                  status,
+                  (filter) => filter.columnName ?? ''
+                ).map(
+                  (
+                    {
+                      item: filter,
+                      previous: previousFilter,
+                      status: filterStatus,
+                    },
+                    filterIndex
+                  ) => {
+                    const columnLabel = `${
+                      tableColumnNameMap?.get(filter.columnName ?? '') ??
+                      filter.columnName ??
+                      NO_DATA_PLACEHOLDER
+                    } = `;
+
+                    return (
+                      <Badge
+                        bordered={false}
+                        className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
+                        color="gray"
+                        data-testid={`contract-security-rowFilter-${index}-${filterIndex}`}
+                        key={filter.columnName}
+                        size="sm"
+                        type="color">
+                        {isDiffView ? (
+                          <ContractDiffText
+                            previousValue={
+                              previousFilter &&
+                              `${columnLabel}${previousFilter.values?.join(
+                                ', '
+                              )}`
+                            }
+                            status={filterStatus}
+                            value={`${columnLabel}${filter.values?.join(', ')}`}
+                          />
+                        ) : (
+                          <>
+                            {columnLabel}
+                            {renderRowFilterValues(filter)}
+                          </>
+                        )}
+                      </Badge>
+                    );
+                  }
+                )}
               </div>
             </>
           )}
         </div>
       </Card>
     ));
-  }, [security?.policies]);
+  }, [policyEntries, isDiffView, tableColumnNameMap, t]);
 
   return (
     <Grid
@@ -166,9 +247,9 @@ const ContractSecurityCard: React.FC<{
             {t('label.classification')}
           </Typography>
 
-          {isEmpty(security?.dataClassification)
+          {isEmpty(classificationEntries)
             ? NO_DATA_PLACEHOLDER
-            : security?.dataClassification?.split(',').map((item) => (
+            : classificationEntries.map(({ item, status }) => (
                 <Badge
                   bordered={false}
                   className="tw:mr-2 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
@@ -177,13 +258,13 @@ const ContractSecurityCard: React.FC<{
                   key={item}
                   size="sm"
                   type="color">
-                  {item}
+                  <ContractDiffText status={status} value={item} />
                 </Badge>
               ))}
         </Card>
       </Grid.Item>
 
-      {!isEmpty(security?.policies) && (
+      {!isEmpty(policyEntries) && (
         <Grid.Item
           className="layout-column"
           data-testid="contract-security-policy-container"

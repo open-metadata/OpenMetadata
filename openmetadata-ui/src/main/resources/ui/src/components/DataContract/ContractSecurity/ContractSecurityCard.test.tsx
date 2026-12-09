@@ -348,14 +348,14 @@ describe('ContractSecurityCard', () => {
     expect(screen.getByText(/table.customer_id =/)).toBeInTheDocument();
   });
 
-  it('should throw error when table data is undefined', () => {
+  it('should show raw column names when there is no table data', () => {
     (useGenericContext as jest.Mock).mockReturnValue({
       data: undefined,
     });
 
-    expect(() => {
-      render(<ContractSecurityCard security={mockSecurityWithPolicies} />);
-    }).toThrow("Cannot read properties of undefined (reading 'columns')");
+    render(<ContractSecurityCard security={mockSecurityWithPolicies} />);
+
+    expect(screen.getByText(/table.customer_id =/)).toBeInTheDocument();
   });
 
   it('should apply correct CSS classes', () => {

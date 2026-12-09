@@ -543,6 +543,50 @@ describe('ContractDetail', () => {
       ).toBeGreaterThan(0);
     });
 
+    it('links to the version history of the contract version shown', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            fullyQualifiedName: 'svc.db.schema.orders.dataContract_Test',
+            version: 0.3,
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(screen.getByTestId('view-version-history')).toHaveAttribute(
+        'href',
+        '/dataContract/svc.db.schema.orders.dataContract_Test/versions/0.3'
+      );
+    });
+
+    it('has no version history link for a contract inherited from a data product', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            fullyQualifiedName: 'domain.product.dataContract_Test',
+            inherited: true,
+            version: 0.3,
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(
+        screen.queryByTestId('view-version-history')
+      ).not.toBeInTheDocument();
+    });
+
     it('should display contract actions', () => {
       const { getByTestId } = render(
         <ContractDetail
