@@ -27,7 +27,7 @@ import {
 import './block-menu.less';
 
 const ACTION_CLASS = classNames(
-  'action tw:flex tw:cursor-pointer tw:items-center tw:gap-2 tw:border-none tw:bg-transparent tw:px-3 tw:py-1',
+  'action tw:flex tw:cursor-pointer tw:text-primary tw:items-center tw:gap-2 tw:border-none tw:bg-transparent tw:px-3 tw:py-1',
   'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:bg-tertiary tw:disabled:cursor-not-allowed'
 );
 
