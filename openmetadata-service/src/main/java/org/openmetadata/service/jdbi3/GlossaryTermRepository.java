@@ -1225,6 +1225,26 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     propertyGuard.checkEdit(original, JsonUtils.deepCopy(updated, GlossaryTerm.class));
   }
 
+  @Override
+  protected void validateBeforeRestore(GlossaryTerm original, GlossaryTerm updated) {
+    GlossaryTerm stored = JsonUtils.deepCopy(original, GlossaryTerm.class);
+    GlossaryTerm put = JsonUtils.deepCopy(updated, GlossaryTerm.class);
+    boolean byBot = isBotUser(updated.getUpdatedBy());
+    put.setPropertyDefinitions(
+        new ArrayList<>(
+            GlossaryTermPropertyPermissions.afterPut(
+                stored.getPropertyDefinitions(), put.getPropertyDefinitions(), byBot)));
+    put.setPropertyValues(
+        GlossaryTermPropertyPermissions.valuesAfterPut(
+            stored.getPropertyValues(), put.getPropertyValues(), byBot));
+    propertyGuard.checkEdit(stored, put);
+  }
+
+  private static boolean isBotUser(String userName) {
+    User user = Entity.getEntityByName(Entity.USER, userName, "", Include.NON_DELETED);
+    return Boolean.TRUE.equals(user.getIsBot());
+  }
+
   /**
    * A term's reads leave out the reference values its caller may not view, in its values and in
    * the changes its change descriptions record, so the patch of such a caller runs on the term
