@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +21,7 @@ import {
   PLAYER_CONTAINER_CLASS,
   PLAYER_IFRAME_CLASS,
   PLAYER_LOADING_CLASS,
-  PLAYER_WRAPPER_CLASS,
+  PLAYER_PADDING_CLASS,
 } from './ResourcePlayer.constants';
 
 interface StorylaneTourProps {
@@ -59,14 +59,14 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
   }
 
   return (
-    <div
+    <Box
+      align="center"
       className={classNames(
         'storylane-tour-wrapper',
-        fill
-          ? 'storylane-tour-wrapper--fill tw:flex tw:items-center tw:justify-center'
-          : PLAYER_WRAPPER_CLASS,
+        fill ? 'storylane-tour-wrapper--fill' : PLAYER_PADDING_CLASS,
         className
-      )}>
+      )}
+      justify="center">
       <div
         className={classNames(
           'storylane-tour-container',
@@ -89,6 +89,6 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
           onLoad={handleLoad}
         />
       </div>
-    </div>
+    </Box>
   );
 };

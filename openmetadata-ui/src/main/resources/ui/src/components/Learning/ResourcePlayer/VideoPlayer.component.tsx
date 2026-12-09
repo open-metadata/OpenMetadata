@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
@@ -21,7 +21,7 @@ import {
   PLAYER_CONTAINER_CLASS,
   PLAYER_IFRAME_CLASS,
   PLAYER_LOADING_CLASS,
-  PLAYER_WRAPPER_CLASS,
+  PLAYER_PADDING_CLASS,
 } from './ResourcePlayer.constants';
 
 interface VideoPlayerProps {
@@ -118,7 +118,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   }
 
   return (
-    <div className={`video-player-wrapper ${PLAYER_WRAPPER_CLASS}`}>
+    <Box
+      align="center"
+      className={`video-player-wrapper ${PLAYER_PADDING_CLASS}`}
+      justify="center">
       <div className={`video-player-container ${PLAYER_CONTAINER_CLASS}`}>
         {isLoading && (
           <div className={`video-player-loading ${PLAYER_LOADING_CLASS}`}>
@@ -137,6 +140,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
           onLoad={handleLoad}
         />
       </div>
-    </div>
+    </Box>
   );
 };
