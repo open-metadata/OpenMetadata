@@ -56,8 +56,8 @@ public class PatchEntityTool implements McpTool {
   // patch would skip. Derived by auditing every @PATCH endpoint under openmetadata-service for a
   // body that is not a bare patchInternal() delegation - re-run that audit before adding an entry
   // here or dropping one. What each entry protects:
-  //   aiApplication        EditLineage on each knowledge base a patch adds, as the server draws
-  //                        lineage from it
+  //   aiApplication        EditLineage on the application for any knowledge base change and on
+  //                        each knowledge base a patch adds, as the server draws lineage from it
   //   announcement         authorizeAdminOrBot on system announcements (no entityLink)
   //   app                  system-app guard, scheduler teardown/reinstall
   //   contextFile          Private/Shared visibility, owner-only restriction of sharing

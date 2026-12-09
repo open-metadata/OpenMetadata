@@ -317,7 +317,7 @@ public class AIApplicationKnowledgeBaseLineageIT {
     assertEquals(Map.of(), edgeSources(application));
   }
 
-  /** PATCH skips schema validation, so the repository refuses a knowledge base with no type. */
+  /** PATCH skips schema validation, so an added knowledge base with no type is refused. */
   @Test
   void aKnowledgeBaseWithoutATypeIsRefused(TestNamespace ns) {
     Table policies = table(ns, schema(ns), "policies");
@@ -375,10 +375,11 @@ public class AIApplicationKnowledgeBaseLineageIT {
     assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
   }
 
-  /** Only an entry a write adds must be complete, so one stored earlier blocks no other edit. */
+  /** Only an entry a write adds must be complete, so one stored earlier blocks no other change. */
   @Test
   @SuppressWarnings("unchecked")
-  void anIncompleteKnowledgeBaseStoredEarlierLeavesTheApplicationEditable(TestNamespace ns) {
+  void anIncompleteKnowledgeBaseStoredEarlierBlocksNoOtherChange(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
     AIApplication application = application(ns, "assistant");
     EntityRepository<AIApplication> repository =
         (EntityRepository<AIApplication>) Entity.getEntityRepository(Entity.AI_APPLICATION);
@@ -389,13 +390,14 @@ public class AIApplicationKnowledgeBaseLineageIT {
     EntityRepository.invalidateCacheForEntity(
         Entity.AI_APPLICATION, application.getId(), application.getFullyQualifiedName());
 
-    AIApplication fetched =
-        SdkClients.adminClient().aiApplications().get(application.getId().toString());
-    fetched.setDescription("edited around an incomplete knowledge base");
-    AIApplication updated =
-        SdkClients.adminClient().aiApplications().update(application.getId(), fetched);
+    patch(
+        SdkClients.adminClient(),
+        "/v1/aiApplications/" + application.getId(),
+        "[{\"op\":\"add\",\"path\":\"/knowledgeBases/-\",\"value\":{\"id\":\""
+            + policies.getId()
+            + "\",\"type\":\"table\"}}]");
 
-    assertEquals("edited around an incomplete knowledge base", updated.getDescription());
+    assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
   }
 
   private static void patch(OpenMetadataClient client, String path, String patch) {

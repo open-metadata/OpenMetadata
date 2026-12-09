@@ -32,6 +32,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityDAO;
@@ -145,6 +146,13 @@ public final class KnowledgeBaseLineageSync {
             .withLineageDetails(new LineageDetails().withSource(SOURCE));
     try {
       lineageRepository.addLineage(new AddLineage().withEdge(edge), application.getUpdatedBy());
+    } catch (EntityNotFoundException exception) {
+      // Every save retries it while the reference stays listed, so no stack trace each time.
+      LOG.warn(
+          "Knowledge base {} {} of AI application {} does not exist, so it gets no lineage edge",
+          knowledgeBase.getType(),
+          knowledgeBase.getId(),
+          application.getId());
     } catch (RuntimeException exception) {
       LOG.warn(
           "Could not add the lineage edge from {} {} to AI application {}",

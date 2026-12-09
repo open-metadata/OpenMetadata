@@ -569,7 +569,7 @@ public class AIApplicationResource extends EntityResource<AIApplication, AIAppli
     return restoreEntity(uriInfo, securityContext, restore.getId());
   }
 
-  /** Covers create, PUT and every item of a bulk PUT. */
+  /** Covers create and PUT. */
   @Override
   protected void authorizeCreateOrUpdate(
       SecurityContext securityContext, AIApplication application, AIApplication stored) {
