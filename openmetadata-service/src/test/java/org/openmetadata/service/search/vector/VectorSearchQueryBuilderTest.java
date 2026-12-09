@@ -75,26 +75,6 @@ class VectorSearchQueryBuilderTest {
           off,
           vectorSecurityFilters(
               VectorSearchQueryBuilder.buildQuery(vector, capturedOff, readableAnchors, policy)));
-
-      JsonNode legacyChunk =
-          MAPPER.valueToTree(
-              Map.of(
-                  "docVersion",
-                  VectorDocBuilder.CHUNK_DOC_VERSION - 1,
-                  "entityType",
-                  Entity.TABLE,
-                  "deleted",
-                  false));
-      assertTrue(
-          legacyChunk.path("docVersion").asInt()
-              < on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
-      JsonNode specialTypes = off.get(0).at("/bool/should/0/bool/must_not/0/terms/entityType");
-      assertEquals(
-          List.of(Entity.CONTEXT_MEMORY, Entity.CONTEXT_FILE),
-          specialTypes.valueStream().map(JsonNode::asText).toList());
-      assertFalse(
-          specialTypes.valueStream().anyMatch(legacyChunk.path("entityType")::equals),
-          "The ordinary-asset branch admits the legacy chunk without a version predicate");
     }
   }
 

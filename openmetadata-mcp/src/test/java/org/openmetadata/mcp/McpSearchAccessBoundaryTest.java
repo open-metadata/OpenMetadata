@@ -34,6 +34,12 @@ class McpSearchAccessBoundaryTest {
     Path classesDir = Path.of("target/classes");
     JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
 
+    Map<String, Integer> explicitOffReads =
+        SearchAccessBoundaryRules.countSearchDecisionOffReads(classes);
+    assertTrue(
+        explicitOffReads.isEmpty(),
+        "MCP must not select SearchAccessDecision.NOT_ENFORCED: " + explicitOffReads);
+
     Map<String, Integer> rawDeps =
         SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
     assertTrue(

@@ -122,6 +122,22 @@ class SearchClientAccessBoundaryTest {
     Path classesDir = Path.of("target/classes");
     JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
 
+    List<String> decisionExceedances =
+        SearchAccessBoundaryRules.findCountExceedances(
+            SearchAccessBoundaryRules.countSearchDecisionOffReads(classes),
+            Map.of(
+                SearchAccessDecision.class.getName() + ".capture()",
+                1,
+                // javac collects the enum constants here for values().
+                SearchAccessDecision.class.getName() + ".$values()",
+                1,
+                "org.openmetadata.service.search.vector.VectorSearchParameters.skipsSearchPolicy()",
+                1));
+    assertTrue(
+        decisionExceedances.isEmpty(),
+        "New references to SearchAccessDecision.NOT_ENFORCED require review: "
+            + decisionExceedances);
+
     Map<String, Integer> rawDeps =
         SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
     List<String> rawDepExceedances =
@@ -176,6 +192,11 @@ class SearchClientAccessBoundaryTest {
   void bytecodeRulesCatchCompiledBypassesAndAllowScopedReads() throws IOException {
     JavaClasses bypassClasses = new ClassFileImporter().importClasses(SampleBypassFixture.class);
     JavaClasses scopedClasses = new ClassFileImporter().importClasses(SampleScopedFixture.class);
+
+    assertEquals(
+        Map.of(SampleBypassFixture.class.getName() + ".hardcodedSearchDecision()", 1),
+        SearchAccessBoundaryRules.countSearchDecisionOffReads(bypassClasses));
+    assertTrue(SearchAccessBoundaryRules.countSearchDecisionOffReads(scopedClasses).isEmpty());
 
     Map<String, Integer> bypassEscapes =
         SearchAccessBoundaryRules.countLowLevelEscapeCalls(bypassClasses);
@@ -312,6 +333,10 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleBypassFixture {
+    SearchAccessDecision hardcodedSearchDecision() {
+      return SearchAccessDecision.NOT_ENFORCED;
+    }
+
     void nullAcrossBranch(OpenSearchClient client, SearchRequest request, boolean debug)
         throws IOException {
       AccessScope scope = null;
@@ -347,6 +372,10 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleScopedFixture {
+    SearchAccessDecision capturedSearchDecision() {
+      return SearchAccessDecision.capture();
+    }
+
     void validScopedCalls(
         SearchClient client,
         SearchGateway gateway,

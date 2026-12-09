@@ -15,6 +15,7 @@ package org.openmetadata.service.search;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -118,6 +119,21 @@ public final class SearchAccessBoundaryRules {
     return new ClassFileImporter()
         .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
         .importPath(classesDir);
+  }
+
+  /** Counts reads of the explicit off decision per originating method. */
+  public static Map<String, Integer> countSearchDecisionOffReads(JavaClasses classes) {
+    Map<String, Integer> counts = new TreeMap<>();
+    for (JavaClass javaClass : classes) {
+      for (JavaFieldAccess access : javaClass.getFieldAccessesFromSelf()) {
+        if (access.getAccessType() == JavaFieldAccess.AccessType.GET
+            && access.getTargetOwner().isEquivalentTo(SearchAccessDecision.class)
+            && access.getName().equals("NOT_ENFORCED")) {
+          counts.merge(access.getOrigin().getFullName(), 1, Integer::sum);
+        }
+      }
+    }
+    return counts;
   }
 
   /**

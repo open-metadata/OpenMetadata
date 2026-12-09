@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -178,6 +179,15 @@ public interface VectorIndexService {
   /** Ranked chunks of one parent, propagating embedding and search failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
+
+  /** Ranked passages under the Search decision captured by the server caller. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId,
+      String query,
+      int k,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException;
 
   /**
    * Begins a staged recreate of the chunk index for a full-recreate run and returns the staged
