@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { getAllIngestionPipelines } from './ingestionPipelineAPI';
 import APIClient from './index';
+import { getAllIngestionPipelines } from './ingestionPipelineAPI';
 
 jest.mock('./index', () => ({
   __esModule: true,
