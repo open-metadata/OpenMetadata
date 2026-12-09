@@ -3,6 +3,7 @@ package org.openmetadata.mcp.server.auth.handlers;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.oauth2.sdk.id.State;
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier;
+import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
@@ -33,6 +34,7 @@ import org.openmetadata.service.jdbi3.oauth.OAuthRecords.McpPendingAuthRequest;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler.McpTokenVerification;
 import org.openmetadata.service.security.OidcIdentityResolver.ResolvedOidcIdentity;
+import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.SignInFailure;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.util.UserUtil;
@@ -97,7 +99,31 @@ public class McpCallbackServlet extends HttpServlet {
     return userSSOProvider.getSsoHandler(getServletConfig() == null ? null : getServletContext());
   }
 
-  private String resolveBaseUrl() {
+  /**
+   * The pending login's cookie lives on the MCP base URL's host, so an answer on another host is
+   * passed on there to be checked against it. Only a forwarded answer (from /callback) is passed
+   * on, so the relayed copy never is. ADR:2026-10-30-the-mcp-callback-needs-the-state-of-a-pending-login
+   */
+  private boolean isAnsweredOnAnotherHost(
+      HttpServletRequest request, AuthenticationCodeFlowHandler ssoHandler, String pac4jState) {
+    String callbackOrigin = SecurityUtil.originOf(ssoHandler.getClient().getCallbackUrl());
+    String mcpOrigin = SecurityUtil.originOf(resolveBaseUrl());
+    boolean onAnotherHost =
+        callbackOrigin != null && mcpOrigin != null && !callbackOrigin.equalsIgnoreCase(mcpOrigin);
+    return onAnotherHost
+        && request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI) != null
+        && !ssoHandler.hasPendingLoginFor(request, pac4jState);
+  }
+
+  private void relayToMcpHost(HttpServletRequest request, HttpServletResponse response) {
+    String query = (String) request.getAttribute(RequestDispatcher.FORWARD_QUERY_STRING);
+    LOG.info("Passing the MCP sign-in answer on to the MCP base URL's host");
+    response.setStatus(HttpServletResponse.SC_SEE_OTHER);
+    response.setHeader(
+        "Location", UriUtils.withoutTrailingSlash(resolveBaseUrl()) + "/mcp/callback?" + query);
+  }
+
+  protected String resolveBaseUrl() {
     try {
       MCPConfiguration mcpConfig = SecurityConfigurationManager.getCurrentMcpConfig();
       if (mcpConfig != null && mcpConfig.getBaseUrl() != null) {
@@ -212,6 +238,11 @@ public class McpCallbackServlet extends HttpServlet {
                 userSSOProvider.handleSSOErrorCallback(
                     wrappedResponse, pendingRequest.authRequestId(), idpError, errorDescription));
         LOG.info("Relayed IdP OAuth error to MCP client");
+        return;
+      }
+
+      if (isAnsweredOnAnotherHost(request, ssoHandler, pac4jState)) {
+        relayToMcpHost(request, response);
         return;
       }
 

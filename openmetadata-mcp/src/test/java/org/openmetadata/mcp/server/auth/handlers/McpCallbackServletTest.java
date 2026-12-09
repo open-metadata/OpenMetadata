@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.nimbusds.jwt.JWTClaimsSet;
+import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
@@ -407,6 +408,81 @@ class McpCallbackServletTest {
     servlet.doGet(request, response);
 
     verify(provider, never()).handleSSOErrorCallback(any(), any(), any(), any());
+  }
+
+  // ── provider answers on a host other than the MCP base URL (#39880) ──────
+
+  private static final String CROSS_HOST_QUERY = "code=idp-code&state=pac4j-state-abc";
+
+  @Test
+  void doGet_answerOnAnotherHost_isPassedOnToTheMcpHost() throws Exception {
+    AuthenticationCodeFlowHandler ssoHandler = crossHostHandler();
+    HttpServletRequest request = forwardedFromCallback();
+    HttpServletResponse response = mock(HttpServletResponse.class);
+
+    crossHostServlet(ssoHandler).doGet(request, response);
+
+    verify(response).setStatus(HttpServletResponse.SC_SEE_OTHER);
+    verify(response)
+        .setHeader("Location", "http://localhost:9000/mcp/callback?" + CROSS_HOST_QUERY);
+    verify(ssoHandler, never()).handleMcpCallback(any(), any(), any());
+  }
+
+  @Test
+  void doGet_answerAlreadyPassedOn_isCheckedHereAndNotPassedOnAgain() throws Exception {
+    AuthenticationCodeFlowHandler ssoHandler = crossHostHandler();
+    HttpServletRequest request = mockCallbackRequest("pac4j-state-abc", null, null);
+    when(request.getSession(true)).thenReturn(mock(HttpSession.class));
+    HttpServletResponse response = mock(HttpServletResponse.class);
+
+    crossHostServlet(ssoHandler).doGet(request, response);
+
+    verify(ssoHandler).handleMcpCallback(eq(request), any(), any());
+    verify(response, never()).setStatus(HttpServletResponse.SC_SEE_OTHER);
+  }
+
+  @Test
+  void doGet_browserHoldsThePendingLoginHere_isCheckedHere() throws Exception {
+    AuthenticationCodeFlowHandler ssoHandler = crossHostHandler();
+    HttpServletRequest request = forwardedFromCallback();
+    when(ssoHandler.hasPendingLoginFor(request, "pac4j-state-abc")).thenReturn(true);
+    HttpServletResponse response = mock(HttpServletResponse.class);
+
+    crossHostServlet(ssoHandler).doGet(request, response);
+
+    verify(ssoHandler).handleMcpCallback(eq(request), any(), any());
+    verify(response, never()).setStatus(HttpServletResponse.SC_SEE_OTHER);
+  }
+
+  private static AuthenticationCodeFlowHandler crossHostHandler() {
+    AuthenticationCodeFlowHandler ssoHandler =
+        mock(AuthenticationCodeFlowHandler.class, RETURNS_DEEP_STUBS);
+    when(ssoHandler.getClient().getCallbackUrl()).thenReturn("https://om.example.com/callback");
+    return ssoHandler;
+  }
+
+  private static HttpServletRequest forwardedFromCallback() {
+    HttpServletRequest request = mockCallbackRequest("pac4j-state-abc", null, null);
+    when(request.getSession(true)).thenReturn(mock(HttpSession.class));
+    when(request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI)).thenReturn("/callback");
+    when(request.getAttribute(RequestDispatcher.FORWARD_QUERY_STRING)).thenReturn(CROSS_HOST_QUERY);
+    return request;
+  }
+
+  private static McpCallbackServlet crossHostServlet(AuthenticationCodeFlowHandler ssoHandler) {
+    McpPendingAuthRequestRepository pendingRepo = mock(McpPendingAuthRequestRepository.class);
+    when(pendingRepo.findByPac4jState("pac4j-state-abc")).thenReturn(samplePendingRequest());
+    return new McpCallbackServlet(mock(UserSSOOAuthProvider.class), pendingRepo) {
+      @Override
+      protected AuthenticationCodeFlowHandler resolveSsoHandler() {
+        return ssoHandler;
+      }
+
+      @Override
+      protected String resolveBaseUrl() {
+        return "http://localhost:9000/";
+      }
+    };
   }
 
   // ── BufferedServletResponseWrapper.sendRedirect records 302 ──────────────
