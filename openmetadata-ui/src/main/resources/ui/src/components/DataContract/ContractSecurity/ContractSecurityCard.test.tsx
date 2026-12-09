@@ -559,5 +559,54 @@ describe('ContractSecurityCard', () => {
         '1, 2'
       );
     });
+
+    it('strikes through every identity removed from a policy that stays', () => {
+      render(
+        <ContractSecurityCard
+          previousSecurity={{
+            dataClassification: 'PII',
+            policies: [
+              { accessPolicy: 'Read Only', identities: ['analytics-team'] },
+            ],
+          }}
+          security={{
+            dataClassification: 'PII',
+            policies: [{ accessPolicy: 'Read Only', identities: [] }],
+          }}
+        />
+      );
+
+      expect(screen.getByTestId('diff-removed')).toHaveTextContent(
+        'analytics-team'
+      );
+      expect(screen.queryByText(NO_DATA_PLACEHOLDER)).not.toBeInTheDocument();
+    });
+
+    it('marks row filters added to a policy stored without any', () => {
+      render(
+        <ContractSecurityCard
+          previousSecurity={{
+            policies: [{ accessPolicy: 'Read Only', identities: ['team'] }],
+          }}
+          security={{
+            policies: [
+              {
+                accessPolicy: 'Read Only',
+                identities: ['team'],
+                rowFilters: [
+                  { columnName: 'table.customer_id', values: ['7'] },
+                ],
+              },
+            ],
+          }}
+        />
+      );
+
+      expect(
+        within(
+          screen.getByTestId('contract-security-rowFilter-0-0')
+        ).getByTestId('diff-added')
+      ).toHaveTextContent('Customer ID = 7');
+    });
   });
 });
