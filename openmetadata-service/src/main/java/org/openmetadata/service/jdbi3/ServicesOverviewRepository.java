@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -29,8 +30,12 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.ServiceHealth;
 import org.openmetadata.schema.api.services.ServiceSummary;
 import org.openmetadata.schema.api.services.ServicesOverview;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.util.EntityUtil;
 
 /**
@@ -47,7 +52,10 @@ import org.openmetadata.service.util.EntityUtil;
  *   <li><b>Reads keys, then hydrates only the page.</b> Each entity type contributes an index-only
  *       {@code (name, id)} scan; those are merged and sliced, and only the surviving page is
  *       deserialized from {@code json}. The number of rows deserialized is therefore bounded by
- *       {@code limit} regardless of how many services exist.
+ *       {@code limit} regardless of how many services exist, except for a type whose access the
+ *       caller's scope cannot decide in SQL: its candidates, up to {@link
+ *       ServicesOverviewRequest#MAX_WINDOW}, are loaded for the per-row check, and a type with more
+ *       is left out of the response.
  * </ul>
  */
 @Slf4j
@@ -59,14 +67,47 @@ public class ServicesOverviewRepository {
    */
   private static final String SUMMARY_FIELDS = "owners,tags";
 
-  private final ServiceHealthProvider healthProvider;
+  /** The summary's fields (owners, tags) are ViewBasic fields, as on each service's own GET. */
+  public static final List<MetadataOperation> VIEW_OPERATIONS =
+      List.of(MetadataOperation.VIEW_BASIC);
 
-  public ServicesOverviewRepository(ServiceHealthProvider healthProvider) {
+  /**
+   * How many candidates of a type whose rows are checked one by one may be checked. A type with more
+   * is left out of the response: a count over a truncated candidate set would look exact and be
+   * wrong. Equal to {@link ServicesOverviewRequest#MAX_WINDOW} outside tests.
+   */
+  private static volatile int rowCheckWindow = ServicesOverviewRequest.MAX_WINDOW;
+
+  private final ServiceHealthProvider healthProvider;
+  private final ViewPermissionFilter viewPermissionFilter;
+
+  public ServicesOverviewRepository(ServiceHealthProvider healthProvider, Authorizer authorizer) {
     this.healthProvider = healthProvider;
+    this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
   }
 
-  public ServicesOverview getOverview(SecurityContext securityContext, ServicesOverviewRequest r) {
-    Map<String, Map<String, Integer>> byConnector = countsByConnector(securityContext, r);
+  /**
+   * Sets how many candidates a row-checked type may have, so a test can exceed it without thousands
+   * of services. Returns the previous value, for the test to restore.
+   */
+  public static int setRowCheckWindowForTesting(int window) {
+    int previous = rowCheckWindow;
+    rowCheckWindow = window;
+    return previous;
+  }
+
+  /**
+   * The overview of {@code requested}'s service types, each read within the caller's {@code scopes},
+   * which the resource resolved when it decided which types the caller may list.
+   */
+  public ServicesOverview getOverview(
+      SecurityContext securityContext,
+      ServicesOverviewRequest requested,
+      Map<String, CallerScope> scopes) {
+    Map<String, TypeAccess> access = accessByType(securityContext, requested, scopes);
+    ServicesOverviewRequest r = requested.restrictedTo(access.keySet());
+    OverviewCaller caller = new OverviewCaller(securityContext, access);
+    Map<String, Map<String, Integer>> byConnector = countsByConnector(caller, r);
     Map<String, Integer> counts = sumInner(byConnector);
     assertHealthFilterIsSatisfiable(counts, r);
     boolean universeResolvable = isUniverseResolvable(counts, r);
@@ -75,10 +116,10 @@ public class ServicesOverviewRepository {
     // entity type. Deriving them independently ran it twice on every request that asks for health
     // — which the Connections page does on every load.
     Map<String, List<TypedKey>> universeKeys =
-        r.includeHealth() && universeResolvable ? universeKeys(securityContext, r) : Map.of();
+        r.includeHealth() && universeResolvable ? universeKeys(caller, r) : Map.of();
     Map<UUID, ServiceHealth> universeHealth = universeHealth(universeKeys);
     Map<String, Map<String, Integer>> byHealth = countsByHealth(universeKeys, universeHealth);
-    List<TypedKey> keys = listKeys(securityContext, r);
+    List<TypedKey> keys = listKeys(caller, r);
     List<TypedKey> page = slice(keys, r.offset(), r.limit());
     List<ServiceSummary> data = hydrate(page, pageHealth(r, page, universeHealth), r);
     int listTotal = listTotal(counts, byConnector, keys, r);
@@ -95,21 +136,144 @@ public class ServicesOverviewRepository {
   /** A merged-page key. {@code name}/{@code id} mirror the DB's {@code ORDER BY name, id}. */
   record TypedKey(String entityType, String name, UUID id) {}
 
+  private record OverviewCaller(SecurityContext securityContext, Map<String, TypeAccess> access) {
+    TypeAccess of(String entityType) {
+      return access.get(entityType);
+    }
+  }
+
+  /**
+   * The services of one type the caller may read. The caller's compiled scope narrows every query of
+   * the type, as on the type's own list endpoint
+   * (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies). Where SQL
+   * cannot decide every row (e.g. a domain condition on a type with no declared row storage), {@code
+   * readableKeys} holds the rows that passed the per-row check, with each one's connector, and the
+   * type is counted and listed from them.
+   */
+  private record TypeAccess(
+      CallerScope scope, List<TypedKey> readableKeys, Map<UUID, String> serviceTypeById) {
+    static TypeAccess decidedInSql(CallerScope scope) {
+      return new TypeAccess(scope, null, null);
+    }
+
+    boolean isDecidedInSql() {
+      return readableKeys == null;
+    }
+
+    Map<String, Integer> connectorCounts() {
+      Map<String, Integer> counts = new LinkedHashMap<>();
+      serviceTypeById.values().forEach(type -> counts.merge(type, 1, Integer::sum));
+      return counts;
+    }
+
+    /** The readable keys of the listed connectors, or of every connector when none is selected. */
+    List<TypedKey> listedKeys(Set<String> serviceTypes) {
+      return nullOrEmpty(serviceTypes)
+          ? readableKeys
+          : readableKeys.stream()
+              .filter(key -> serviceTypes.contains(serviceTypeById.get(key.id())))
+              .toList();
+    }
+  }
+
+  // ---------------------------------------------------------------- access
+
+  private Map<String, TypeAccess> accessByType(
+      SecurityContext securityContext, ServicesOverviewRequest r, Map<String, CallerScope> scopes) {
+    Map<String, TypeAccess> access = new LinkedHashMap<>();
+    for (String entityType : r.entityTypes()) {
+      typeAccess(securityContext, r, entityType, scopes.get(entityType))
+          .ifPresent(typeAccess -> access.put(entityType, typeAccess));
+    }
+    return access;
+  }
+
+  private Optional<TypeAccess> typeAccess(
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      String entityType,
+      CallerScope scope) {
+    return scope.exact()
+        ? Optional.of(TypeAccess.decidedInSql(scope))
+        : rowCheckedAccess(securityContext, r, entityType, scope);
+  }
+
+  /**
+   * Checks each candidate row as the service's own GET checks it. A type with more candidates than
+   * the row-check window is left out entirely, counts included, rather than counted from part of
+   * its rows.
+   */
+  private Optional<TypeAccess> rowCheckedAccess(
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      String entityType,
+      CallerScope scope) {
+    int window = rowCheckWindow;
+    ListFilter filter = scopedFilter(securityContext, r, entityType, scope);
+    List<TypedKey> candidates = scanKeys(entityType, filter, window + 1, true);
+    Optional<TypeAccess> access = Optional.empty();
+    if (candidates.size() > window) {
+      LOG.warn(
+          "services overview: leaving out {}, whose more than {} candidates are each checked for "
+              + "this caller; narrow the request with q or domain",
+          entityType,
+          window);
+    } else {
+      access = Optional.of(checkedAccess(securityContext, entityType, scope, candidates));
+    }
+    return access;
+  }
+
+  private TypeAccess checkedAccess(
+      SecurityContext securityContext,
+      String entityType,
+      CallerScope scope,
+      List<TypedKey> candidates) {
+    Map<UUID, EntityInterface<?>> readable = readableRows(securityContext, entityType, candidates);
+    Map<UUID, String> serviceTypeById = new HashMap<>();
+    readable.values().forEach(row -> serviceTypeById.put(row.getId(), serviceTypeOf(row)));
+    List<TypedKey> readableKeys =
+        candidates.stream().filter(key -> readable.containsKey(key.id())).toList();
+    return new TypeAccess(scope, readableKeys, serviceTypeById);
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<UUID, EntityInterface<?>> readableRows(
+      SecurityContext securityContext, String entityType, List<TypedKey> candidates) {
+    EntityRepository<EntityInterface<?>> repository =
+        (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
+    Map<UUID, EntityInterface<?>> readable = new HashMap<>();
+    viewPermissionFilter
+        .retainPermittedIds(
+            securityContext,
+            entityType,
+            repository,
+            candidates.stream().map(TypedKey::id).toList(),
+            VIEW_OPERATIONS)
+        .forEach(row -> readable.put(row.getId(), row));
+    return readable;
+  }
+
   // ---------------------------------------------------------------- counts
 
   private Map<String, Map<String, Integer>> countsByConnector(
-      SecurityContext securityContext, ServicesOverviewRequest r) {
+      OverviewCaller caller, ServicesOverviewRequest r) {
     Map<String, Map<String, Integer>> result = new LinkedHashMap<>();
     for (String entityType : r.entityTypes()) {
-      result.put(entityType, connectorCounts(securityContext, r, entityType));
+      TypeAccess access = caller.of(entityType);
+      result.put(
+          entityType,
+          access.isDecidedInSql()
+              ? connectorCounts(caller, r, entityType)
+              : access.connectorCounts());
     }
     return result;
   }
 
   private Map<String, Integer> connectorCounts(
-      SecurityContext securityContext, ServicesOverviewRequest r, String entityType) {
+      OverviewCaller caller, ServicesOverviewRequest r, String entityType) {
     Map<String, Integer> counts = new LinkedHashMap<>();
-    ListFilter filter = countFilter(securityContext, r, entityType);
+    ListFilter filter = countFilter(caller, r, entityType);
     for (EntityDAO.ServiceTypeCount row :
         Entity.getEntityRepository(entityType).getDao().listCountByServiceType(filter)) {
       counts.merge(row.serviceType(), row.count(), Integer::sum);
@@ -218,11 +382,19 @@ public class ServicesOverviewRepository {
    * universe — including the ones with no pipelines, which no pipeline-side query can see.
    */
   private Map<String, List<TypedKey>> universeKeys(
-      SecurityContext securityContext, ServicesOverviewRequest r) {
+      OverviewCaller caller, ServicesOverviewRequest r) {
     Map<String, List<TypedKey>> keys = new LinkedHashMap<>();
     for (String entityType : r.entityTypes()) {
-      ListFilter filter = countFilter(securityContext, r, entityType);
-      keys.put(entityType, scanKeys(entityType, filter, ServicesOverviewRequest.MAX_WINDOW, true));
+      TypeAccess access = caller.of(entityType);
+      keys.put(
+          entityType,
+          access.isDecidedInSql()
+              ? scanKeys(
+                  entityType,
+                  countFilter(caller, r, entityType),
+                  ServicesOverviewRequest.MAX_WINDOW,
+                  true)
+              : access.readableKeys());
     }
     return keys;
   }
@@ -236,11 +408,10 @@ public class ServicesOverviewRepository {
    * universe-wide map: the filter only ever narrows {@code data}, which is scoped to the listed
    * types, so it has no business depending on how large some unrelated service type happens to be.
    */
-  private List<TypedKey> listKeys(SecurityContext securityContext, ServicesOverviewRequest r) {
+  private List<TypedKey> listKeys(OverviewCaller caller, ServicesOverviewRequest r) {
     List<List<TypedKey>> perType = new ArrayList<>();
     for (String entityType : r.listEntityTypes()) {
-      ListFilter filter = listFilter(securityContext, r, entityType);
-      perType.add(scanKeys(entityType, filter, r.keyScanLimit(), r.ascending()));
+      perType.add(readableListKeys(caller, r, entityType));
     }
     Map<UUID, ServiceHealth> health = healthForFilter(r, perType);
     return merge(
@@ -256,6 +427,15 @@ public class ServicesOverviewRepository {
               perType.stream().flatMap(List::stream).map(TypedKey::id).toList());
     }
     return health;
+  }
+
+  /** A type whose rows are checked one by one is listed from the rows already checked. */
+  private List<TypedKey> readableListKeys(
+      OverviewCaller caller, ServicesOverviewRequest r, String entityType) {
+    TypeAccess access = caller.of(entityType);
+    return access.isDecidedInSql()
+        ? scanKeys(entityType, listFilter(caller, r, entityType), r.keyScanLimit(), r.ascending())
+        : access.listedKeys(r.serviceTypes());
   }
 
   private List<TypedKey> scanKeys(
@@ -392,8 +572,16 @@ public class ServicesOverviewRepository {
 
   /** Filters that scope the counted universe. Deliberately excludes the list-only selectors. */
   private ListFilter countFilter(
-      SecurityContext securityContext, ServicesOverviewRequest r, String entityType) {
-    ListFilter filter = new ListFilter(r.include());
+      OverviewCaller caller, ServicesOverviewRequest r, String entityType) {
+    return scopedFilter(caller.securityContext(), r, entityType, caller.of(entityType).scope());
+  }
+
+  private ListFilter scopedFilter(
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      String entityType,
+      CallerScope scope) {
+    ListFilter filter = new ListFilter(r.include()).withAccessScope(scope);
     if (r.excludeProvider() != null) {
       filter.addQueryParam("excludeProvider", r.excludeProvider().value());
     }
@@ -408,8 +596,8 @@ public class ServicesOverviewRepository {
   }
 
   private ListFilter listFilter(
-      SecurityContext securityContext, ServicesOverviewRequest r, String entityType) {
-    ListFilter filter = countFilter(securityContext, r, entityType);
+      OverviewCaller caller, ServicesOverviewRequest r, String entityType) {
+    ListFilter filter = countFilter(caller, r, entityType);
     if (!nullOrEmpty(r.serviceTypes())) {
       filter.addQueryParam("connectorType", String.join(",", r.serviceTypes()));
     }

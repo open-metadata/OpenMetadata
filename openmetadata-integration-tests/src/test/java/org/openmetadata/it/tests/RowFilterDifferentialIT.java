@@ -55,6 +55,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ServicesOverviewRepository;
 import org.openmetadata.service.security.listaccess.ListAccess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -99,10 +100,23 @@ public class RowFilterDifferentialIT {
   private static final Set<String> NOTHING_TO_REFUSE =
       Set.of(Entity.USER + "/" + Scenario.TEAM_OUTSIDER, Entity.USER + "/" + Scenario.NO_OWNER);
 
+  private static final String OVERVIEW_PATH = "/v1/services/overview";
+  private static final int OVERVIEW_PAGE_SIZE = 100;
+  private static final int SMALL_ROW_CHECK_WINDOW = 2;
+
   private static final String ORGANIZATION_POLICY = "OrganizationPolicy";
   private static final String ORGANIZATION_VIEW_RULE = "OrganizationPolicy-ViewAll-Rule";
   private static final String DATA_CONSUMER_POLICY = "DataConsumerPolicy";
   private static final String DATA_CONSUMER_VIEW_RULE = "DataConsumerPolicy-EditRule";
+
+  /** Service types whose rows the fixture creates without a connection, with a service type. */
+  private static final Map<String, String> CONNECTIONLESS_SERVICES =
+      Map.of(
+          Entity.DRIVE_SERVICE, "GoogleDrive",
+          Entity.LLM_SERVICE, "OpenAI",
+          Entity.MCP_SERVICE, "Mcp",
+          Entity.METADATA_SERVICE, "Amundsen",
+          Entity.SECURITY_SERVICE, "Ranger");
 
   private static final Map<String, String> COLLECTIONS =
       Map.ofEntries(
@@ -114,6 +128,11 @@ public class RowFilterDifferentialIT {
           Map.entry(Entity.STORAGE_SERVICE, "/v1/services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "/v1/services/searchServices"),
           Map.entry(Entity.API_SERVICE, "/v1/services/apiServices"),
+          Map.entry(Entity.DRIVE_SERVICE, "/v1/services/driveServices"),
+          Map.entry(Entity.LLM_SERVICE, "/v1/services/llmServices"),
+          Map.entry(Entity.MCP_SERVICE, "/v1/services/mcpServices"),
+          Map.entry(Entity.METADATA_SERVICE, "/v1/services/metadataServices"),
+          Map.entry(Entity.SECURITY_SERVICE, "/v1/services/securityServices"),
           Map.entry(Entity.GLOSSARY, "/v1/glossaries"),
           Map.entry(Entity.CLASSIFICATION, "/v1/classifications"),
           Map.entry(Entity.DATABASE, "/v1/databases"),
@@ -306,6 +325,134 @@ public class RowFilterDifferentialIT {
           assertEquals(0, page.path("data").size());
           assertEquals(0, page.path("paging").path("total").asInt(-1));
         });
+  }
+
+  static Stream<Arguments> overviewCases() {
+    return serviceTypes()
+        .flatMap(type -> Stream.of(Scenario.values()).map(rule -> Arguments.of(type, rule)));
+  }
+
+  static Stream<String> serviceTypes() {
+    return new TreeSet<>(ListAccess.coveredTypes())
+        .stream().filter(Entity.getServiceEntityTypes()::contains);
+  }
+
+  /** The services overview names and counts exactly the services the same caller can open. */
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("overviewCases")
+  void theServicesOverviewShowsExactlyTheServicesItsItemEndpointsRead(String type, Scenario rule)
+      throws Exception {
+    Caller caller = fixture.callers.get(rule);
+    if (rule == Scenario.OWNER_ALLOWED) {
+      withTheOwnerRuleAsTheOnlyViewGrant(() -> compareOverviewWithItemReads(type, caller));
+    } else {
+      compareOverviewWithItemReads(type, caller);
+    }
+  }
+
+  /**
+   * A type whose rows are checked one by one, with more candidates than the row-check window, is
+   * left out of the overview, counts included, rather than counted from part of its rows. A tag
+   * condition is never decided in SQL, so it keeps the type row-checked whatever row storage the
+   * type declares.
+   */
+  @Test
+  void aRowCheckedTypeWithMoreCandidatesThanTheWindowIsLeftOutOfTheOverview() throws Exception {
+    Caller caller = fixture.tagDeniedCaller(Entity.DASHBOARD_SERVICE);
+    String query =
+        OVERVIEW_PATH
+            + "?limit=1000&entityType="
+            + Entity.DATABASE_SERVICE
+            + "&entityType="
+            + Entity.DASHBOARD_SERVICE;
+    assertTrue(get(caller.client(), query).path("counts").has(Entity.DASHBOARD_SERVICE));
+
+    int previous = ServicesOverviewRepository.setRowCheckWindowForTesting(SMALL_ROW_CHECK_WINDOW);
+    try {
+      JsonNode overview = get(caller.client(), query);
+
+      assertFalse(overview.path("counts").has(Entity.DASHBOARD_SERVICE), "counts");
+      assertFalse(
+          overview.path("serviceTypeCounts").has(Entity.DASHBOARD_SERVICE), "serviceTypeCounts");
+      overview
+          .path("data")
+          .forEach(
+              row -> assertFalse(Entity.DASHBOARD_SERVICE.equals(row.path("entityType").asText())));
+      assertTrue(overview.path("counts").has(Entity.DATABASE_SERVICE), "other types stay");
+    } finally {
+      ServicesOverviewRepository.setRowCheckWindowForTesting(previous);
+    }
+  }
+
+  /**
+   * A caller whose only view grant is an Allow on {@code hasDomain()} sees, in the overview, the
+   * services of its domain and those with no domain, with counts to match.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("serviceTypes")
+  void aDomainAllowOnlyCallerSeesInTheOverviewTheServicesItCanOpen(String type) throws Exception {
+    withTheOwnerRuleAsTheOnlyViewGrant(
+        () -> compareOverviewWithItemReads(type, fixture.domainAllowed));
+  }
+
+  private static void compareOverviewWithItemReads(String type, Caller caller) throws Exception {
+    String collection = COLLECTIONS.get(type);
+    Set<String> readable = rowsReadAs(caller, collection, adminListing(collection));
+    Overview overview = overviewAll(caller, type, "", UNIVERSE_PAGE_SIZE);
+
+    assertFalse(mine(type, readable).isEmpty(), type + " has no row " + caller.name() + " reads");
+    assertEquals(new TreeSet<>(readable), new TreeSet<>(overview.names()), "data");
+    assertEquals(readable.size(), overview.names().size(), "a service came back on two pages");
+    assertEquals(Set.of(readable.size()), new HashSet<>(overview.totals()), "paging.total");
+    assertEquals(readable.size(), overview.count(), "counts");
+    assertEquals(readable.size(), overview.connectorCount(), "serviceTypeCounts");
+    assertEquals(readable.size(), overview.healthCount(), "healthCounts");
+    assertEquals(
+        overview.names().reversed(),
+        overviewAll(caller, type, "&sortOrder=desc", UNIVERSE_PAGE_SIZE).names(),
+        "desc");
+    assertEquals(
+        overview.names(), overviewAll(caller, type, "", OVERVIEW_PAGE_SIZE).names(), "paging");
+  }
+
+  /** What the overview returned for one service type, walked page by page. */
+  private record Overview(
+      List<String> names, List<Integer> totals, int count, int connectorCount, int healthCount) {}
+
+  private static Overview overviewAll(Caller caller, String type, String query, int pageSize)
+      throws Exception {
+    List<String> names = new ArrayList<>();
+    List<Integer> totals = new ArrayList<>();
+    JsonNode page;
+    do {
+      page =
+          get(
+              caller.client(),
+              OVERVIEW_PATH
+                  + "?includeHealth=true&limit="
+                  + pageSize
+                  + "&offset="
+                  + names.size()
+                  + "&entityType="
+                  + type
+                  + query);
+      page.path("data").forEach(row -> names.add(row.path("fullyQualifiedName").asText()));
+      totals.add(page.path("paging").path("total").asInt(-1));
+    } while (page.path("data").size() == pageSize);
+    return new Overview(
+        names,
+        totals,
+        page.path("counts").path(type).asInt(-1),
+        sum(page.path("serviceTypeCounts").path(type)),
+        sum(page.path("healthCounts").path(type)));
+  }
+
+  private static int sum(JsonNode counts) {
+    int total = 0;
+    for (JsonNode value : counts) {
+      total += value.asInt();
+    }
+    return total;
   }
 
   private static void compareListingWithItemReads(String type, Scenario rule) throws Exception {
@@ -510,6 +657,7 @@ public class RowFilterDifferentialIT {
     private Ref otherUser;
     private Ref leaver;
     private Caller nobody;
+    private Caller domainAllowed;
     private String domain;
     private String subDomain;
     private String otherDomain;
@@ -545,6 +693,7 @@ public class RowFilterDifferentialIT {
       callers.put(
           Scenario.OWNER_ALLOWED, caller(user("allowed", List.of(callerTeam.id()), null, null)));
       nobody = caller(user("nobody", List.of(), null, null));
+      domainAllowed = caller(user("domainAllowed", List.of(), domain, domainAllowRole()));
       rootTypes();
       databaseChain();
       siblingServices();
@@ -665,6 +814,20 @@ public class RowFilterDifferentialIT {
               "/v1/services/apiServices");
       children(API_ENDPOINT, children(API_COLLECTION, apiServices));
       collectionOfALeaver(apiServices.get(0));
+      CONNECTIONLESS_SERVICES.forEach(
+          (type, serviceType) ->
+              services(type, k -> connectionless(type, serviceType, k), COLLECTIONS.get(type)));
+    }
+
+    /** A service of a type whose create request needs no connection, named for its row. */
+    private Created connectionless(String type, String serviceType, int k) {
+      ObjectNode body =
+          MAPPER
+              .createObjectNode()
+              .put("name", ns.prefix(type + "_" + k + "_" + suffix))
+              .put("serviceType", serviceType);
+      Row row = root(type, COLLECTIONS.get(type), body);
+      return new Created(row.id(), row.fqn(), row.name());
     }
 
     private void users() {
@@ -838,6 +1001,10 @@ public class RowFilterDifferentialIT {
               .withOperations(List.of(MetadataOperation.ALL))
               .withEffect(Rule.Effect.DENY)
               .withCondition(condition);
+      return policy(name, deny);
+    }
+
+    private Policy policy(String name, Rule rule) {
       return ns.trackRoot(
           Entity.POLICY,
           admin
@@ -845,8 +1012,47 @@ public class RowFilterDifferentialIT {
               .create(
                   new CreatePolicy()
                       .withName(ns.prefix(name))
-                      .withDescription("Refuses the rows the condition names")
-                      .withRules(List.of(deny))));
+                      .withDescription("Decides the rows the condition names")
+                      .withRules(List.of(rule))));
+    }
+
+    /** Grants view on the rows of the caller's domain and on rows with no domain, nothing else. */
+    private Role domainAllowRole() {
+      return roleWith(
+          "domainAllow",
+          new Rule()
+              .withName("allowDomain")
+              .withResources(new ArrayList<>(TYPES))
+              .withOperations(List.of(MetadataOperation.VIEW_ALL))
+              .withEffect(Rule.Effect.ALLOW)
+              .withCondition("hasDomain()"));
+    }
+
+    private Role roleWith(String name, Rule rule) {
+      Policy policy = policy(name + "Policy", rule);
+      return ns.trackRoot(
+          Entity.ROLE,
+          admin
+              .roles()
+              .create(
+                  new CreateRole()
+                      .withName(ns.prefix(name + "Role"))
+                      .withDescription("Decides the rows the condition names")
+                      .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    }
+
+    /** A caller refused the rows of {@code type} that carry a tag, a condition SQL never decides. */
+    private Caller tagDeniedCaller(String type) {
+      Role role =
+          roleWith(
+              "tagDenied",
+              new Rule()
+                  .withName("denyTagged")
+                  .withResources(List.of(type))
+                  .withOperations(List.of(MetadataOperation.ALL))
+                  .withEffect(Rule.Effect.DENY)
+                  .withCondition("matchAnyTag('PII.Sensitive')"));
+      return caller(user("tagDenied", List.of(), null, role));
     }
 
     private Role role(Scenario scenario) {

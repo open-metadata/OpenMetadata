@@ -1,8 +1,10 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -11,10 +13,25 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataInsight System Charts APIs.
@@ -31,10 +48,12 @@ import org.openmetadata.it.util.SdkClients;
  * </ul>
  */
 @Execution(ExecutionMode.CONCURRENT)
+@ExtendWith(TestNamespaceExtension.class)
 public class DataInsightSystemChartResourceIT {
 
   private static final String BASE_URL = SdkClients.getServerUrl();
   private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
+  private static final String CHARTS_PATH = "/v1/analytics/dataInsights/system/charts";
 
   // ===================================================================
   // SYSTEM CHARTS - Created by v190 migration
@@ -300,9 +319,65 @@ public class DataInsightSystemChartResourceIT {
     assertAggregateApiResponds(response, "UnusedAssets");
   }
 
+  @Test
+  void chartDataIsRefusedOnEveryPathToACallerDeniedViewOnTheCharts(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient denied = clientDeniedViewOnCharts(ns);
+    long end = System.currentTimeMillis();
+    long start = end - (7 * 24 * 60 * 60 * 1000L);
+    String chart = "total_data_assets_live";
+    String range = "start=" + start + "&end=" + end;
+
+    assertAll(
+        () ->
+            assertRefused(
+                denied, HttpMethod.GET, CHARTS_PATH + "/name/" + chart + "/data?" + range),
+        () ->
+            assertRefused(
+                denied,
+                HttpMethod.GET,
+                CHARTS_PATH + "/listChartData?chartNames=" + chart + "&" + range + "&live=true"),
+        () -> assertRefused(denied, HttpMethod.POST, CHARTS_PATH + "/stream?chartNames=" + chart));
+  }
+
   // ===================================================================
   // HELPER METHODS
   // ===================================================================
+
+  private static void assertRefused(OpenMetadataClient client, HttpMethod method, String path) {
+    assertThrows(
+        ForbiddenException.class,
+        () -> client.getHttpClient().executeForString(method, path, null),
+        path);
+  }
+
+  private static OpenMetadataClient clientDeniedViewOnCharts(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String prefix = ns.shortPrefix() + "_chartdeny";
+    Rule deny =
+        new Rule()
+            .withName("DenyChartView")
+            .withResources(List.of(Entity.DATA_INSIGHT_CUSTOM_CHART))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+            .withEffect(Rule.Effect.DENY);
+    Policy policy =
+        admin
+            .policies()
+            .create(new CreatePolicy().withName(prefix + "_pol").withRules(List.of(deny)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String email = prefix + "@test.openmetadata.org";
+    admin
+        .users()
+        .create(
+            new CreateUser().withName(prefix).withEmail(email).withRoles(List.of(role.getId())));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
 
   private void assertSystemChartReturnsNonNullData(String chartName) throws Exception {
     long end = System.currentTimeMillis();

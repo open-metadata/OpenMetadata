@@ -919,15 +919,10 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     if (rows.isEmpty()) {
       return rows;
     }
-    List<T> copies =
-        repository.get(
-            null,
-            rows.stream().map(T::getId).distinct().toList(),
-            ResourceContext.authorizationFields(repository),
-            Include.ALL);
+    List<UUID> ids = rows.stream().map(T::getId).distinct().toList();
     Set<UUID> readable =
         viewPermissionFilter
-            .retainPermitted(securityContext, entityType, repository, copies, operations)
+            .retainPermittedIds(securityContext, entityType, repository, ids, operations)
             .stream()
             .map(EntityInterface::getId)
             .collect(Collectors.toSet());
