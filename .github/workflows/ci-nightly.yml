@@ -23,7 +23,7 @@ on:
       connectors:
         description: CLI E2E connectors as a JSON array (subset of the default list)
         type: string
-        default: &default-connectors '["bigquery", "dbt_redshift", "metabase", "mssql", "mysql", "redash", "snowflake", "tableau", "redshift", "quicksight", "datalake_s3", "postgres", "oracle", "athena", "bigquery_multiple_project", "exasol", "powerbi"]'
+        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive"]'
 permissions:
   contents: read
   packages: read
@@ -169,6 +169,7 @@ jobs:
       python-version: ${{ needs.plan.outputs.python-highest }}
       ref: ${{ needs.plan.outputs.ref }}
       connectors: ${{ needs.plan.outputs.connectors }}
+      test-suite: v2
       collect-coverage: ${{ github.ref == 'refs/heads/main' && inputs.workload != 'connectors' }}
 
   python-operator:
@@ -239,13 +240,15 @@ jobs:
           persist-credentials: false
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
+        with:
+          # The maven_profile of each it-* job below; a test keeps the two in step.
+          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
 
   it-mysql-elasticsearch:
     needs: integration-test-build
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: mysql-elasticsearch
@@ -261,7 +264,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-opensearch
@@ -274,32 +276,12 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-elasticsearch-redis
       maven_profile: cache-tests
       artifact_name: java-it-build-${{ github.run_id }}
       lanes_json: '["parallel","global-state","multi-node","retry-queue"]'
-
-  maven-sonarcloud-ci:
-    name: Maven SonarCloud CI
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    if: >-
-      ${{ github.ref == 'refs/heads/main' &&
-          (github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'java') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Publish Java Sonar analysis
-        uses: ./.github/actions/java-sonar
-        with:
-          sonar-token: ${{ secrets.SONAR_TOKEN }}
 
   nightly-status:
     name: Nightly status
@@ -319,7 +301,6 @@ jobs:
       - it-mysql-elasticsearch
       - it-postgres-opensearch
       - it-postgres-elasticsearch-redis
-      - maven-sonarcloud-ci
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -13,6 +13,7 @@
 import { Page, Request, Response } from '@playwright/test';
 import { DataAssetType } from '../../../../src/generated/dataInsight/custom/dataAssetType';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/landingPageUser';
 import { okJson } from '../../../utils/apiResponse';
 import { redirectToHomePage } from '../../../utils/common';
@@ -181,57 +182,75 @@ test.describe(
   'Landing page total data assets',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('shows the total and one row per asset type from the answer it read', async ({
-      page,
-    }) => {
-      const { expected, widget } = await openTotals(page);
+    test(
+      'shows the total and one row per asset type from the answer it read',
+      migratedTo.split(
+        'src/test/browser/landing-page/LandingPageTotalDataAssets.browser.test.tsx',
+        'DataInsightSystemChartResourceIT#test_listChartData_totalDataAssetsLive_notNull'
+      ),
+      async ({ page }) => {
+        const { expected, widget } = await openTotals(page);
 
-      // Every lane seeds data assets before this runs, so either source has
-      // something to count.
-      expect(expected.total).toBeGreaterThan(0);
+        // Every lane seeds data assets before this runs, so either source has
+        // something to count.
+        expect(expected.total).toBeGreaterThan(0);
 
-      await expect
-        .poll(async () =>
-          toDigits(
-            await widget.getByTestId('total-data-assets-total').innerText()
+        await expect
+          .poll(async () =>
+            toDigits(
+              await widget.getByTestId('total-data-assets-total').innerText()
+            )
           )
-        )
-        .toBe(expected.total);
-      await expect(
-        widget.getByTestId('asset-type-rows').getByRole('listitem')
-      ).toHaveCount(expected.typeCount);
-    });
+          .toBe(expected.total);
+        await expect(
+          widget.getByTestId('asset-type-rows').getByRole('listitem')
+        ).toHaveCount(expected.typeCount);
+      }
+    );
 
-    test('rows are ordered largest asset type first', async ({ page }) => {
-      const { widget } = await openTotals(page);
-      const counts = widget.getByTestId('asset-type-count');
+    test(
+      'rows are ordered largest asset type first',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageTotalDataAssets.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const { widget } = await openTotals(page);
+        const counts = widget.getByTestId('asset-type-count');
 
-      await expect(counts).not.toHaveCount(0);
+        await expect(counts).not.toHaveCount(0);
 
-      const values = (await counts.allInnerTexts()).map(toDigits);
+        const values = (await counts.allInnerTexts()).map(toDigits);
 
-      expect(values).toEqual([...values].sort((a, b) => b - a));
-    });
+        expect(values).toEqual([...values].sort((a, b) => b - a));
+      }
+    );
 
-    test('changing the range asks for the new window', async ({ page }) => {
-      const { widget } = await openTotals(page);
-      const thirtyDayResponse = waitForTotalsCharts(page, 30);
+    test(
+      'changing the range asks for the new window',
+      migratedTo.split(
+        'src/test/browser/landing-page/LandingPageTotalDataAssets.browser.test.tsx',
+        'DataInsightSystemChartResourceIT#test_listChartData_totalDataAssetsLive_notNull'
+      ),
+      async ({ page }) => {
+        const { widget } = await openTotals(page);
+        const thirtyDayResponse = waitForTotalsCharts(page, 30);
 
-      await selectTopicCardFilterOption(
-        page,
-        widget,
-        'total-data-assets-window-filter',
-        '30'
-      );
+        await selectTopicCardFilterOption(
+          page,
+          widget,
+          'total-data-assets-window-filter',
+          '30'
+        );
 
-      await thirtyDayResponse;
+        await thirtyDayResponse;
 
-      await expect(
-        widget.getByTestId('total-data-assets-window-filter')
-      ).toContainText('Last 30 days');
-      await expect(
-        widget.getByTestId(`topic-body-${TOPIC_KEY}`)
-      ).toHaveAttribute('aria-busy', 'false');
-    });
+        await expect(
+          widget.getByTestId('total-data-assets-window-filter')
+        ).toContainText('Last 30 days');
+        await expect(
+          widget.getByTestId(`topic-body-${TOPIC_KEY}`)
+        ).toHaveAttribute('aria-busy', 'false');
+      }
+    );
   }
 );

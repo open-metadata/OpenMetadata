@@ -22,7 +22,9 @@ import type {
 import { getEntityReferenceFromEntity } from './EntityReferenceUtils';
 import Fqn from './Fqn';
 
-const getDomainSubtreeClauses = (domainFqn: string): QueryFieldInterface[] => [
+export const getDomainSubtreeClauses = (
+  domainFqn: string
+): QueryFieldInterface[] => [
   { term: { 'domains.fullyQualifiedName': domainFqn } },
   { prefix: { 'domains.fullyQualifiedName': `${domainFqn}.` } },
 ];

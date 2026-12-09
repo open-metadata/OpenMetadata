@@ -842,6 +842,17 @@ public interface TimeSeriesDAOs {
     List<String> findIdsByEntityFQN(
         @Bind("entityFQN") String entityFQN, @Bind("entityFQNPrefix") String entityFQNPrefix);
 
+    /**
+     * The ids of the test cases that a shape generated, deleted ones included. Reads the index on
+     * {@code generatedByClassId}, the class that generated the test, which no other test case has.
+     */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId IS NOT NULL")
+    List<String> findGeneratedIds();
+
+    /** The ids of the test cases that a shape generated for one class, deleted ones included. */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId = :classId")
+    List<String> findGeneratedIdsOfClass(@Bind("classId") String classId);
+
     class TestCaseRecord {
       @Getter String json;
       @Getter Integer rank;

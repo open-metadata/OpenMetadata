@@ -67,7 +67,9 @@ public class CacheInvalidationPubSub {
 
   /** Whether {@code type} is a non-entity signal rather than an entity write. */
   public static boolean isSignal(String type) {
-    return TYPE_PERSONA_CONTEXT.equals(type) || TYPE_USER_CONTEXTS.equals(type);
+    return TYPE_PERSONA_CONTEXT.equals(type)
+        || TYPE_USER_CONTEXTS.equals(type)
+        || TYPE_TEAM_MEMBERSHIP.equals(type);
   }
 
   /**
@@ -76,6 +78,14 @@ public class CacheInvalidationPubSub {
    * database stays the source of truth, so a lost message only delays the change.
    */
   public static final String TYPE_CREDENTIAL = "credential";
+
+  /**
+   * Non-entity signal: a user's team membership or liveness changed via {@code UserRepository}.
+   * Peers bump {@code SubjectCache.membershipGeneration()} so cached cross-resource policy
+   * pushdowns (Search/Fuseki) recompute expanded team member sets without thrashing on logins or
+   * evicting entity L1 caches.
+   */
+  public static final String TYPE_TEAM_MEMBERSHIP = "teamMembership";
 
   /**
    * Non-entity signal, with {@link #OP_REVOKE}: close a user's push-feed sockets, the user id in

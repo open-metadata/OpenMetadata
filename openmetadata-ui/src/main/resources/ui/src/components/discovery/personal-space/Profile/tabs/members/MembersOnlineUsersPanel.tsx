@@ -52,6 +52,7 @@ import {
   useCursorPageJump,
 } from '../../../../../../hooks/paging/useCursorPageJump';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
+import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import { DEFAULT_TIME_WINDOW, TIME_WINDOW_OPTIONS } from './Members.constants';
 import type { MembersSubPanelProps } from './Members.types';
@@ -326,7 +327,7 @@ const MembersOnlineUsersPanel: FC<MembersSubPanelProps> = () => {
           <EntityLinksCell
             emptyLabel="-"
             goTo={goTo}
-            items={record.roles}
+            items={getUserRoleRefs(record, t('label.admin-superuser'))}
             targetFn={profileHash.role}
             testId="role-link"
           />

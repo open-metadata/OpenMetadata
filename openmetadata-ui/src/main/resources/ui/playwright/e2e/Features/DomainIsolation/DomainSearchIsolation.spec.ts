@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
@@ -24,7 +25,7 @@ import {
 } from '../../../utils/domainIsolationUtils';
 import { enableDisableSearchRBAC } from '../../../utils/searchRBAC';
 
-// Issue #24180 — with the global `enableAccessControl` search setting on, a user holding the
+// Issue #24180 — with search enforcement on in RBAC preferences, a user holding the
 // seeded DomainOnlyAccessRole can only discover (via navbar search / explore) assets in their
 // assigned domains plus domainless assets. The SAME foreign asset must be hidden per-user.
 const adminUser = new UserClass();
@@ -75,7 +76,7 @@ const fqnOf = (table: TableClass) =>
 
 /**
  * Runs the global `/api/v1/search/query` as the logged-in user and returns the serialized hits.
- * With search RBAC (`enableAccessControl`) on, the backend restricts hits to the user's accessible
+ * With search RBAC (`policyEnforcement.search` in RBAC preferences) on, the backend restricts hits to the user's accessible
  * domains plus domainless assets — which is exactly the isolation we assert on. We assert at the
  * search-API layer (through the user's own session) because the redesigned landing page scopes its
  * search box to the user's active domain, which a restricted user cannot widen to "All Domains".
@@ -143,7 +144,7 @@ test.describe('Domain isolation - search and explore @domain-isolation', () => {
     }
   );
 
-  // `enableAccessControl` is global and other specs turn it off; re-assert it per test.
+  // Search enforcement is global and other specs turn it off; re-assert it per test.
   test.beforeEach(async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
@@ -172,44 +173,58 @@ test.describe('Domain isolation - search and explore @domain-isolation', () => {
     }
   });
 
-  test('userA finds tenantA and domainless tables but not tenantB', async ({
-    userAPage,
-  }) => {
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableA), { timeout: 30_000 })
-      .toContain(fqnOf(tableA));
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableNoDomain), {
-        timeout: 30_000,
-      })
-      .toContain(fqnOf(tableNoDomain));
-    await expect
-      .poll(() => searchHitsAsUser(userAPage, tableB), { timeout: 30_000 })
-      .not.toContain(fqnOf(tableB));
-  });
+  test(
+    'userA finds tenantA and domainless tables but not tenantB',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ userAPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableA), { timeout: 30_000 })
+        .toContain(fqnOf(tableA));
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableNoDomain), {
+          timeout: 30_000,
+        })
+        .toContain(fqnOf(tableNoDomain));
+      await expect
+        .poll(() => searchHitsAsUser(userAPage, tableB), { timeout: 30_000 })
+        .not.toContain(fqnOf(tableB));
+    }
+  );
 
-  test('userB finds tenantB and domainless tables but not tenantA', async ({
-    userBPage,
-  }) => {
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableB), { timeout: 30_000 })
-      .toContain(fqnOf(tableB));
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableNoDomain), {
-        timeout: 30_000,
-      })
-      .toContain(fqnOf(tableNoDomain));
-    await expect
-      .poll(() => searchHitsAsUser(userBPage, tableA), { timeout: 30_000 })
-      .not.toContain(fqnOf(tableA));
-  });
+  test(
+    'userB finds tenantB and domainless tables but not tenantA',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ userBPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableB), { timeout: 30_000 })
+        .toContain(fqnOf(tableB));
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableNoDomain), {
+          timeout: 30_000,
+        })
+        .toContain(fqnOf(tableNoDomain));
+      await expect
+        .poll(() => searchHitsAsUser(userBPage, tableA), { timeout: 30_000 })
+        .not.toContain(fqnOf(tableA));
+    }
+  );
 
-  test('admin finds tables from both tenants', async ({ adminPage }) => {
-    await expect
-      .poll(() => searchHitsAsUser(adminPage, tableA), { timeout: 30_000 })
-      .toContain(fqnOf(tableA));
-    await expect
-      .poll(() => searchHitsAsUser(adminPage, tableB), { timeout: 30_000 })
-      .toContain(fqnOf(tableB));
-  });
+  test(
+    'admin finds tables from both tenants',
+    migratedTo.javaIT(
+      'DomainIsolationIT#test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly'
+    ),
+    async ({ adminPage }) => {
+      await expect
+        .poll(() => searchHitsAsUser(adminPage, tableA), { timeout: 30_000 })
+        .toContain(fqnOf(tableA));
+      await expect
+        .poll(() => searchHitsAsUser(adminPage, tableB), { timeout: 30_000 })
+        .toContain(fqnOf(tableB));
+    }
+  );
 });

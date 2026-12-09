@@ -139,10 +139,12 @@ class TrackedREST(REST):
             entity_type=self._source_name,
         )
 
-    def get(self, path, data=None, headers=None, *, retries: int | None = None):
+    def get(self, path, data=None, headers=None, *, retries: int | None = None, retry_safe_get: bool = False):
         """GET method with tracking."""
         start = perf_counter()
         try:
+            if retry_safe_get:
+                return super().get(path, data, headers, retries=retries, retry_safe_get=True)
             if retries is None:
                 return super().get(path, data, headers)
             return super().get(path, data, headers, retries=retries)

@@ -169,10 +169,13 @@
         "openmetadata-ui/src/main/resources/ui/src/hooks/useLineageStore.ts",
         "openmetadata-ui/src/main/resources/ui/src/hooks/lineage/**",
         "openmetadata-ui/src/main/resources/ui/src/hooks/useCanvasEdgeRenderer.ts",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/useCanvasMouseEvents*",
+        "openmetadata-ui/src/main/resources/ui/src/utils/CanvasButtonUtils.ts",
         "openmetadata-ui/src/main/resources/ui/src/utils/EdgeMidpointUtils*"
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
+        "playwright/e2e/Features/LineagePipelineAnnotator.spec.ts",
         "playwright/e2e/Pages/Lineage/**/*.spec.ts",
         "playwright/e2e/Flow/*Lineage*.spec.ts"
       ]
@@ -1571,7 +1574,7 @@
         "openmetadata-ui/src/main/resources/ui/src/utils/RouterUtils.ts",
         "openmetadata-ui/src/main/resources/ui/src/utils/EntityGovernanceBreadcrumbUtils*",
         "openmetadata-ui/src/main/resources/ui/src/hooks/useSettingsHash*",
-        "openmetadata-ui/src/main/resources/ui/src/components/common/PopOverCard/TeamPopoverTitle.component.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/PopOverCard/UserPopOverCard.utils.ts",
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizablePage/CustomizablePage.tsx",
         "openmetadata-ui/src/main/resources/ui/src/utils/EntityLinkUtils.ts",
         "openmetadata-ui/src/main/resources/ui/src/utils/EntityUtilClassBase.ts",
@@ -1843,6 +1846,17 @@
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/ColumnSorting.spec.ts"
       ]
+    },
+    {
+      "_comment": "Ingestion pipeline alert links: the backend builders that write the link and the UI routes it must open (the classic service page and the AI-mode /service redirect). The spec sends a real alert to the local webhook receiver, so chromium alone is enough. ADR:2026-12-02-alert-links-open-the-service-agents-metadata-tab",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/util/EntityUrls.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/alerting/content/template/handlebars/helpers/BuildEntityUrlHelper.java",
+        "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/connections.module.tsx"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"]
     }
   ]
 }

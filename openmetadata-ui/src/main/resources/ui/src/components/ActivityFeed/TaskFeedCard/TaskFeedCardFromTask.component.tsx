@@ -74,6 +74,7 @@ import {
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
+  getTaskEntityType,
   getTaskResolveBody,
   getTaskStatusIconClassName,
   isOntologyReviewTask,
@@ -85,6 +86,7 @@ import {
   CARD_CONTAINER_CLASS_NAME,
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
+import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
@@ -102,9 +104,6 @@ const getTaskRowGapClassName = (
 
 const getTaskStatusIcon = (status?: TaskEntityStatus) =>
   status === TaskEntityStatus.Open ? TotalOccurrences : SuccessfulTests;
-
-const getReplyCountLabelKey = (commentsCount: number) =>
-  commentsCount === 1 ? 'label.one-reply' : 'label.number-reply-plural';
 
 const getHasTaskEditAccess = ({
   isAdminUser,
@@ -176,7 +175,7 @@ const TaskFeedCardFromTask = ({
 
   const { entityType, entityFQN } = useMemo(
     () => ({
-      entityType: (task.about?.type as EntityType) ?? EntityType.TABLE,
+      entityType: getTaskEntityType(task) ?? EntityType.TABLE,
       entityFQN: task.about?.fullyQualifiedName ?? '',
     }),
     [task.about]
@@ -293,7 +292,7 @@ const TaskFeedCardFromTask = ({
       );
       showSuccessToast(
         isTaskPendingFurtherApproval(updatedTask)
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
       onAfterClose?.();
@@ -397,9 +396,7 @@ const TaskFeedCardFromTask = ({
               color="link-gray"
               data-testid="replies-count"
               onPress={showReplies}>
-              {t(getReplyCountLabelKey(commentsCount), {
-                number: commentsCount,
-              })}
+              {getReplyCountLabel(commentsCount, t)}
             </Button>
           ) : null}
         </Box>

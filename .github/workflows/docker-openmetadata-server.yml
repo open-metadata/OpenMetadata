@@ -36,6 +36,9 @@ jobs:
           java-version: 21
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Install antlr cli
         run: |
           sudo make install_antlr_cli

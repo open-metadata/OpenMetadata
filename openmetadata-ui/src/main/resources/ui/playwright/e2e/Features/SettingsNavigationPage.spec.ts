@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test as base } from '../../support/fixtures/base';
 import { PersonaClass } from '../../support/persona/PersonaClass';
@@ -22,6 +23,11 @@ import { setUserDefaultPersona } from '../../utils/customizeLandingPage';
 import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { settingClick } from '../../utils/sidebar';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
+
+// Moved to a cheaper layer; deleted once the replacement is validated.
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/settings/SettingsNavigationPage.browser.test.tsx'
+);
 
 const adminUser = new UserClass();
 const persona = new PersonaClass();
@@ -103,48 +109,52 @@ test.describe.serial('Settings Navigation Page Tests', () => {
     await restoreResponse;
   });
 
-  test('should show navigation blocker when leaving with unsaved changes', async ({
-    page,
-  }) => {
-    // Create persona and navigate to navigation page
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
+  test(
+    'should show navigation blocker when leaving with unsaved changes',
+    MIGRATED,
+    async ({ page }) => {
+      // Create persona and navigate to navigation page
+      await redirectToHomePage(page);
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await navigateToPersonaNavigation(page);
 
-    // Make changes to trigger unsaved state
-    const navigateSwitch = page.getByTestId('navigation-switch-/explore');
+      // Make changes to trigger unsaved state
+      const navigateSwitch = page.getByTestId('navigation-switch-/explore');
 
-    await navigateSwitch.click();
+      await navigateSwitch.click();
 
-    // Verify save button is enabled
-    await expect(page.getByTestId('save-button')).toBeEnabled();
+      // Verify save button is enabled
+      await expect(page.getByTestId('save-button')).toBeEnabled();
 
-    // Try to navigate away - should show navigation blocker
-    await page
-      .getByTestId('left-sidebar')
-      .getByTestId('app-bar-item-settings')
-      .click();
+      // Try to navigate away - should show navigation blocker
+      await page
+        .getByTestId('left-sidebar')
+        .getByTestId('app-bar-item-settings')
+        .click();
 
-    // Verify navigation blocker modal appears
-    await expect(page.getByTestId('unsaved-changes-modal-title')).toContainText(
-      'Unsaved changes'
-    );
-    await expect(
-      page.getByTestId('unsaved-changes-modal-description')
-    ).toContainText('Do you want to save or discard changes?');
+      // Verify navigation blocker modal appears
+      await expect(
+        page.getByTestId('unsaved-changes-modal-title')
+      ).toContainText('Unsaved changes');
+      await expect(
+        page.getByTestId('unsaved-changes-modal-description')
+      ).toContainText('Do you want to save or discard changes?');
 
-    // Verify modal buttons
-    await expect(page.getByTestId('unsaved-changes-modal-save')).toBeVisible();
-    await expect(
-      page.getByTestId('unsaved-changes-modal-discard')
-    ).toBeVisible();
+      // Verify modal buttons
+      await expect(
+        page.getByTestId('unsaved-changes-modal-save')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('unsaved-changes-modal-discard')
+      ).toBeVisible();
 
-    // Test discard changes
-    await page.getByTestId('unsaved-changes-modal-discard').click();
+      // Test discard changes
+      await page.getByTestId('unsaved-changes-modal-discard').click();
 
-    // Should navigate away and changes should be discarded
-    await expect(page).toHaveURL(/.*settings.*/);
-  });
+      // Should navigate away and changes should be discarded
+      await expect(page).toHaveURL(/.*settings.*/);
+    }
+  );
 
   test('should save changes and navigate when "Save changes" is clicked in blocker', async ({
     page,
@@ -195,162 +205,174 @@ test.describe.serial('Settings Navigation Page Tests', () => {
     await restoreResponse;
   });
 
-  test('should handle reset functionality and prevent navigation blocker after save', async ({
-    page,
-  }) => {
-    //  Create persona and navigate to navigation page
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
+  test(
+    'should handle reset functionality and prevent navigation blocker after save',
+    MIGRATED,
+    async ({ page }) => {
+      //  Create persona and navigate to navigation page
+      await redirectToHomePage(page);
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await navigateToPersonaNavigation(page);
 
-    //   Make changes
-    const domainSwitch = page
-      .getByRole('row', { name: 'Domains', exact: true })
-      .first()
-      .locator('[data-testid^="navigation-switch-"]');
+      //   Make changes
+      const domainSwitch = page
+        .getByRole('row', { name: 'Domains', exact: true })
+        .first()
+        .locator('[data-testid^="navigation-switch-"]');
 
-    await domainSwitch.click();
+      await domainSwitch.click();
 
-    // Verify save button is enabled
-    await expect(page.getByTestId('save-button')).toBeEnabled();
+      // Verify save button is enabled
+      await expect(page.getByTestId('save-button')).toBeEnabled();
 
-    await expect(domainSwitch).not.toBeChecked();
+      await expect(domainSwitch).not.toBeChecked();
 
-    // Test reset functionality
-    await page.getByTestId('reset-button').click();
+      // Test reset functionality
+      await page.getByTestId('reset-button').click();
 
-    // Verify navigation blocker modal appears
-    await expect(page.getByTestId('unsaved-changes-modal-title')).toContainText(
-      'Reset Default Layout'
-    );
-    await expect(
-      page.getByTestId('unsaved-changes-modal-description')
-    ).toContainText('Are you sure you want to apply the "Default Layout"?');
+      // Verify navigation blocker modal appears
+      await expect(
+        page.getByTestId('unsaved-changes-modal-title')
+      ).toContainText('Reset Default Layout');
+      await expect(
+        page.getByTestId('unsaved-changes-modal-description')
+      ).toContainText('Are you sure you want to apply the "Default Layout"?');
 
-    // Verify modal buttons
-    await expect(page.getByTestId('unsaved-changes-modal-save')).toBeVisible();
-    await expect(
-      page.getByTestId('unsaved-changes-modal-discard')
-    ).toBeVisible();
+      // Verify modal buttons
+      await expect(
+        page.getByTestId('unsaved-changes-modal-save')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('unsaved-changes-modal-discard')
+      ).toBeVisible();
 
-    // Test discard changes
-    await page.getByTestId('unsaved-changes-modal-save').click();
+      // Test discard changes
+      await page.getByTestId('unsaved-changes-modal-save').click();
 
-    // Verify reset worked - save button disabled and state reverted
-    await expect(domainSwitch).toBeChecked();
-    await expect(page.getByTestId('save-button')).not.toBeEnabled();
-  });
-
-  test('should support drag and drop reordering of navigation items', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
-
-    const treeItems = page.getByRole('treegrid').getByRole('row');
-
-    // Wait for the tree to be fully ready
-    await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
-
-    const homeItem = treeItems.filter({
-      has: page.getByText('Home', { exact: true }),
-    });
-    const exploreItem = treeItems.filter({
-      has: page.getByText('Explore', { exact: true }),
-    });
-
-    const firstItemText = await homeItem.textContent();
-
-    expect(firstItemText).not.toBeNull();
-
-    const firstItemBox = await homeItem.boundingBox();
-    const secondItemBox = await exploreItem.boundingBox();
-
-    expect(firstItemBox).not.toBeNull();
-    expect(secondItemBox).not.toBeNull();
-
-    if (firstItemBox && secondItemBox) {
-      await homeItem.dragTo(exploreItem, {
-        sourcePosition: {
-          x: firstItemBox.width / 2,
-          y: firstItemBox.height / 2,
-        },
-        // The middle of a row is a drop "on" it; its bottom edge drops after it.
-        targetPosition: {
-          x: secondItemBox.width / 2,
-          y: secondItemBox.height - 2,
-        },
-      });
-      await expect(treeItems.first()).not.toHaveText(firstItemText as string);
-
-      // Now check if save button is enabled
-      const saveButton = page.getByTestId('save-button');
-
-      await expect(saveButton).toBeVisible();
-      await expect(saveButton).toBeEnabled();
+      // Verify reset worked - save button disabled and state reverted
+      await expect(domainSwitch).toBeChecked();
+      await expect(page.getByTestId('save-button')).not.toBeEnabled();
     }
-  });
+  );
+
+  test(
+    'should support drag and drop reordering of navigation items',
+    MIGRATED,
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await navigateToPersonaNavigation(page);
+
+      const treeItems = page.getByRole('treegrid').getByRole('row');
+
+      // Wait for the tree to be fully ready
+      await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
+
+      const homeItem = treeItems.filter({
+        has: page.getByText('Home', { exact: true }),
+      });
+      const exploreItem = treeItems.filter({
+        has: page.getByText('Explore', { exact: true }),
+      });
+
+      const firstItemText = await homeItem.textContent();
+
+      expect(firstItemText).not.toBeNull();
+
+      const firstItemBox = await homeItem.boundingBox();
+      const secondItemBox = await exploreItem.boundingBox();
+
+      expect(firstItemBox).not.toBeNull();
+      expect(secondItemBox).not.toBeNull();
+
+      if (firstItemBox && secondItemBox) {
+        await homeItem.dragTo(exploreItem, {
+          sourcePosition: {
+            x: firstItemBox.width / 2,
+            y: firstItemBox.height / 2,
+          },
+          // The middle of a row is a drop "on" it; its bottom edge drops after it.
+          targetPosition: {
+            x: secondItemBox.width / 2,
+            y: secondItemBox.height - 2,
+          },
+        });
+        await expect(treeItems.first()).not.toHaveText(firstItemText as string);
+
+        // Now check if save button is enabled
+        const saveButton = page.getByTestId('save-button');
+
+        await expect(saveButton).toBeVisible();
+        await expect(saveButton).toBeEnabled();
+      }
+    }
+  );
 
   // React Aria only wires keyboard drag-start through a `slot="drag"` button,
   // so each draggable row must render Tree.DragButton (WCAG 2.1.1).
-  test('keyboard users can reorder navigation items via the drag handle button (a11y regression)', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
+  test(
+    'keyboard users can reorder navigation items via the drag handle button (a11y regression)',
+    MIGRATED,
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await navigateToPersonaNavigation(page);
 
-    const treegrid = page.getByRole('treegrid');
-    await expect(treegrid).toBeVisible();
+      const treegrid = page.getByRole('treegrid');
+      await expect(treegrid).toBeVisible();
 
-    const dragHandles = treegrid.getByRole('button', { name: 'Move' });
-    await expect(dragHandles.filter({ visible: true })).not.toHaveCount(0);
+      const dragHandles = treegrid.getByRole('button', { name: 'Move' });
+      await expect(dragHandles.filter({ visible: true })).not.toHaveCount(0);
 
-    const rowOrder = () =>
-      treegrid
-        .locator('[role="row"][data-key]')
-        .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-key')));
+      const rowOrder = () =>
+        treegrid
+          .locator('[role="row"][data-key]')
+          .evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute('data-key'))
+          );
 
-    // Read the leading rows instead of naming them: Collate inserts its own
-    // items (e.g. Collate AI) between the OSS defaults.
-    const [first, second, third] = await treegrid
-      .locator('[role="row"][data-key][aria-level="1"]')
-      .evaluateAll((rows) =>
-        rows.slice(0, 3).map((row) => ({
-          key: row.getAttribute('data-key'),
-          label: row.getAttribute('aria-label'),
-        }))
-      );
+      // Read the leading rows instead of naming them: Collate inserts its own
+      // items (e.g. Collate AI) between the OSS defaults.
+      const [first, second, third] = await treegrid
+        .locator('[role="row"][data-key][aria-level="1"]')
+        .evaluateAll((rows) =>
+          rows.slice(0, 3).map((row) => ({
+            key: row.getAttribute('data-key'),
+            label: row.getAttribute('aria-label'),
+          }))
+        );
 
-    const firstRow = treegrid.getByRole('row', {
-      name: first.label ?? '',
-      exact: true,
-    });
-    await firstRow.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(firstRow.getByRole('button', { name: 'Move' })).toBeFocused();
+      const firstRow = treegrid.getByRole('row', {
+        name: first.label ?? '',
+        exact: true,
+      });
+      await firstRow.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(
+        firstRow.getByRole('button', { name: 'Move' })
+      ).toBeFocused();
 
-    const dropTarget = (name: string) =>
-      treegrid.getByRole('button', { name, exact: true });
+      const dropTarget = (name: string) =>
+        treegrid.getByRole('button', { name, exact: true });
 
-    await page.keyboard.press('Enter');
-    await expect(
-      dropTarget(`Insert between ${first.label} and ${second.label}`)
-    ).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(dropTarget(`Drop on ${second.label}`)).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(
-      dropTarget(`Insert between ${second.label} and ${third.label}`)
-    ).toBeFocused();
-    await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await expect(
+        dropTarget(`Insert between ${first.label} and ${second.label}`)
+      ).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(dropTarget(`Drop on ${second.label}`)).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(
+        dropTarget(`Insert between ${second.label} and ${third.label}`)
+      ).toBeFocused();
+      await page.keyboard.press('Enter');
 
-    await expect(page.getByTestId('save-button')).toBeEnabled();
-    await expect
-      .poll(async () => (await rowOrder()).slice(0, 2))
-      .toEqual([second.key, first.key]);
-  });
+      await expect(page.getByTestId('save-button')).toBeEnabled();
+      await expect
+        .poll(async () => (await rowOrder()).slice(0, 2))
+        .toEqual([second.key, first.key]);
+    }
+  );
 
   test('should handle multiple items being hidden at once', async ({
     page,
@@ -402,107 +424,111 @@ test.describe.serial('Settings Navigation Page Tests', () => {
 
   // Regression for issue #28738: navigation ordering customisations used to
   // revert to the default tree order after saving and reopening the page.
-  test('should persist a reordered sub-item after reload', async ({ page }) => {
-    test.slow();
+  test(
+    'should persist a reordered sub-item after reload',
+    MIGRATED,
+    async ({ page }) => {
+      test.slow();
 
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
+      await redirectToHomePage(page);
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await navigateToPersonaNavigation(page);
 
-    const treeItems = page.getByRole('treegrid').getByRole('row');
+      const treeItems = page.getByRole('treegrid').getByRole('row');
 
-    await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
+      await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
 
-    // Data Quality and Incident Manager are adjacent children of Observability
-    // near the top of the tree, which keeps the drag reliable.
-    const dataQualityItem = treeItems.filter({
-      has: page.getByText('Data Quality', { exact: true }),
-    });
-    const incidentManagerItem = treeItems.filter({
-      has: page.getByText('Incident Manager', { exact: true }),
-    });
-
-    await expect(dataQualityItem).toBeVisible();
-    await expect(incidentManagerItem).toBeVisible();
-
-    const isDataQualityBelowIncidentManager = async () => {
-      const dataQualityBox = await dataQualityItem.boundingBox();
-      const incidentManagerBox = await incidentManagerItem.boundingBox();
-
-      return (dataQualityBox?.y ?? 0) > (incidentManagerBox?.y ?? 0);
-    };
-
-    // Default order renders Data Quality above Incident Manager
-    expect(await isDataQualityBelowIncidentManager()).toBe(false);
-
-    await test.step('Reorder Data Quality below Incident Manager', async () => {
-      const dataQualityBox = await dataQualityItem.boundingBox();
-      const incidentManagerBox = await incidentManagerItem.boundingBox();
-
-      expect(dataQualityBox).not.toBeNull();
-      expect(incidentManagerBox).not.toBeNull();
-
-      await dataQualityItem.dragTo(incidentManagerItem, {
-        sourcePosition: {
-          x: (dataQualityBox?.width ?? 0) / 2,
-          y: (dataQualityBox?.height ?? 0) / 2,
-        },
-        // The middle of a row is a drop "on" it; its bottom edge drops after it.
-        targetPosition: {
-          x: (incidentManagerBox?.width ?? 0) / 2,
-          y: (incidentManagerBox?.height ?? 0) - 2,
-        },
+      // Data Quality and Incident Manager are adjacent children of Observability
+      // near the top of the tree, which keeps the drag reliable.
+      const dataQualityItem = treeItems.filter({
+        has: page.getByText('Data Quality', { exact: true }),
+      });
+      const incidentManagerItem = treeItems.filter({
+        has: page.getByText('Incident Manager', { exact: true }),
       });
 
+      await expect(dataQualityItem).toBeVisible();
+      await expect(incidentManagerItem).toBeVisible();
+
+      const isDataQualityBelowIncidentManager = async () => {
+        const dataQualityBox = await dataQualityItem.boundingBox();
+        const incidentManagerBox = await incidentManagerItem.boundingBox();
+
+        return (dataQualityBox?.y ?? 0) > (incidentManagerBox?.y ?? 0);
+      };
+
+      // Default order renders Data Quality above Incident Manager
+      expect(await isDataQualityBelowIncidentManager()).toBe(false);
+
+      await test.step('Reorder Data Quality below Incident Manager', async () => {
+        const dataQualityBox = await dataQualityItem.boundingBox();
+        const incidentManagerBox = await incidentManagerItem.boundingBox();
+
+        expect(dataQualityBox).not.toBeNull();
+        expect(incidentManagerBox).not.toBeNull();
+
+        await dataQualityItem.dragTo(incidentManagerItem, {
+          sourcePosition: {
+            x: (dataQualityBox?.width ?? 0) / 2,
+            y: (dataQualityBox?.height ?? 0) / 2,
+          },
+          // The middle of a row is a drop "on" it; its bottom edge drops after it.
+          targetPosition: {
+            x: (incidentManagerBox?.width ?? 0) / 2,
+            y: (incidentManagerBox?.height ?? 0) - 2,
+          },
+        });
+
+        await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
+      });
+      await expect(page.getByTestId('save-button')).toBeEnabled();
+
+      const saveResponse = waitForResponseWithStatus(
+        page,
+        (response) =>
+          ['POST', 'PATCH'].includes(response.request().method()) &&
+          /^\/api\/v1\/docStore(?:\/[^/]+)?$/.test(
+            new URL(response.url()).pathname
+          ),
+        [200, 201]
+      );
+      await page.getByTestId('save-button').click();
+      await saveResponse;
+
+      // Reopen the page: the new order must persist, not revert to default
+      await redirectToHomePage(page);
+      await navigateToPersonaNavigation(page);
+
+      await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
+      await expect(dataQualityItem).toBeVisible();
+      await expect(incidentManagerItem).toBeVisible();
+
       await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
-    });
-    await expect(page.getByTestId('save-button')).toBeEnabled();
 
-    const saveResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        ['POST', 'PATCH'].includes(response.request().method()) &&
-        /^\/api\/v1\/docStore(?:\/[^/]+)?$/.test(
-          new URL(response.url()).pathname
-        ),
-      [200, 201]
-    );
-    await page.getByTestId('save-button').click();
-    await saveResponse;
+      // Cleanup: restore the default navigation layout
+      await page.getByTestId('reset-button').click();
 
-    // Reopen the page: the new order must persist, not revert to default
-    await redirectToHomePage(page);
-    await navigateToPersonaNavigation(page);
+      await expect(
+        page.getByTestId('unsaved-changes-modal-title')
+      ).toContainText('Reset Default Layout');
 
-    await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
-    await expect(dataQualityItem).toBeVisible();
-    await expect(incidentManagerItem).toBeVisible();
+      await page.getByTestId('unsaved-changes-modal-save').click();
 
-    await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
+      await expect(page.getByTestId('save-button')).toBeEnabled();
 
-    // Cleanup: restore the default navigation layout
-    await page.getByTestId('reset-button').click();
-
-    await expect(page.getByTestId('unsaved-changes-modal-title')).toContainText(
-      'Reset Default Layout'
-    );
-
-    await page.getByTestId('unsaved-changes-modal-save').click();
-
-    await expect(page.getByTestId('save-button')).toBeEnabled();
-
-    const resetResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        ['POST', 'PATCH'].includes(response.request().method()) &&
-        /^\/api\/v1\/docStore(?:\/[^/]+)?$/.test(
-          new URL(response.url()).pathname
-        ),
-      [200, 201]
-    );
-    await page.getByTestId('save-button').click();
-    await resetResponse;
-  });
+      const resetResponse = waitForResponseWithStatus(
+        page,
+        (response) =>
+          ['POST', 'PATCH'].includes(response.request().method()) &&
+          /^\/api\/v1\/docStore(?:\/[^/]+)?$/.test(
+            new URL(response.url()).pathname
+          ),
+        [200, 201]
+      );
+      await page.getByTestId('save-button').click();
+      await resetResponse;
+    }
+  );
 
   // Issue #28738 follow-up: the rendered sidebar must reflect a cross-group
   // move once the persona is applied, not just the editor tree.

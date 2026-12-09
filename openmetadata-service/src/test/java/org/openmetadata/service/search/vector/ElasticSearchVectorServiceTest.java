@@ -1164,6 +1164,76 @@ class ElasticSearchVectorServiceTest {
     }
   }
 
+  @Test
+  void aConflictThatClearsIsResentAndLogsNothing() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    Response updated = restResponse(200, "{\"result\":\"updated\"}");
+    AtomicInteger attempts = new AtomicInteger();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(call -> attempts.getAndIncrement() % 2 == 0 ? conflict : updated);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    assertEquals(4, attempts.get());
+    assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.WARN)));
+  }
+
+  @Test
+  void aConflictThatNeverClearsIsAnErrorAfterThreeAttempts() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(conflict);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(6)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  @Test
+  void aRejectedEmbeddingWriteIsAnErrorWithoutBeingResent() throws Exception {
+    Response rejected =
+        restResponse(400, "{\"error\":{\"type\":\"mapper_parsing_exception\"},\"status\":400}");
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(rejected);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(2)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  private static Response restResponse(int status, String json) throws Exception {
+    Response response = mock(Response.class);
+    HttpEntity entity = mock(HttpEntity.class);
+    when(response.getStatusCode()).thenReturn(status);
+    when(response.getEntity()).thenReturn(entity);
+    when(entity.getContent())
+        .thenAnswer(inv -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    return response;
+  }
+
+  private static final String VERSION_CONFLICT_BODY =
+      "{\"error\":{\"root_cause\":[{\"type\":\"version_conflict_engine_exception\","
+          + "\"reason\":\"[t1]: version conflict, required seqNo [5], primary term [1]. current"
+          + " document has seqNo [6] and primary term [1]\"}],\"type\":"
+          + "\"version_conflict_engine_exception\",\"reason\":\"[t1]: version conflict\"},"
+          + "\"status\":409}";
+
+  /** Only this test's thread: other test classes may log through the service concurrently. */
+  private List<ILoggingEvent> writeEmbeddings() {
+    Logger log = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      vectorService.partialUpdateEntity("table_search_index", "t1", Map.of("fingerprint", "f"));
+      vectorService.clearEntityEmbedding("table_search_index", "t1");
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
+  }
+
   private void mockRestClientResponse(String responseJson) throws Exception {
     Response mockResponse = mock(Response.class);
     HttpEntity mockEntity = mock(HttpEntity.class);

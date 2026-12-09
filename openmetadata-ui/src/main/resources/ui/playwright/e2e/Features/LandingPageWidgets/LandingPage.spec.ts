@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/landingPageUser';
 import { redirectToHomePage } from '../../../utils/common';
 import {
@@ -52,69 +53,94 @@ test.describe('Landing page', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
   // The page opens on the greeting, which a live critical system announcement
   // replaces. Other specs publish those against the same server, so either may
   // hold the slot — but never both, and never neither.
-  test('opens on the greeting or the critical banner in its place', async ({
-    page,
-  }) => {
-    const root = page.getByTestId(LANDING_PAGE_ROOT);
-    const topSlot = root
-      .getByTestId('home-landing-page-header')
-      .or(root.getByTestId('critical-announcements'));
+  test(
+    'opens on the greeting or the critical banner in its place',
+    migratedTo.browser(
+      'src/test/browser/landing-page/LandingPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const root = page.getByTestId(LANDING_PAGE_ROOT);
+      const topSlot = root
+        .getByTestId('home-landing-page-header')
+        .or(root.getByTestId('critical-announcements'));
 
-    await expect(page.getByTestId('topics-to-catch-up-on')).toBeVisible();
-    await expect(topSlot).toHaveCount(1);
-    await expect(topSlot).toBeVisible();
-  });
+      await expect(page.getByTestId('topics-to-catch-up-on')).toBeVisible();
+      await expect(topSlot).toHaveCount(1);
+      await expect(topSlot).toBeVisible();
+    }
+  );
 
   // The persona layout decides what is on the page; this account's persona has
   // no saved layout, so it is the default one. A widget that stops mounting — a
   // bad key, a throwing hook, an exclusion added downstream — leaves a gap no
   // other spec would notice, because each widget's own spec adds it before
   // asserting.
-  test('mounts every widget in the default layout', async ({ page }) => {
-    for (const widgetKey of DEFAULT_LAYOUT_WIDGETS) {
-      const widget = await waitForLandingPageWidget(page, widgetKey);
+  test(
+    'mounts every widget in the default layout',
+    migratedTo.browser(
+      'src/test/browser/landing-page/LandingPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      for (const widgetKey of DEFAULT_LAYOUT_WIDGETS) {
+        const widget = await waitForLandingPageWidget(page, widgetKey);
 
-      await expect(widget).toBeVisible();
+        await expect(widget).toBeVisible();
+      }
     }
-  });
+  );
 
-  test('offers the topics view controls', async ({ page }) => {
-    const topics = page.getByTestId('topics-to-catch-up-on');
+  test(
+    'offers the topics view controls',
+    migratedTo.browser(
+      'src/test/browser/landing-page/LandingPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const topics = page.getByTestId('topics-to-catch-up-on');
 
-    await expect(topics.getByTestId('toggle-all-widgets')).toBeVisible();
-    await expect(topics.getByTestId('topics-grid-view')).toBeVisible();
-    await expect(topics.getByTestId('topics-list-view')).toBeVisible();
-  });
+      await expect(topics.getByTestId('toggle-all-widgets')).toBeVisible();
+      await expect(topics.getByTestId('topics-grid-view')).toBeVisible();
+      await expect(topics.getByTestId('topics-list-view')).toBeVisible();
+    }
+  );
 
-  test("opens the viewer's persona in the customize page", async ({
-    page,
-    landingPagePersona,
-  }) => {
-    const customize = page
-      .getByTestId('topics-to-catch-up-on')
-      .getByTestId('customize-home-page');
+  test(
+    "opens the viewer's persona in the customize page",
+    migratedTo.browser(
+      'src/test/browser/landing-page/LandingPage.browser.test.tsx'
+    ),
+    async ({ page, landingPagePersona }) => {
+      const customize = page
+        .getByTestId('topics-to-catch-up-on')
+        .getByTestId('customize-home-page');
 
-    await expect(customize).toBeVisible();
+      await expect(customize).toBeVisible();
 
-    await customize.click();
+      await customize.click();
 
-    // The button edits the persona the page was rendered from, not whichever
-    // persona the customize page would default to.
-    await expect
-      .poll(() => decodeURIComponent(new URL(page.url()).pathname))
-      .toBe(
-        `/customize-page/${landingPagePersona.responseData.fullyQualifiedName}/LandingPage`
-      );
-  });
+      // The button edits the persona the page was rendered from, not whichever
+      // persona the customize page would default to.
+      await expect
+        .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+        .toBe(
+          `/customize-page/${landingPagePersona.responseData.fullyQualifiedName}/LandingPage`
+        );
+    }
+  );
 
   // Recently viewed moved out of the landing page; it is surfaced by the
   // Context Center dashboard and the app-mode sidebar instead. The rail
   // rendering again would mean the removal was reverted by a merge.
-  test('does not render the recently-viewed rail', async ({ page }) => {
-    // Anchored on a mounted card first: the absence check alone would pass on
-    // a page that had not rendered yet.
-    await waitForLandingPageWidget(page, 'KnowledgePanel.PlatformHealth');
+  test(
+    'does not render the recently-viewed rail',
+    migratedTo.browser(
+      'src/test/browser/landing-page/LandingPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // Anchored on a mounted card first: the absence check alone would pass on
+      // a page that had not rendered yet.
+      await waitForLandingPageWidget(page, 'KnowledgePanel.PlatformHealth');
 
-    await expect(page.getByTestId('recently-viewed-rail')).toHaveCount(0);
-  });
+      await expect(page.getByTestId('recently-viewed-rail')).toHaveCount(0);
+    }
+  );
 });

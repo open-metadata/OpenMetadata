@@ -12,7 +12,6 @@
  */
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { ReactionsVariant } from '../../../enums/reactions.enum';
 import { User } from '../../../generated/entity/teams/user';
 import { ReactionType } from '../../../generated/type/reaction';
 import Emoji from './Emoji';
@@ -105,9 +104,7 @@ describe('Test Emoji Component', () => {
 
   // The Inbox's pill marks the viewer's own reaction with the brand tint.
   it('Should tint the pill the viewer reacted with, and not another', async () => {
-    const { findByTestId, rerender } = render(
-      <Emoji {...mockProps} variant={ReactionsVariant.Pill} />
-    );
+    const { findByTestId, rerender } = render(<Emoji {...mockProps} />);
 
     expect(await findByTestId('emoji-button')).toHaveClass(
       'tw:rounded-full!',
@@ -123,7 +120,6 @@ describe('Test Emoji Component', () => {
             user: { ...mockProps.reactionList[0].user, id: 'someone-else' },
           },
         ]}
-        variant={ReactionsVariant.Pill}
       />
     );
 

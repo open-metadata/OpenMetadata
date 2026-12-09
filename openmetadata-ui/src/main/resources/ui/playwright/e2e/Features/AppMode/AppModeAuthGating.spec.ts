@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { createNewPage, getApiContext } from '../../../utils/common';
@@ -90,99 +91,127 @@ test.describe('AppMode — authz gating', () => {
       .catch(() => undefined);
   });
 
-  test("User A cannot DELETE user B's preference", async () => {
-    const response = await userAApiContext.delete(
-      `/api/v1/users/${userB.responseData.id}/preferences/appMode`
-    );
+  test(
+    "User A cannot DELETE user B's preference",
+    migratedTo.javaIT(
+      'UserPreferencesIT#deletePreference_nonAdminOtherUser_returns403'
+    ),
+    async () => {
+      const response = await userAApiContext.delete(
+        `/api/v1/users/${userB.responseData.id}/preferences/appMode`
+      );
 
-    expect(response.status()).toBe(403);
-  });
+      expect(response.status()).toBe(403);
+    }
+  );
 
-  test("User A cannot GET user B's preferences", async () => {
-    const response = await userAApiContext.get(
-      `/api/v1/users/${userB.responseData.id}/preferences`
-    );
+  test(
+    "User A cannot GET user B's preferences",
+    migratedTo.javaIT(
+      'UserPreferencesIT#getPreferences_nonAdminOtherUser_returns403'
+    ),
+    async () => {
+      const response = await userAApiContext.get(
+        `/api/v1/users/${userB.responseData.id}/preferences`
+      );
 
-    expect(response.status()).toBe(403);
-  });
+      expect(response.status()).toBe(403);
+    }
+  );
 
-  test("Admin can PUT any user's preference", async ({ browser }) => {
-    const { apiContext: adminApiContext, afterAction } = await createNewPage(
-      browser
-    );
-    const response = await adminApiContext.put(
-      `/api/v1/users/${userB.responseData.id}/preferences/appMode`,
-      { data: { type: 'appMode', config: { value: 'classic' } } }
-    );
+  test(
+    "Admin can PUT any user's preference",
+    migratedTo.javaIT(
+      'UserPreferencesIT#putPreference_adminOtherUser_persists'
+    ),
+    async ({ browser }) => {
+      const { apiContext: adminApiContext, afterAction } = await createNewPage(
+        browser
+      );
+      const response = await adminApiContext.put(
+        `/api/v1/users/${userB.responseData.id}/preferences/appMode`,
+        { data: { type: 'appMode', config: { value: 'classic' } } }
+      );
 
-    expect(response.status()).toBe(200);
+      expect(response.status()).toBe(200);
 
-    await afterAction();
-  });
-
-  test('Non-admin cannot PUT /system/settings with configType appConfiguration', async () => {
-    const response = await userAApiContext.put('/api/v1/system/settings', {
-      data: {
-        config_type: 'appConfiguration',
-        // Never written: this PUT is rejected with 403, so 'ai' never reaches
-        // the global row.
-        config_value: { defaultAppMode: 'ai' },
-      },
-    });
-
-    expect(response.status()).toBe(403);
-  });
-
-  test('Admin can PUT /system/settings with configType appConfiguration', async ({
-    browser,
-  }) => {
-    const { apiContext: adminApiContext, afterAction } = await createNewPage(
-      browser
-    );
-    // The whole read-modify-restore runs under the cross-worker mutex.
-    // `AppModeSettings.spec.ts` does real, mutex-guarded writes to this same
-    // global row. Unlocked, this test could capture one of that spec's
-    // intermediate values as `original` and restore it as the baseline —
-    // pinning the row non-null indefinitely — or land its own write inside
-    // that spec's critical section and flake its read-back assertions.
-    // Reading `original` must be inside the lock too: that is the read that
-    // would otherwise observe a mid-flight value.
-    try {
-      await withAppConfigLock(async () => {
-        const before = await adminApiContext.get(
-          '/api/v1/system/settings/appConfiguration'
-        );
-        const beforeBody = await before.json();
-        const original = beforeBody?.config_value?.defaultAppMode ?? null;
-
-        try {
-          const response = await adminApiContext.put(
-            '/api/v1/system/settings',
-            {
-              data: {
-                config_type: 'appConfiguration',
-                // 'classic', not 'ai' — this is a real write to a global row
-                // that every context reads at boot. The assertion is on the
-                // status code, so the value is arbitrary; 'ai' would briefly
-                // boot other specs into the AI shell.
-                config_value: { defaultAppMode: 'classic' },
-              },
-            }
-          );
-
-          expect(response.status()).toBe(200);
-        } finally {
-          // Never leave the tenant setting mutated for later spec files.
-          await adminApiContext.put('/api/v1/system/settings', {
-            data: {
-              config_type: 'appConfiguration',
-              config_value: { defaultAppMode: original },
-            },
-          });
-        }
-      });
-    } finally {
       await afterAction();
     }
-  });
+  );
+
+  test(
+    'Non-admin cannot PUT /system/settings with configType appConfiguration',
+    migratedTo.javaIT(
+      'SystemResourceIT#test_putAppConfiguration_nonAdminForbidden'
+    ),
+    async () => {
+      const response = await userAApiContext.put('/api/v1/system/settings', {
+        data: {
+          config_type: 'appConfiguration',
+          // Never written: this PUT is rejected with 403, so 'ai' never reaches
+          // the global row.
+          config_value: { defaultAppMode: 'ai' },
+        },
+      });
+
+      expect(response.status()).toBe(403);
+    }
+  );
+
+  test(
+    'Admin can PUT /system/settings with configType appConfiguration',
+    migratedTo.javaIT(
+      'SystemResourceIT#test_putAppConfiguration_adminWritesTheTenantDefault'
+    ),
+    async ({ browser }) => {
+      const { apiContext: adminApiContext, afterAction } = await createNewPage(
+        browser
+      );
+      // The whole read-modify-restore runs under the cross-worker mutex.
+      // `AppModeSettings.spec.ts` does real, mutex-guarded writes to this same
+      // global row. Unlocked, this test could capture one of that spec's
+      // intermediate values as `original` and restore it as the baseline —
+      // pinning the row non-null indefinitely — or land its own write inside
+      // that spec's critical section and flake its read-back assertions.
+      // Reading `original` must be inside the lock too: that is the read that
+      // would otherwise observe a mid-flight value.
+      try {
+        await withAppConfigLock(async () => {
+          const before = await adminApiContext.get(
+            '/api/v1/system/settings/appConfiguration'
+          );
+          const beforeBody = await before.json();
+          const original = beforeBody?.config_value?.defaultAppMode ?? null;
+
+          try {
+            const response = await adminApiContext.put(
+              '/api/v1/system/settings',
+              {
+                data: {
+                  config_type: 'appConfiguration',
+                  // 'classic', not 'ai' — this is a real write to a global row
+                  // that every context reads at boot. The assertion is on the
+                  // status code, so the value is arbitrary; 'ai' would briefly
+                  // boot other specs into the AI shell.
+                  config_value: { defaultAppMode: 'classic' },
+                },
+              }
+            );
+
+            expect(response.status()).toBe(200);
+          } finally {
+            // Never leave the tenant setting mutated for later spec files.
+            await adminApiContext.put('/api/v1/system/settings', {
+              data: {
+                config_type: 'appConfiguration',
+                config_value: { defaultAppMode: original },
+              },
+            });
+          }
+        });
+      } finally {
+        await afterAction();
+      }
+    }
+  );
 });

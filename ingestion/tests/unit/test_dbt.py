@@ -1635,6 +1635,49 @@ class DbtUnitTest(TestCase):
         mock_fqn.split.assert_not_called()
         assert len(columns) == 1
 
+    def test_parse_data_model_columns_leaves_an_undescribed_column_without_description(self):
+        """dbt writes "" for a declared column with no description; that is no description at all"""
+        manifest_column = SimpleNamespace(name="col", tags=[], meta={}, description="", data_type="integer")
+        manifest_node = SimpleNamespace(columns={"col": manifest_column})
+
+        columns = self.dbt_source_obj.parse_data_model_columns(manifest_node=manifest_node, catalog_node=None)
+
+        assert columns[0].description is None
+
+    def test_process_dbt_descriptions_never_patches_an_empty_column_description(self):
+        """An empty dbt column description is no description: it is never sent to the table, forced or not"""
+        table = Table(
+            id="8fd84911-ad61-4a37-a8d0-1aaee6b7a009",
+            name="orders",
+            fullyQualifiedName="svc.db.schema.orders",
+            columns=[
+                Column(name="status", dataType=DataType.VARCHAR),
+                Column(name="customer_id", dataType=DataType.INT),
+            ],
+        )
+        data_model = DataModel(
+            modelType="DBT",
+            resourceType="model",
+            columns=[
+                Column(name="status", dataType=DataType.VARCHAR, description="Order status."),
+                Column(name="customer_id", dataType=DataType.INT, description=""),
+            ],
+        )
+        link = SimpleNamespace(table_entity=table, datamodel=data_model)
+
+        with (
+            patch.object(self.dbt_source_obj.source_config, "dbtUpdateDescriptions", True),
+            patch.object(self.dbt_source_obj.metadata, "patch_description"),
+            patch.object(self.dbt_source_obj.metadata, "patch_column_descriptions") as patch_columns,
+        ):
+            self.dbt_source_obj.process_dbt_descriptions(link)
+
+        patched = patch_columns.call_args.kwargs["column_descriptions"]
+        assert [(item.column_fqn, item.description.root) for item in patched] == [
+            ("svc.db.schema.orders.status", "Order status.")
+        ]
+        assert patch_columns.call_args.kwargs["force"] is True
+
     def test_parse_exposure_node_exposure_absent(self):
         _, dbt_objects = self.get_dbt_object_files(MOCK_SAMPLE_MANIFEST_V8)
 

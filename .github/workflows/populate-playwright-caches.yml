@@ -67,8 +67,9 @@
 # nothing rebuilds — so running on each main push is the safe default.
 #
 # IMPORTANT: the cache keys and the apt package list below MUST stay
-# identical to their counterparts in reusable-playwright-e2e.yml — a drifted
-# key populates a cache nobody restores. Update both files together.
+# identical to their counterparts in reusable-playwright-e2e.yml and
+# playwright-sso-login-nightly.yml — a drifted key populates a cache nobody
+# restores. Update all three files together.
 name: Populate Playwright CI caches
 
 on:
@@ -125,7 +126,7 @@ jobs:
           version: playwright-chromium-deps-v3-${{ env.UBUNTU_RELEASE }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 

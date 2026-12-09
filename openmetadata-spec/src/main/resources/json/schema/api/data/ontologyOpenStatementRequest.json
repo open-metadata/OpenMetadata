@@ -1,0 +1,20 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyOpenStatementRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyOpenStatementRequest",
+  "description": "Asks for the statement that reads one record: every bound column of its identity table and of the contributing tables the caller may view.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyOpenStatementRequest",
+  "properties": {
+    "version": {
+      "$ref": "ontologyStatementPlan.json#/definitions/version"
+    },
+    "key": {
+      "$ref": "ontologyStatementPlan.json#/definitions/key"
+    }
+  },
+  "required": [
+    "key"
+  ],
+  "additionalProperties": false
+}

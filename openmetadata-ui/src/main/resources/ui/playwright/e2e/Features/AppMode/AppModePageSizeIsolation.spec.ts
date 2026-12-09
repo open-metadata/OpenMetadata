@@ -26,6 +26,7 @@
  * page's size must survive a backgrounded route that cannot offer it.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { getRecordsControl, selectPageSize } from '../../../utils/pagination';
 import { enableAiAppMode, goToAppModeRoute } from '../../Utils/appMode';
@@ -35,26 +36,30 @@ test.describe(
   'AppMode — kept-alive page size isolation',
   { tag: ['@Integration'] },
   () => {
-    test('a page size the grid cannot offer never becomes the grid page size', async ({
-      page,
-    }) => {
-      await enableAiAppMode(page);
+    test(
+      'a page size the grid cannot offer never becomes the grid page size',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AppModeShell.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await enableAiAppMode(page);
 
-      // 15 is the app-wide scale's size, and it reaches this page the way any shared value does:
-      // left in the query param by another page, or followed in from a link someone shared.
-      await page.goto('/connections?pageSize=15', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+        // 15 is the app-wide scale's size, and it reaches this page the way any shared value does:
+        // left in the query param by another page, or followed in from a link someone shared.
+        await page.goto('/connections?pageSize=15', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      const results = page.getByTestId('connections-results');
+        const results = page.getByTestId('connections-results');
 
-      await expect(results).toBeVisible();
+        await expect(results).toBeVisible();
 
-      // Reconciled to this picker's own scale. Left at 15 it reaches the Select as a selectedKey
-      // matching no item, which renders as the placeholder.
-      await expect(getRecordsControl(results)).toHaveText('12');
-    });
+        // Reconciled to this picker's own scale. Left at 15 it reaches the Select as a selectedKey
+        // matching no item, which renders as the placeholder.
+        await expect(getRecordsControl(results)).toHaveText('12');
+      }
+    );
 
     test('a backgrounded route does not correct the page size out from under the page on screen', async ({
       page,

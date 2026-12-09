@@ -32,10 +32,12 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.time.Clock;
 import java.util.UUID;
 import org.openmetadata.schema.api.data.AcquireOntologyEditLock;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyEditLock;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.ontology.OntologyEditLeasePolicy;
 import org.openmetadata.service.ontology.OntologyEditLockService;
 import org.openmetadata.service.resources.Collection;
@@ -105,10 +107,30 @@ public class OntologyEditLockResource {
 
   private void authorizeEdit(
       final SecurityContext securityContext, final String resourceType, final UUID resourceId) {
+    requireDraftRead(securityContext, resourceType, resourceId);
     final OperationContext operationContext =
         new OperationContext(resourceType, editOperation(resourceType));
     authorizer.authorize(
         securityContext, operationContext, new ResourceContext<>(resourceType, resourceId, null));
+  }
+
+  /**
+   * A lease on a draft is held by someone who edits it, and its holder is named in the answer, so
+   * taking, renewing, reading or releasing one asks the draft read right first. Without it a user
+   * who may not read the draft could hold its lease and block the people who edit it.
+   */
+  private void requireDraftRead(
+      final SecurityContext securityContext, final String resourceType, final UUID resourceId) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equalsIgnoreCase(resourceType)) {
+      OntologyChangeSetReadAccess.requireRead(
+          authorizer,
+          securityContext,
+          Entity.getEntity(
+              Entity.ONTOLOGY_CHANGE_SET,
+              resourceId,
+              OntologyChangeSetReadAccess.SCOPE_FIELDS,
+              Include.ALL));
+    }
   }
 
   static MetadataOperation editOperation(final String resourceType) {

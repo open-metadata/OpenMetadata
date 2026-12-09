@@ -13,6 +13,7 @@
 
 import { Page, Request, Response } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { createNewPage } from '../../../utils/common';
@@ -78,63 +79,73 @@ test.describe('AppMode — preference round trip', { tag: ['@Platform'] }, () =>
     await afterAction();
   });
 
-  test('Toggle "remember" ON emits a PUT with the typed-union body', async ({
-    browser,
-  }) => {
-    // openSwitcherAsAi = login + sidebar-switch + open-switcher: three heavy
-    // sequential steps that tip past the 60s default under CI load. Bump.
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    try {
-      await openSwitcherAsAi(page, user);
+  test(
+    'Toggle "remember" ON emits a PUT with the typed-union body',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AppModeSwitcher.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      // openSwitcherAsAi = login + sidebar-switch + open-switcher: three heavy
+      // sequential steps that tip past the 60s default under CI load. Bump.
+      test.setTimeout(EXTENDED_TEST_TIMEOUT);
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await openSwitcherAsAi(page, user);
 
-      const putResponse = page.waitForResponse(isAppModePreferencePut);
-      await page
-        .locator(VISIBLE_SWITCHER_CARD)
-        .getByTestId('app-mode-remember-toggle')
-        .click();
-      const putRequest: Request = (await putResponse).request();
+        const putResponse = page.waitForResponse(isAppModePreferencePut);
+        await page
+          .locator(VISIBLE_SWITCHER_CARD)
+          .getByTestId('app-mode-remember-toggle')
+          .click();
+        const putRequest: Request = (await putResponse).request();
 
-      expect(putRequest.method()).toBe('PUT');
-      expect(putRequest.url()).toContain(
-        `/users/${user.responseData.id}/preferences/appMode`
-      );
-      expect(putRequest.postDataJSON()).toEqual({
-        type: 'appMode',
-        config: { value: 'ai' },
-      });
-    } finally {
-      await context.close();
+        expect(putRequest.method()).toBe('PUT');
+        expect(putRequest.url()).toContain(
+          `/users/${user.responseData.id}/preferences/appMode`
+        );
+        expect(putRequest.postDataJSON()).toEqual({
+          type: 'appMode',
+          config: { value: 'ai' },
+        });
+      } finally {
+        await context.close();
+      }
     }
-  });
+  );
 
-  test('Toggle "remember" OFF emits a DELETE', async ({ browser }) => {
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    try {
-      await openSwitcherAsAi(page, user);
+  test(
+    'Toggle "remember" OFF emits a DELETE',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AppModeSwitcher.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.setTimeout(EXTENDED_TEST_TIMEOUT);
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await openSwitcherAsAi(page, user);
 
-      const rememberToggle = page
-        .locator(VISIBLE_SWITCHER_CARD)
-        .getByTestId('app-mode-remember-toggle');
+        const rememberToggle = page
+          .locator(VISIBLE_SWITCHER_CARD)
+          .getByTestId('app-mode-remember-toggle');
 
-      // Tick it on first so there is something to untick.
-      const putResponse = page.waitForResponse(isAppModePreferencePut);
-      await rememberToggle.click();
-      await putResponse;
+        // Tick it on first so there is something to untick.
+        const putResponse = page.waitForResponse(isAppModePreferencePut);
+        await rememberToggle.click();
+        await putResponse;
 
-      const deleteResponse = page.waitForResponse(isAppModePreferenceDelete);
-      await rememberToggle.click();
-      const resolved = await deleteResponse;
+        const deleteResponse = page.waitForResponse(isAppModePreferenceDelete);
+        await rememberToggle.click();
+        const resolved = await deleteResponse;
 
-      expect(resolved.request().method()).toBe('DELETE');
-      expect(resolved.status()).toBe(200);
-    } finally {
-      await context.close();
+        expect(resolved.request().method()).toBe('DELETE');
+        expect(resolved.status()).toBe(200);
+      } finally {
+        await context.close();
+      }
     }
-  });
+  );
 
   // NOTE: the Collate suite also had a "rapid tick/untick/tick inside the
   // debounce window coalesces to one request" test. It relied on a fixed

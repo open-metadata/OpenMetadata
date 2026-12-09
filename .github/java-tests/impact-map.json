@@ -347,6 +347,7 @@
         "*HardDelete*IT",
         "*Benchmark*IT",
         "*OptimisticLock*IT",
+        "StoredParentReference*IT",
         "org/openmetadata/it/tests/repositories/**",
         "LifeCycle*IT"
       ]
@@ -564,6 +565,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/scim/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/fernet/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/permissions/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/rbac/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/policies/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/bots/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/scim/**",
@@ -598,6 +600,8 @@
       "tests": [
         "*Permission*IT",
         "*Polic*IT",
+        "RowFilter*IT",
+        "SearchAccess*IT",
         "*Role*IT",
         "*Bot*IT",
         "*Auth*IT",

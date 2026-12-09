@@ -243,8 +243,6 @@ const getDataProductNonVersionTabs = ({
     children: (
       <ActivityFeedProvider>
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DATA_PRODUCT}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

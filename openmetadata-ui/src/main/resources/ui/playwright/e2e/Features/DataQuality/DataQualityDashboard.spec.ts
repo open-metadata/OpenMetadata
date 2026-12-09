@@ -1165,7 +1165,7 @@ test.describe(
           (r) =>
             r.url().includes('/api/v1/search/query') &&
             r.url().includes('index=dataProduct') &&
-            r.url().includes(dataProductName)
+            r.url().includes(encodeURIComponent(dataProductName))
         );
         await dataProductInput.click();
         await dataProductInput.fill(dataProductName);

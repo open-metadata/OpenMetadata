@@ -20,7 +20,6 @@ import { CSMode } from '../../../enums/codemirror.enum';
 import { useCodeMirrorEditor } from '../../../hooks/useCodeMirrorEditor';
 import { CodeMirrorOptions } from '../../../interface/codemirror.interface';
 import CopyButton from '../../common/CopyButton/CopyButton';
-import './schema-editor.less';
 import { SchemaEditorProps } from './SchemaEditor.interface';
 
 const DEFAULT_OPTIONS: CodeMirrorOptions = {

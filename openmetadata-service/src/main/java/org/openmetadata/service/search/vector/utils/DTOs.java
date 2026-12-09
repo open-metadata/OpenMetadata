@@ -30,7 +30,9 @@ public final class DTOs {
   @NoArgsConstructor
   @JsonIgnoreProperties(ignoreUnknown = true)
   public static class VectorSearchResponse {
+    /** Vector service time, including query embedding and hit grouping. REST authorization runs afterward. */
     public long tookMillis;
+
     public List<Map<String, Object>> hits;
 
     // Total raw hits the search engine returned before parent-level grouping.

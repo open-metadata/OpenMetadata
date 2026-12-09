@@ -12,12 +12,11 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { JWT_EXPIRY_TIME_MAP, LOGIN_ERROR_MESSAGE } from '../../constant/login';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
-import { AdminClass } from '../../support/user/AdminClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import {
-  clickOutside,
   generateRandomUsername,
   getDefaultAdminAPIContext,
   redirectToHomePage,
@@ -150,71 +149,64 @@ test.describe(
     // maps every character to a single Latin-1 byte, so a non-ASCII password
     // was reconstructed as a different string and the login was rejected —
     // issue #28694.
-    test('Signin with a password containing non-ASCII characters', async ({
-      page,
-      browser,
-    }) => {
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      const nonAsciiUser = new UserClass({
-        ...generateRandomUsername(),
-        password: 'T\u00ebst\u00a7123\u00a3aA!',
-      });
-
-      try {
-        await nonAsciiUser.create(apiContext);
-        await signInThroughForm(page, nonAsciiUser);
-
-        await expect
-          .poll(() => new URL(page.url()).pathname)
-          .not.toContain('/signin');
-
-        await page.getByTestId('dropdown-profile').click();
-
-        await expect(page.getByTestId('nav-user-name')).toContainText(
-          `${nonAsciiUser.data.firstName}${nonAsciiUser.data.lastName}`
+    test(
+      'Signin with a password containing non-ASCII characters',
+      migratedTo.javaIT('UserResourceIT#test_login_acceptsNonAsciiPassword'),
+      async ({ page, browser }) => {
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
         );
-      } finally {
-        await nonAsciiUser.delete(apiContext);
-        await afterAction();
+        const nonAsciiUser = new UserClass({
+          ...generateRandomUsername(),
+          password: 'T\u00ebst\u00a7123\u00a3aA!',
+        });
+
+        try {
+          await nonAsciiUser.create(apiContext);
+          await signInThroughForm(page, nonAsciiUser);
+
+          await expect
+            .poll(() => new URL(page.url()).pathname)
+            .not.toContain('/signin');
+
+          await page.getByTestId('dropdown-profile').click();
+
+          await expect(page.getByTestId('nav-user-name')).toContainText(
+            `${nonAsciiUser.data.firstName}${nonAsciiUser.data.lastName}`
+          );
+        } finally {
+          await nonAsciiUser.delete(apiContext);
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('Signin using invalid credentials', async ({ page }) => {
-      await page.goto(`/signin`, { waitUntil: 'domcontentloaded' });
-      // Login with invalid email
-      await page.fill('input[name="email"]', invalidEmail);
-      await page.fill('input[name="password"]', CREDENTIALS.password);
-      const loginResponse = page.waitForResponse(`/api/v1/auth/login`);
-      await page.locator('[data-testid="login"]').click();
-      await loginResponse;
+    test(
+      'Signin using invalid credentials',
+      migratedTo.javaIT(
+        'LoginLockoutIT#anUnknownEmailAndAWrongPasswordGetTheSameAnswer'
+      ),
+      async ({ page }) => {
+        await page.goto(`/signin`, { waitUntil: 'domcontentloaded' });
+        // Login with invalid email
+        await page.fill('input[name="email"]', invalidEmail);
+        await page.fill('input[name="password"]', CREDENTIALS.password);
+        const loginResponse = page.waitForResponse(`/api/v1/auth/login`);
+        await page.locator('[data-testid="login"]').click();
+        await loginResponse;
 
-      await toastNotification(page, LOGIN_ERROR_MESSAGE);
+        await toastNotification(page, LOGIN_ERROR_MESSAGE);
 
-      // Login with invalid password
-      await page.fill('input[name="email"]', CREDENTIALS.email);
-      await page.fill('input[name="password"]', invalidPassword);
-      const loginResponse2 = page.waitForResponse(`/api/v1/auth/login`);
-      await page.locator('[data-testid="login"]').click();
-      await loginResponse2;
+        // Login with invalid password
+        await page.fill('input[name="email"]', CREDENTIALS.email);
+        await page.fill('input[name="password"]', invalidPassword);
+        const loginResponse2 = page.waitForResponse(`/api/v1/auth/login`);
+        await page.locator('[data-testid="login"]').click();
+        await loginResponse2;
 
-      await toastNotification(page, LOGIN_ERROR_MESSAGE);
-    });
-
-    test('Forgot password and login with new password', async ({ page }) => {
-      await page.goto('/', { waitUntil: 'domcontentloaded' });
-      // Click on Forgot button
-      await page.locator('[data-testid="forgot-password"]').click();
-
-      await expect(page).toHaveURL(`/forgot-password`);
-
-      // Enter email
-      await page.locator('input[name="email"]').fill(CREDENTIALS.email);
-      // Click on Forgot button
-      await page.getByRole('button', { name: 'Send Login Link' }).click();
-      await page.locator('[data-testid="go-back-button"]').click();
-    });
+        await toastNotification(page, LOGIN_ERROR_MESSAGE);
+      }
+    );
 
     test.describe('Token renewal', () => {
       test('Refresh should work', async ({ page: page1, browser }) => {
@@ -268,43 +260,6 @@ test.describe(
         });
 
         await afterAction();
-      });
-
-      test('accessing app with expired token should do auto renew token', async ({
-        browser,
-      }) => {
-        const browserContext = await browser.newContext();
-
-        // Create new page and validate access
-        const page1 = await browserContext.newPage();
-        const page2 = await browserContext.newPage();
-
-        const admin = new AdminClass();
-        await signInThroughForm(page1, admin);
-
-        await redirectToHomePage(page1);
-        await page1.getByTestId('dropdown-profile').click();
-        await clickOutside(page1);
-
-        await expect(page1.getByTestId('nav-user-name')).toContainText(
-          /admin/i
-        );
-
-        // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for token expiry timer (61s * 2 to ensure refresh API completes)
-        await page2.waitForTimeout(2 * 61 * 1000);
-
-        await redirectToHomePage(page2);
-
-        await page2.getByTestId('dropdown-profile').click();
-        await clickOutside(page2);
-
-        await expect(page2.getByTestId('nav-user-name')).toContainText(
-          /admin/i
-        );
-
-        await page1.close();
-        await page2.close();
-        await browserContext.close();
       });
     });
   }

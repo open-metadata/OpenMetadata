@@ -37,7 +37,6 @@ public final class ODCSPreservedFields {
   private static final String PROPERTIES = "properties";
   private static final String LOGICAL_TYPE = "logicalType";
   private static final String OBJECT = "object";
-  private static final Set<String> GENERATED_FIELDS = Set.of("version", "contractCreatedTs");
   private static final Map<Section, String> IDENTITIES =
       Map.of(
           Section.SCHEMA_OBJECT,
@@ -147,7 +146,7 @@ public final class ODCSPreservedFields {
       ArrayNode unapplied) {
     String key = field.getKey();
     if (location.section() == Section.ROOT
-        && (SCHEMA.equals(key) || GENERATED_FIELDS.contains(key))) {
+        && (SCHEMA.equals(key) || ODCSFieldCoverage.EXPORT_OWNED_ROOT_FIELDS.contains(key))) {
       return;
     }
     Section nested = ODCSFieldCoverage.nestedSection(location.section(), key);
@@ -227,14 +226,17 @@ public final class ODCSPreservedFields {
       Location location,
       Set<String> unapplied) {
     String key = field.getKey();
-    if (location.section() == Section.ROOT && GENERATED_FIELDS.contains(key)) {
-      return;
+    // Contracts imported before domain and dataProduct became export-owned still store them.
+    boolean exportOwned =
+        location.section() == Section.ROOT
+            && ODCSFieldCoverage.EXPORT_OWNED_ROOT_FIELDS.contains(key);
+    if (!exportOwned) {
+      Section nested =
+          SCHEMA.equals(key) && location.section() == Section.ROOT
+              ? Section.SCHEMA_OBJECT
+              : ODCSFieldCoverage.nestedSection(location.section(), key);
+      restoreValue(result, field, location.child(key, nested), location.section(), unapplied);
     }
-    Section nested =
-        SCHEMA.equals(key) && location.section() == Section.ROOT
-            ? Section.SCHEMA_OBJECT
-            : ODCSFieldCoverage.nestedSection(location.section(), key);
-    restoreValue(result, field, location.child(key, nested), location.section(), unapplied);
   }
 
   private static void restoreValue(

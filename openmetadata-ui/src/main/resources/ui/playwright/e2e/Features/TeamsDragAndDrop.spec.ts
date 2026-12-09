@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import {
   createNewPage,
@@ -41,6 +42,9 @@ const commonTeamDetails = {
   email: 'team1@gmail.com',
   updatedEmail: 'updatedemail@gmail.com',
 };
+
+const HIERARCHY_TEST = 'src/test/browser/teams/TeamsHierarchy.browser.test.tsx';
+const BROWSER = migratedTo.browser(HIERARCHY_TEST);
 
 const teamNameGroup = `team-ct-test-${uuid()}`;
 const teamNameBusiness = `team-ct-test-${uuid()}`;
@@ -111,99 +115,120 @@ test.describe(
       }
     });
 
-    test('Add teams in hierarchy', async ({ page }) => {
-      test.slow(true);
-      for (const teamDetails of DRAG_AND_DROP_TEAM_DETAILS) {
-        await addTeamHierarchy(page, teamDetails);
+    test(
+      'Add teams in hierarchy',
+      migratedTo.browser('src/test/browser/teams/TeamDetails.browser.test.tsx'),
+      async ({ page }) => {
+        test.slow(true);
+        for (const teamDetails of DRAG_AND_DROP_TEAM_DETAILS) {
+          await addTeamHierarchy(page, teamDetails);
 
-        await expect(
-          page.locator(`[data-row-key="${teamDetails.name}"]`)
-        ).toContainText(teamDetails.description, { timeout: 60000 });
+          await expect(
+            page.locator(`[data-row-key="${teamDetails.name}"]`)
+          ).toContainText(teamDetails.description, { timeout: 60000 });
+        }
       }
-    });
+    );
 
-    test('Should fail when drop team type is Group', async ({ page }) => {
-      for (const team of teams) {
-        await dragAndDropElement(page, team, teamNameGroup);
+    test(
+      'Should fail when drop team type is Group',
+      BROWSER,
+      async ({ page }) => {
+        for (const team of teams) {
+          await dragAndDropElement(page, team, teamNameGroup);
+          await toastNotification(
+            page,
+            `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Group children`
+          );
+        }
+      }
+    );
+
+    test(
+      'Should fail when droppable team type is Department',
+      BROWSER,
+      async ({ page }) => {
+        const teams = [teamNameBusiness, teamNameDivision];
+
+        for (const team of teams) {
+          await dragAndDropElement(page, team, teamNameDepartment);
+          await toastNotification(
+            page,
+            `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Department children`
+          );
+        }
+      }
+    );
+
+    test(
+      'Should fail when draggable team type is BusinessUnit and droppable team type is Division',
+      BROWSER,
+      async ({ page }) => {
+        await dragAndDropElement(page, teamNameBusiness, teamNameDivision);
         await toastNotification(
           page,
-          `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Group children`
+          "You cannot move to this team as Team Type BusinessUnit can't be Division children"
         );
       }
-    });
-
-    test('Should fail when droppable team type is Department', async ({
-      page,
-    }) => {
-      const teams = [teamNameBusiness, teamNameDivision];
-
-      for (const team of teams) {
-        await dragAndDropElement(page, team, teamNameDepartment);
-        await toastNotification(
-          page,
-          `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Department children`
-        );
-      }
-    });
-
-    test('Should fail when draggable team type is BusinessUnit and droppable team type is Division', async ({
-      page,
-    }) => {
-      await dragAndDropElement(page, teamNameBusiness, teamNameDivision);
-      await toastNotification(
-        page,
-        "You cannot move to this team as Team Type BusinessUnit can't be Division children"
-      );
-    });
+    );
 
     for (const [index, droppableTeamName] of teams.entries()) {
-      test(`Should drag and drop on ${TEAM_TYPE_BY_NAME[droppableTeamName]} team type`, async ({
-        page,
-      }) => {
-        test.slow(true);
-        // Nested team will be shown once anything is moved under it
-        if (index !== 0) {
-          await openDragDropDropdown(page, teams[index - 1]);
-        }
+      test(
+        `Should drag and drop on ${TEAM_TYPE_BY_NAME[droppableTeamName]} team type`,
+        migratedTo.split(
+          HIERARCHY_TEST,
+          'TeamResourceIT#test_updateTeamParent'
+        ),
+        async ({ page }) => {
+          test.slow(true);
+          // Nested team will be shown once anything is moved under it
+          if (index !== 0) {
+            await openDragDropDropdown(page, teams[index - 1]);
+          }
 
-        await dragAndDropElement(page, teamNameGroup, droppableTeamName);
-        await confirmationDragAndDropTeam(
+          await dragAndDropElement(page, teamNameGroup, droppableTeamName);
+          await confirmationDragAndDropTeam(
+            page,
+            teamNameGroup,
+            droppableTeamName
+          );
+
+          // Verify the team is moved under the business team
+          await openDragDropDropdown(page, droppableTeamName);
+          const movedTeam = page.locator(
+            `[data-level="1"][data-row-key="${teamNameGroup}"]`
+          );
+
+          await expect(movedTeam).toBeVisible();
+        }
+      );
+    }
+
+    test(
+      `Should drag and drop team on table level`,
+      BROWSER,
+      async ({ page }) => {
+        test.slow(true);
+        // Open department team dropdown as it is moved under it from last test
+        await openDragDropDropdown(page, teamNameDepartment);
+
+        await dragAndDropElement(
           page,
           teamNameGroup,
-          droppableTeamName
+          '[data-testid="table-toolbar"]',
+          true
         );
+        await confirmationDragAndDropTeam(page, teamNameGroup, 'Organization');
 
-        // Verify the team is moved under the business team
-        await openDragDropDropdown(page, droppableTeamName);
+        // Verify the team is moved to the table root. TableV2 numbers the first
+        // visible level as 1 (AntD used 0), so a root team is data-level="1".
         const movedTeam = page.locator(
           `[data-level="1"][data-row-key="${teamNameGroup}"]`
         );
+        await movedTeam.scrollIntoViewIfNeeded();
 
         await expect(movedTeam).toBeVisible();
-      });
-    }
-
-    test(`Should drag and drop team on table level`, async ({ page }) => {
-      test.slow(true);
-      // Open department team dropdown as it is moved under it from last test
-      await openDragDropDropdown(page, teamNameDepartment);
-
-      await dragAndDropElement(
-        page,
-        teamNameGroup,
-        '[data-testid="table-toolbar"]',
-        true
-      );
-      await confirmationDragAndDropTeam(page, teamNameGroup, 'Organization');
-
-      // Verify the team is moved to the table root. TableV2 numbers the first
-      // visible level as 1 (AntD used 0), so a root team is data-level="1".
-      const movedTeam = page.locator(
-        `[data-level="1"][data-row-key="${teamNameGroup}"]`
-      );
-      await movedTeam.scrollIntoViewIfNeeded();
-
-      await expect(movedTeam).toBeVisible();
-    });
+      }
+    );
   }
 );

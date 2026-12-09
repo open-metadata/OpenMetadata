@@ -18,6 +18,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,6 +52,9 @@ import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
 import org.openmetadata.schema.api.data.TermReference;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.feed.CreateConversation;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.CreateTask;
@@ -65,6 +69,8 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -83,6 +89,7 @@ import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
@@ -691,6 +698,105 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertEquals(Reason.ALREADY_EXISTS, result.getResults().getFirst().getReason());
     assertNull(result.getResults().getFirst().getId());
     assertFalse(response.body().contains(existing.getId().toString()));
+  }
+
+  /**
+   * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: a term a deny rule refuses is
+   * left out of its glossary's listing, and reading it by name is refused, which is what sends the
+   * UI to its permission page.
+   */
+  @Test
+  void listing_leavesOutATermADenyRuleRefuses(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String prefix = ns.shortPrefix("gtDenyList");
+    Classification classification =
+        admin
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(prefix + "_cls")
+                    .withDescription("Classification a deny rule matches"));
+    String secret =
+        admin
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("secret")
+                    .withDescription("Tag a deny rule hides")
+                    .withClassification(classification.getFullyQualifiedName()))
+            .getFullyQualifiedName();
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    GlossaryTerm hidden =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName("hidden")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Carries the secret tag")
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN(secret)
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL)
+                            .withState(TagLabel.State.CONFIRMED))));
+    GlossaryTerm visible =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName("visible")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Carries no tag"));
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_pol")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("denySecret")
+                                .withResources(List.of("All"))
+                                .withOperations(List.of(MetadataOperation.ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition("matchAllTags('" + secret + "')"))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String email = prefix + "@test.openmetadata.org";
+    admin
+        .users()
+        .create(
+            new CreateUser().withName(prefix).withEmail(email).withRoles(List.of(role.getId())));
+    String token = JwtAuthProvider.tokenFor(email, email, new String[] {}, 3600);
+    HttpClient client = HttpClient.newHttpClient();
+    String base = SdkClients.getServerUrl() + "/v1/glossaryTerms";
+
+    HttpResponse<String> listing =
+        client.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create(base + "?limit=50&glossary=" + glossary.getId()))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, listing.statusCode(), listing.body());
+    List<String> ids = new ArrayList<>();
+    JsonUtils.readTree(listing.body()).path("data").forEach(t -> ids.add(t.path("id").asText()));
+    assertEquals(List.of(visible.getId().toString()), ids, listing.body());
+
+    HttpResponse<String> byName =
+        client.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create(base + "/name/" + hidden.getFullyQualifiedName()))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(403, byName.statusCode(), byName.body());
   }
 
   @Test
@@ -1345,6 +1451,26 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertNotNull(term.getSynonyms());
     assertEquals(5, term.getSynonyms().size());
     assertTrue(term.getSynonyms().containsAll(List.of("syn1", "syn2", "syn3", "syn4", "syn5")));
+  }
+
+  @Test
+  void test_createGlossaryTermWithReferences(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    List<TermReference> references =
+        List.of(
+            new TermReference().withName("Ref1").withEndpoint(URI.create("https://example.com/1")),
+            new TermReference().withName("Ref2").withEndpoint(URI.create("https://example.com/2")));
+
+    GlossaryTerm created =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("term_create_refs"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term created with references")
+                .withReferences(references));
+
+    assertEquals(references, created.getReferences());
+    assertEquals(references, getEntity(created.getId().toString()).getReferences());
   }
 
   @Test
@@ -2163,6 +2289,72 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertTrue(movedTerm.getFullyQualifiedName().contains(parent.getName()));
   }
 
+  /** A term moved to another glossary takes its children with it, still under it. */
+  @Test
+  void test_moveTermWithChildrenToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
+    Glossary source = createGlossary(ns, "mvKidsSrc");
+    Glossary target = createGlossary(ns, "mvKidsDst");
+    GlossaryTerm term = createChildTerm(source, null, "movedParent");
+    GlossaryTerm child = createChildTerm(source, term, "movedChild");
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/moveAsync".formatted(term.getId()),
+            new MoveGlossaryTermRequest()
+                .withParent(new EntityReference().withId(target.getId()).withType("glossary")),
+            RequestOptions.builder().build());
+
+    String childFqn = target.getFullyQualifiedName() + ".movedParent.movedChild";
+    Awaitility.await("the child moves with its parent")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    childFqn,
+                    SdkClients.adminClient()
+                        .glossaryTerms()
+                        .get(child.getId().toString(), "")
+                        .getFullyQualifiedName()));
+    GlossaryTerm moved =
+        SdkClients.adminClient().glossaryTerms().get(child.getId().toString(), "parent");
+    assertEquals(target.getId(), moved.getGlossary().getId());
+    assertEquals(term.getId(), moved.getParent().getId());
+  }
+
+  /** The UI's change-parent dialog moves a term to the root of another glossary. */
+  @Test
+  void test_moveTermToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
+    Glossary source = createGlossary(ns, "mvSrcGls");
+    Glossary target = createGlossary(ns, "mvDstGls");
+    GlossaryTerm term = createChildTerm(source, null, "moved");
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/moveAsync".formatted(term.getId()),
+            new MoveGlossaryTermRequest()
+                .withParent(new EntityReference().withId(target.getId()).withType("glossary")),
+            RequestOptions.builder().build());
+
+    String movedFqn = target.getFullyQualifiedName() + "." + term.getName();
+    Awaitility.await("term moves to the other glossary")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    movedFqn,
+                    SdkClients.adminClient()
+                        .glossaryTerms()
+                        .get(term.getId().toString(), "")
+                        .getFullyQualifiedName()));
+    GlossaryTerm moved = SdkClients.adminClient().glossaryTerms().getByName(movedFqn);
+    assertEquals(target.getId(), moved.getGlossary().getId());
+    assertNull(moved.getParent());
+  }
+
   @Test
   void test_moveTermNeedsTheAccessChangingItsParentNeeds(TestNamespace ns) {
     Glossary glossary = createGlossary(ns, "mvAuthGls");
@@ -2897,6 +3089,85 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         client.glossaryTerms().get(parent.getId().toString(), "children,childrenCount");
     assertNotNull(fetchedParent);
     assertNotNull(fetchedParent.getChildren());
+  }
+
+  /** HTML entities, quotes and non-ASCII text are stored and read back exactly as sent. */
+  @Test
+  void create_specialAndUnicodeCharactersRoundTrip(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    String description = "Special chars: &amp; \"quotes\" & apostrophe's, unicode: café naïve 日本語";
+    List<String> synonyms = List.of("synonym-1", "synonym_2", "同義語");
+
+    GlossaryTerm created =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("term_special_unicode"))
+                .withDisplayName("Special-Term_日本語")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription(description)
+                .withSynonyms(synonyms));
+    GlossaryTerm read = getEntity(created.getId().toString());
+
+    assertEquals(description, read.getDescription());
+    assertEquals("Special-Term_日本語", read.getDisplayName());
+    assertEquals(synonyms, read.getSynonyms());
+  }
+
+  /**
+   * A relation is read from the other term too, with its inverse type: relatedTo stays relatedTo,
+   * narrower is broader there, hasPart is partOf. That is what the term page shows on each side.
+   */
+  @Test
+  void relatedTerms_theOtherTermCarriesTheInverseType(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm from = createEntity(termIn(ns.prefix("inv_from"), glossary));
+    GlossaryTerm to = createEntity(termIn(ns.prefix("inv_to"), glossary));
+    GlossaryTerm whole = createEntity(termIn(ns.prefix("inv_whole"), glossary));
+    GlossaryTerm part = createEntity(termIn(ns.prefix("inv_part"), glossary));
+    GlossaryTerm one = createEntity(termIn(ns.prefix("inv_one"), glossary));
+    GlossaryTerm other = createEntity(termIn(ns.prefix("inv_other"), glossary));
+
+    for (var pair :
+        List.of(
+            List.of(from, to, "narrower"),
+            List.of(whole, part, "hasPart"),
+            List.of(one, other, "relatedTo"))) {
+      GlossaryTerm source = (GlossaryTerm) pair.get(0);
+      GlossaryTerm current = client.glossaryTerms().get(source.getId().toString(), "relatedTerms");
+      current.setRelatedTerms(
+          List.of(
+              new TermRelation()
+                  .withTerm(((GlossaryTerm) pair.get(1)).getEntityReference())
+                  .withRelationType((String) pair.get(2))));
+      patchEntity(current.getId().toString(), current);
+    }
+
+    assertEquals(List.of("narrower"), relationTypes(client, from, to));
+    assertEquals(List.of("broader"), relationTypes(client, to, from));
+    assertEquals(List.of("hasPart"), relationTypes(client, whole, part));
+    assertEquals(List.of("partOf"), relationTypes(client, part, whole));
+    assertEquals(List.of("relatedTo"), relationTypes(client, other, one));
+  }
+
+  private static CreateGlossaryTerm termIn(String name, Glossary glossary) {
+    return new CreateGlossaryTerm()
+        .withName(name)
+        .withGlossary(glossary.getFullyQualifiedName())
+        .withDescription("Relation end " + name);
+  }
+
+  /** The relation types `term` reads for `other`. */
+  private static List<String> relationTypes(
+      OpenMetadataClient client, GlossaryTerm term, GlossaryTerm other) {
+    return client
+        .glossaryTerms()
+        .get(term.getId().toString(), "relatedTerms")
+        .getRelatedTerms()
+        .stream()
+        .filter(r -> r.getTerm().getId().equals(other.getId()))
+        .map(TermRelation::getRelationType)
+        .toList();
   }
 
   @Test
@@ -4399,6 +4670,145 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         && refreshed.getTags().stream().anyMatch(t -> tagFqn.equals(t.getTagFQN()));
   }
 
+  @Test
+  void patch_synonymsReferencesRelatedTerms_recordedInVersionChangeDescription(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm related =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("version_diff_related"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term the other relates to"));
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("version_diff_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term whose version records the additions"));
+
+    term.setSynonyms(List.of("s1"));
+    term.setReferences(
+        List.of(
+            new TermReference()
+                .withName("reference1")
+                .withEndpoint(URI.create("https://example.com"))));
+    term.setRelatedTerms(
+        List.of(
+            new TermRelation()
+                .withTerm(related.getEntityReference())
+                .withRelationType("relatedTo")));
+    GlossaryTerm patched = patchEntity(term.getId().toString(), term);
+    GlossaryTerm version = getVersion(term.getId(), patched.getVersion());
+
+    assertEquals(term.getVersion(), version.getChangeDescription().getPreviousVersion());
+    Map<String, String> added =
+        version.getChangeDescription().getFieldsAdded().stream()
+            .collect(
+                java.util.stream.Collectors.toMap(
+                    FieldChange::getName, f -> String.valueOf(f.getNewValue()), (a, b) -> a + b));
+    assertTrue(added.get("synonyms").contains("s1"), added.toString());
+    assertTrue(added.get("references").contains("reference1"), added.toString());
+    assertTrue(added.get("relatedTerms").contains(related.getId().toString()), added.toString());
+  }
+
+  @Test
+  void patch_mutuallyExclusive_afterCreation_isIgnored(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm parent =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("me_toggle_parent"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withMutuallyExclusive(false)
+                .withDescription("Term whose flag a PATCH after its children exist cannot change"));
+    for (String child : List.of("me_toggle_child1", "me_toggle_child2")) {
+      createEntity(
+          new CreateGlossaryTerm()
+              .withName(ns.prefix(child))
+              .withGlossary(glossary.getFullyQualifiedName())
+              .withParent(parent.getFullyQualifiedName())
+              .withDescription("Child"));
+    }
+
+    parent.setMutuallyExclusive(true);
+    GlossaryTerm patched = patchEntity(parent.getId().toString(), parent);
+
+    assertFalse(patched.getMutuallyExclusive());
+    assertFalse(
+        client.glossaryTerms().getByName(parent.getFullyQualifiedName()).getMutuallyExclusive());
+  }
+
+  @Test
+  void hardDeletingTerm_removesItsTagFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term whose delete must untag its assets"));
+    Table table = createTableTaggedWithTerm(ns, term, "deleted_term_asset");
+
+    hardDeleteEntity(term.getId().toString());
+
+    assertFalse(tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
+  }
+
+  @Test
+  void hardDeletingParentTerm_removesParentAndChildTagsFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm parent =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_parent"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Parent whose delete must untag its and its child's assets"));
+    GlossaryTerm child =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_child"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withParent(parent.getFullyQualifiedName())
+                .withDescription("Child deleted with its parent"));
+    Table parentAsset = createTableTaggedWithTerm(ns, parent, "deleted_parent_asset");
+    Table childAsset = createTableTaggedWithTerm(ns, child, "deleted_child_asset");
+
+    client
+        .glossaryTerms()
+        .delete(parent.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertFalse(tableHasTag(client, parentAsset.getId(), parent.getFullyQualifiedName()));
+    assertFalse(tableHasTag(client, childAsset.getId(), child.getFullyQualifiedName()));
+  }
+
+  @Test
+  void hardDeletingGlossary_removesItsTermTagsFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.shortPrefix("deleted_tag_glossary"))
+                    .withDescription("Glossary whose delete must untag its terms' assets"));
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_glossary_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term deleted with its glossary"));
+    Table table = createTableTaggedWithTerm(ns, term, "deleted_glossary_asset");
+
+    client
+        .glossaries()
+        .delete(glossary.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertFalse(tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
+  }
+
   // ===================================================================
   // BULK PARTIAL-FAILURE STATUS — `numberOfRowsPassed > 0` (was `> 1`)
   //
@@ -5684,6 +6094,127 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
     // ...and the term's asset listing (search backed) must still surface the table.
     awaitGlossaryTagAssetSearchable(client, mapper, newFqn, tableId);
+  }
+
+  // -------------------------------------------------------------------------
+  // #32433: renaming a glossary must rewrite tags.tagFQN on the search docs of
+  // every asset tagged with its terms (tables and data products), and leave a
+  // sibling glossary whose name extends the old one untouched.
+  // -------------------------------------------------------------------------
+  @Test
+  void test_renameGlossary_rewritesAssetGlossaryTagsInSearch(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ObjectMapper mapper = new ObjectMapper();
+    String glossaryName = ns.shortPrefix("fin_g");
+    GlossaryTerm term = createTermInNewGlossary(client, glossaryName);
+    GlossaryTerm siblingTerm = createTermInNewGlossary(client, glossaryName + "rpt");
+
+    Table table = createTableTaggedWithTerm(ns, term, "gl_rename");
+    String tableId = table.getId().toString();
+    Table withSibling = client.tables().get(tableId, "tags");
+    withSibling.setTags(List.of(glossaryLabel(term), glossaryLabel(siblingTerm)));
+    client.tables().update(tableId, withSibling);
+    String productId = createDataProductTaggedWith(client, ns, term).getId().toString();
+
+    awaitGlossaryTagsInSearch(
+        client,
+        mapper,
+        "table_search_index",
+        tableId,
+        Set.of(term.getFullyQualifiedName(), siblingTerm.getFullyQualifiedName()));
+    awaitGlossaryTagsInSearch(
+        client,
+        mapper,
+        "data_product_search_index",
+        productId,
+        Set.of(term.getFullyQualifiedName()));
+
+    Glossary glossary = client.glossaries().getByName(glossaryName);
+    String renamedGlossary = glossaryName + "_renamed";
+    glossary.setName(renamedGlossary);
+    client.glossaries().update(glossary.getId().toString(), glossary);
+    String renamedTermFqn = renamedGlossary + "." + term.getName();
+
+    awaitGlossaryTagsInSearch(
+        client,
+        mapper,
+        "table_search_index",
+        tableId,
+        Set.of(renamedTermFqn, siblingTerm.getFullyQualifiedName()));
+    awaitGlossaryTagsInSearch(
+        client, mapper, "data_product_search_index", productId, Set.of(renamedTermFqn));
+  }
+
+  private GlossaryTerm createTermInNewGlossary(OpenMetadataClient client, String glossaryName) {
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(glossaryName)
+                    .withDescription("Glossary for the glossary-rename search regression"));
+    return createEntity(
+        new CreateGlossaryTerm()
+            .withName("rev")
+            .withGlossary(glossary.getFullyQualifiedName())
+            .withDescription("Term for the glossary-rename search regression"));
+  }
+
+  private static TagLabel glossaryLabel(GlossaryTerm term) {
+    return new TagLabel()
+        .withTagFQN(term.getFullyQualifiedName())
+        .withSource(TagLabel.TagSource.GLOSSARY)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
+  }
+
+  private DataProduct createDataProductTaggedWith(
+      OpenMetadataClient client, TestNamespace ns, GlossaryTerm term) {
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.shortPrefix("gl_dom"))
+                    .withDescription("Domain for the glossary-rename search regression")
+                    .withDomainType(DomainType.AGGREGATE));
+    return client
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.shortPrefix("gl_dp"))
+                .withDescription("Data product for the glossary-rename search regression")
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withTags(List.of(glossaryLabel(term))));
+  }
+
+  private void awaitGlossaryTagsInSearch(
+      OpenMetadataClient client,
+      ObjectMapper mapper,
+      String index,
+      String entityId,
+      Set<String> expectedGlossaryFqns) {
+    Awaitility.await(
+            "%s doc %s carries glossary tags %s".formatted(index, entityId, expectedGlossaryFqns))
+        .atMost(Duration.ofSeconds(60))
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              String response =
+                  client.search().query("id:" + entityId).index(index).size(1).execute();
+              JsonNode hits = mapper.readTree(response).path("hits").path("hits");
+              assertTrue(
+                  hits.isArray() && !hits.isEmpty(), "%s should be indexed".formatted(entityId));
+              Set<String> glossaryFqns = new HashSet<>();
+              for (JsonNode tag : hits.get(0).path("_source").path("tags")) {
+                if ("Glossary".equals(tag.path("source").asText())) {
+                  glossaryFqns.add(tag.path("tagFQN").asText());
+                }
+              }
+              assertEquals(expectedGlossaryFqns, glossaryFqns);
+            });
   }
 
   @Test

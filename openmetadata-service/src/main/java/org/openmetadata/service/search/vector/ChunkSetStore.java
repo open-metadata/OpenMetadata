@@ -58,6 +58,7 @@ final class ChunkSetStore {
           FINGERPRINT_FIELD,
           CHUNK_COUNT_FIELD,
           "docVersion",
+          VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
           ContextMemoryIndex.FIELD_STATUS,
           ContextMemoryIndex.FIELD_ANCHOR_ID,
           ContextMemoryIndex.FIELD_MEMORY_SCOPE,
@@ -79,7 +80,18 @@ final class ChunkSetStore {
       int docVersion,
       String status,
       String anchorId,
-      MemoryKind memoryKind) {}
+      MemoryKind memoryKind,
+      String accessFingerprint) {
+    ChunkHeader(
+        String fingerprint,
+        int chunkCount,
+        int docVersion,
+        String status,
+        String anchorId,
+        MemoryKind memoryKind) {
+      this(fingerprint, chunkCount, docVersion, status, anchorId, memoryKind, null);
+    }
+  }
 
   /** The memory kind a chunk was stamped with; filters read it, the fingerprint does not see it. */
   record MemoryKind(String scope, String type, boolean pinned) {
@@ -190,7 +202,8 @@ final class ChunkSetStore {
             source.path("docVersion").asInt(0),
             source.path(ContextMemoryIndex.FIELD_STATUS).asText(null),
             source.path(ContextMemoryIndex.FIELD_ANCHOR_ID).asText(null),
-            MemoryKind.read(source))
+            MemoryKind.read(source),
+            source.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText(null))
         : null;
   }
 

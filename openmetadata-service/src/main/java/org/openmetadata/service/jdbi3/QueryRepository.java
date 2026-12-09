@@ -50,6 +50,9 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class QueryRepository extends EntityRepository<Query> {
+  private static final List<StoredParentReference<Query>> STORED_PARENT_REFERENCES =
+      List.of(new StoredParentReference<>(Query::getService, Query::setService));
+
   private static final String QUERY_USED_IN_FIELD = "queryUsedIn";
   private static final String QUERY_USERS_FIELD = "users";
   private static final String QUERY_PATCH_FIELDS = "users,query,queryUsedIn,processedLineage";
@@ -658,5 +661,10 @@ public class QueryRepository extends EntityRepository<Query> {
             }
           });
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<Query>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

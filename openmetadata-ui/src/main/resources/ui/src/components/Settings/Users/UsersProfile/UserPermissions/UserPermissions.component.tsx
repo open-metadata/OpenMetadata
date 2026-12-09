@@ -51,7 +51,6 @@ import {
 import { getSettingsLink } from '../../../../../utils/SettingsModalLinkUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import Loader from '../../../../common/Loader/Loader';
-import './UserPermissions.style.less';
 
 interface UserPermissionsProps {
   username: string;
@@ -98,11 +97,13 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
   }, [username, isLoggedInUser]);
 
   const renderRule = (rule: RuleInfo, index: number) => (
-    <div className="rule-item m-b-sm" key={index}>
+    <div
+      className="rule-item tw:mb-2 tw:rounded-sm tw:bg-secondary tw:p-3"
+      key={index}>
       <Box
         inline
         align="stretch"
-        className="layout-space w-full"
+        className="layout-space tw:w-full"
         direction="col"
         gap={2}
         itemClassName="layout-space-item">
@@ -128,7 +129,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
             </Typography>
             {rule.operations.map((op) => (
               <Badge
-                className="tw:inline-flex tw:mb-1 m-r-xs"
+                className="tw:inline-flex tw:mb-1 tw:mr-1"
                 color="gray"
                 key={op}
                 size="sm"
@@ -145,7 +146,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
             </Typography>
             {rule.resources.map((res) => (
               <Badge
-                className="tw:inline-flex tw:mb-1 m-r-xs"
+                className="tw:inline-flex tw:mb-1 tw:mr-1"
                 color="gray"
                 key={res}
                 size="sm"
@@ -212,7 +213,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
             </Box>
           </Box>
           <AccordionPanel>
-            <div className="rules-container">
+            <div className="rules-container tw:max-h-100 tw:overflow-y-auto">
               {policy.rules.map((rule, ruleIndex) =>
                 renderRule(rule, ruleIndex)
               )}
@@ -229,16 +230,16 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
     }
 
     return (
-      <Card className="m-b-md">
+      <Card className="tw:mb-4">
         <Card.Header title={t('label.direct-role-plural')} />
         <Card.Content>
           {permissionInfo?.directRoles.map(
             (rolePermission: DirectRolePermission) => (
-              <div className="m-b-md" key={rolePermission.role.id}>
+              <div className="tw:mb-4" key={rolePermission.role.id}>
                 <Box
                   inline
                   align="center"
-                  className="layout-space layout-space-horizontal m-b-sm"
+                  className="layout-space layout-space-horizontal tw:mb-2"
                   gap={2}
                   itemClassName="layout-space-item">
                   <Typography weight="semibold">{t('label.role')}: </Typography>
@@ -265,11 +266,11 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
     rolePermission: RolePermission,
     index: number
   ) => (
-    <div className="m-b-md" key={index}>
+    <div className="tw:mb-4" key={index}>
       <Box
         inline
         align="stretch"
-        className="layout-space w-full"
+        className="layout-space tw:w-full"
         direction="col"
         gap={2}
         itemClassName="layout-space-item">
@@ -314,18 +315,18 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
     }
 
     return (
-      <Card className="m-b-md">
+      <Card className="tw:mb-4">
         <Card.Header title={t('label.team-permission-plural')} />
         <Card.Content>
           {permissionInfo?.teamPermissions.map(
-            (teamPermission: TeamPermission) => (
+            (teamPermission: TeamPermission, teamIndex: number) => (
               <div
-                className="team-permission m-b-lg"
+                className="team-permission tw:mb-6 tw:pb-4"
                 key={teamPermission.team.id}>
                 <Box
                   inline
                   align="stretch"
-                  className="layout-space w-full"
+                  className="layout-space tw:w-full"
                   direction="col"
                   gap={2}
                   itemClassName="layout-space-item">
@@ -390,8 +391,8 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
                     )}
 
                   {!isEmpty(teamPermission.rolePermissions) && (
-                    <div className="m-t-sm">
-                      <Typography className="m-b-sm" weight="semibold">
+                    <div className="tw:mt-2">
+                      <Typography className="tw:mb-2" weight="semibold">
                         {t('label.team-role-plural')}:{' '}
                       </Typography>
                       {teamPermission.rolePermissions.map(
@@ -402,8 +403,8 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
                   )}
 
                   {!isEmpty(teamPermission.directPolicies) && (
-                    <div className="m-t-sm">
-                      <Typography className="m-b-sm" weight="semibold">
+                    <div className="tw:mt-2">
+                      <Typography className="tw:mb-2" weight="semibold">
                         {t('label.direct-team-policy-plural')}:{' '}
                       </Typography>
                       {teamPermission.directPolicies.map(
@@ -413,7 +414,10 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
                     </div>
                   )}
                 </Box>
-                <Divider className="team-permission-divider tw:my-6" />
+                {teamIndex <
+                  (permissionInfo?.teamPermissions.length ?? 0) - 1 && (
+                  <Divider className="team-permission-divider tw:my-6" />
+                )}
               </div>
             )
           )}
@@ -428,20 +432,20 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
     }
 
     return (
-      <Card className="m-b-md">
+      <Card className="tw:mb-4">
         <Card.Header title={t('label.other-inherited-permission-plural')} />
         <Card.Content>
           {permissionInfo?.inheritedPermissions.map(
             (inherited: InheritedPermission) => (
               <div
-                className="m-b-md"
+                className="tw:mb-4"
                 key={`${inherited.permissionType}-${
                   inherited.source?.id ?? 'none'
                 }`}>
                 <Box
                   inline
                   align="stretch"
-                  className="layout-space w-full"
+                  className="layout-space tw:w-full"
                   direction="col"
                   gap={2}
                   itemClassName="layout-space-item">
@@ -498,7 +502,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
     const { summary } = permissionInfo;
 
     return (
-      <Card className="m-b-md">
+      <Card className="tw:mb-4">
         <Card.Header title={t('label.permission-summary')} />
         <Card.Content>
           <Grid
@@ -562,14 +566,14 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
           </Grid>
 
           {!isEmpty(summary.effectiveOperations) && (
-            <div className="m-t-md">
+            <div className="tw:mt-4">
               <Typography weight="semibold">
                 {t('label.allowed-operation-plural') + ': '}
               </Typography>
-              <div className="m-t-xs">
+              <div className="tw:mt-1">
                 {summary.effectiveOperations.map((op) => (
                   <Badge
-                    className="tw:inline-flex m-r-xs m-b-xs"
+                    className="tw:inline-flex tw:mr-1 tw:mb-1"
                     color="success"
                     key={op}
                     size="sm"
@@ -582,14 +586,14 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
           )}
 
           {!isEmpty(summary.deniedOperations) && (
-            <div className="m-t-md">
+            <div className="tw:mt-4">
               <Typography weight="semibold">
                 {t('label.denied-operation-plural') + ': '}
               </Typography>
-              <div className="m-t-xs">
+              <div className="tw:mt-1">
                 {summary.deniedOperations.map((op) => (
                   <Badge
-                    className="tw:inline-flex m-r-xs m-b-xs"
+                    className="tw:inline-flex tw:mr-1 tw:mb-1"
                     color="error"
                     key={op}
                     size="sm"
@@ -614,7 +618,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
   }
 
   return (
-    <div className="user-permissions-container">
+    <div className="user-permissions-container tw:max-w-300 tw:p-4">
       {renderSummary()}
       {renderDirectRoles()}
       {renderTeamPermissions()}

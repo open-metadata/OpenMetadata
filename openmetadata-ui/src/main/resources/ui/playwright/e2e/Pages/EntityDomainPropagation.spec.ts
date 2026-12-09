@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { ChartClass } from '../../support/entity/ChartClass';
 import { ContainerClass } from '../../support/entity/ContainerClass';
@@ -111,44 +112,52 @@ Object.entries(isolatedEntityFactories).forEach(([key, factory]) => {
      * @description Verifies that a domain assigned to a service propagates to its child entities,
      * and that removing the domain from the service removes it from the entity
      */
-    test('Domain Propagation', async ({ page }) => {
-      test.slow(true);
-      const serviceCategory = entity.serviceCategory;
-      const service = entity.service;
-      if (serviceCategory && service) {
-        await visitServiceDetailsPage(
-          page,
-          {
-            name: service.name,
-            type: serviceCategory,
-          },
-          false
-        );
+    // The server half for every service child is ServiceDomainPropagationIT; Metric has no
+    // service, so its test checks nothing and goes with the rest.
+    test(
+      'Domain Propagation',
+      migratedTo.javaIT(
+        'ServiceDomainPropagationIT#aServiceDomainReachesTheChildAndLeavesWithIt'
+      ),
+      async ({ page }) => {
+        test.slow(true);
+        const serviceCategory = entity.serviceCategory;
+        const service = entity.service;
+        if (serviceCategory && service) {
+          await visitServiceDetailsPage(
+            page,
+            {
+              name: service.name,
+              type: serviceCategory,
+            },
+            false
+          );
 
-        await setDomain(page, EntityDataClass.domain1.responseData);
-        const childFqnSearchTerm =
-          entity.entityResponseData?.fullyQualifiedName ??
-          entity.entityResponseData?.name ??
-          '';
-        await verifyDomainPropagation(
-          page,
-          EntityDataClass.domain1.responseData,
-          childFqnSearchTerm,
-          entity.exploreTabName
-        );
+          await setDomain(page, EntityDataClass.domain1.responseData);
+          const childFqnSearchTerm =
+            entity.entityResponseData?.fullyQualifiedName ??
+            entity.entityResponseData?.name ??
+            '';
+          await verifyDomainPropagation(
+            page,
+            EntityDataClass.domain1.responseData,
+            childFqnSearchTerm,
+            entity.exploreTabName
+          );
 
-        await visitServiceDetailsPage(
-          page,
-          {
-            name: service.name,
-            type: serviceCategory,
-          },
-          false
-        );
-        await setDomain(page, EntityDataClass.domain1.responseData, {
-          verify: 'cleared',
-        });
+          await visitServiceDetailsPage(
+            page,
+            {
+              name: service.name,
+              type: serviceCategory,
+            },
+            false
+          );
+          await setDomain(page, EntityDataClass.domain1.responseData, {
+            verify: 'cleared',
+          });
+        }
       }
-    });
+    );
   });
 });

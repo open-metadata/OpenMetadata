@@ -192,7 +192,6 @@ jest.mock('../../common/Loader/Loader', () =>
   jest.fn().mockReturnValue(<div data-testid="loader" />)
 );
 
-jest.mock('../../MyData/Widgets/FeedsWidget/feeds-widget.less', () => ({}));
 jest.mock('./activity-feed-tab.less', () => ({}));
 
 const defaultProps = {
@@ -258,6 +257,34 @@ describe('ActivityFeedTab', () => {
     );
     mockGetFeedData.mockResolvedValue(undefined);
     mockGetTaskData.mockResolvedValue(undefined);
+  });
+
+  it('draws the outer border by default', () => {
+    const { container } = renderComponent();
+
+    expect(container.querySelector('.activity-feed-tab')).toHaveClass(
+      'tw:border',
+      'tw:rounded-xl'
+    );
+  });
+
+  it('omits the outer border when bordered is false', () => {
+    mockUseRequiredParams.mockReturnValue({
+      tab: 'activity_feed',
+      subTab: ActivityFeedTabs.TASKS,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <ActivityFeedTab {...defaultProps} bordered={false} />
+      </MemoryRouter>
+    );
+
+    const tab = container.querySelector('.activity-feed-tab');
+
+    expect(tab).toBeInTheDocument();
+    expect(tab).not.toHaveClass('tw:border');
+    expect(tab).not.toHaveClass('tw:rounded-xl');
   });
 
   describe('Left panel navigation', () => {

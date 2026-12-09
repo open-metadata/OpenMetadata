@@ -23,7 +23,6 @@ import {
 import { TestCaseResolutionStatus } from '../../../generated/tests/testCaseResolutionStatus';
 import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
-import { ListActivityParams } from '../../../rest/activityAPI';
 import { Task, TaskStatusGroup } from '../../../rest/tasksAPI';
 
 export interface ActivityFeedProviderContextType {
@@ -44,12 +43,10 @@ export interface ActivityFeedProviderContextType {
   tasks: Task[];
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
-  focusReplyEditor: boolean;
   entityPaging: Paging;
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
-  updateEntityThread: (thread: Conversation) => void;
   updateTask: (task: Task) => void;
   userId: string;
   deleteFeed: (
@@ -89,7 +86,6 @@ export interface ActivityFeedProviderContextType {
   showTaskDrawer: (task: Task) => void;
   showActivityDrawer: (activity: ActivityEvent) => void;
   hideDrawer: () => void;
-  updateEditorFocus: (isFocused: boolean) => void;
   updateReactions: (
     post: Conversation | ConversationReply,
     feedId: string,
@@ -102,15 +98,6 @@ export interface ActivityFeedProviderContextType {
   loadMoreIncidentHistory: () => Promise<void>;
   updateTestCaseIncidentStatus: (status: TestCaseResolutionStatus[]) => void;
   // Activity events methods
-  fetchActivityEvents: (params?: ListActivityParams) => Promise<void>;
-  fetchMyActivityFeed: (params?: {
-    days?: number;
-    limit?: number;
-  }) => Promise<void>;
-  fetchFollowingActivity: (params?: {
-    days?: number;
-    limit?: number;
-  }) => Promise<void>;
   fetchEntityActivity: (
     entityType: string,
     fqn: string,

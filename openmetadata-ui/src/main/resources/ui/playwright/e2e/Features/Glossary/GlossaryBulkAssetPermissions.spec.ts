@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, APIResponse } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { VIEW_ALL_RULE } from '../../../constant/permission';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
@@ -157,75 +158,91 @@ test.describe(
       }
     });
 
-    test('view-only user cannot bulk remove the term from an asset', async ({
-      browser,
-    }) => {
-      const page = await browser.newPage();
-      await viewOnlyUser.signIn(page);
-      const { apiContext, afterAction } = await getApiContext(page);
+    test(
+      'view-only user cannot bulk remove the term from an asset',
+      migratedTo.javaIT(
+        'GlossaryTermResourceIT#test_bulkRemoveGlossaryFromAssets_deniedUser_isRefused'
+      ),
+      async ({ browser }) => {
+        const page = await browser.newPage();
+        await viewOnlyUser.signIn(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      try {
-        const response = await apiContext.put(
-          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/remove`,
-          { data: assetsPayload() }
-        );
+        try {
+          const response = await apiContext.put(
+            `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/remove`,
+            { data: assetsPayload() }
+          );
 
-        await expectAssetRefused(response, table);
-        // Postcondition checked immediately: the denied remove left the term in place.
-        expect(await tableHasGlossaryTerm(apiContext)).toBe(true);
-      } finally {
-        await afterAction();
-        await page.close();
+          await expectAssetRefused(response, table);
+          // Postcondition checked immediately: the denied remove left the term in place.
+          expect(await tableHasGlossaryTerm(apiContext)).toBe(true);
+        } finally {
+          await afterAction();
+          await page.close();
+        }
       }
-    });
+    );
 
-    test('view-only user cannot bulk add the term to an asset', async ({
-      browser,
-    }) => {
-      const page = await browser.newPage();
-      await viewOnlyUser.signIn(page);
-      const { apiContext, afterAction } = await getApiContext(page);
+    test(
+      'view-only user cannot bulk add the term to an asset',
+      migratedTo.javaIT(
+        'GlossaryTermResourceIT#test_bulkAddGlossaryToAssets_deniedUser_isRefused'
+      ),
+      async ({ browser }) => {
+        const page = await browser.newPage();
+        await viewOnlyUser.signIn(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      try {
-        const response = await apiContext.put(
-          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/add`,
-          { data: assetsPayloadFor(unassociatedTable) }
-        );
+        try {
+          const response = await apiContext.put(
+            `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/add`,
+            { data: assetsPayloadFor(unassociatedTable) }
+          );
 
-        await expectAssetRefused(response, unassociatedTable);
-        // Denied add on an unassociated asset must leave it unassociated.
-        expect(await tableHasGlossaryTerm(apiContext, unassociatedTable)).toBe(
-          false
-        );
-      } finally {
-        await afterAction();
-        await page.close();
+          await expectAssetRefused(response, unassociatedTable);
+          // Denied add on an unassociated asset must leave it unassociated.
+          expect(
+            await tableHasGlossaryTerm(apiContext, unassociatedTable)
+          ).toBe(false);
+        } finally {
+          await afterAction();
+          await page.close();
+        }
       }
-    });
+    );
 
-    test('admin can bulk remove and re-add the term', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
+    test(
+      'admin can bulk remove and re-add the term',
+      migratedTo.javaIT(
+        'GlossaryTermResourceIT#test_bulkRemoveGlossaryFromAssets_dryRunFalse_removes'
+      ),
+      async ({ browser }) => {
+        const { apiContext, afterAction } = await performAdminLogin(browser);
 
-      try {
-        const removeResponse = await apiContext.put(
-          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/remove`,
-          { data: assetsPayload() }
-        );
+        try {
+          const removeResponse = await apiContext.put(
+            `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/remove`,
+            { data: assetsPayload() }
+          );
 
-        expect(removeResponse.status(), await removeResponse.text()).toBe(200);
-        expect(await tableHasGlossaryTerm(apiContext)).toBe(false);
+          expect(removeResponse.status(), await removeResponse.text()).toBe(
+            200
+          );
+          expect(await tableHasGlossaryTerm(apiContext)).toBe(false);
 
-        // Re-add so afterAll cleanup starts from the associated state.
-        const reAddResponse = await apiContext.put(
-          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/add`,
-          { data: assetsPayload() }
-        );
+          // Re-add so afterAll cleanup starts from the associated state.
+          const reAddResponse = await apiContext.put(
+            `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/assets/add`,
+            { data: assetsPayload() }
+          );
 
-        expect(reAddResponse.status(), await reAddResponse.text()).toBe(200);
-        expect(await tableHasGlossaryTerm(apiContext)).toBe(true);
-      } finally {
-        await afterAction();
+          expect(reAddResponse.status(), await reAddResponse.text()).toBe(200);
+          expect(await tableHasGlossaryTerm(apiContext)).toBe(true);
+        } finally {
+          await afterAction();
+        }
       }
-    });
+    );
   }
 );

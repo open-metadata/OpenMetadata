@@ -37,7 +37,6 @@ import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.type.profile.SubscriptionConfig;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -319,11 +318,7 @@ class ProfileWebhookSecretsIT {
 
   private static void assertRefused(Runnable request) {
     OpenMetadataException rejected = assertThrows(OpenMetadataException.class, request::run);
-    int status =
-        rejected.getCause() instanceof InvalidRequestException cause
-            ? cause.getStatusCode()
-            : rejected.getStatusCode();
-    assertEquals(400, status, rejected.getMessage());
+    assertEquals(400, rejected.getStatusCode(), rejected.getMessage());
   }
 
   private static JsonNode patch(String op, String path, String value) {

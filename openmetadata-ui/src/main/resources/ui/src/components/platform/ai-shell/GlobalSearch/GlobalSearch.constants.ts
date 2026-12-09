@@ -10,6 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  KeyboardCommand,
+  KeyboardControl,
+  KeyboardK,
+} from '@openmetadata/ui-core-components/icons';
 import { isAppleDevice } from '@react-aria/utils';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
@@ -59,6 +64,10 @@ export const KEY_HINT = {
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';
+/** The same shortcut as key icons, each drawn on a 20×20 canvas so they share one scale. */
+export const OPEN_SEARCH_KEYS = IS_APPLE
+  ? [KeyboardCommand, KeyboardK]
+  : [KeyboardControl, KeyboardK];
 export const OPEN_SCOPED_SEARCH_SHORTCUT = IS_APPLE ? '⌥⌘K' : 'Ctrl+Alt+K';
 
 export const QUERY_ACTION_OPTION_ID = 'global-search-query-action';

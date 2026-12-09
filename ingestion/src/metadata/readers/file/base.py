@@ -26,6 +26,10 @@ class ReadException(Exception):  # noqa: N818
     """
 
 
+class FileMissingException(ReadException):
+    """The file does not exist, as opposed to failing to read one that may exist"""
+
+
 class Reader(ABC):
     """
     Abstract class for all readers

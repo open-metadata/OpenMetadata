@@ -45,6 +45,7 @@ ENTITY_TYPE
     | 'ontologyProperty'
     | 'ontologyRelease'
     | 'ontologyAxiom'
+    | 'ontologyShape'
     | 'ontologyChangeSet'
     | 'databaseService'
     | 'messagingService'

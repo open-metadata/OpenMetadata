@@ -12,6 +12,7 @@
  */
 import test, { expect, Request } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { redirectToHomePage } from '../../utils/common';
 import { settingClick } from '../../utils/sidebar';
@@ -46,174 +47,194 @@ test.describe('Custom Theme Config Page', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await settingClick(page, GlobalSettingOptions.APPEARANCE);
   });
 
-  test('Update and reset custom theme config', async ({ page }) => {
-    // type 'incorrect url' for customLogoUrlPath
-    await page
-      .locator('[data-testid="customLogoUrlPath"]')
-      .fill('incorrect url');
-
-    // Check for validation error
-    await expect(page.getByText(config.logoError)).toBeVisible();
-
-    // Clear and type the correct logo URL
-    await page.locator('[data-testid="customLogoUrlPath"]').fill(config.logo);
-
-    // type 'incorrect url' for customMonogramUrlPath
-    await page
-      .locator('[data-testid="customMonogramUrlPath"]')
-      .fill('incorrect url');
-
-    // Check for validation error
-    await expect(page.getByText(config.monogramError)).toBeVisible();
-
-    // Clear and type the correct monogram URL
-    await page
-      .locator('[data-testid="customMonogramUrlPath"]')
-      .fill(config.monogram);
-
-    // Theme config
-    for (const colorType of Object.keys(themeConfig)) {
+  test(
+    'Update and reset custom theme config',
+    migratedTo.split(
+      'src/test/browser/landing-page/CustomThemeConfig.browser.test.tsx',
+      'SystemResourceIT#test_updateCustomUIThemePreference'
+    ),
+    async ({ page }) => {
+      // type 'incorrect url' for customLogoUrlPath
       await page
-        .locator(`[data-testid="${colorType}-color-input"]`)
-        .fill(themeConfig[colorType as keyof typeof themeConfig]);
-    }
+        .locator('[data-testid="customLogoUrlPath"]')
+        .fill('incorrect url');
 
-    const updatedConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
+      // Check for validation error
+      await expect(page.getByText(config.logoError)).toBeVisible();
 
-    // Click the save button
-    await page.locator('[data-testid="save-btn"]').click();
+      // Clear and type the correct logo URL
+      await page.locator('[data-testid="customLogoUrlPath"]').fill(config.logo);
 
-    const updatedConfigResponse = await updatedConfigResponsePromise;
-
-    // Verify the response status code
-    expect(updatedConfigResponse.status()).toBe(200);
-
-    // Verify the updated theme color
-
-    // The cursor still hovers the button after the click; read the resting colour.
-    await page.mouse.move(0, 0);
-    await expect(page.getByTestId('save-btn')).toHaveCSS(
-      'background-color',
-      'rgb(104, 9, 220)'
-    );
-
-    const defaultConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
-
-    // Click the reset button
-    await page.locator('[data-testid="reset-button"]').click();
-
-    const defaultConfigResponse = await defaultConfigResponsePromise;
-
-    // Verify the response status code
-    expect(defaultConfigResponse.status()).toBe(200);
-
-    // Verify the default theme color
-    // The cursor still hovers the button after the click; read the resting colour.
-    await page.mouse.move(0, 0);
-    await expect(page.getByTestId('reset-button')).toHaveCSS(
-      'background-color',
-      'rgb(21, 112, 239)'
-    );
-  });
-
-  test('Update Hover and selected Color ', async ({ page }) => {
-    for (const colorType of Object.keys(updatedColor)) {
+      // type 'incorrect url' for customMonogramUrlPath
       await page
-        .locator(`[data-testid="${colorType}-color-input"]`)
-        .fill(updatedColor[colorType as keyof typeof updatedColor]);
+        .locator('[data-testid="customMonogramUrlPath"]')
+        .fill('incorrect url');
+
+      // Check for validation error
+      await expect(page.getByText(config.monogramError)).toBeVisible();
+
+      // Clear and type the correct monogram URL
+      await page
+        .locator('[data-testid="customMonogramUrlPath"]')
+        .fill(config.monogram);
+
+      // Theme config
+      for (const colorType of Object.keys(themeConfig)) {
+        await page
+          .locator(`[data-testid="${colorType}-color-input"]`)
+          .fill(themeConfig[colorType as keyof typeof themeConfig]);
+      }
+
+      const updatedConfigResponsePromise = page.waitForResponse(
+        '/api/v1/system/settings'
+      );
+
+      // Click the save button
+      await page.locator('[data-testid="save-btn"]').click();
+
+      const updatedConfigResponse = await updatedConfigResponsePromise;
+
+      // Verify the response status code
+      expect(updatedConfigResponse.status()).toBe(200);
+
+      // Verify the updated theme color
+
+      // The cursor still hovers the button after the click; read the resting colour.
+      await page.mouse.move(0, 0);
+      await expect(page.getByTestId('save-btn')).toHaveCSS(
+        'background-color',
+        'rgb(104, 9, 220)'
+      );
+
+      const defaultConfigResponsePromise = page.waitForResponse(
+        '/api/v1/system/settings'
+      );
+
+      // Click the reset button
+      await page.locator('[data-testid="reset-button"]').click();
+
+      const defaultConfigResponse = await defaultConfigResponsePromise;
+
+      // Verify the response status code
+      expect(defaultConfigResponse.status()).toBe(200);
+
+      // Verify the default theme color
+      // The cursor still hovers the button after the click; read the resting colour.
+      await page.mouse.move(0, 0);
+      await expect(page.getByTestId('reset-button')).toHaveCSS(
+        'background-color',
+        'rgb(21, 112, 239)'
+      );
     }
+  );
 
-    const updatedConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
+  test(
+    'Update Hover and selected Color ',
+    migratedTo.split(
+      'src/test/browser/landing-page/CustomThemeConfig.browser.test.tsx',
+      'SystemResourceIT#test_updateCustomUIThemePreference'
+    ),
+    async ({ page }) => {
+      for (const colorType of Object.keys(updatedColor)) {
+        await page
+          .locator(`[data-testid="${colorType}-color-input"]`)
+          .fill(updatedColor[colorType as keyof typeof updatedColor]);
+      }
 
-    // Click the save button
-    await page.locator('[data-testid="save-btn"]').click();
+      const updatedConfigResponsePromise = page.waitForResponse(
+        '/api/v1/system/settings'
+      );
 
-    const updatedConfigResponse = await updatedConfigResponsePromise;
+      // Click the save button
+      await page.locator('[data-testid="save-btn"]').click();
 
-    // Verify the response status code
-    expect(updatedConfigResponse.status()).toBe(200);
+      const updatedConfigResponse = await updatedConfigResponsePromise;
 
-    await expect
-      .poll(async () => {
-        return await page.evaluate(() => {
-          const styles = getComputedStyle(document.documentElement);
+      // Verify the response status code
+      expect(updatedConfigResponse.status()).toBe(200);
 
-          return {
-            hoverColor: styles.getPropertyValue('--tw-color-brand-100').trim(),
-            selectedColor: styles
-              .getPropertyValue('--tw-color-brand-700')
-              .trim(),
-          };
+      await expect
+        .poll(async () => {
+          return await page.evaluate(() => {
+            const styles = getComputedStyle(document.documentElement);
+
+            return {
+              hoverColor: styles
+                .getPropertyValue('--tw-color-brand-100')
+                .trim(),
+              selectedColor: styles
+                .getPropertyValue('--tw-color-brand-700')
+                .trim(),
+            };
+          });
+        })
+        .toEqual({
+          hoverColor: '#d1ffeb',
+          selectedColor: '#1d6713',
         });
-      })
-      .toEqual({
-        hoverColor: '#d1ffeb',
-        selectedColor: '#1d6713',
+
+      const defaultConfigResponsePromise = page.waitForResponse(
+        '/api/v1/system/settings'
+      );
+      await settingClick(page, GlobalSettingOptions.APPEARANCE);
+      // Click the reset button
+      await page.locator('[data-testid="reset-button"]').click();
+
+      const defaultConfigResponse = await defaultConfigResponsePromise;
+
+      // Verify the response status code
+      expect(defaultConfigResponse.status()).toBe(200);
+
+      // Verify the default theme color
+      // The cursor still hovers the button after the click; read the resting colour.
+      await page.mouse.move(0, 0);
+      await expect(page.getByTestId('reset-button')).toHaveCSS(
+        'background-color',
+        'rgb(21, 112, 239)'
+      );
+    }
+  );
+
+  test(
+    'Should call customMonogramUrlPath only once after save if the monogram is not valid',
+    migratedTo.browser(
+      'src/test/browser/landing-page/CustomThemeConfig.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      let monogramUrlCallCount = 0;
+      const monogramRequests: Request[] = [];
+
+      // Track all network requests to the monogram URL
+      page.on('request', (request) => {
+        if (request.url().includes('custom-monogram.png')) {
+          monogramRequests.push(request);
+          monogramUrlCallCount++;
+        }
       });
 
-    const defaultConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
-    await settingClick(page, GlobalSettingOptions.APPEARANCE);
-    // Click the reset button
-    await page.locator('[data-testid="reset-button"]').click();
+      // Fill the monogram URL field
+      await page
+        .locator('[data-testid="customMonogramUrlPath"]')
+        .fill(config.monogram);
 
-    const defaultConfigResponse = await defaultConfigResponsePromise;
+      // Fill other required fields to make form valid
+      await page.locator('[data-testid="customLogoUrlPath"]').fill(config.logo);
 
-    // Verify the response status code
-    expect(defaultConfigResponse.status()).toBe(200);
+      // Reset counter before save action
+      monogramUrlCallCount = 0;
+      monogramRequests.length = 0;
 
-    // Verify the default theme color
-    // The cursor still hovers the button after the click; read the resting colour.
-    await page.mouse.move(0, 0);
-    await expect(page.getByTestId('reset-button')).toHaveCSS(
-      'background-color',
-      'rgb(21, 112, 239)'
-    );
-  });
+      // Click save button and wait for API response
+      const saveResponse = page.waitForResponse('/api/v1/system/settings');
+      await page.locator('[data-testid="save-btn"]').click();
+      await saveResponse;
 
-  test('Should call customMonogramUrlPath only once after save if the monogram is not valid', async ({
-    page,
-  }) => {
-    let monogramUrlCallCount = 0;
-    const monogramRequests: Request[] = [];
+      // eslint-disable-next-line playwright/no-wait-for-timeout -- wait to catch any additional monogram requests after save
+      await page.waitForTimeout(2000);
 
-    // Track all network requests to the monogram URL
-    page.on('request', (request) => {
-      if (request.url().includes('custom-monogram.png')) {
-        monogramRequests.push(request);
-        monogramUrlCallCount++;
-      }
-    });
-
-    // Fill the monogram URL field
-    await page
-      .locator('[data-testid="customMonogramUrlPath"]')
-      .fill(config.monogram);
-
-    // Fill other required fields to make form valid
-    await page.locator('[data-testid="customLogoUrlPath"]').fill(config.logo);
-
-    // Reset counter before save action
-    monogramUrlCallCount = 0;
-    monogramRequests.length = 0;
-
-    // Click save button and wait for API response
-    const saveResponse = page.waitForResponse('/api/v1/system/settings');
-    await page.locator('[data-testid="save-btn"]').click();
-    await saveResponse;
-
-    // eslint-disable-next-line playwright/no-wait-for-timeout -- wait to catch any additional monogram requests after save
-    await page.waitForTimeout(2000);
-
-    // Assert monogram URL was called at most once after save
-    expect(monogramUrlCallCount).toBeLessThanOrEqual(1);
-    expect(monogramRequests.length).toBeLessThanOrEqual(1);
-  });
+      // Assert monogram URL was called at most once after save
+      expect(monogramUrlCallCount).toBeLessThanOrEqual(1);
+      expect(monogramRequests.length).toBeLessThanOrEqual(1);
+    }
+  );
 });

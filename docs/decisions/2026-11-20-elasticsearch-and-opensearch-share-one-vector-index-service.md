@@ -8,7 +8,8 @@
   v5 2026-11-26 (the RRF search pipeline is gone);
   v6 2026-11-26 (a delete trusts the header's bound; chunk 0 is a conditional write, and a heal removes once the chunks no header counts, on one server at a time and retried until it is recorded; by-id chunk requests retry a busy cluster; a header that cannot be read fails the write or delete, and a live delete the cluster refuses goes to the search retry queue; an unrecorded staged delete is read from any failed partition, also at the end of the job; a run waits out the generation lookup's cache);
   v7 2026-11-26 (every entity a hard delete removes, the descendants of a recursive delete included, loses its chunks through the handler's prepare hook, in batches; a descendant a recursive soft delete marks deleted loses them through that update; a sweep removes once the chunks earlier recursive deletes left behind);
-  v8 2026-11-27 (a staged generation is checked against the database before it goes live and swept again once it is; a run no longer waits for the generation lookup, and neither a missed delete nor a check that cannot finish keeps the live chunks, and the check reads for at most two minutes; the sweep pages parents by entity type; every server checks that the live index is swept; a reindex embeds no soft-deleted entity)
+  v8 2026-11-27 (a staged generation is checked against the database before it goes live and swept again once it is; a run no longer waits for the generation lookup, and neither a missed delete nor a check that cannot finish keeps the live chunks, and the check reads for at most two minutes; the sweep pages parents by entity type; every server checks that the live index is swept; a reindex embeds no soft-deleted entity);
+  v9 2026-12-02 (`vector-index-request` also retries a version conflict, and OpenSearch hands back the statuses its client throws)
 - **Deciders:** Search and AI context maintainers
 - **Guard:** `VectorChunkIndexIT` (each scenario on a real cluster of each engine),
   `VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
@@ -234,7 +235,8 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   re-sends a 429 or 503 response once, a second later; the OpenSearch transport turns that off,
   so there a lone 429 reaches this policy. Neither re-sends a 502 or 504, a rejected bulk item or
   a POST that got no response. Other vector requests keep `vector-index-request`, which retries
-  only a closed segment.
+  a closed segment and a version conflict
+  (ADR:2026-11-19-a-single-document-version-conflict-is-queued-and-logged-as-a-warning).
 - **A header that cannot be read is not a missing one.** When the read still fails after those
   retries, the write or delete fails instead: a write would lower the bound, and a delete would
   leave behind the chunks no refresh has made searchable and report success. A failed write is a

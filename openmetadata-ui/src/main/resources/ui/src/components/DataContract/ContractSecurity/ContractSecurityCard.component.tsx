@@ -31,11 +31,10 @@ import {
 import { Table } from '../../../generated/entity/data/table';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-security.less';
 
 const renderRowFilterValues = (filter: RowFilter) =>
   filter.values?.map((item, index) => (
-    <span className="row-filter-value">{`${item}${
+    <span className="row-filter-value tw:mr-1.5 tw:font-semibold">{`${item}${
       filter.values?.length === index + 1 ? '' : ','
     }`}</span>
   ));
@@ -66,7 +65,7 @@ const ContractSecurityCard: React.FC<{
 
   const renderSecurityPolicies = useMemo(() => {
     return security?.policies?.map((policy, index) => (
-      <Card className="contract-security-policy-card tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums">
+      <Card className="contract-security-policy-card tw:mb-5 tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums">
         <div
           className={classNames(
             'tw:-mb-px tw:flex tw:min-h-12 tw:items-center tw:border-b',
@@ -75,19 +74,25 @@ const ContractSecurityCard: React.FC<{
             'tw:dark:text-primary'
           )}>
           <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap">
-            <Typography className="access-policy-label">{`${t(
-              'label.access-policy'
-            )}: `}</Typography>
+            <Typography
+              className="access-policy-label tw:text-secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.access-policy')}: `}</Typography>
             <Typography
               className="access-policy-value"
-              data-testid={`contract-security-access-policy-${index}`}>
+              data-testid={`contract-security-access-policy-${index}`}
+              size="text-sm"
+              weight="medium">
               {policy.accessPolicy || NO_DATA_PLACEHOLDER}
             </Typography>
           </div>
         </div>
         <div className="tw:rounded-xl tw:border-t tw:border-utility-gray-200 tw:py-3 tw:pl-3">
           <div className="contract-security-policy-card-identity-container">
-            <Typography className="contract-security-policy-subtitle-label">
+            <Typography
+              className="contract-security-policy-subtitle-label tw:mb-1.25 tw:block tw:text-secondary"
+              size="text-sm"
+              weight="medium">
               {t('label.identities')}
             </Typography>
 
@@ -109,10 +114,13 @@ const ContractSecurityCard: React.FC<{
 
           {!isEmpty(policy.rowFilters) && (
             <>
-              <Divider dashed className="contract-dash-separator" />
+              <Divider dashed className="contract-dash-separator tw:my-3" />
 
               <div className="contract-security-policy-card-row-filter-container">
-                <Typography className="contract-security-policy-subtitle-label">
+                <Typography
+                  className="contract-security-policy-subtitle-label tw:mb-1.25 tw:block tw:text-secondary"
+                  size="text-sm"
+                  weight="medium">
                   {t('label.row-filter-plural')}
                 </Typography>
 
@@ -145,13 +153,16 @@ const ContractSecurityCard: React.FC<{
 
   return (
     <Grid
-      className="layout-row layout-grid contract-security-component-container"
+      className="layout-row layout-grid contract-security-component-container tw:w-4/5"
       style={{ ...getLayoutGutter(0, 26) }}>
       <Grid.Item className="layout-column" span={24}>
         <Card
           className="contract-security-classification-container tw:overflow-visible tw:px-5 tw:py-4 tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums"
           data-testid="contract-security-classification">
-          <Typography className="contract-security-classification-label">
+          <Typography
+            className="contract-security-classification-label tw:mb-2 tw:block tw:text-secondary"
+            size="text-sm"
+            weight="semibold">
             {t('label.classification')}
           </Typography>
 
@@ -177,7 +188,10 @@ const ContractSecurityCard: React.FC<{
           className="layout-column"
           data-testid="contract-security-policy-container"
           span={24}>
-          <Typography className="contract-security-policy-label">
+          <Typography
+            className="contract-security-policy-label tw:mb-2 tw:block tw:text-secondary"
+            size="text-sm"
+            weight="semibold">
             {t('label.policy-plural')}
           </Typography>
 

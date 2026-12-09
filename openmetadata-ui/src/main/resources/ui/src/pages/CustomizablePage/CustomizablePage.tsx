@@ -15,7 +15,6 @@ import { Database01 } from '@openmetadata/ui-core-components/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSettingsLink } from '../../utils/SettingsModalLinkUtils';
 
-import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, isUndefined } from 'lodash';
 import { lazy, ReactElement, useEffect, useMemo, useState } from 'react';
@@ -24,14 +23,13 @@ import { Link } from 'react-router-dom';
 import withSuspenseFallback from '../../components/AppRouter/withSuspenseFallback';
 import DocumentTitle from '../../components/common/DocumentTitle/DocumentTitle';
 import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../components/common/Loader/Loader';
 import CustomizeMyData from '../../components/MyData/CustomizableComponents/CustomizeMyData/CustomizeMyData';
 import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../../constants/GlobalSettings.constants';
-import { ClientErrors } from '../../enums/Axios.enum';
-import { EntityType } from '../../enums/entity.enum';
 import { Document } from '../../generated/entity/docStore/document';
 import { Persona } from '../../generated/entity/teams/persona';
 import { Page, PageType } from '../../generated/system/ui/page';
@@ -39,12 +37,7 @@ import { UICustomization } from '../../generated/system/ui/uiCustomization';
 import { PersonaPreferences } from '../../generated/type/personaPreferences';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useFqn } from '../../hooks/useFqn';
-import {
-  createDocument,
-  getDocumentByFQN,
-  updateDocument,
-} from '../../rest/DocStoreAPI';
-import { getPersonaByName } from '../../rest/PersonaAPI';
+import { createDocument, updateDocument } from '../../rest/DocStoreAPI';
 import { docStoreQueryKey } from '../../rest/queries/docStoreQuery';
 import {
   normalizePersonaDocument,
@@ -62,6 +55,7 @@ import CustomizableDataProductPage from '../CustomizableDataProductPage/Customiz
 import CustomizableDomainPage from '../CustomizableDomainPage/CustomizableDomainPage';
 import { CustomizeDetailsPage } from '../CustomizeDetailsPage/CustomizeDetailsPage';
 import { SettingsNavigationPage } from '../SettingsNavigationPage/SettingsNavigationPage';
+import { fetchPersonaCustomization } from './CustomizablePage.utils';
 import { useCustomizeStore } from './CustomizeStore';
 
 const CustomizeGlossaryTermDetailPage = withSuspenseFallback(
@@ -238,7 +232,8 @@ const CustomizablePageContent = () => {
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(true);
   const [personaDetails, setPersonaDetails] = useState<Persona>();
-  const { document, setDocument, currentPage, setCurrentPageType } =
+  const [reloadCount, setReloadCount] = useState(0);
+  const { document, setDocument, currentPage, setCurrentPageType, reset } =
     useCustomizeStore();
 
   const backgroundColor = useMemo(
@@ -469,48 +464,47 @@ const CustomizablePageContent = () => {
     }
   };
 
-  const initializeCustomizeStore = async () => {
-    setIsLoading(true);
-    const pageLayoutFQN = `${EntityType.PERSONA}.${personaFQN}`;
-    try {
-      const personaDetails = await getPersonaByName(personaFQN);
-      setPersonaDetails(personaDetails);
-
-      if (personaDetails) {
-        try {
-          const pageData = await getDocumentByFQN(pageLayoutFQN);
-
-          setDocument(pageData);
-          setCurrentPageType(pageFqn as PageType);
-        } catch (error) {
-          if (
-            (error as AxiosError).response?.status === ClientErrors.NOT_FOUND
-          ) {
-            setDocument({
-              name: `${personaDetails.name}-${personaFQN}`,
-              fullyQualifiedName: pageLayoutFQN,
-              entityType: EntityType.PAGE,
-              data: {
-                pages: [],
-                navigation: null,
-              },
-            });
-            setCurrentPageType(pageFqn as PageType);
-          } else {
-            showErrorToast(error as AxiosError);
-          }
-        }
-      }
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   useEffect(() => {
-    initializeCustomizeStore();
-  }, []);
+    let active = true;
+
+    const load = async () => {
+      setIsLoading(true);
+      setPersonaDetails(undefined);
+      // The store is module-global: drop the previous persona's document so a
+      // failed fetch cannot leave the customizer saving against it.
+      reset();
+
+      const { persona, document, error } = await fetchPersonaCustomization(
+        personaFQN
+      );
+
+      if (!active) {
+        return;
+      }
+      setPersonaDetails(persona);
+      if (document) {
+        setDocument(document);
+        setCurrentPageType(pageFqn as PageType);
+      }
+      if (error) {
+        showErrorToast(error);
+      }
+      setIsLoading(false);
+    };
+
+    void load();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    personaFQN,
+    pageFqn,
+    reloadCount,
+    reset,
+    setDocument,
+    setCurrentPageType,
+  ]);
 
   if (isLoading) {
     return <Loader />;
@@ -547,6 +541,18 @@ const CustomizablePageContent = () => {
           </div>
         </Grid.Item>
       </Grid>
+    );
+  }
+
+  // Only a non-404 document fetch error leaves the document empty here.
+  if (!document) {
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <SomethingWentWrongPlaceholder
+          data-testid="something-went-wrong-placeholder"
+          onReload={() => setReloadCount((count) => count + 1)}
+        />
+      </div>
     );
   }
 

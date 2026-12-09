@@ -50,6 +50,7 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -1327,6 +1328,44 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void csvImport_testCaseCreateAndEditAllUserCanImportAndUpdate(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    String name = ns.prefix("csv_editor_import");
+    String fqn = table.getFullyQualifiedName() + "." + name;
+    OpenMetadataClient editor =
+        clientGrantedOnTestCase(
+            ns.shortPrefix("csvedit"), MetadataOperation.CREATE, MetadataOperation.EDIT_ALL);
+    String missingTestDefinition =
+        String.join(",", ns.prefix("csv_editor_missing"), "", "", "", table.getFullyQualifiedName())
+            + ",".repeat(7)
+            + "\n";
+
+    CsvImportResult created =
+        importAsyncForTable(
+            editor, table, displayNameCsv(table, name, "Created") + missingTestDefinition);
+
+    List<String> createdRows = importRows(created);
+    assertTrue(
+        createdRows.getFirst().startsWith(EntityCsv.IMPORT_SUCCESS + ",")
+            && createdRows.getFirst().contains(EntityCsv.ENTITY_CREATED),
+        created.getImportResultsCsv());
+    assertTrue(
+        createdRows.get(1).startsWith(EntityCsv.IMPORT_FAILED + ",")
+            && createdRows.get(1).contains(EntityCsv.fieldRequired(3)),
+        created.getImportResultsCsv());
+    assertEquals("Created", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+
+    CsvImportResult updated =
+        importAsyncForTable(editor, table, displayNameCsv(table, name, "Updated"));
+
+    assertAllRowsPassed(updated);
+    assertTrue(
+        importRows(updated).getFirst().contains(EntityCsv.ENTITY_UPDATED),
+        updated.getImportResultsCsv());
+    assertEquals("Updated", SdkClients.adminClient().testCases().getByName(fqn).getDisplayName());
+  }
+
+  @Test
   void csvImport_dryRunMatchesRealImportRowResults(TestNamespace ns) {
     Table table = createTable(ns);
     TestDefinition disabled = disableDefinition(createTableDefinition(ns, "csv_match_disabled"));
@@ -1458,6 +1497,37 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             "",
             "")
         + "\n";
+  }
+
+  private static String displayNameCsv(Table table, String name, String displayName) {
+    return CSV_HEADER
+        + String.join(
+            ",",
+            name,
+            displayName,
+            "",
+            "tableRowCountToEqual",
+            table.getFullyQualifiedName(),
+            "",
+            ROW_COUNT_100,
+            "",
+            "",
+            "",
+            "",
+            "")
+        + "\n";
+  }
+
+  private static CsvImportResult importAsyncForTable(
+      OpenMetadataClient client, Table table, String csv) throws Exception {
+    String submitted =
+        client.testCases().importCsvAsync(table.getFullyQualifiedName(), csv, false, "table");
+    String jobId = JsonUtils.readTree(submitted).path("jobId").asText();
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    String result =
+        jobs.request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null).body();
+    return JsonUtils.readValue(result, CsvImportResult.class);
   }
 
   private static final String CSV_HEADER =
@@ -5058,13 +5128,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   private static OpenMetadataClient clientGrantedOnTestCase(
-      String uniquePrefix, MetadataOperation operation) {
+      String uniquePrefix, MetadataOperation... operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Rule allow =
         new Rule()
             .withName(uniquePrefix + "_allow")
             .withResources(List.of(Entity.TEST_CASE))
-            .withOperations(List.of(operation))
+            .withOperations(List.of(operations))
             .withEffect(Rule.Effect.ALLOW);
     Policy policy =
         admin
@@ -5072,7 +5142,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .create(
                 new CreatePolicy()
                     .withName(uniquePrefix + "_policy")
-                    .withDescription("Grants one test case operation for a permission IT")
+                    .withDescription("Grants test case operations for a permission IT")
                     .withRules(List.of(allow)));
     Role role =
         admin
@@ -8364,6 +8434,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(
         singleStatus.contains(failedTestCase.getName()),
         "A single status must keep filtering on that status only");
+  }
+
+  /**
+   * The landing page's Data Quality card, scoped to "My data", lists failing tests with {@code
+   * owner=<user>&testCaseStatus=Failed}. A test inherits its table's owner, so a failing test on a
+   * table the user owns is listed, and one on a table they do not own is not.
+   */
+  @Test
+  void test_searchListByOwnerAndFailedStatus_listsFailingTestsOnOwnedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table owned = createTable(ns);
+    Table fetched = client.tables().get(owned.getId().toString(), "owners");
+    fetched.setOwners(List.of(shared.USER1_REF));
+    client.tables().update(fetched.getId().toString(), fetched);
+    Table unowned = createTable(ns);
+
+    TestCase ownedFailure =
+        createTestCaseWithStatus(client, ns, owned, "owned_failed", TestCaseStatus.Failed);
+    TestCase unownedFailure =
+        createTestCaseWithStatus(client, ns, unowned, "unowned_failed", TestCaseStatus.Failed);
+    String mine = "owner=" + shared.USER1.getName() + "&testCaseStatus=Failed";
+
+    String ownedLink = String.format("<#E::table::%s>", owned.getFullyQualifiedName());
+    String unownedLink = String.format("<#E::table::%s>", unowned.getFullyQualifiedName());
+
+    Awaitility.await("search/list scoped to an owner lists the failing test on their table")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, ownedLink, mine)
+                      .contains(ownedFailure.getName()));
+              // Indexed: without the owner filter the other table's failure is listed.
+              assertTrue(
+                  searchListTestCaseNames(client, unownedLink, "testCaseStatus=Failed")
+                      .contains(unownedFailure.getName()));
+            });
+
+    assertFalse(
+        searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
+        "a failing test on a table the user does not own is not theirs");
   }
 
   @Test

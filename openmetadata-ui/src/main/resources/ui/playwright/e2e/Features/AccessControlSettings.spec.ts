@@ -12,6 +12,7 @@
  */
 
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import {
   DEFAULT_POLICIES,
   DEFAULT_POLICY_FQNS,
@@ -42,9 +43,18 @@ import { getElementWithPagination } from '../../utils/roles';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
+// Every test in this file now has a browser test, so each describe carries the tag.
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/access-control/AccessControlSettings.browser.test.tsx'
+);
+const ACCESS_CONTROL_MIGRATED_DETAILS = {
+  tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, MIGRATED.tag],
+  annotation: MIGRATED.annotation,
+};
+
 test.describe(
   'Access Control Settings — Landing',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  ACCESS_CONTROL_MIGRATED_DETAILS,
   () => {
     test('should show all 4 landing cards and navigate to each panel', async ({
       page,
@@ -110,7 +120,7 @@ test.describe(
 
 test.describe(
   'Access Control Settings — Roles',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  ACCESS_CONTROL_MIGRATED_DETAILS,
   () => {
     test('should create a role via the UI and verify via toast', async ({
       page,
@@ -687,7 +697,7 @@ test.describe(
 
 test.describe(
   'Access Control Settings — Policies',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  ACCESS_CONTROL_MIGRATED_DETAILS,
   () => {
     test('should create a policy via the UI and verify via toast', async ({
       page,
@@ -1536,7 +1546,7 @@ test.describe(
 
 test.describe(
   'Access Control Settings — Permission Debugger',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  ACCESS_CONTROL_MIGRATED_DETAILS,
   () => {
     test('should render debugger, load user permissions, evaluate and show result', async ({
       page,
@@ -1622,7 +1632,7 @@ test.describe(
 
 test.describe(
   'Access Control Settings — Audit Logs',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  ACCESS_CONTROL_MIGRATED_DETAILS,
   () => {
     test('should render audit logs with search, filters, and export', async ({
       page,

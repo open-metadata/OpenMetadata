@@ -248,3 +248,295 @@ def test_put_retries_service_unavailable_503():
         out = client.put("/x", data="{}")
     assert out == {"ok": True}
     assert srv.attempts >= 2
+
+
+@pytest.fixture
+def response_boundary():
+    """Synthetic HTTP responses keep response-budget tests independent of sockets."""
+    from unittest.mock import patch
+
+    import requests
+
+    trace = []
+    replies = []
+
+    def send(method, url, **opts):
+        trace.append((method, str(url), opts))
+        status, body = replies.pop(0)
+        response = requests.Response()
+        response.url = str(url)
+        response.status_code = status
+        response._content = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        return response
+
+    with (
+        patch("requests.Session.request", side_effect=send),
+        patch("metadata.ingestion.ometa.client.time.sleep") as sleep,
+    ):
+        yield replies, trace, sleep
+
+
+def _metadata_client(**overrides):
+    return _metadata(**overrides).client
+
+
+def _metadata(**overrides):
+    from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
+        OpenMetadataConnection,
+    )
+    from metadata.ingestion.ometa.ometa_api import OpenMetadata
+
+    return OpenMetadata(
+        OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            enableVersionValidation=False,
+            securityConfig={"jwtToken": "fake.jwt.token"},
+        ),
+        additional_client_config_arguments=overrides,
+    )
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_metadata_get_retries_502_with_one_budget_for_mixed_statuses(response_boundary, raw):
+    replies, trace, sleep = response_boundary
+    replies.extend([(status, {"status": {"code": status}}) for status in [502, 503, 504]])
+    replies.append((200, {"ok": True}))
+    client = _metadata_client()
+    result = (
+        client.get_raw("/tables?after=cursor", data={"database": "svc.db"}, retry_safe_get=True)
+        if raw
+        else client.get("/tables?after=cursor", data={"database": "svc.db"}, retry_safe_get=True)
+    )
+    assert (result.json() if raw else result) == {"ok": True}
+    assert len(trace) == 4
+    assert all(request == trace[0] for request in trace)
+    assert [call.args[0] for call in sleep.call_args_list] == [30, 60, 90]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><body>Bad Gateway: error code 502</body></html>",
+        {"code": 502, "message": "Bad Gateway"},
+        {"status": {"code": 502}},
+        {"message": "Bad Gateway"},
+        ["code"],
+        "",
+    ],
+)
+@pytest.mark.parametrize("raw", [False, True])
+def test_metadata_502_exhaustion_preserves_http_status(response_boundary, body, raw):
+    import requests
+
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, body)] * 4)
+    client = _metadata_client()
+    if raw:
+        assert client.get_raw("/tables", retry_safe_get=True).status_code == 502
+    else:
+        error_type = APIError if isinstance(body, dict) and "code" in body else requests.HTTPError
+        with pytest.raises(error_type) as caught:
+            client.get("/tables", retry_safe_get=True)
+        assert caught.value.response.status_code == 502
+    assert len(trace) == 4
+    assert [call.args[0] for call in sleep.call_args_list] == [30, 60, 90]
+
+
+@pytest.mark.parametrize("per_call", [False, True])
+@pytest.mark.parametrize("raw", [False, True])
+def test_metadata_502_zero_budget_sends_once(response_boundary, per_call, raw):
+    import requests
+
+    replies, trace, sleep = response_boundary
+    replies.append((502, {"status": {"code": 502}}))
+    client = _metadata_client(**({} if per_call else {"retry": 0}))
+    kwargs = {"retries": 0, "retry_safe_get": True} if per_call else {"retry_safe_get": True}
+    if raw:
+        assert client.get_raw("/tables", **kwargs).status_code == 502
+    else:
+        with pytest.raises(requests.HTTPError):
+            client.get("/tables", **kwargs)
+    assert len(trace) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+def test_metadata_writes_gain_no_502_retry(response_boundary, method):
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.append((502, {"code": 502, "message": "Bad Gateway"}))
+    with pytest.raises(APIError):
+        getattr(_metadata_client(), method)("/tables", data="{}")
+    assert len(trace) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+@pytest.mark.parametrize("status", [503, 504])
+def test_metadata_writes_keep_existing_response_retries(response_boundary, method, status):
+    replies, trace, sleep = response_boundary
+    replies.extend([(status, {"code": status}), (200, {"ok": True})])
+    assert getattr(_metadata_client(), method)("/tables", data="{}") == {"ok": True}
+    assert len(trace) == 2
+    sleep.assert_called_once_with(30)
+
+
+def test_metadata_get_policy_can_be_overridden(response_boundary):
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.append((502, {"code": 502}))
+    with pytest.raises(APIError):
+        _metadata_client(get_retry_codes=[]).get("/tables", retry_safe_get=True)
+    assert len(trace) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("retry_codes,attempts", [([503, 504], 1), ([502], 2)])
+def test_generic_clients_keep_their_explicit_retry_policy(response_boundary, retry_codes, attempts):
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, _ = response_boundary
+    replies.extend([(502, {"code": 502}), (200, {"ok": True})])
+    client = REST(ClientConfig(base_url="http://localhost:8585", retry_codes=retry_codes))
+    if attempts == 1:
+        with pytest.raises(APIError):
+            client.get("/tables")
+    else:
+        assert client.get("/tables") == {"ok": True}
+    assert len(trace) == attempts
+
+
+def test_metadata_get_limits_remain_cached(response_boundary):
+    from metadata.ingestion.ometa.client import LimitsException
+
+    replies, trace, sleep = response_boundary
+    replies.append((429, {"code": 429}))
+    client = _metadata_client()
+    for _ in range(2):
+        with pytest.raises(LimitsException):
+            client.get("/tables")
+    assert len(trace) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("config_budget,call_budget,attempts", [(1, None, 2), (1, 2, 3)])
+def test_metadata_get_respects_explicit_retry_budgets(response_boundary, config_budget, call_budget, attempts):
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, {"code": 502})] * attempts)
+    with pytest.raises(APIError):
+        _metadata_client(retry=config_budget).get("/tables", retries=call_budget, retry_safe_get=True)
+    assert len(trace) == attempts
+    assert [call.args[0] for call in sleep.call_args_list] == [30 * i for i in range(1, attempts)]
+
+
+@pytest.mark.parametrize(
+    "body", [{"code": 502, "message": "Bad Gateway"}, {"status": {"code": 502}}, "<html>error code 502</html>"]
+)
+@pytest.mark.parametrize("tracked", [False, True])
+def test_async_csv_export_does_not_replay_job_creating_get(response_boundary, body, tracked):
+    import requests
+
+    from metadata.generated.schema.entity.data.glossary import Glossary
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, body), (200, {"jobId": "duplicate-job"})])
+    metadata = _metadata()
+    if tracked:
+        metadata.client = TrackedREST(metadata.client.config)
+    if isinstance(body, dict) and "code" in body:
+        with pytest.raises(APIError) as caught:
+            metadata.export_csv_async(Glossary, "fixture")
+        assert caught.value.response.status_code == 502
+    elif isinstance(body, str):
+        with pytest.raises(requests.JSONDecodeError):
+            metadata.export_csv_async(Glossary, "fixture")
+    else:
+        assert metadata.export_csv_async(Glossary, "fixture") == "None"
+    assert len(trace) == 1
+    assert trace[0][0:2] == ("GET", "http://localhost:8585/api/v1/glossaries/name/fixture/exportAsync")
+    assert replies == [(200, {"jobId": "duplicate-job"})]
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [503, 504])
+def test_async_csv_export_keeps_legacy_status_retries(response_boundary, status):
+    from metadata.generated.schema.entity.data.glossary import Glossary
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(status, {"code": status}), (200, {"jobId": "export-job"})])
+    assert _metadata().export_csv_async(Glossary, "fixture") == "export-job"
+    assert len(trace) == 2
+    sleep.assert_called_once_with(30)
+
+
+def test_sync_csv_export_does_not_opt_in_to_inventory_status_policy(response_boundary):
+    from metadata.generated.schema.entity.data.glossary import Glossary
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, {"code": 502}), (200, {"data": "name\nfixture"})])
+    with pytest.raises(APIError):
+        _metadata().export_csv(Glossary, "fixture")
+    assert len(trace) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "path", ["/search/export/async", "/lineage/exportAsync", "/audit/logs/export", "/users/exportAsync"]
+)
+@pytest.mark.parametrize("raw", [False, True])
+def test_direct_job_gets_do_not_gain_502_replays(response_boundary, path, raw):
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, {"code": 502, "message": "Bad Gateway"}), (200, {"jobId": "duplicate-job"})])
+    client = _metadata_client()
+    if raw:
+        assert client.get_raw(path).status_code == 502
+    else:
+        with pytest.raises(APIError) as caught:
+            client.get(path)
+        assert caught.value.response.status_code == 502
+    assert len(trace) == 1
+    assert replies == [(200, {"jobId": "duplicate-job"})]
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("operation", ["list_entities", "list_services"])
+def test_registered_catalog_listings_opt_in_to_safe_status_retries(response_boundary, operation, tracked):
+    from metadata.generated.schema.entity.data.table import Table
+    from metadata.generated.schema.entity.services.databaseService import DatabaseService
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, {"status": {"code": 502}}), (200, {"data": [], "paging": {"total": 0}})])
+    metadata = _metadata()
+    if tracked:
+        metadata.client = TrackedREST(metadata.client.config)
+    if operation == "list_entities":
+        assert metadata.list_entities(Table, limit=1).total == 0
+    else:
+        assert metadata.list_services(DatabaseService) == []
+    assert len(trace) == 2
+    assert trace[0] == trace[1]
+    sleep.assert_called_once_with(30)
+
+
+def test_read_by_id_does_not_opt_arbitrary_paths_in_to_safe_retries(response_boundary):
+    from metadata.generated.schema.entity.data.table import Table
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, trace, sleep = response_boundary
+    replies.extend([(502, {"code": 502}), (200, {"jobId": "duplicate-job"})])
+    with pytest.raises(APIError):
+        _metadata().get_by_id(Table, "name/fixture/exportAsync")
+    assert len(trace) == 1
+    assert trace[0][1].endswith("/tables/name/fixture/exportAsync")
+    sleep.assert_not_called()

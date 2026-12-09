@@ -145,9 +145,10 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
                 Credentials.nudgeFromPeer(msg.fqn());
                 return;
               }
-              // Non-entity signals ride this channel too (a persona context rebuild mutates no
-              // entity). Evicting entity caches for them would bump a write epoch and force a
-              // needless reload of an entity that did not change.
+              // Non-entity signals ride this channel too (persona context rebuilds and team
+              // membership bumps mutate no entity row directly). Evicting entity caches for them
+              // would bump a write epoch and force a needless reload of an entity that did not
+              // change.
               if (!CacheInvalidationPubSub.isSignal(msg.type())) {
                 org.openmetadata.service.jdbi3.EntityRepository.onRemoteCacheInvalidate(
                     msg.type(), msg.id(), msg.fqn());
