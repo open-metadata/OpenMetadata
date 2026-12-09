@@ -46,7 +46,6 @@ import {
   TaskStatusGroup,
 } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import {
   getConversationsEntityLink,
   getConversationsFilterType,
@@ -443,28 +442,18 @@ export const useFeedActivity = ({
 
   const fetchPage = useCallback(
     async (endTs?: number) => {
-      const params = {
-        days: getActivityLookbackDays(startTs),
-        limit: ACTIVITY_PAGE_SIZE,
-        endTs,
-      };
+      const params = { startTs, limit: ACTIVITY_PAGE_SIZE, endTs };
       const page = isUser
         ? await getUserActivity(userId ?? '', { ...params, domain })
         : await getEntityActivityByFqn(entityType ?? '', fqn ?? '', params);
-      // `days` rounds up to whole days; the window starts at startTs.
-      const data = page.data.filter(
-        (event) => (event.timestamp ?? 0) >= startTs
-      );
-      // A user's activity drops the events the viewer cannot see after the
-      // page is read, so only an empty page shows it has ended.
-      const isServerEnd = isUser
-        ? page.data.length === 0
-        : page.data.length < ACTIVITY_PAGE_SIZE;
 
       return {
         ...page,
-        data,
-        isLast: isServerEnd || data.length < page.data.length,
+        // A user's activity drops the events the viewer cannot see after the
+        // page is read, so only an empty page shows it has ended.
+        isLast: isUser
+          ? page.data.length === 0
+          : page.data.length < ACTIVITY_PAGE_SIZE,
       };
     },
     [isUser, userId, domain, entityType, fqn, startTs]

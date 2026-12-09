@@ -53,6 +53,7 @@ export interface ActivityWindowParams {
   days?: number;
   limit?: number;
   domain?: string;
+  startTs?: number;
   endTs?: number;
 }
 

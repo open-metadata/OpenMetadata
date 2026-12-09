@@ -34,7 +34,6 @@ import {
 } from '../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import {
   ACTIVITY_PAGE_SIZE,
   FeedActivityScope,
@@ -516,11 +515,7 @@ describe('useFeedActivity', () => {
     expect(getEntityActivityByFqn).toHaveBeenCalledWith(
       EntityType.TABLE,
       ENTITY_FQN,
-      {
-        days: getActivityLookbackDays(startTs),
-        limit: ACTIVITY_PAGE_SIZE,
-        endTs: undefined,
-      }
+      { startTs, limit: ACTIVITY_PAGE_SIZE, endTs: undefined }
     );
 
     fireEvent.click(screen.getByText('more'));
@@ -542,29 +537,6 @@ describe('useFeedActivity', () => {
     expect(rows.at(-1)).toBe('older');
   });
 
-  it('drops events older than the window, which ends the paging', async () => {
-    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce(
-      activityPage(ACTIVITY_PAGE_SIZE, startTs - 10)
-    );
-
-    renderWithQueryClient(
-      <ActivityList
-        entityType={EntityType.TABLE}
-        fqn={ENTITY_FQN}
-        startTs={startTs}
-      />
-    );
-
-    await waitFor(() =>
-      expect(screen.getByTestId('loading')).toHaveTextContent('false')
-    );
-
-    expect(screen.getByTestId('rows').textContent?.split(',')).toHaveLength(
-      ACTIVITY_PAGE_SIZE - 10
-    );
-    expect(screen.getByTestId('has-more')).toHaveTextContent('false');
-  });
-
   it("reads a user's activity within the picked domain", async () => {
     (getUserActivity as jest.Mock).mockResolvedValueOnce({
       data: [],
@@ -583,7 +555,7 @@ describe('useFeedActivity', () => {
     await waitFor(() =>
       expect(getUserActivity).toHaveBeenCalledWith(
         'user-1',
-        expect.objectContaining({ domain: 'Engineering' })
+        expect.objectContaining({ domain: 'Engineering', startTs })
       )
     );
 

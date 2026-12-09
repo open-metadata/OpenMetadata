@@ -73,7 +73,6 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import ActivityDateFilter from '../../discovery/personal-space/InboxPage/components/ActivityDateFilter';
-import { getActivityLookbackDays } from '../../discovery/personal-space/InboxPage/inbox.utils';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
@@ -175,7 +174,7 @@ const startFeedCountRequests = ({
   activity: isUserEntity
     ? undefined
     : getEntityActivityByFqn(entityType, fqn, {
-        days: getActivityLookbackDays(startTs),
+        startTs,
         limit: 0,
         domain,
       }),
@@ -752,6 +751,7 @@ const ClassicActivityFeedTab = ({
     startTs,
   });
   const { isBusy: loading, error: listError } = activeList;
+  const { refetch: refetchTasks } = taskList;
   // Only a "load more" page keeps the current rows on screen, with its loader
   // below them; a first page shows the loader in the list.
   const isFirstLoad = !activeList.isFetchingMore;
@@ -766,12 +766,12 @@ const ClassicActivityFeedTab = ({
       isTaskActiveTab
     ) {
       processedRefreshKeyRef.current = refreshKey;
-      taskList.refetch();
+      refetchTasks();
       navigate('.', { replace: true, state: {} });
     }
   }, [
     fqn,
-    taskList.refetch,
+    refetchTasks,
     isTaskActiveTab,
     location.key,
     location.state,
@@ -844,9 +844,9 @@ const ClassicActivityFeedTab = ({
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
-    taskList.refetch();
+    refetchTasks();
     fetchFeedsCount();
-  }, [taskList.refetch, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount]);
   const taskFilterOptions = useMemo(
     () => [
       {
