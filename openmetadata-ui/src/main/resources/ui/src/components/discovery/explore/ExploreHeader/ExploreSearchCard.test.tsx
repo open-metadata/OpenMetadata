@@ -238,6 +238,9 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
+  KeyboardSlash: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg data-testid="icon-keyboard-slash" {...props} />
+  ),
   Plus: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-plus" {...props} />
   ),

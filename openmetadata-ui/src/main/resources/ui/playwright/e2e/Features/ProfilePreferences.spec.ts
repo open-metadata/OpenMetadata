@@ -114,24 +114,6 @@ test.describe(
       }
     );
 
-    test(
-      'compact sidebar: the toggle collapses the open sidebar to the icon rail',
-      migratedTo.browser(
-        'src/test/browser/landing-page/ProfilePreferences.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await openPreferences(page);
-        const sidebar = page.getByTestId('ask-sidebar');
-        await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
-
-        await page.getByTestId('compact-sidebar-toggle').click();
-        await expect(sidebar).toHaveClass(/ask-sidebar--collapsed/);
-
-        await page.getByTestId('compact-sidebar-toggle').click();
-        await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
-      }
-    );
-
     test('language: choosing a language reloads the app in it', async ({
       page,
     }) => {

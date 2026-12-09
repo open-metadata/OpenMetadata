@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 
-import type { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
 import { Marked } from 'marked';
 import TurndownService from 'turndown';
@@ -42,7 +41,6 @@ import { getPartialNameFromFQN, getPartialNameFromTableFQN } from './FqnUtils';
 import { t } from './i18next/LocalUtil';
 import { getSanitizeContent } from './sanitize.utils';
 import { getDecodedFqn, getEncodedFqn } from './StringUtils';
-import { showErrorToast } from './ToastUtils';
 
 export const getEntityType = (entityLink: string) => {
   return EntityLink.getEntityType(entityLink);
@@ -470,23 +468,6 @@ export const buildFeedCounts = (
     openTaskCount: tasks.openTaskCount,
   }),
 });
-
-/** Kept for openmetadata-collate; new code uses useEntityFeedCounts. */
-export const getFeedCounts = async (
-  entityType: string,
-  entityFQN: string,
-  callback: (countValue: FeedCounts) => void
-) => {
-  try {
-    const [tasks, activity] = await Promise.all([
-      fetchEntityTaskCounts(entityFQN),
-      fetchEntityActivityCounts(entityType, entityFQN),
-    ]);
-    callback(buildFeedCounts(tasks, activity));
-  } catch (err) {
-    showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
-  }
-};
 
 /**
  * The activity feed's authorship test: match on id when the post carries one,

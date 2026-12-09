@@ -83,7 +83,6 @@ import AppRunsHistory from '../AppRunsHistory/AppRunsHistory.component';
 import AppSchedule from '../AppSchedule/AppSchedule.component';
 import { ApplicationTabs } from '../MarketPlaceAppDetails/MarketPlaceAppDetails.interface';
 import McpApplicationConfiguration from '../McpApplicationConfiguration/McpApplicationConfiguration';
-import './app-details.less';
 import { AppAction } from './AppDetails.interface';
 import applicationsClassBase from './ApplicationsClassBase';
 
@@ -622,7 +621,7 @@ const AppDetails = () => {
         title={runtimeDisabledReason}
         triggerClassName="tw:inline-flex">
         <div
-          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge"
+          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge tw:mx-0 tw:-mt-1 tw:mb-2 tw:w-max"
           data-testid="runtime-disabled-badge">
           <SlashCircle01 className="tw:flex tw:mr-1 tw:shrink-0" size={12} />
           {t('label.disabled')}
@@ -747,7 +746,7 @@ const AppDetails = () => {
           <Box
             inline
             align="center"
-            className="layout-space layout-space-horizontal app-details-header w-full"
+            className="layout-space layout-space-horizontal app-details-header w-full tw:*:last:w-full"
             gap={6}
             itemClassName="layout-space-item">
             <AppLogo appName={appData?.fullyQualifiedName ?? ''} />

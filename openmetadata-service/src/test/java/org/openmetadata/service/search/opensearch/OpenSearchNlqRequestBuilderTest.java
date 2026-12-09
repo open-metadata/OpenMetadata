@@ -34,6 +34,7 @@ import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import os.org.opensearch.client.opensearch._types.FieldValue;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
@@ -221,12 +222,11 @@ class OpenSearchNlqRequestBuilderTest {
 
   private static MockedStatic<SettingsCache> accessControl(boolean enabled) {
     MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class);
-    SearchSettings searchSettings =
-        new SearchSettings()
-            .withGlobalSettings(new GlobalSettings().withEnableAccessControl(enabled));
+    SearchSettings searchSettings = new SearchSettings().withGlobalSettings(new GlobalSettings());
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(searchSettings);
+    PolicyEnforcementStubs.enforceSearch(settings, enabled);
     return settings;
   }
 }

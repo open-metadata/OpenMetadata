@@ -1,7 +1,7 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed); v11 2026-12-07 (v2 is the nightly connector suite)
 - **Deciders:** Pablo Takara
 - **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
@@ -194,3 +194,13 @@ during stabilization. Release-branch scheduling is a separate change.
 The nightly no longer runs Java Sonar analysis (ADR:2026-12-02-java-sonar-analysis-no-longer-runs-in-ci),
 so the rule above that a Java Sonar failure on its own is reported without a mention no longer
 applies. Every nightly alert mentions the owning team's on-duty group.
+
+## Amendment: v2 is the nightly connector suite (2026-12-07)
+
+`ci-nightly.yml`'s connector job now runs the v2 suite on v2's 13 connectors, so v2 joins the
+nightly gate, its Slack alert and connector coverage, replacing the per-connector stability rule
+above. The legacy suite moves to `py-cli-e2e-tests-v1.yml` at 02:00 UTC on all 17 v1 connectors,
+reporting through its own workflow status without coverage. Athena, QuickSight, Datalake S3 and
+BigQuery multiple-project have no v2 suite yet, so v1 is the only nightly coverage they have; v1
+is removed once they move to v2. Snowflake and Tableau jobs stay serialized across the two
+workflows by the shared concurrency groups.
