@@ -10,10 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Conversation } from '../../../../generated/entity/feed/conversation';
 import { mockUserData } from '../../../../mocks/MyDataPage.mock';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import ActivityFeedProvider from '../../ActivityFeedProvider/ActivityFeedProvider';
 import FeedCardFooterNew from './FeedCardFooterNew';
 
@@ -73,7 +74,7 @@ const renderFooter = async (
   onCardClick = jest.fn()
 ) => {
   await act(async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ActivityFeedProvider>
           <div role="presentation" onClick={onCardClick}>

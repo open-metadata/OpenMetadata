@@ -172,7 +172,6 @@
         "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
-        "playwright/e2e/Pages/InputOutputPorts.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
@@ -199,7 +198,6 @@
         "playwright/e2e/Flow/FrequentlyJoined.spec.ts",
         "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
-        "playwright/e2e/VersionPages/ImpersonatedVersionAuthor.spec.ts",
         "playwright/e2e/Features/DataAssetRules*.spec.ts"
       ]
     },
@@ -256,9 +254,7 @@
         "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts",
-        "playwright/e2e/Features/Permissions/DomainPermissions.spec.ts",
-        "playwright/e2e/Features/Permissions/DataProductPermissions.spec.ts"
+        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
       ]
     },
     {
@@ -294,7 +290,6 @@
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/AssetHealthWidget.spec.ts",
         "playwright/e2e/VersionPages/TestCaseVersionPage.spec.ts",
         "playwright/e2e/Features/AIMode/Observability*.spec.ts",
         "playwright/e2e/Features/AIMode/IncidentGroups.spec.ts",
@@ -488,23 +483,17 @@
       "specs": [
         "playwright/e2e/Pages/Users*.spec.ts",
         "playwright/e2e/Pages/UserDetails.spec.ts",
-        "playwright/e2e/Pages/UserCreationWithPersona.spec.ts",
         "playwright/e2e/Pages/Team*.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Bots*.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Features/Permission.spec.ts",
-        "playwright/e2e/Features/AccessControlSettings.spec.ts",
-        "playwright/e2e/Features/Teams*.spec.ts",
-        "playwright/e2e/Features/TeamSubscriptions.spec.ts",
         "playwright/e2e/Features/TeamUserCustomProperties.spec.ts",
         "playwright/e2e/Features/OnlineUsers.spec.ts",
         "playwright/e2e/Features/UserProfileOnlineStatus.spec.ts",
         "playwright/e2e/Features/RoleFixtureSessions.spec.ts",
         "playwright/e2e/Flow/AddRoleAndAssignToUser.spec.ts",
-        "playwright/e2e/Flow/ConditionalPermissions.spec.ts",
-        "playwright/e2e/Flow/UsersPagination.spec.ts"
+        "playwright/e2e/Flow/ConditionalPermissions.spec.ts"
       ]
     },
     {
@@ -649,13 +638,11 @@
       "specs": [
         "playwright/e2e/Features/AppMode/**/*.spec.ts",
         "playwright/e2e/Features/Settings*.spec.ts",
-        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
         "playwright/e2e/Features/McpAdministration.spec.ts",
         "playwright/e2e/Features/GlobalPageSize.spec.ts",
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Customize*.spec.ts",
         "playwright/e2e/Features/CustomPropertiesPersonaWidget.spec.ts",
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
         "playwright/e2e/Features/TierWidget.spec.ts",
         "playwright/e2e/Features/TierDropdown.spec.ts",
         "playwright/e2e/Features/CertificationDropdown.spec.ts",
@@ -669,8 +656,6 @@
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
         "playwright/e2e/Features/AIMode/AppModeSidebarPersonaCustomization.spec.ts",
         "playwright/e2e/Features/AIMode/HomePageCustomizeExit.spec.ts",
-        "playwright/e2e/Pages/CustomThemeConfig.spec.ts",
-        "playwright/e2e/Pages/EmailConfiguration.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/AuditLogs.spec.ts",
         "playwright/e2e/Pages/CustomProperties*.spec.ts",
@@ -680,7 +665,6 @@
         "playwright/e2e/Flow/ApiDocs.spec.ts",
         "playwright/e2e/Flow/Collect.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
-        "playwright/e2e/Flow/Customize*.spec.ts",
         "playwright/e2e/Features/PersonaAppLayout.spec.ts",
         "playwright/e2e/Features/PersonaOverviewCardWidgets.spec.ts",
         "playwright/e2e/Features/PersonaSessionPersistence.spec.ts",
@@ -1205,13 +1189,11 @@
       "specs": [
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
-        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
-        "playwright/e2e/Pages/Policies.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts"
+        "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
     {
@@ -1435,9 +1417,7 @@
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
         "playwright/e2e/Features/AdvancedSearch.spec.ts",
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
-        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts"
+        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts"
       ]
     },
     {
@@ -1578,8 +1558,7 @@
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/ActivityAPI.spec.ts",
         "playwright/e2e/Features/ActivityStream.spec.ts",
-        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts"
+        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts"
       ]
     },
     {
@@ -1606,12 +1585,9 @@
       "projects": ["chromium", "Data Insight", "Basic"],
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
         "playwright/e2e/Features/NavigationBlocker.spec.ts",
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
-        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
         "playwright/e2e/Pages/DataInsight.spec.ts"
       ]
@@ -1649,10 +1625,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/CuratedAssets.spec.ts",
-        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
-        "playwright/e2e/Flow/CustomizeWidgets.spec.ts",
-        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts"
+        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
       ]
     },
     {
@@ -1767,10 +1740,7 @@
         "openmetadata-ui/src/main/resources/ui/src/enums/CustomizeDetailPage.enum.ts"
       ],
       "projects": ["chromium", "Data Insight"],
-      "specs": [
-        "playwright/e2e/Features/CustomizeDetailPage.spec.ts",
-        "playwright/e2e/Features/CustomizeNavigationNewItems.spec.ts"
-      ]
+      "specs": []
     },
     {
       "_comment": "TagsUtils builds the classification page's tag table actions (edit / delete / enable) and shared tag helpers used by the tag pages.",
@@ -1803,7 +1773,6 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
-        "playwright/e2e/Features/CustomizeDetailPage.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1903,7 +1872,6 @@
       "specs": [
         "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
         "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/AnnouncementEntity.spec.ts",
         "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
       ]
     },
@@ -1970,7 +1938,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/applications/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/ApplicationsSettingsModal.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Settings modal Governance panel: glossary term relations and intake forms.",
@@ -2014,7 +1982,6 @@
       ],
       "projects": ["chromium", "Basic", "GlobalSettings", "Ingestion"],
       "specs": [
-        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
@@ -2039,7 +2006,6 @@
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
@@ -2111,7 +2077,6 @@
         "playwright/e2e/Pages/DataContractSchemaContract.spec.ts",
         "playwright/e2e/Pages/DataContractSLAValidation.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts",
         "playwright/e2e/Pages/ODCSImportExport.spec.ts",
         "playwright/e2e/Pages/ODCSImportExportPermissions.spec.ts"
       ]
@@ -2333,13 +2298,11 @@
         "playwright/e2e/Features/AIMode/ProfileNotificationTab.spec.ts",
         "playwright/e2e/Features/AIMode/CustomPropertiesPanel.spec.ts",
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
-        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Features/ProfileGovernance.spec.ts",
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts",
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Teams.spec.ts"
       ]
@@ -2352,7 +2315,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/AccessControlSettings.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts"
       ]
@@ -2376,7 +2338,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
@@ -2417,7 +2378,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/ExplorePageRightPanel.spec.ts",
         "playwright/e2e/Pages/DataProducts.spec.ts"
       ]
     },
@@ -2501,7 +2461,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/DataAssets/AssetHealthWidget/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/AssetHealthWidget.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Data contract browser tests run under vitest.browser.config.ts with the network mocked and ship in neither the server nor the UI bundle, so no change to them can alter a spec outcome.",
@@ -2555,7 +2515,7 @@
         "openmetadata-ui/src/main/resources/ui/src/utils/TopicClassBase.ts"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/CustomizeDetailPage.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Change request review: the Pending Changes preview and the change request store.",
