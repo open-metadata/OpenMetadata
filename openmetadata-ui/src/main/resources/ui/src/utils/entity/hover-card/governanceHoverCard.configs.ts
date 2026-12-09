@@ -493,21 +493,19 @@ const getContractSla = (sla: ContractSLA | undefined, t: TFunction) => {
 };
 
 // Typed as Date, but JSON carries the ISO string.
-const toDate = (value?: Date | string) => {
+const toDate = (value?: Date | string | number) => {
   const date = value ? new Date(value) : undefined;
 
   return date && !Number.isNaN(date.getTime()) ? date : undefined;
 };
 
-/** "Jan – Dec 2026"; an open end shows only the known side. */
+/** "Jan – Dec 2026" (or the given format); an open end shows only the known side. */
 export const formatEffectiveRange = (
-  from?: Date | string,
-  until?: Date | string
+  from?: Date | string | number,
+  until?: Date | string | number,
+  options: Intl.DateTimeFormatOptions = { month: 'short', year: 'numeric' }
 ) => {
-  const format = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    year: 'numeric',
-  });
+  const format = new Intl.DateTimeFormat(undefined, options);
   const start = toDate(from);
   const end = toDate(until);
   let range: string | undefined;
