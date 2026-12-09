@@ -24,7 +24,7 @@ from requests import HTTPError
 from metadata.generated.schema.entity.services.connections.dashboard.powerBIConnection import (
     PowerBIConnection,
 )
-from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient
+from metadata.ingestion.source.dashboard.powerbi.client import FABRIC_OPERATION_TIMEOUT_SECONDS, PowerBiApiClient
 from metadata.utils.logger import utils_logger
 
 CONNECTION_CONFIG = {
@@ -235,3 +235,31 @@ def test_fetch_dataflow_definition_failure_warns_with_required_access(
         assert api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1") is None
 
     assert "Fabric public APIs" in caplog.text
+
+
+@patch("metadata.ingestion.source.dashboard.powerbi.client.msal")
+def test_fetch_dataflow_definition_gives_up_after_timeout(_msal, caplog):
+    """A stuck operation with a huge Retry-After stops within the wall-clock budget and still returns None"""
+    clock = {"now": 0.0}
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    api_client = PowerBiApiClient(PowerBIConnection(**CONNECTION_CONFIG))
+    api_client.fabric_client = MagicMock()
+    api_client.fabric_client._request.return_value = _fabric_response(
+        202, headers={"x-ms-operation-id": "op-1", "Retry-After": "600"}
+    )
+    api_client.fabric_client.get.return_value = {"status": "Running"}
+
+    with (
+        patch("metadata.ingestion.source.dashboard.powerbi.client.sleep", side_effect=fake_sleep),
+        patch("metadata.ingestion.source.dashboard.powerbi.client.monotonic", side_effect=lambda: clock["now"]),
+        caplog.at_level(logging.WARNING, logger=utils_logger().name),
+    ):
+        assert api_client.fetch_dataflow_definition(workspace_id="ws-1", dataflow_id="df-1") is None
+
+    assert sum(sleeps) == FABRIC_OPERATION_TIMEOUT_SECONDS
+    assert "did not finish within" in caplog.text
