@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `CsvRecordOrdererTest`, `CsvBatchBoundaryTest`, `CsvImportPerformanceTest` (one patch per
-  edited table, original row order in the results), `CsvImportExportJobHandlerTest`
+  edited table, original row order in the results), `EntityCsvImportLoopTest` (cancel after the
+  batch is indexed, one count per record), `CsvEntityDiffTest`, `CsvImportExportJobHandlerTest`
   (`completeImportJobCompressesLargeResultsAndRoundTripsCleanly`,
   `importThrottlesProgressDatabaseWritesAcrossSmallBatches`)
 - **Related:** #39721, PR #40033, ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
@@ -34,8 +35,16 @@ the async job table.
   two forms apart with `CsvExportPayload.isCompressed` and must keep reading plain JSON, which
   existing rows and small results use. Anything else that reads that column has to follow this rule.
 - **Progress writes.** Async import progress is written to the database at most once per 500 rows
-  or per 2 seconds, whichever comes first, and always at completion. Cancellation is checked once
-  per batch, not once per row.
+  or per 2 seconds, whichever comes first, and always at completion.
+- **Cancellation.** A cancel is checked once per batch, after the batch is written and its search
+  updates are flushed, so every row a cancelled import stored is also indexed.
+- **Unchanged rows.** A row is skipped when `CsvEntityDiff` finds the stored entity and the row's
+  result equal: the whole entity compared as JSON, without audit fields, with references compared
+  by type and id, tags by source and FQN, and `DERIVED` tags ignored. A stored inherited reference
+  that the row names again is not an edit, because an export writes inherited values as plain
+  cells. Every importer uses this one check.
+- **Search writes.** Table, column and entity index updates made during a batch are written in one
+  bulk call with `refresh=false` when the batch ends.
 - **Lookup caches.** The per-import reference caches in `EntityCsv` (including ROLE, POLICY and
   TEST_DEFINITION lookups) hold at most 1,000 entries each and are discarded when the import ends.
 
@@ -51,5 +60,17 @@ the async job table.
 - 500 rows or 2 seconds keeps the progress bar responsive on both fast and slow imports while
   cutting progress writes about fivefold on large files. A caller that needs per-row progress has
   to change this record.
+- Cancel granularity is one batch, and a table is never split, so a cancel during a very wide
+  table takes effect after that table's batch.
+- With `refresh=false`, the last batch's results become searchable at the next index refresh
+  (about a second by default), not when the import returns. If the server dies after a batch
+  commits and before its bulk search write, up to one batch of index updates is lost with nothing
+  in `SearchIndexRetryQueue`, which is filled only when a bulk write fails. Before this change,
+  created and updated rows already had that gap; table and column patches now share it. A reindex
+  repairs it. Writing to the retry queue before each bulk call would close it.
+- During a rolling upgrade, or after a rollback, a server older than this change parses the stored
+  result as plain JSON, so its `/import-result` fails for results stored compressed. Results under
+  64 KiB are unaffected. The window is accepted: import results are read shortly after the import,
+  usually from the server that ran it.
 - 1,000 cache entries covers the distinct roles, policies and test definitions of a typical import,
   with memory bounded per AGENTS.md. A larger catalog misses the cache and still reads correctly.

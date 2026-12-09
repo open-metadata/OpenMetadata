@@ -44,7 +44,8 @@ class CsvBatchBoundaryTest {
             "c2,column,svc.db.s1.t1.c2",
             "t2,table,svc.db.s1.t2");
     final List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
-    final CsvBatchBoundary boundary = new CsvBatchBoundary(HIERARCHY_HEADERS, 2);
+    final CsvBatchBoundary boundary =
+        new CsvBatchBoundary(new CsvRecordOrderer(HIERARCHY_HEADERS), 2);
 
     assertFalse(boundary.endsBatch(records, 2, 1));
     assertFalse(boundary.endsBatch(records, 3, 2));
@@ -62,12 +63,11 @@ class CsvBatchBoundaryTest {
             "t1,table,svc.db.s1.t1",
             "c1,column,svc.db.s1.t1.nested.c1");
     final List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
-    final CsvBatchBoundary boundary = new CsvBatchBoundary(HIERARCHY_HEADERS, 100);
+    final CsvBatchBoundary boundary =
+        new CsvBatchBoundary(new CsvRecordOrderer(HIERARCHY_HEADERS), 100);
 
     assertNull(boundary.tableOf(records.get(1)));
     assertEquals("svc.db.s1.t1", boundary.tableOf(records.get(2)));
     assertEquals("svc.db.s1.t1", boundary.tableOf(records.get(3)));
-    assertNull(boundary.tableOfColumnRow(records.get(2)));
-    assertEquals("svc.db.s1.t1", boundary.tableOfColumnRow(records.get(3)));
   }
 }

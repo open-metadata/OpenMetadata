@@ -37,6 +37,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -247,7 +248,7 @@ public class DatabaseServiceRepository
             Entity.getEntityByName(
                 DATABASE,
                 databaseFqn,
-                "owners,tags,domains,extension,service",
+                fieldsForWriteBack(DATABASE, "service"),
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Database not found: {}, it will be created with Import.", databaseFqn);
@@ -306,7 +307,7 @@ public class DatabaseServiceRepository
       } else if ("column".equals(entityType)) {
         createColumnEntity(printer, csvRecord, entityFQN);
       } else {
-        LOG.warn("Unknown entity type: {}", entityType);
+        importFailure(printer, unknownEntityType(entityType), csvRecord);
       }
     }
 
@@ -325,7 +326,7 @@ public class DatabaseServiceRepository
               Entity.getEntityByName(
                   DATABASE,
                   databaseFqn,
-                  "owners,tags,domains,extension,service",
+                  fieldsForWriteBack(DATABASE, "service"),
                   Include.NON_DELETED);
           databaseExisted = true;
         } catch (EntityNotFoundException ex) {
@@ -341,7 +342,7 @@ public class DatabaseServiceRepository
               getEntityWithDependencyResolution(
                   DATABASE,
                   databaseFqn,
-                  "owners,tags,domains,extension,service",
+                  fieldsForWriteBack(DATABASE, "service"),
                   Include.NON_DELETED);
           databaseExisted = true;
         } catch (EntityNotFoundException ex) {
@@ -349,7 +350,7 @@ public class DatabaseServiceRepository
           database = new Database().withService(service.getEntityReference());
         }
       }
-      Object before = databaseExisted ? captureEntitySnapshot(database) : null;
+      CsvEntityDiff.Baseline before = databaseExisted ? CsvEntityDiff.capture(database) : null;
 
       // Headers: name, displayName, description, owners, tags, glossaryTerms, tiers,
       // certification, retentionPeriod, sourceUrl, domains, extension
@@ -375,7 +376,7 @@ public class DatabaseServiceRepository
           .withExtension(getExtension(printer, csvRecord, 11));
 
       if (processRecord) {
-        boolean unchanged = before != null && isEntitySnapshotUnchanged(before, database);
+        boolean unchanged = before != null && before.matches(database);
         createEntity(printer, csvRecord, database, DATABASE, unchanged);
       }
     }
@@ -422,7 +423,7 @@ public class DatabaseServiceRepository
             Entity.getEntityByName(
                 DATABASE_SCHEMA,
                 schemaFqn,
-                "owners,tags,domains,extension,database,service",
+                fieldsForWriteBack(DATABASE_SCHEMA, "database", "service"),
                 Include.NON_DELETED);
         schemaExisted = true;
       } catch (Exception ex) {
@@ -432,7 +433,7 @@ public class DatabaseServiceRepository
                 .withDatabase(database.getEntityReference())
                 .withService(database.getService());
       }
-      Object before = schemaExisted ? captureEntitySnapshot(schema) : null;
+      CsvEntityDiff.Baseline before = schemaExisted ? CsvEntityDiff.capture(schema) : null;
 
       // Headers: name, displayName, description, owner, tags, glossaryTerms, tiers retentionPeriod,
       // sourceUrl, domain
@@ -461,7 +462,7 @@ public class DatabaseServiceRepository
           .withUpdatedAt(System.currentTimeMillis())
           .withUpdatedBy(importedBy);
       if (processRecord) {
-        boolean unchanged = before != null && isEntitySnapshotUnchanged(before, schema);
+        boolean unchanged = before != null && before.matches(schema);
         createEntity(printer, csvRecord, schema, DATABASE_SCHEMA, unchanged);
       }
     }

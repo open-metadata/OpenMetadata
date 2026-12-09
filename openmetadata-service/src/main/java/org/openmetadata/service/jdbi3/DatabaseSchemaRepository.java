@@ -960,10 +960,7 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
         try {
           table =
               Entity.getEntityByName(
-                  TABLE,
-                  tableFqn,
-                  "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
-                  Include.NON_DELETED);
+                  TABLE, tableFqn, fieldsForWriteBack(TABLE), Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
           LOG.warn("Dry run: Table not found: {}, simulating creation.", tableFqn);
           table =
@@ -977,10 +974,7 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
         try {
           table =
               getEntityWithDependencyResolution(
-                  TABLE,
-                  tableFqn,
-                  "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
-                  Include.NON_DELETED);
+                  TABLE, tableFqn, fieldsForWriteBack(TABLE), Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
           LOG.warn("Table not found: {}, it will be created with Import.", tableFqn);
           table =
@@ -1044,7 +1038,7 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
       } else if ("column".equals(entityType)) {
         createColumnEntity(printer, csvRecord, entityFQN);
       } else {
-        LOG.warn("Unsupported entity type in schema CSV: {}", entityType);
+        importFailure(printer, unknownEntityType(entityType), csvRecord);
       }
     }
 

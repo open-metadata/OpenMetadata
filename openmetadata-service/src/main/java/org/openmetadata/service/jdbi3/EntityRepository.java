@@ -4723,7 +4723,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       for (int i = 0; i < originals.size(); i++) {
         T original = originals.get(i);
         T updated = updates.get(i);
-        if (!CsvEntityDiff.isImportEntityUnchanged(original, updated)) {
+        if (!CsvEntityDiff.isUnchanged(original, updated)) {
           changedOriginals.add(original);
           changedUpdates.add(updated);
         }
@@ -5538,14 +5538,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
     return patchCommonWithOptimisticLocking(
         original, patch, JsonUtils.extractPatchedFields(patch), actor, null, null, false, null);
-  }
-
-  /**
-   * Public entry point for cross-package batch callers (such as {@code EntityCsv}) that bulk-load
-   * entities with {@link #getPatchFields()} once per batch instead of reloading per PATCH.
-   */
-  public final PatchResponse<T> patchPreloaded(T original, JsonPatch patch, ChangeActor actor) {
-    return patch(original, patch, actor);
   }
 
   /**

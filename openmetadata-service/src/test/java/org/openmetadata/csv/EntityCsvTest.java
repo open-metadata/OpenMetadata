@@ -1961,8 +1961,6 @@ public class EntityCsvTest {
 
       Mockito.verify(repository, Mockito.never())
           .patch(Mockito.any(), Mockito.any(UUID.class), Mockito.any(), Mockito.any());
-      Mockito.verify(repository, Mockito.never())
-          .patchPreloaded(Mockito.any(), Mockito.any(), Mockito.any());
       assertTrue(testCsv.pendingTableUpdates.isEmpty());
       assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
       assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
@@ -2302,10 +2300,11 @@ public class EntityCsvTest {
     Mockito.doThrow(org.openmetadata.service.exception.EntityNotFoundException.byName(tableFqn))
         .when(testCsv)
         .getEntityWithDependencyResolution(
-            Entity.TABLE,
-            tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
-            org.openmetadata.schema.type.Include.NON_DELETED);
+            Mockito.eq(Entity.TABLE),
+            Mockito.eq(tableFqn),
+            Mockito.anyString(),
+            Mockito.eq(org.openmetadata.schema.type.Include.NON_DELETED));
+    Mockito.doReturn(new EntityUtil.Fields(Set.of("columns"))).when(repository).getPatchFields();
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
@@ -3419,7 +3418,10 @@ public class EntityCsvTest {
     DataProductImportScenario scenario =
         importTableUpdateWithInheritedDomain(inheritedDomain, unrelatedDomain);
 
-    assertSummary(scenario.testCsv().importResult, ApiStatus.FAILURE, 1, 0, 1);
+    final CsvImportResult result = scenario.testCsv().importResult;
+    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(0, result.getNumberOfRowsPassed());
+    assertEquals(1, result.getNumberOfRowsFailed());
     String failureMessage = scenario.testCsv().pendingCsvResults.get(scenario.csvRecord());
     assertNotNull(failureMessage);
     assertTrue(

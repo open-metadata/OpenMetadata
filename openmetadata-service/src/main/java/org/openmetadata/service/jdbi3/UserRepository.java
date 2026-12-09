@@ -1629,22 +1629,26 @@ public class UserRepository extends EntityRepository<User> {
       rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
         keepStoredFieldsTheRowDoesNotWrite(user, stored);
-        boolean unchanged = isUserUnchanged(stored, user);
+        boolean unchanged =
+            stored != null && CsvEntityDiff.isUnchanged(stored, rowOver(stored, user));
         createUserEntity(printer, csvRecord, user, unchanged);
       }
     }
 
-    private static boolean isUserUnchanged(final User stored, final User incoming) {
-      return stored != null
-          && !Boolean.TRUE.equals(stored.getDeleted())
-          && CsvEntityDiff.sameOptionalText(stored.getName(), incoming.getName())
-          && CsvEntityDiff.sameOptionalText(stored.getDisplayName(), incoming.getDisplayName())
-          && CsvEntityDiff.sameOptionalText(stored.getDescription(), incoming.getDescription())
-          && CsvEntityDiff.sameOptionalText(stored.getEmail(), incoming.getEmail())
-          && CsvEntityDiff.sameOptionalText(stored.getTimezone(), incoming.getTimezone())
-          && Boolean.TRUE.equals(stored.getIsAdmin()) == Boolean.TRUE.equals(incoming.getIsAdmin())
-          && CsvEntityDiff.sameDirectReferences(stored.getTeams(), incoming.getTeams())
-          && CsvEntityDiff.sameDirectReferences(stored.getRoles(), incoming.getRoles());
+    /**
+     * The stored user with this row's cells written over it. A row builds a new User from its cells
+     * only, so it is compared as the user the row would leave behind.
+     */
+    private static User rowOver(final User stored, final User row) {
+      return JsonUtils.deepCopy(stored, User.class)
+          .withName(row.getName())
+          .withDisplayName(row.getDisplayName())
+          .withDescription(row.getDescription())
+          .withEmail(row.getEmail())
+          .withTimezone(row.getTimezone())
+          .withIsAdmin(row.getIsAdmin())
+          .withTeams(row.getTeams())
+          .withRoles(row.getRoles());
     }
 
     // Loaded once per row with every field the checks and the carry-over below read.

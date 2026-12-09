@@ -432,7 +432,7 @@ public class WorksheetRepository extends EntityRepository<Worksheet> {
             Entity.getEntityByName(
                 WORKSHEET,
                 worksheetFqn,
-                "owners,tags,domains,extension,dataProducts,service,spreadsheet",
+                fieldsForWriteBack(WORKSHEET, "service", "spreadsheet"),
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Worksheet not found: {}, it will be created with Import.", worksheetFqn);

@@ -207,7 +207,7 @@ public class SecurityServiceRepository
             Entity.getEntityByName(
                 Entity.SECURITY_SERVICE,
                 serviceName,
-                "owners,tags,domains,extension,dataProducts",
+                fieldsForWriteBack(Entity.SECURITY_SERVICE),
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         // SecurityService not found, it will be created with Import

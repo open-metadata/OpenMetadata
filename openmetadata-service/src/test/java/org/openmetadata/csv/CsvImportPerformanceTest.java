@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -53,7 +54,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DatabaseServiceRepository.DatabaseServiceCsv;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
@@ -193,12 +193,17 @@ class CsvImportPerformanceTest {
               }
               return found;
             });
-    when(tableRepo.patchPreloaded(any(Table.class), any(JsonPatch.class), any(ChangeActor.class)))
+    when(tableRepo.patch(eq(null), any(UUID.class), anyString(), any(JsonPatch.class)))
         .thenAnswer(
             inv -> {
               patchCalls.incrementAndGet();
-              final Table original = inv.getArgument(0);
-              final JsonPatch patch = inv.getArgument(1);
+              final UUID tableId = inv.getArgument(1);
+              final Table original =
+                  storedTables.values().stream()
+                      .filter(table -> tableId.equals(table.getId()))
+                      .findFirst()
+                      .orElseThrow();
+              final JsonPatch patch = inv.getArgument(3);
               final Table applied = JsonUtils.applyPatch(original, patch, Table.class);
               patchedState.put(applied.getFullyQualifiedName(), applied);
               // Simulate SearchIndexHandler deferring the table's search update.

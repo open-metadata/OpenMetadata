@@ -52,14 +52,20 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -658,6 +664,104 @@ public class DatabaseHierarchyCsvImportIT {
 
   private static Set<String> tagsOf(final EntityInterface<?> entity) {
     return orEmpty(entity.getTags()).stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
+  }
+
+  @Test
+  void test_schemaImportsKeepDataProductsAndViewDefinition(final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
+    final Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.shortPrefix("csv_dom"))
+                    .withDomainType(DomainType.AGGREGATE)
+                    .withDescription("CSV import keeps data products"));
+    final DataProduct product =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("csv_dp"))
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withDescription("CSV import keeps data products"));
+    final String viewSql = "SELECT id FROM orders";
+    final Table view =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName("orders_view")
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withTableType(TableType.View)
+                    .withSchemaDefinition(viewSql)
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withDataProducts(List.of(product.getFullyQualifiedName()))
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+
+    final String unchanged =
+        client.databaseSchemas().exportCsv(schema.getFullyQualifiedName(), true);
+    importInto(client.databaseSchemas(), schema.getFullyQualifiedName(), unchanged, false);
+    assertKeepsDataProductAndDefinition(client, view, product, viewSql);
+
+    final String edited =
+        withTableDescription(
+            client.databaseSchemas().exportCsv(schema.getFullyQualifiedName()),
+            view.getName(),
+            "Edited by CSV");
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            client
+                .databaseSchemas()
+                .importCsv(schema.getFullyQualifiedName(), edited, false, false),
+            CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(
+        "Edited by CSV",
+        assertKeepsDataProductAndDefinition(client, view, product, viewSql).getDescription());
+  }
+
+  private static Table assertKeepsDataProductAndDefinition(
+      final OpenMetadataClient client,
+      final Table view,
+      final DataProduct product,
+      final String viewSql) {
+    final Table stored =
+        client.tables().getByName(view.getFullyQualifiedName(), "dataProducts,schemaDefinition");
+    assertEquals(
+        List.of(product.getId()),
+        orEmpty(stored.getDataProducts()).stream().map(EntityReference::getId).toList());
+    assertEquals(viewSql, stored.getSchemaDefinition());
+    return stored;
+  }
+
+  private static String withTableDescription(
+      final String csv, final String tableName, final String description) throws IOException {
+    final StringWriter out = new StringWriter();
+    try (CSVParser parser =
+            CSVFormat.DEFAULT
+                .builder()
+                .setHeader()
+                .setSkipHeaderRecord(true)
+                .get()
+                .parse(new StringReader(csv));
+        CSVPrinter printer =
+            new CSVPrinter(out, CSVFormat.DEFAULT.builder().setRecordSeparator('\n').get())) {
+      final List<String> header = parser.getHeaderNames();
+      final int descriptionIndex = header.indexOf("description");
+      printer.printRecord(header);
+      for (CSVRecord record : parser) {
+        final List<String> cells = new ArrayList<>(record.toList());
+        if (tableName.equals(cells.getFirst())) {
+          cells.set(descriptionIndex, description);
+        }
+        printer.printRecord(cells);
+      }
+    }
+    return out.toString();
   }
 
   private static Database createDatabase(final OpenMetadataClient client, final TestNamespace ns) {

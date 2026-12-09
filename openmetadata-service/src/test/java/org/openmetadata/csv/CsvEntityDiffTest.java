@@ -39,6 +39,7 @@ import org.openmetadata.schema.type.TagLabel.LabelType;
 import org.openmetadata.schema.type.TagLabel.State;
 import org.openmetadata.schema.type.TagLabel.TagSource;
 import org.openmetadata.schema.type.TermRelation;
+import org.openmetadata.schema.utils.JsonUtils;
 
 class CsvEntityDiffTest {
   @Test
@@ -81,6 +82,21 @@ class CsvEntityDiffTest {
   }
 
   @Test
+  void test_resolveTagsReturnsIncomingWhenAPropagatedTagIsRemoved() {
+    final List<TagLabel> stored =
+        List.of(
+            new TagLabel().withTagFQN("PII.Sensitive").withSource(TagSource.CLASSIFICATION),
+            new TagLabel()
+                .withTagFQN("Propagated.Tag")
+                .withSource(TagSource.CLASSIFICATION)
+                .withLabelType(LabelType.PROPAGATED));
+    final List<TagLabel> incoming =
+        List.of(new TagLabel().withTagFQN("PII.Sensitive").withSource(TagSource.CLASSIFICATION));
+
+    assertSame(incoming, CsvEntityDiff.resolveTags(stored, incoming));
+  }
+
+  @Test
   void test_nextOrdinalPositionPlacesNewColumnAfterHighestSibling() {
     assertEquals(1, CsvEntityDiff.nextOrdinalPosition(List.of()));
     final List<Column> siblings =
@@ -91,7 +107,7 @@ class CsvEntityDiffTest {
   }
 
   @Test
-  void test_entitySnapshotDetectsUnchangedAndChangedMetadata() {
+  void test_baselineDetectsUnchangedAndChangedMetadata() {
     final UUID ownerId = UUID.randomUUID();
     final Table table =
         new Table()
@@ -106,14 +122,14 @@ class CsvEntityDiffTest {
                         .withSource(TagSource.CLASSIFICATION)
                         .withLabelType(LabelType.MANUAL),
                     new TagLabel()
-                        .withTagFQN("Propagated.Tag")
+                        .withTagFQN("Derived.Tag")
                         .withSource(TagSource.CLASSIFICATION)
-                        .withLabelType(LabelType.PROPAGATED)));
+                        .withLabelType(LabelType.DERIVED)));
 
-    final CsvEntityDiff.EntitySnapshot before = CsvEntityDiff.EntitySnapshot.capture(table);
+    final CsvEntityDiff.Baseline before = CsvEntityDiff.capture(table);
 
     // Same metadata written from CSV (empty string for null displayName, bare TagLabel without
-    // labelType, no inherited tag) -> unchanged!
+    // labelType, no system-generated tag) -> unchanged!
     table
         .withDisplayName("")
         .withDescription("Orders table")
@@ -128,7 +144,7 @@ class CsvEntityDiffTest {
   }
 
   @Test
-  void test_isImportEntityUnchangedIgnoresAuditAndInheritedMetadataOnly() {
+  void test_isUnchangedIgnoresAuditAndInheritedMetadataOnly() {
     final UUID glossaryId = UUID.randomUUID();
     final UUID ownerId = UUID.randomUUID();
     final UUID domainId = UUID.randomUUID();
@@ -175,9 +191,9 @@ class CsvEntityDiffTest {
                         .withLabelType(LabelType.MANUAL)
                         .withDescription("Read-only"),
                     new TagLabel()
-                        .withTagFQN("Propagated.Tag")
+                        .withTagFQN("Derived.Tag")
                         .withSource(TagSource.CLASSIFICATION)
-                        .withLabelType(LabelType.PROPAGATED)))
+                        .withLabelType(LabelType.DERIVED)))
             .withExtension(Map.of("tier", "gold", "costCenter", 42));
 
     final GlossaryTerm imported =
@@ -204,7 +220,7 @@ class CsvEntityDiffTest {
                 List.of(new TagLabel().withTagFQN("PII.None").withSource(TagSource.CLASSIFICATION)))
             .withExtension(Map.of("tier", "gold", "costCenter", 42));
 
-    assertTrue(CsvEntityDiff.isImportEntityUnchanged(stored, imported));
+    assertTrue(CsvEntityDiff.isUnchanged(stored, imported));
 
     // Certification timestamp differences are ignored, while tag FQN changes are detected
     final Table certStored =
@@ -228,12 +244,12 @@ class CsvEntityDiffTest {
                 new AssetCertification()
                     .withAppliedDate(999L)
                     .withTagLabel(new TagLabel().withTagFQN("Certification.Silver")));
-    assertTrue(CsvEntityDiff.isImportEntityUnchanged(certStored, certSameTag));
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(certStored, certDifferentTag));
+    assertTrue(CsvEntityDiff.isUnchanged(certStored, certSameTag));
+    assertFalse(CsvEntityDiff.isUnchanged(certStored, certDifferentTag));
   }
 
   @Test
-  void test_isImportEntityUnchangedDetectsEveryFieldAndCustomPropertyChange() {
+  void test_isUnchangedDetectsEveryFieldAndCustomPropertyChange() {
     final UUID termA = UUID.randomUUID();
     final UUID ownerId = UUID.randomUUID();
     final GlossaryTerm base =
@@ -253,29 +269,26 @@ class CsvEntityDiffTest {
 
     // Custom property value modified
     assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(
+        CsvEntityDiff.isUnchanged(
             base, copyTerm(base).withExtension(Map.of("costCenter", "CC-200"))));
     // Custom property added
     assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(
+        CsvEntityDiff.isUnchanged(
             base, copyTerm(base).withExtension(Map.of("costCenter", "CC-100", "region", "EMEA"))));
     // Custom property cleared (null or empty map)
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(base, copyTerm(base).withExtension(null)));
-    assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(base, copyTerm(base).withExtension(Map.of())));
+    assertFalse(CsvEntityDiff.isUnchanged(base, copyTerm(base).withExtension(null)));
+    assertFalse(CsvEntityDiff.isUnchanged(base, copyTerm(base).withExtension(Map.of())));
     // Description cleared
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(base, copyTerm(base).withDescription("")));
+    assertFalse(CsvEntityDiff.isUnchanged(base, copyTerm(base).withDescription("")));
     // Entity status changed
     assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(
-            base, copyTerm(base).withEntityStatus(EntityStatus.DRAFT)));
+        CsvEntityDiff.isUnchanged(base, copyTerm(base).withEntityStatus(EntityStatus.DRAFT)));
     // Synonym changed
     assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(
-            base, copyTerm(base).withSynonyms(List.of("Sales", "Income"))));
+        CsvEntityDiff.isUnchanged(base, copyTerm(base).withSynonyms(List.of("Sales", "Income"))));
     // Related term relationType changed
     assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(
+        CsvEntityDiff.isUnchanged(
             base,
             copyTerm(base)
                 .withRelatedTerms(
@@ -285,14 +298,13 @@ class CsvEntityDiffTest {
                             .withTerm(
                                 new EntityReference().withId(termA).withType("glossaryTerm"))))));
     // Owner cleared
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(base, copyTerm(base).withOwners(List.of())));
+    assertFalse(CsvEntityDiff.isUnchanged(base, copyTerm(base).withOwners(List.of())));
     // Soft-deleted entity must never be skipped so restore runs
-    assertFalse(
-        CsvEntityDiff.isImportEntityUnchanged(copyTerm(base).withDeleted(true), copyTerm(base)));
+    assertFalse(CsvEntityDiff.isUnchanged(copyTerm(base).withDeleted(true), copyTerm(base)));
   }
 
   @Test
-  void test_isImportEntityUnchangedDetectsInheritedOwnerPromotedToDirectAndTeamBooleans() {
+  void test_isUnchangedTreatsAnExportedInheritedOwnerAsUnchangedAndDetectsTeamBooleans() {
     final UUID ownerId = UUID.randomUUID();
     final Table inheritedOnly =
         new Table()
@@ -304,15 +316,15 @@ class CsvEntityDiffTest {
         new Table()
             .withName("orders")
             .withOwners(List.of(new EntityReference().withId(ownerId).withType("user")));
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(inheritedOnly, directOwner));
+    assertTrue(CsvEntityDiff.isUnchanged(inheritedOnly, directOwner));
 
     final Team teamTrue = new Team().withName("eng").withIsJoinable(true);
     final Team teamFalse = new Team().withName("eng").withIsJoinable(false);
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(teamTrue, teamFalse));
+    assertFalse(CsvEntityDiff.isUnchanged(teamTrue, teamFalse));
   }
 
   @Test
-  void test_isImportEntityUnchangedDetectsColumnCustomPropertyAndDescriptionChanges() {
+  void test_isUnchangedDetectsColumnCustomPropertyAndDescriptionChanges() {
     final Column colStored =
         new Column()
             .withName("id")
@@ -340,8 +352,50 @@ class CsvEntityDiffTest {
     final Table t2 = new Table().withName("orders").withColumns(List.of(colSame));
     final Table t3 = new Table().withName("orders").withColumns(List.of(colEditedExt));
 
-    assertTrue(CsvEntityDiff.isImportEntityUnchanged(t1, t2));
-    assertFalse(CsvEntityDiff.isImportEntityUnchanged(t1, t3));
+    assertTrue(CsvEntityDiff.isUnchanged(t1, t2));
+    assertFalse(CsvEntityDiff.isUnchanged(t1, t3));
+  }
+
+  @Test
+  void test_isUnchangedDetectsRemovalOfAPropagatedTag() {
+    final Table stored =
+        new Table()
+            .withName("orders")
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("Propagated.Tag")
+                        .withSource(TagSource.CLASSIFICATION)
+                        .withLabelType(LabelType.PROPAGATED)));
+    final Table exported =
+        new Table()
+            .withName("orders")
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("Propagated.Tag")
+                        .withSource(TagSource.CLASSIFICATION)));
+
+    assertTrue(CsvEntityDiff.isUnchanged(stored, exported));
+    assertFalse(CsvEntityDiff.isUnchanged(stored, new Table().withName("orders")));
+  }
+
+  @Test
+  void test_isUnchangedComparesStoredAndCsvCustomPropertiesByValue() {
+    final Table stored =
+        new Table()
+            .withName("orders")
+            .withExtension(JsonUtils.valueToTree(Map.of("costCenter", "CC-100", "rank", 3)));
+    final Table imported =
+        new Table().withName("orders").withExtension(Map.of("rank", 3, "costCenter", "CC-100"));
+
+    assertTrue(CsvEntityDiff.isUnchanged(stored, imported));
+    assertFalse(
+        CsvEntityDiff.isUnchanged(
+            stored,
+            new Table()
+                .withName("orders")
+                .withExtension(Map.of("rank", 4, "costCenter", "CC-100"))));
   }
 
   private static GlossaryTerm copyTerm(final GlossaryTerm source) {

@@ -390,7 +390,7 @@ public class SpreadsheetRepository extends EntityRepository<Spreadsheet> {
             Entity.getEntityByName(
                 SPREADSHEET,
                 spreadsheetFqn,
-                "owners,tags,domains,extension,dataProducts,service,directory",
+                fieldsForWriteBack(SPREADSHEET, "service", "directory"),
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Spreadsheet not found: {}, it will be created with Import.", spreadsheetFqn);

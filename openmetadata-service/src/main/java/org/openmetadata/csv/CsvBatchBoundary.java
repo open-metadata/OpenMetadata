@@ -13,12 +13,8 @@
 
 package org.openmetadata.csv;
 
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
-
 import java.util.List;
 import org.apache.commons.csv.CSVRecord;
-import org.openmetadata.schema.type.csv.CsvHeader;
-import org.openmetadata.service.Entity;
 
 /**
  * Decides where a CSV import batch may flush. A batch runs past its nominal size until the
@@ -26,16 +22,12 @@ import org.openmetadata.service.Entity;
  * all column rows) are applied in one batch and patched at most once.
  */
 final class CsvBatchBoundary {
-  private static final int ABSENT = -1;
-
+  private final CsvRecordOrderer grouping;
   private final int batchSize;
-  private final int entityTypeIndex;
-  private final int fullyQualifiedNameIndex;
 
-  CsvBatchBoundary(final List<CsvHeader> headers, final int batchSize) {
+  CsvBatchBoundary(final CsvRecordOrderer grouping, final int batchSize) {
+    this.grouping = grouping;
     this.batchSize = batchSize;
-    this.entityTypeIndex = indexOf(headers, EntityCsv.FIELD_ENTITY_TYPE);
-    this.fullyQualifiedNameIndex = indexOf(headers, EntityCsv.FIELD_FULLY_QUALIFIED_NAME);
   }
 
   /** Whether a batch with {@code rowsInBatch} rows should flush before {@code records.get(next)}. */
@@ -46,42 +38,11 @@ final class CsvBatchBoundary {
 
   /** The table FQN a table or column row belongs to, or null for any other row. */
   String tableOf(final CSVRecord record) {
-    final String entityType = valueAt(record, entityTypeIndex);
-    final String fqn = valueAt(record, fullyQualifiedNameIndex);
-    String table = null;
-    if (!nullOrEmpty(fqn) && Entity.TABLE.equals(entityType)) {
-      table = fqn;
-    } else if (!nullOrEmpty(fqn) && CsvRecordOrderer.COLUMN_ROW_TYPE.equals(entityType)) {
-      table = CsvRecordOrderer.tableFqnOfColumn(fqn);
-    }
-    return table;
-  }
-
-  /** The table FQN if {@code record} is a column row, or null otherwise. */
-  String tableOfColumnRow(final CSVRecord record) {
-    final String entityType = valueAt(record, entityTypeIndex);
-    final String fqn = valueAt(record, fullyQualifiedNameIndex);
-    return CsvRecordOrderer.COLUMN_ROW_TYPE.equals(entityType)
-        ? CsvRecordOrderer.tableFqnOfColumn(fqn)
-        : null;
+    return grouping.tableOf(record);
   }
 
   private boolean isSameTable(final CSVRecord previous, final CSVRecord next) {
     final String table = tableOf(previous);
     return table != null && table.equals(tableOf(next));
-  }
-
-  private static String valueAt(final CSVRecord record, final int index) {
-    return index == ABSENT || index >= record.size() ? null : record.get(index);
-  }
-
-  private static int indexOf(final List<CsvHeader> headers, final String name) {
-    int found = ABSENT;
-    for (int i = 0; i < headers.size() && found == ABSENT; i++) {
-      if (name.equals(headers.get(i).getName())) {
-        found = i;
-      }
-    }
-    return found;
   }
 }

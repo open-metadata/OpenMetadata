@@ -216,20 +216,11 @@ public class DatabaseRepository extends EntityRepository<Database> {
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {
-    Database database = getByName(null, name, Fields.EMPTY_FIELDS); // Validate database name
-
-    // Get schemas
-    DatabaseSchemaRepository schemaRepository =
-        (DatabaseSchemaRepository) Entity.getEntityRepository(DATABASE_SCHEMA);
-    List<DatabaseSchema> schemas =
-        schemaRepository.listAllForCSV(
-            schemaRepository.getFields("owners,tags,domains,extension"),
-            database.getFullyQualifiedName(),
-            user);
-    schemas.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
-
-    // Export schemas and all their child entities
-    return new DatabaseCsv(database, user, recursive).exportAllCsv(schemas, recursive, callback);
+    final CsvFile csvFile =
+        new CsvFile()
+            .withHeaders(EntityCsv.getCsvDocumentation(Entity.DATABASE, recursive).getHeaders());
+    appendToCsv(name, user, recursive, csvFile, callback);
+    return CsvUtil.formatCsv(csvFile);
   }
 
   /**
@@ -237,6 +228,16 @@ public class DatabaseRepository extends EntityRepository<Database> {
    * exports avoid formatting and re-parsing the intermediate CSV string.
    */
   void appendToCsv(String name, String user, boolean recursive, CsvFile target) throws IOException {
+    appendToCsv(name, user, recursive, target, null);
+  }
+
+  private void appendToCsv(
+      String name,
+      String user,
+      boolean recursive,
+      CsvFile target,
+      CsvExportProgressCallback callback)
+      throws IOException {
     Database database = getByName(null, name, Fields.EMPTY_FIELDS);
     DatabaseSchemaRepository schemaRepository =
         (DatabaseSchemaRepository) Entity.getEntityRepository(DATABASE_SCHEMA);
@@ -246,7 +247,7 @@ public class DatabaseRepository extends EntityRepository<Database> {
             database.getFullyQualifiedName(),
             user);
     schemas.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
-    new DatabaseCsv(database, user, recursive).appendAllToCsv(target, schemas, recursive, null);
+    new DatabaseCsv(database, user, recursive).appendAllToCsv(target, schemas, recursive, callback);
   }
 
   @Override
@@ -794,7 +795,7 @@ public class DatabaseRepository extends EntityRepository<Database> {
       } else if ("column".equals(entityType)) {
         createColumnEntity(printer, csvRecord, entityFQN);
       } else {
-        LOG.warn("Unknown entity type: {}", entityType);
+        importFailure(printer, unknownEntityType(entityType), csvRecord);
       }
     }
 
@@ -810,7 +811,7 @@ public class DatabaseRepository extends EntityRepository<Database> {
               Entity.getEntityByName(
                   DATABASE_SCHEMA,
                   schemaFqn,
-                  "owners,tags,domains,extension,database,service",
+                  fieldsForWriteBack(DATABASE_SCHEMA, "database", "service"),
                   Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
           LOG.warn("Dry run: Database Schema not found: {}, simulating creation.", schemaFqn);
@@ -826,7 +827,7 @@ public class DatabaseRepository extends EntityRepository<Database> {
               getEntityWithDependencyResolution(
                   DATABASE_SCHEMA,
                   schemaFqn,
-                  "owners,tags,domains,extension,database,service",
+                  fieldsForWriteBack(DATABASE_SCHEMA, "database", "service"),
                   Include.NON_DELETED);
         } catch (EntityNotFoundException ex) {
           LOG.warn("Database Schema not found: {}, it will be created with Import.", schemaFqn);

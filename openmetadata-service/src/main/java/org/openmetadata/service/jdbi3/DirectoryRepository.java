@@ -482,7 +482,7 @@ public class DirectoryRepository extends EntityRepository<Directory> {
             Entity.getEntityByName(
                 DIRECTORY,
                 directoryFqn,
-                "owners,tags,domains,extension,dataProducts,service,parent",
+                fieldsForWriteBack(DIRECTORY, "service", "parent"),
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Directory not found: {}, it will be created with Import.", directoryFqn);

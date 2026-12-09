@@ -99,25 +99,35 @@ final class CsvRecordOrderer {
       final List<CSVRecord> storedProcedures,
       final List<CSVRecord> others) {
     final String entityType = valueAt(record, entityTypeIndex);
-    final String fqn = valueAt(record, fullyQualifiedNameIndex);
+    final String tableFqn = tableOf(record);
     if (Entity.DATABASE.equals(entityType)) {
       databases.add(record);
     } else if (Entity.DATABASE_SCHEMA.equals(entityType)) {
       schemas.add(record);
-    } else if (Entity.TABLE.equals(entityType) && !nullOrEmpty(fqn)) {
-      tableGroups.computeIfAbsent(fqn, ignored -> new TableGroup()).tableRows.add(record);
-    } else if (COLUMN_ROW_TYPE.equals(entityType) && !nullOrEmpty(fqn)) {
-      final String tableFqn = tableFqnOfColumn(fqn);
-      if (tableFqn != null) {
-        tableGroups.computeIfAbsent(tableFqn, ignored -> new TableGroup()).columnRows.add(record);
-      } else {
-        others.add(record);
-      }
+    } else if (tableFqn != null) {
+      final TableGroup group = tableGroups.computeIfAbsent(tableFqn, ignored -> new TableGroup());
+      (Entity.TABLE.equals(entityType) ? group.tableRows : group.columnRows).add(record);
     } else if (Entity.STORED_PROCEDURE.equals(entityType)) {
       storedProcedures.add(record);
     } else {
       others.add(record);
     }
+  }
+
+  /**
+   * The table a table or column row belongs to, or null for any other row. The one definition of
+   * the table grouping that ordering and batch boundaries share.
+   */
+  String tableOf(final CSVRecord record) {
+    final String entityType = valueAt(record, entityTypeIndex);
+    final String fqn = valueAt(record, fullyQualifiedNameIndex);
+    String table = null;
+    if (!nullOrEmpty(fqn) && Entity.TABLE.equals(entityType)) {
+      table = fqn;
+    } else if (COLUMN_ROW_TYPE.equals(entityType)) {
+      table = tableFqnOfColumn(fqn);
+    }
+    return table;
   }
 
   static String tableFqnOfColumn(final String columnFqn) {
