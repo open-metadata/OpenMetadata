@@ -18,11 +18,16 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.TriggeringChange;
 
 /**
  * A change to where an entity's open tasks, and those of everything under it, take their assignees
@@ -31,6 +36,7 @@ import org.openmetadata.service.Entity;
  * bot starts only those that list it in {@code triggeringBot}). A new source that is an FQN ancestor
  * of the tasks it feeds is added by naming its field in {@link #ASSIGNEE_SOURCE_FIELDS}.
  */
+@Slf4j
 public record AssigneeSourceChange(
     String entityType, String entityFqn, Double version, Author author) {
 
@@ -44,12 +50,13 @@ public record AssigneeSourceChange(
 
   /** The change the event records, or empty when it changes no field assignees come from. */
   public static Optional<AssigneeSourceChange> of(final ChangeEvent event, final Author author) {
-    final ChangeDescription change = event.getChangeDescription();
-    final boolean relevant =
+    final boolean updated =
         EventType.ENTITY_UPDATED.equals(event.getEventType())
             && !Entity.TASK.equals(event.getEntityType())
-            && event.getEntityFullyQualifiedName() != null
-            && change != null
+            && event.getEntityFullyQualifiedName() != null;
+    final ChangeDescription change = updated ? changeOf(event) : null;
+    final boolean relevant =
+        change != null
             && Stream.of(
                     change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
                 .flatMap(fields -> listOrEmpty(fields).stream())
@@ -63,5 +70,27 @@ public record AssigneeSourceChange(
                 event.getCurrentVersion(),
                 author))
         : Optional.empty();
+  }
+
+  /**
+   * The change the event carries, or, when it carries none, the one stored at its version, as the
+   * workflow trigger reads it: a term move records its change on the entity's version only.
+   */
+  private static ChangeDescription changeOf(final ChangeEvent event) {
+    return event.getChangeDescription() != null
+        ? event.getChangeDescription()
+        : storedChange(event);
+  }
+
+  private static ChangeDescription storedChange(final ChangeEvent event) {
+    ChangeDescription stored = null;
+    try {
+      final EntityInterface entity =
+          Entity.getEntity(event.getEntityType(), event.getEntityId(), "", Include.ALL);
+      stored = TriggeringChange.of(entity, event.getCurrentVersion());
+    } catch (EntityNotFoundException e) {
+      LOG.debug("{} {} no longer exists", event.getEntityType(), event.getEntityId());
+    }
+    return stored;
   }
 }

@@ -206,25 +206,23 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
    * ADR:2026-12-09-derived-task-assignees-follow-the-entity
    */
   private static void refreshDerivedAssignees(ChangeEvent event, Author author) {
-    AssigneeSourceChange.of(
-            event,
-            new AssigneeSourceChange.Author(
-                author != Author.OTHER_BOT,
-                author == Author.TRIGGERING_BOT ? event.getUserName() : null))
-        .ifPresent(
-            change -> {
-              try {
-                DerivedAssigneeRefresh.refreshAfter(change);
-              } catch (RuntimeException e) {
-                // Isolation boundary: the refresh only re-derives assignees; whatever it fails on
-                // must not fail the event, which would hold back every workflow trigger behind it.
-                LOG.error(
-                    "Could not refresh the task assignees derived from {} {}",
-                    event.getEntityType(),
-                    event.getEntityFullyQualifiedName(),
-                    e);
-              }
-            });
+    try {
+      AssigneeSourceChange.of(
+              event,
+              new AssigneeSourceChange.Author(
+                  author != Author.OTHER_BOT,
+                  author == Author.TRIGGERING_BOT ? event.getUserName() : null))
+          .ifPresent(DerivedAssigneeRefresh::refreshAfter);
+    } catch (RuntimeException e) {
+      // Isolation boundary: reading the change and refreshing only re-derive assignees; whatever
+      // they fail on must not fail the event, which would hold back every workflow trigger behind
+      // it.
+      LOG.error(
+          "Could not refresh the task assignees derived from {} {}",
+          event.getEntityType(),
+          event.getEntityFullyQualifiedName(),
+          e);
+    }
   }
 
   /** Who made a change, as far as deciding which workflows it reaches. */
