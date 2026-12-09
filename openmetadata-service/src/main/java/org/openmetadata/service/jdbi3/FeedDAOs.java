@@ -331,19 +331,20 @@ public interface FeedDAOs {
 
     /**
      * One page, in id order after {@code afterId}, of the tasks in the given statuses about the
-     * entity or anything under it by FQN. Every hash part is a fixed-length hex digest, so a plain
-     * prefix matches the entity and its descendants only, as one index range, and holds no LIKE
-     * wildcard; a same-hash entity of another type matches too, which callers must tolerate.
+     * entity or anything under it by FQN. Every hash part is a fixed-length hex digest, so the hash
+     * followed by {@code %} matches the entity and its descendants only. The pattern is bound whole,
+     * computed by the caller, so both engines read it as a constant prefix and use the index; a
+     * same-hash entity of another type matches too, which callers must tolerate.
      */
     @SqlQuery(
         "SELECT json FROM task_entity "
             + "WHERE status IN (<statuses>) "
-            + "AND aboutFqnHash LIKE CONCAT(:aboutFqnHash, '%') "
+            + "AND aboutFqnHash LIKE :aboutFqnHashPrefix "
             + "AND (deleted = false OR deleted IS NULL) "
             + "AND id > :afterId "
             + "ORDER BY id LIMIT :limit")
     List<String> listUnderAboutByStatuses(
-        @BindFQN("aboutFqnHash") String aboutFqn,
+        @Bind("aboutFqnHashPrefix") String aboutFqnHashPrefix,
         @BindList("statuses") List<String> statuses,
         @Bind("afterId") String afterId,
         @Bind("limit") int limit);

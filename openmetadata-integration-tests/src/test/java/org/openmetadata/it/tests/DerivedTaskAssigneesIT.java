@@ -100,6 +100,30 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void glossaryReviewerChange_neverMovesAnApprovalReassignedByHand(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm reassigned = createTerm(glossary, null, "reassigned", List.of(), List.of());
+    GlossaryTerm untouched = createTerm(glossary, null, "untouched", List.of(), List.of());
+    Task handled =
+        awaitOpenTask(reassigned.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    Task followed =
+        awaitOpenTask(untouched.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    SdkClients.adminClient()
+        .tasks()
+        .patch(
+            handled.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/assignees\",\"value\":[{\"id\":\"%s\",\"type\":\"user\"}]}]"
+                    .formatted(shared().USER3.getId())));
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER2));
+
+    awaitAssignees(followed.getId(), Set.of(shared().USER2.getId()));
+    holdAssignees(handled.getId(), Set.of(shared().USER3.getId()));
+  }
+
+  @Test
   void glossaryReviewerChange_keepsATermsOwnReviewer(TestNamespace ns) throws Exception {
     User own = shared().USER3;
     Glossary glossary = createGlossary(ns, shared().USER1);

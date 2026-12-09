@@ -2025,7 +2025,11 @@ public class TaskRepository extends EntityRepository<Task> {
   public List<Task> listOpenTasksUnder(String entityFqn, String afterId, int limit) {
     return daoCollection
         .taskDAO()
-        .listUnderAboutByStatuses(entityFqn, NON_TERMINAL_TASK_STATUS_VALUES, afterId, limit)
+        .listUnderAboutByStatuses(
+            FullyQualifiedName.buildHash(entityFqn) + "%",
+            NON_TERMINAL_TASK_STATUS_VALUES,
+            afterId,
+            limit)
         .stream()
         .map(json -> JsonUtils.readValue(json, Task.class))
         .toList();

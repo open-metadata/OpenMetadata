@@ -6,7 +6,9 @@
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`, `AssigneeSourceChangeTest`
 - **Related:** customer request to refresh approvals when glossary reviewers change; amends
   ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters (open tasks are capped again
-  when their assignees change)
+  when their assignees change) and
+  ADR:2026-11-20-suggestion-tasks-fall-back-through-every-owner-to-the-admins (assignees are no
+  longer resolved only once)
 
 ## Context
 
@@ -75,5 +77,7 @@ that a child's own owners replace the parent's, while reviewers merge, is honour
 task is derived from its own entity. The cost is one indexed page query per owner or reviewer
 change, plus a re-derivation per open derived task under it. Domain-owner sources
 (`addDomainOwners`, the owner cascade to domains) and team membership changes are not reached,
-because the domain or team is not an FQN prefix of the asset. Revisit if they need to follow too,
+because the domain or team is not an FQN prefix of the asset. Moving a glossary term is not reached
+either: the move names `parent` and `glossary`, not owners or reviewers, so its sub-terms' open
+approvals keep the reviewers they inherited before the move. Revisit if they need to follow too,
 or if task volume under a single parent makes the page walk too slow for the consumer.
