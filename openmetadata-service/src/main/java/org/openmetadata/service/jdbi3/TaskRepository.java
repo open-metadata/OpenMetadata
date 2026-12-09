@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -632,7 +633,16 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public List<EntityReference> ownerAssignees(
       List<EntityReference> owners, EntityReference creator) {
-    return withoutCreator(expandTeamsToUsers(owners), creator);
+    return withoutCreator(expandTeamsToUsers(owners, this::appendTeamMembers), creator);
+  }
+
+  /**
+   * As {@link #ownerAssignees}, for a task already open: a team whose members cannot be read fails
+   * the call rather than counting as a team without members, which would drop them for good.
+   */
+  public List<EntityReference> ownerAssigneesStrictly(
+      List<EntityReference> owners, EntityReference creator) {
+    return withoutCreator(expandTeamsToUsers(owners, this::appendTeamMembersStrictly), creator);
   }
 
   private static List<EntityReference> withoutCreator(
@@ -642,16 +652,26 @@ public class TaskRepository extends EntityRepository<Task> {
         owners.stream().filter(owner -> !owner.getId().equals(creatorId)).toList());
   }
 
-  private List<EntityReference> expandTeamsToUsers(List<EntityReference> refs) {
+  private List<EntityReference> expandTeamsToUsers(
+      List<EntityReference> refs, BiConsumer<EntityReference, List<EntityReference>> teamMembers) {
     List<EntityReference> expanded = new ArrayList<>();
     for (EntityReference ref : refs) {
       if (Entity.TEAM.equals(ref.getType())) {
-        appendTeamMembers(ref, expanded);
+        teamMembers.accept(ref, expanded);
       } else {
         expanded.add(ref);
       }
     }
     return dedupById(expanded);
+  }
+
+  private void appendTeamMembersStrictly(EntityReference teamRef, List<EntityReference> expanded) {
+    try {
+      Team team = Entity.getEntity(Entity.TEAM, teamRef.getId(), "users", Include.NON_DELETED);
+      expanded.addAll(listOrEmpty(team.getUsers()));
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Owning team {} no longer exists", teamRef.getFullyQualifiedName());
+    }
   }
 
   private void appendTeamMembers(EntityReference teamRef, List<EntityReference> expanded) {

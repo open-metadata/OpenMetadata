@@ -8,6 +8,7 @@ import static org.openmetadata.service.governance.workflows.WorkflowVariableHand
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -19,6 +20,7 @@ import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.engine.TaskService;
+import org.flowable.identitylink.api.IdentityLink;
 import org.flowable.identitylink.api.IdentityLinkType;
 import org.flowable.task.api.Task;
 import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
@@ -124,10 +126,15 @@ public final class ApprovalStepRuntime {
     final TaskService taskService = WorkflowHandler.getInstance().getTaskService();
     taskService.setVariable(
         step.runtimeTaskId(), step.assigneesVariable(), JsonUtils.pojoToJson(assigneeLinks));
-    taskService.getIdentityLinksForTask(step.runtimeTaskId()).stream()
-        .filter(link -> IdentityLinkType.CANDIDATE.equals(link.getType()))
-        .filter(link -> link.getUserId() != null)
-        .forEach(link -> taskService.deleteCandidateUser(step.runtimeTaskId(), link.getUserId()));
+    // Inside a command the engine hands back the task's own link list, which each delete changes,
+    // so the users to drop are collected before any is deleted.
+    final List<String> previousCandidates =
+        taskService.getIdentityLinksForTask(step.runtimeTaskId()).stream()
+            .filter(link -> IdentityLinkType.CANDIDATE.equals(link.getType()))
+            .map(IdentityLink::getUserId)
+            .filter(Objects::nonNull)
+            .toList();
+    previousCandidates.forEach(user -> taskService.deleteCandidateUser(step.runtimeTaskId(), user));
     assigneeLinks.forEach(link -> taskService.addCandidateUser(step.runtimeTaskId(), link));
     setThresholds(taskService, step.runtimeTaskId(), thresholds);
   }

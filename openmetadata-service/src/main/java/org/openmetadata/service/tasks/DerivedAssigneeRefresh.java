@@ -172,16 +172,17 @@ public final class DerivedAssigneeRefresh {
   }
 
   /**
-   * The task row already holds the derived list, but the step may not, when a refresh committed the
-   * row and then failed to update the workflow engine: bring the step in line so the task keeps
-   * following the rule.
+   * The task row already holds the derived list, but the step or its change request may not, when a
+   * refresh committed the row and then failed on the engine or the request: bring both in line so
+   * the task keeps following the rule. The request's policy is only ever lowered, so asking again is
+   * harmless.
    */
   private static void syncStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
     if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))) {
       ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
-      followChangeRequest(task, step, derived);
     }
+    followChangeRequest(task, step, derived);
   }
 
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */
@@ -206,7 +207,7 @@ public final class DerivedAssigneeRefresh {
         && !change.previousOwners().isEmpty()
         && sameAssignees(
             task.getAssignees(),
-            repository.ownerAssignees(change.previousOwners(), task.getCreatedBy()));
+            repository.ownerAssigneesStrictly(change.previousOwners(), task.getCreatedBy()));
   }
 
   private static boolean isAbout(final Task task, final AssigneeSourceChange change) {
@@ -227,7 +228,7 @@ public final class DerivedAssigneeRefresh {
           Entity.getEntity(task.getAbout(), Entity.FIELD_OWNERS, Include.NON_DELETED);
       owners = listOrEmpty(about.getOwners());
     }
-    return repository.ownerAssignees(owners, task.getCreatedBy());
+    return repository.ownerAssigneesStrictly(owners, task.getCreatedBy());
   }
 
   /**

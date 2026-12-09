@@ -42,6 +42,7 @@ import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.CreateTask;
+import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -101,6 +102,23 @@ public class DerivedTaskAssigneesIT {
         subTermTask.getId(),
         awaitOpenTask(subTerm.getFullyQualifiedName(), Set.of(second.getId())).getId());
     assertEquals(EntityStatus.IN_REVIEW, termStatus(term.getId()));
+
+    // A second change only follows when the first one moved the step too, not just the task row.
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER3));
+    assertEquals(
+        termTask.getId(),
+        awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER3.getId())).getId());
+    SdkClients.user3Client()
+        .tasks()
+        .resolve(
+            termTask.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("approve")
+                .withResolutionType(TaskResolutionType.Approved));
+    Awaitility.await("the newest reviewer's approval closes the step")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
   }
 
   @Test
