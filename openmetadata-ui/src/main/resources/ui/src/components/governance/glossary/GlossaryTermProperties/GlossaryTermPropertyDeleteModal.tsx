@@ -80,17 +80,19 @@ const GlossaryTermPropertyDeleteModal = ({
   };
 
   const getMessage = () => {
+    // A glossary's terms are not children of a term, so its copy names the glossary instead.
+    const suffix = ownerType === 'glossary' ? '-glossary' : '';
     if (!impact) {
-      return t('message.glossary-term-property-checking-impact');
+      return t(`message.glossary-term-property-checking-impact${suffix}`);
     }
     if (impact.termsWithValues === 0) {
-      return t('message.glossary-term-property-delete-no-impact');
+      return t(`message.glossary-term-property-delete-no-impact${suffix}`);
     }
     const terms = impact.termsWithValuesSample
       .map((reference) => reference.fullyQualifiedName ?? reference.name)
       .join(', ');
 
-    return t('message.glossary-term-property-delete-impact', {
+    return t(`message.glossary-term-property-delete-impact${suffix}`, {
       count: impact.termsWithValues,
       terms,
     });

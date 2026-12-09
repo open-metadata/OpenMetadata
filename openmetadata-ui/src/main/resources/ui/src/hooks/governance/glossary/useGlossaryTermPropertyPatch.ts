@@ -16,6 +16,7 @@ import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { isEqual } from 'lodash';
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { Glossary } from '../../../generated/entity/data/glossary';
@@ -42,6 +43,15 @@ export type PropertyPatchBuilder = (
   term: GlossaryTermWithProperties
 ) => Operation[];
 
+const isMovedDefinitionError = (
+  error: unknown,
+  patch: Operation[],
+  attempt: number
+): boolean =>
+  (error as AxiosError).response?.status === ClientErrors.BAD_REQUEST &&
+  patchGuardsDefinitions(patch) &&
+  attempt < PROPERTY_PATCH_MAX_RETRIES;
+
 const fetchFreshCopy = (
   ownerType: GlossaryPropertyOwnerType,
   id: string
@@ -63,6 +73,7 @@ export const useGlossaryTermPropertyPatch = (
   /** The glossary page keeps its glossary in a store, so its owner refreshes it from here. */
   onGlossarySaved?: (saved: Pick<Glossary, 'propertyDefinitions'>) => void
 ) => {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
 
@@ -93,18 +104,22 @@ export const useGlossaryTermPropertyPatch = (
         for (let attempt = 0; ; attempt++) {
           const patch = buildPatch(current);
           if (patch.length === 0) {
-            return true;
+            // After a refresh an empty rebuild means the property was deleted meanwhile, so the
+            // edit has nowhere to land; closing as saved would lose it silently.
+            if (attempt > 0) {
+              showErrorToast(
+                t('message.glossary-term-property-no-longer-exists')
+              );
+            }
+
+            return attempt === 0;
           }
           try {
             await submit(patch);
 
             return true;
           } catch (error) {
-            const isStale =
-              (error as AxiosError).response?.status ===
-                ClientErrors.BAD_REQUEST &&
-              patchGuardsDefinitions(patch) &&
-              attempt < PROPERTY_PATCH_MAX_RETRIES;
+            const isStale = isMovedDefinitionError(error, patch, attempt);
             if (!isStale) {
               throw error;
             }
@@ -131,7 +146,7 @@ export const useGlossaryTermPropertyPatch = (
         setIsSaving(false);
       }
     },
-    [term, ownerType, submit]
+    [term, ownerType, submit, t]
   );
 
   return { applyPatch, isSaving };

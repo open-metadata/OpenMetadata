@@ -133,7 +133,7 @@ describe('useGlossaryTermPropertyPatch', () => {
     expect(showErrorToast).toHaveBeenCalledWith(conflict);
   });
 
-  it('drops the stale definitions when the fresh copy omits the emptied list', async () => {
+  it('drops the stale definitions when the fresh copy omits the emptied list, and tells the user the edit was not saved', async () => {
     (patchGlossaryTerm as jest.Mock).mockRejectedValueOnce(badRequest);
     (getGlossaryTermsById as jest.Mock).mockResolvedValue({ id: 't1' });
     const { result } = renderHook(() => useGlossaryTermPropertyPatch(stale), {
@@ -150,11 +150,29 @@ describe('useGlossaryTermPropertyPatch', () => {
       saved = await result.current.applyPatch(build);
     });
 
-    expect(saved).toBe(true);
+    expect(saved).toBe(false);
+    expect(showErrorToast).toHaveBeenCalledWith(
+      'message.glossary-term-property-no-longer-exists'
+    );
     expect(patchGlossaryTerm).toHaveBeenCalledTimes(1);
     expect(build).toHaveBeenLastCalledWith(
       expect.objectContaining({ propertyDefinitions: undefined })
     );
+  });
+
+  it('treats an empty patch on the first build as nothing to save', async () => {
+    const { result } = renderHook(() => useGlossaryTermPropertyPatch(stale), {
+      wrapper,
+    });
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.applyPatch(() => []);
+    });
+
+    expect(saved).toBe(true);
+    expect(patchGlossaryTerm).not.toHaveBeenCalled();
+    expect(showErrorToast).not.toHaveBeenCalled();
   });
 
   it('stops after three rebuilds', async () => {
