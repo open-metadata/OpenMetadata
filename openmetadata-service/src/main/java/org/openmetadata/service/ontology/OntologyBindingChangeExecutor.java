@@ -86,7 +86,8 @@ public final class OntologyBindingChangeExecutor {
     bindings.replace(
         attempt.caller(),
         concept.getId(),
-        OntologyBindingChanges.assetBinding(change, propertyIds),
+        OntologyBindingChanges.assetBinding(
+            change, propertyIds, OntologyDeclaredJoins.forSourceTable(change.getTableId())),
         revisionGuard(operation, concept.getId(), attempt.revisionsBefore()));
     return new OperationOutcome(concept.getEntityReference(), null);
   }
