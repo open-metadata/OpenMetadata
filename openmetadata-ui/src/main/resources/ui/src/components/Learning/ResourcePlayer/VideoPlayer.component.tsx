@@ -15,7 +15,7 @@ import { Typography } from '@openmetadata/ui-core-components';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
 import './video-player.less';
 
@@ -70,7 +70,7 @@ const getVimeoEmbedUrl = (parsedUrl: URL, originalUrl: string): string => {
   return videoId ? `https://player.vimeo.com/video/${videoId}` : originalUrl;
 };
 
-// Takes a URL getSafeHttpUrl has already accepted, so it always parses.
+// Takes a URL getSafeEmbedUrl has already accepted, so it always parses.
 const getEmbedUrl = (url: string): string => {
   const parsedUrl = new URL(url);
   const hostname = parsedUrl.hostname.toLowerCase();
@@ -91,10 +91,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
 
-  // Only an http(s) URL may become the frame's src: with allow-scripts and
-  // allow-same-origin, a javascript: or data: src would run as this page.
+  // allow-scripts with allow-same-origin: refuse non-web and same-origin URLs.
   const embedUrl = useMemo(() => {
-    const safeUrl = getSafeHttpUrl(resource.source.url);
+    const safeUrl = getSafeEmbedUrl(resource.source.url);
 
     return safeUrl && getEmbedUrl(safeUrl);
   }, [resource.source.url]);
