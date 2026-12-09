@@ -86,8 +86,8 @@ The PATCH handler applies the JSON Patch operations to the in-memory value
 the GET serves, so a reload genuinely re-reads what the UI saved. What stays 
 under test is the UI contract this spec owns: Save issues the right PATCH, 
 and boot renders whatever the settings GET reports. Server-side persistence 
-is the backend's contract, covered by `AppModeAuthGating.spec.ts` hitting 
-the real endpoint.
+is the backend's contract, covered by the `SystemResourceIT` and 
+`UserPreferencesIT` Java ITs against the real endpoint.
 
 Returns a handle whose `patches` array records every intercepted PATCH body, 
 so callers can assert WHAT the UI sent rather than only that it sent something.
