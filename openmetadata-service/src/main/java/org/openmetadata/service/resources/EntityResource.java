@@ -529,7 +529,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         entityClass.isInstance(written)
             ? filterWriteResponse(securityContext, sent, entityClass.cast(written))
             : sent;
-    // Last, so the change event records the entity as it stood before this copy.
+    // Last, so the change event keeps the glossary property values the write stored. Reference
+    // lists and custom property values are recorded as this caller is shown them: the readers of
+    // events filter only glossary property values.
     return withViewableValues(securityContext, response);
   }
 

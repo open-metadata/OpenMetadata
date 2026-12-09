@@ -115,6 +115,9 @@ generic shape.
   holder of the `AuditLogs` operation, the audit export and the destination of an alert read the
   event as recorded. The activity feed shows a change of property values as an update of the term
   and carries no values.
+- A change event records the reference lists and custom property values of an entity as the
+  response of its write showed them to the writer, as before. The readers of events filter only
+  glossary property values, so recording the stored lists would show them to those readers.
 - A change to `datatype` returns 400. A change to `enumValues`, `entityTypes` or `multiValued` that
   would break a stored value returns 409, and so does a move that would leave a value without a
   property. Neither removes a value.
