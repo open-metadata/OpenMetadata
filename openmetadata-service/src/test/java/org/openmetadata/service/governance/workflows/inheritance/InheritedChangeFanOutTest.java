@@ -56,7 +56,7 @@ class InheritedChangeFanOutTest {
 
   private static Args args(List<Scope> scopes) {
     return new Args(
-        Entity.DATABASE, UUID.randomUUID(), "service.db", scopes, "previous", "admin", null);
+        Entity.DATABASE, UUID.randomUUID(), "service.db", scopes, "previous", "admin", null, 0);
   }
 
   private static List<EntityIdFqnPair> page(int size) {

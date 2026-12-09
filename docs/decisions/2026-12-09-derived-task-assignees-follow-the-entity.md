@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `DerivedTaskAssigneesIT`, `InheritedChangeWorkflowIT`, `DerivedAssigneesTest`,
+- **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
 - **Related:** customer request to refresh approvals when glossary reviewers change; amends
   ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters (open steps' thresholds are
@@ -92,7 +92,8 @@ have left.
      asynchronously, so the engine's job executor filters and runs it) and then queues the next
      page; no page waits on a run or an approval it opens. While the engine has more than 2,000
      runs queued, the next page waits ten seconds, so the load stays at the executor's pace. A
-     lost server loses at most one page's progress, which is queued again.
+     page a lost or stopped server left behind is requeued by the stale-job cleanup, the next page
+     is queued before a page's entities are started, and a failing page is retried five times.
    - **Bots.** As for an entity's own change: a change by a bot no workflow lists, or by workflow
      automation, starts nothing; a listed bot reaches only the types a workflow listing it
      targets, and each workflow's filter checks its own list.

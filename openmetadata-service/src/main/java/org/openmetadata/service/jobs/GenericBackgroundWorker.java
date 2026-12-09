@@ -248,9 +248,15 @@ public class GenericBackgroundWorker implements Managed {
   // requeue. Other types are still marked FAILED, which Collate's admin-ops jobs depend on.
   // ADR:2026-11-09-a-server-stop-leaves-memory-extraction-for-recovery
   static boolean isLeftForRecovery(BackgroundJob job, Throwable failure) {
-    return BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION.equals(job.getJobType())
+    return RECOVERED_AFTER_STOP.contains(job.getJobType())
         && Interruptions.isStopInterruption(failure);
   }
+
+  // A stopped inherited-change fan-out page is requeued too, so the walk goes on after a restart.
+  private static final Set<String> RECOVERED_AFTER_STOP =
+      Set.of(
+          BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
+          BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT);
 
   private void markJobAsFailedAndNotify(BackgroundJob job, BackgroundJobException e) {
     markJobAsFailed(job, e);

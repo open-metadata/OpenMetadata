@@ -52,7 +52,7 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
     final String childType = child.getEntityReference().getType();
     final JsonNode childNode =
         JsonUtils.valueToTree(
-            Entity.getEntity(childType, child.getId(), fieldsOf(childType), Include.ALL));
+            Entity.getEntity(childType, child.getId(), childFields(childType), Include.ALL));
     final JsonNode parentNode =
         JsonUtils.valueToTree(
             Entity.getEntity(parentType, parentId, fieldsOf(parentType), Include.ALL));
@@ -61,13 +61,25 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
             .filter(
                 field ->
                     InheritedFields.follows(field, childNode.get(field), parentNode.get(field)))
-            .map(field -> new FieldChange().withName(field))
+            .map(field -> new FieldChange().withName(field).withNewValue(valueOf(childNode, field)))
             .toList();
     return followed.isEmpty() ? null : new ChangeDescription().withFieldsUpdated(followed);
   }
 
-  // A plain property such as retentionPeriod is always read; only fields listed in the entity's
-  // field set are asked for.
+  // What the child now holds, as a change records a new value, so a node's value rules match it.
+  private static String valueOf(final JsonNode entity, final String field) {
+    final JsonNode value = entity.get(field);
+    return value == null || value.isNull() ? null : JsonUtils.pojoToJson(value);
+  }
+
+  // A plain property such as retentionPeriod is resolved from the parent only when the child is
+  // read in full, so the child is read in full whenever a changed field is not in its field set.
+  private String childFields(final String entityType) {
+    final String listed = fieldsOf(entityType);
+    return listed.split(",").length == fields.size() && !listed.isEmpty() ? listed : "*";
+  }
+
+  // The parent's own values are read as stored; only fields in its field set are asked for.
   private String fieldsOf(final String entityType) {
     return fields.stream()
         .filter(Entity.getEntityRepository(entityType).getAllowedFields()::contains)

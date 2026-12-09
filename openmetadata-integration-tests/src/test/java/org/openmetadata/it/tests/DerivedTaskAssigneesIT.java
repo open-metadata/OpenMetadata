@@ -482,6 +482,21 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void glossaryDomainAdded_matchesACheckChangeDescriptionRuleOnTheInheritedDomain(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "checked_domain", List.of(), List.of());
+    Domain domain = createDomain(ns, "checked");
+    WorkflowDefinition workflow =
+        deployDomainCheck(ns, term.getFullyQualifiedName(), domain.getFullyQualifiedName());
+
+    addDomain(Entity.GLOSSARY, glossary.getId(), domain);
+
+    // The rule reads the domain the term now inherits, so the run takes the matched branch.
+    awaitReviewTask(term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
+  }
+
+  @Test
   void glossaryDomainAdded_startsNothingWhenTheWorkflowLeavesTheOptionOff(TestNamespace ns)
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
@@ -495,9 +510,11 @@ public class DerivedTaskAssigneesIT {
                 REVIEWERS_RULE,
                 List.of(Entity.FIELD_DOMAINS),
                 false));
+    FollowingTerm control = deployFollowingTerm(ns, glossary, "off_control");
 
     addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "off"));
 
+    awaitFollowed(control);
     holdNoReviewTask(term.getFullyQualifiedName(), workflow.getId());
   }
 
@@ -519,9 +536,11 @@ public class DerivedTaskAssigneesIT {
     Task own =
         awaitReviewTask(
             term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
+    FollowingTerm control = deployFollowingTerm(ns, glossary, "own_control");
 
     addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "parent"));
 
+    awaitFollowed(control);
     // The glossary's domain does not reach a term with one of its own, so nothing replaces it.
     holdOnlyReviewTask(term.getFullyQualifiedName(), workflow.getId(), own.getId());
   }
@@ -674,6 +693,105 @@ public class DerivedTaskAssigneesIT {
         id,
         "[{\"op\":\"add\",\"path\":\"/domains\",\"value\":[{\"id\":\"%s\",\"type\":\"domain\"}]}]"
             .formatted(domain.getId()));
+  }
+
+  // Start -> a domains rule -> (matched) a reviewers approval, (not matched) the end; it starts on
+  // inherited domain changes.
+  private WorkflowDefinition deployDomainCheck(TestNamespace ns, String termFqn, String domainFqn)
+      throws Exception {
+    String name =
+        "Wf" + ns.shortPrefix("domaincheck" + UUID.randomUUID().toString().substring(0, 6));
+    String json =
+        """
+        {
+          "name": "%s",
+          "displayName": "Domain check",
+          "description": "Reviews a term that inherits the checked domain.",
+          "config": {"storeStageStatus": true},
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "approvalMode": "Default",
+              "entityTypes": ["glossaryTerm"],
+              "events": ["Updated"],
+              "exclude": [],
+              "include": ["domains"],
+              "startOnInheritedChanges": true,
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+            {"type": "automatedTask", "subType": "checkChangeDescriptionTask", "name": "CheckDomain",
+             "config": {"condition": "OR", "rules": {"domains": ["%s"]}},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+             "config": {"assignees": %s, "approvalThreshold": 1, "rejectionThreshold": 1},
+             "inputNamespaceMap": {"relatedEntity": "global"}},
+            {"type": "endEvent", "subType": "endEvent", "name": "NotCheckedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+            {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+          ],
+          "edges": [
+            {"from": "Start", "to": "CheckDomain"},
+            {"from": "CheckDomain", "to": "NotCheckedEnd", "condition": "false"},
+            {"from": "CheckDomain", "to": "Approve", "condition": "true"},
+            {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+            {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+          ]
+        }
+        """
+            .formatted(
+                name,
+                ChangeRequestITSupport.filterScopedTo(Entity.GLOSSARY_TERM, termFqn),
+                domainFqn,
+                REVIEWERS_RULE);
+    WorkflowDefinition workflow =
+        ns.trackRoot(
+            Entity.WORKFLOW_DEFINITION,
+            SdkClients.adminClient()
+                .workflowDefinitions()
+                .create(JsonUtils.readValue(json, CreateWorkflowDefinition.class)));
+    Awaitility.await("workflow %s deployed".formatted(name))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                Boolean.TRUE.equals(
+                    SdkClients.adminClient()
+                        .workflowDefinitions()
+                        .get(workflow.getId().toString(), "deployed")
+                        .getDeployed()));
+    return workflow;
+  }
+
+  /** A term that follows its glossary under a workflow that starts on inherited changes. */
+  private record FollowingTerm(GlossaryTerm term, WorkflowDefinition workflow, User reviewer) {}
+
+  // A negative check holds only after this control saw the same parent change reach its term, so
+  // it cannot pass merely because the fan-out had not run yet.
+  private FollowingTerm deployFollowingTerm(TestNamespace ns, Glossary glossary, String name)
+      throws Exception {
+    GlossaryTerm term = createTerm(glossary, null, name, List.of(), List.of());
+    WorkflowDefinition workflow =
+        deployReview(
+            ns,
+            ReviewSpec.onInheritedChanges(
+                Entity.GLOSSARY_TERM,
+                term.getFullyQualifiedName(),
+                REVIEWERS_RULE,
+                List.of(Entity.FIELD_DOMAINS),
+                true));
+    return new FollowingTerm(term, workflow, shared().USER1);
+  }
+
+  private void awaitFollowed(FollowingTerm control) {
+    awaitReviewTask(
+        control.term().getFullyQualifiedName(),
+        control.workflow().getId(),
+        Set.of(control.reviewer().getId()));
   }
 
   // The workflow's only open review on the entity stays the given one: no run replaced it.

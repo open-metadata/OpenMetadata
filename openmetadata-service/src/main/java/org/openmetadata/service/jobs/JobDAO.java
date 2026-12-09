@@ -552,6 +552,16 @@ public interface JobDAO {
   @SqlQuery("SELECT cancelRequested FROM background_jobs WHERE id = :id")
   Boolean isCancelRequested(@Bind("id") long id);
 
+  // A fan-out page a lost or stopped server left RUNNING is run again: starting a page's entities
+  // twice only lets the newer run replace the open one, while dropping it would leave the rest of
+  // the walk unstarted.
+  @SqlUpdate(
+      "UPDATE background_jobs SET status = 'PENDING', runAt = :updatedAt, updatedAt = :updatedAt "
+          + "WHERE jobType = 'INHERITED_CHANGE_FAN_OUT' AND status = 'RUNNING' "
+          + "AND updatedAt < :staleBefore")
+  int requeueStaleInheritedChangeJobs(
+      @Bind("updatedAt") long updatedAt, @Bind("staleBefore") long staleBefore);
+
   // Workers heartbeat updatedAt, so the cutoff prevents a rolling deployment from failing jobs
   // owned by another server. Only job types managed by GenericBackgroundWorker belong here.
   @SqlUpdate(

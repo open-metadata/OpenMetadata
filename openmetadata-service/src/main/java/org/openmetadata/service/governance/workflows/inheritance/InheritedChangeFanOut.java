@@ -34,9 +34,10 @@ import org.openmetadata.service.util.FullyQualifiedName;
 /**
  * Starts the workflows of the entities under a changed parent that inherit the changed fields,
  * for workflows with {@code startOnInheritedChanges} on. Runs as durable background jobs, one page
- * of entities each: a job queues the page's runs, then queues the job for the next page, so a
- * parent with a hundred thousand children never holds a thread, a lost server loses at most one
- * page's progress, and the change-event consumer is never held up.
+ * of entities each: a job queues the job for the next page, then the page's runs, so a parent with
+ * a hundred thousand children never holds a thread and the change-event consumer is never held up.
+ * A page a lost or stopped server left behind is requeued by the stale-job cleanup, and a page that
+ * fails is retried, so the walk goes on.
  * ADR:2026-12-09-derived-task-assignees-follow-the-entity
  */
 @Slf4j
@@ -46,6 +47,8 @@ public class InheritedChangeFanOut implements JobHandler {
   // children start at the pace the job executor drains them rather than as one burst.
   static final long MAX_QUEUED_RUNS = 2_000;
   static final long BACKOFF_MILLIS = 10_000;
+  // A page that cannot be read or queued is retried this many times before the walk is given up.
+  static final int MAX_ATTEMPTS = 5;
 
   /** One entity type under the parent and the fields it can inherit from it. */
   public record Scope(String entityType, List<String> fields) {}
@@ -58,7 +61,8 @@ public class InheritedChangeFanOut implements JobHandler {
       List<Scope> scopes,
       String afterHash,
       String updatedBy,
-      String triggeringBot) {}
+      String triggeringBot,
+      int attempt) {}
 
   /** Queues the first page when some workflow starts on what the change makes children inherit. */
   public static void startFor(final ParentChange change) {
@@ -73,7 +77,8 @@ public class InheritedChangeFanOut implements JobHandler {
                 scopes,
                 null,
                 change.updatedBy(),
-                change.author().triggeringBot()),
+                change.author().triggeringBot(),
+                0),
             null);
       }
     }
@@ -99,17 +104,48 @@ public class InheritedChangeFanOut implements JobHandler {
   @Override
   public void runJob(final BackgroundJob job) throws BackgroundJobException {
     final Args args = JsonUtils.convertValue(job.getJobArgs(), Args.class);
+    try {
+      runPage(args);
+    } catch (RuntimeException e) {
+      retryOrGiveUp(args, e);
+    }
+  }
+
+  // The next page is queued before this one's entities are started, so nothing that happens while
+  // starting them can end the walk.
+  private static void runPage(final Args args) {
     final Scope scope = args.scopes().getFirst();
     final List<EntityIdFqnPair> page =
         Entity.getEntityRepository(scope.entityType())
             .getDao()
             .listDescendantsAfter(args.parentFqn(), args.afterHash(), PAGE_SIZE);
+    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
     final InheritedChange change =
         new InheritedChange(args.parentType(), args.parentId(), scope.fields());
     final InheritedChangeDispatcher.Author author =
         new InheritedChangeDispatcher.Author(args.updatedBy(), args.triggeringBot());
     page.forEach(child -> startQuietly(scope.entityType(), child, change, author));
-    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
+  }
+
+  // A page that could not be read or queued is tried again later; after the last attempt the rest
+  // of the walk is given up, loudly.
+  private static void retryOrGiveUp(final Args args, final RuntimeException failure) {
+    if (args.attempt() + 1 < MAX_ATTEMPTS) {
+      LOG.warn(
+          "Inherited-change page under {} failed, retrying (attempt {}): {}",
+          args.parentFqn(),
+          args.attempt() + 1,
+          failure.getMessage());
+      enqueue(
+          withPosition(args, args.scopes(), args.afterHash(), args.attempt() + 1),
+          System.currentTimeMillis() + BACKOFF_MILLIS);
+    } else {
+      LOG.error(
+          "Gave up starting the workflows of the entities under {} after {} attempts",
+          args.parentFqn(),
+          MAX_ATTEMPTS,
+          failure);
+    }
   }
 
   /**
@@ -121,15 +157,17 @@ public class InheritedChangeFanOut implements JobHandler {
     if (page.size() == PAGE_SIZE) {
       next =
           Optional.of(
-              withPosition(args, args.scopes(), FullyQualifiedName.buildHash(page.getLast().fqn)));
+              withPosition(
+                  args, args.scopes(), FullyQualifiedName.buildHash(page.getLast().fqn), 0));
     } else if (args.scopes().size() > 1) {
-      next = Optional.of(withPosition(args, args.scopes().subList(1, args.scopes().size()), null));
+      next =
+          Optional.of(withPosition(args, args.scopes().subList(1, args.scopes().size()), null, 0));
     }
     return next;
   }
 
   private static Args withPosition(
-      final Args args, final List<Scope> scopes, final String afterHash) {
+      final Args args, final List<Scope> scopes, final String afterHash, final int attempt) {
     return new Args(
         args.parentType(),
         args.parentId(),
@@ -137,7 +175,8 @@ public class InheritedChangeFanOut implements JobHandler {
         List.copyOf(scopes),
         afterHash,
         args.updatedBy(),
-        args.triggeringBot());
+        args.triggeringBot(),
+        attempt);
   }
 
   private static void startQuietly(

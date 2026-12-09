@@ -209,11 +209,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
    */
   private static void handleParentChange(ChangeEvent event, Author author) {
     try {
-      ParentChange.of(
-              event,
-              new ParentChange.Author(
-                  author != Author.OTHER_BOT,
-                  author == Author.TRIGGERING_BOT ? event.getUserName() : null))
+      ParentChange.of(event, parentChangeAuthor(event, author))
           .ifPresent(
               change -> {
                 refreshDerivedAssignees(change);
@@ -228,6 +224,19 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           event.getEntityFullyQualifiedName(),
           e);
     }
+  }
+
+  /**
+   * Who made a change for the entities under the changed one. Whether a bot starts workflows there
+   * depends on the types below, not the changed entity's: a bot no workflow on the changed type
+   * lists may still be listed by a workflow on a type that inherits from it, and each type's
+   * workflows check their own list. Workflow automation starts none.
+   */
+  static ParentChange.Author parentChangeAuthor(ChangeEvent event, Author author) {
+    final boolean automation = isWorkflowAutomation(event.getUserName(), event.getImpersonatedBy());
+    final boolean bot = author == Author.TRIGGERING_BOT || author == Author.OTHER_BOT;
+    return new ParentChange.Author(
+        !(bot && automation), bot && !automation ? event.getUserName() : null);
   }
 
   // Each listener is isolated from the other and from the event: a failed refresh still starts the
