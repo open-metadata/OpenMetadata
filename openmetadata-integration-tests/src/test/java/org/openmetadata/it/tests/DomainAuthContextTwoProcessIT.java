@@ -63,6 +63,8 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 @EnabledIf("org.openmetadata.it.bootstrap.TestSuiteBootstrap#isRedisEnabled")
 class DomainAuthContextTwoProcessIT {
   private static final Duration DELIVERY = Duration.ofSeconds(5);
+  // Lettuce reconnects with an exponential backoff, so a killed subscriber can take a few seconds.
+  private static final Duration RESUBSCRIBE = Duration.ofSeconds(30);
   private static final Column COLUMN = new Column().withName("id").withDataType(ColumnDataType.INT);
 
   private static ForkedServerNode nodeB;
@@ -115,8 +117,8 @@ class DomainAuthContextTwoProcessIT {
 
   /**
    * B misses the delete's message while no server can subscribe, and keeps serving the member's old
-   * context. Once B subscribes again it drops every authorization context, so the member is denied
-   * within seconds instead of at the end of the TTL.
+   * context. Once B subscribes again it drops every user context, so the member is denied within
+   * seconds instead of at the end of the TTL.
    */
   @Test
   void bThatMissedTheDeleteDeniesFormerMemberOnceItResubscribes(TestNamespace ns) {
@@ -133,6 +135,7 @@ class DomainAuthContextTwoProcessIT {
 
       Table newTable;
       long restored;
+      long subscribedBefore = subscribers();
       try {
         FernetStoreScan.redis(
             "redis-cli ACL SETUSER default -subscribe && redis-cli CLIENT KILL TYPE pubsub");
@@ -156,6 +159,11 @@ class DomainAuthContextTwoProcessIT {
                 + " | grep 'cmd=subscribe' | sed 's/^id=\\([0-9]*\\).*/\\1/'); do"
                 + " redis-cli CLIENT KILL ID $id; done");
         restored = System.nanoTime();
+        // Every server shares this Redis, so later tests need all of them subscribed again.
+        Awaitility.await("every server subscribed again")
+            .atMost(RESUBSCRIBE.toMillis(), TimeUnit.MILLISECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> subscribers() >= subscribedBefore);
       }
 
       awaitStatusOnB(newTable, token, 403);
