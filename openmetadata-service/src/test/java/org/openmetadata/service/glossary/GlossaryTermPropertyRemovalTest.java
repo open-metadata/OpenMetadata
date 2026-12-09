@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -19,6 +20,52 @@ import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval.Writer;
 
 class GlossaryTermPropertyRemovalTest {
   private static final Writer WRITER = new Writer("alice", 1_700_000_000_000L);
+
+  @Test
+  void theRemovalItWritesTakesAwayOnlyValuesOfPropertiesTheTermNoLongerHas() {
+    final GlossaryTerm written =
+        GlossaryTermPropertyRemoval.without(
+                storedTerm(Map.of("scope", List.of("GDPR"), "days", List.of("30"))),
+                List.of("scope"),
+                WRITER)
+            .orElseThrow();
+
+    assertTrue(
+        GlossaryTermPropertyRemoval.removesOnlyUndeclared(
+            written.getChangeDescription(), Set.of("days")));
+  }
+
+  @Test
+  void aPersonRemovingAValueOfAPropertyTheTermStillHasIsAnEdit() {
+    final ChangeDescription change =
+        new ChangeDescription()
+            .withFieldsDeleted(List.of(deleted("propertyValues.days", "[\"30\"]")));
+
+    assertFalse(GlossaryTermPropertyRemoval.removesOnlyUndeclared(change, Set.of("days")));
+  }
+
+  @Test
+  void aChangeThatAlsoEditsAnotherFieldIsAnEdit() {
+    final ChangeDescription change =
+        new ChangeDescription()
+            .withFieldsDeleted(List.of(deleted("propertyValues.scope", "[\"GDPR\"]")))
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange().withName("description").withOldValue("a").withNewValue("b")));
+
+    assertFalse(GlossaryTermPropertyRemoval.removesOnlyUndeclared(change, Set.of()));
+  }
+
+  @Test
+  void aChangeThatRemovesSomethingOtherThanAValueIsAnEdit() {
+    final ChangeDescription change =
+        new ChangeDescription().withFieldsDeleted(List.of(deleted("synonyms", "[\"x\"]")));
+
+    assertFalse(GlossaryTermPropertyRemoval.removesOnlyUndeclared(change, Set.of()));
+    assertFalse(GlossaryTermPropertyRemoval.removesOnlyUndeclared(null, Set.of()));
+    assertFalse(
+        GlossaryTermPropertyRemoval.removesOnlyUndeclared(new ChangeDescription(), Set.of()));
+  }
 
   @Test
   void aTermLosesTheEntriesOfEveryNameInOneNewVersion() {

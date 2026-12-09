@@ -257,7 +257,10 @@ that is still stored. Governance teams read alerts, webhooks and the audit log a
 what changed. The event now records the stored change, and each reader is filtered when it reads.
 The removal records its events after its commit and not inside it. A consumer of events waits 30
 seconds for an event that is not yet committed and then skips it, so an event inserted early in a
-long transaction could be lost.
+long transaction could be lost. The event of a removal starts no workflow run: a term whose change
+only takes away values of properties it no longer has was not edited, and the definition change
+is what a workflow reviews. A run would otherwise send each approved term back into review, and
+rejecting it would restore a value with no property.
 
 Known limits, not fixed in v6.
 - A bulk create or update of terms, which a CSV import and the bulk API use, stores rows outside
