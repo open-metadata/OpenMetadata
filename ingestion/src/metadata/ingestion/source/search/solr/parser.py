@@ -26,6 +26,7 @@ logger = ingestion_logger()
 _SOLR_CLASS_TO_DATA_TYPE: dict[str, DataType] = {
     "StrField": DataType.KEYWORD,
     "TextField": DataType.TEXT,
+    "SortableTextField": DataType.TEXT,
     "BoolField": DataType.BOOLEAN,
     "UUIDField": DataType.KEYWORD,
     "BinaryField": DataType.BINARY,
@@ -43,6 +44,7 @@ _SOLR_CLASS_TO_DATA_TYPE: dict[str, DataType] = {
     "LatLonPointSpatialField": DataType.GEO_POINT,
     "PointType": DataType.POINT,
     "SpatialRecursivePrefixTreeFieldType": DataType.GEO_SHAPE,
+    "RankField": DataType.RANK_FEATURE,
 }
 
 

@@ -228,3 +228,15 @@ def test_sample_data_is_attached_to_the_index_being_processed(solr_source):
     list(solr_source.yield_search_index_sample_data({"name": "movies"}))
 
     assert solr_source.metadata.get_by_name.call_args.kwargs["fqn"] == "local_solr.movies"
+
+
+def test_parse_solr_schema_maps_sortable_text_and_rank_fields():
+    schema = {
+        "fieldTypes": [
+            {"name": "text_gen_sort", "class": "solr.SortableTextField"},
+            {"name": "rank", "class": "solr.RankField"},
+        ],
+        "fields": [{"name": "name_sort", "type": "text_gen_sort"}, {"name": "popularity", "type": "rank"}],
+    }
+
+    assert [field.dataType for field in parse_solr_schema(schema)] == [DataType.TEXT, DataType.RANK_FEATURE]
