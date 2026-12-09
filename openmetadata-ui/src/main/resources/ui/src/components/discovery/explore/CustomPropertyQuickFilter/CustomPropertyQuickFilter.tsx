@@ -28,7 +28,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import QueryBuilder from '../../../common/QueryBuilder/QueryBuilder';
-import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
+import { CONDITION_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
 import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
@@ -119,7 +119,7 @@ const CustomPropertyQuickFilter = () => {
           data-testid="custom-property-quick-filter"
           direction="col">
           <QueryBuilder
-            buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
+            buttonPreset={CONDITION_BUTTON_PRESET}
             entityType={EntityType.ALL}
             fields={fields}
             rootField={EntityReferenceFields.EXTENSION}

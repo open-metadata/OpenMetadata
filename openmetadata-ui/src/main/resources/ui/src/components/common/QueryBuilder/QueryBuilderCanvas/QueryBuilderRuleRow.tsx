@@ -18,7 +18,6 @@ import { FC, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
-  DEL_RULE_BUTTON_COLOR,
   getQueryBuilderRowColumns,
   QUERY_BUILDER_FIELD_TEST_ID,
 } from './QueryBuilderCanvas.constants';
@@ -227,7 +226,9 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
           <Box align="center" className="tw:h-10">
             <ButtonUtility
               color={
-                DEL_RULE_BUTTON_COLOR[preset.delRuleColor ?? 'link-destructive']
+                preset.delRuleColor === 'secondary'
+                  ? 'secondary'
+                  : 'tertiary-destructive'
               }
               data-testid={preset.testIds.delRule}
               icon={XClose}

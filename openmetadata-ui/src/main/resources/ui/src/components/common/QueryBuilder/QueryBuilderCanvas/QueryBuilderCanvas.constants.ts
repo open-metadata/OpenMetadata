@@ -43,13 +43,6 @@ export const getQueryBuilderRowColumns = (
   return fieldCells > 1 ? getQueryBuilderColumnRatios(fieldCells) : undefined;
 };
 
-// The `ButtonUtility` colour each preset's remove button renders in.
-export const DEL_RULE_BUTTON_COLOR = {
-  'link-destructive': 'tertiary-destructive',
-  secondary: 'secondary',
-  tertiary: 'tertiary',
-} as const;
-
 // Base testid of a row's Field control.
 export const QUERY_BUILDER_FIELD_TEST_ID = 'advanced-search-field-select';
 
@@ -80,11 +73,4 @@ export const PERSONA_BUTTON_PRESET: QueryBuilderButtonPreset = {
     ...CONDITION_BUTTON_PRESET.testIds,
     addRule: 'add-context-condition',
   },
-};
-
-// Explore's Custom Properties quick filter: form-embedded rules, labelled as conditions.
-export const CUSTOM_PROPERTY_FILTER_BUTTON_PRESET: QueryBuilderButtonPreset = {
-  ...CONDITION_BUTTON_PRESET,
-  addRuleLabelKey: 'label.add-condition',
-  delRuleColor: 'tertiary',
 };

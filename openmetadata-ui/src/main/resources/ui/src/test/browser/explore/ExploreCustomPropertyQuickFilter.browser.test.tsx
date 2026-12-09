@@ -274,7 +274,7 @@ describe(
         .not.toBeInTheDocument();
       await expect
         .element(panel().getByTestId('add-condition-button'))
-        .toHaveTextContent('Add Condition');
+        .toHaveTextContent('Add New Field');
     });
 
     test.each<{ title: string; condition: Condition; shown: typeof TABLES }>([

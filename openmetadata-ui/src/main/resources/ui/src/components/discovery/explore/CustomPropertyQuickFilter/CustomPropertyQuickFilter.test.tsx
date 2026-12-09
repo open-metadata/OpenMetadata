@@ -201,15 +201,6 @@ describe('CustomPropertyQuickFilter', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('labels the add-rule link as a condition', () => {
-    render(<CustomPropertyQuickFilter />);
-    openFilter();
-
-    expect(screen.getByTestId('add-condition-button')).toHaveTextContent(
-      'label.add-condition'
-    );
-  });
-
   it('disables Clear all while no filter is applied or drafted', () => {
     render(<CustomPropertyQuickFilter />);
     openFilter();
