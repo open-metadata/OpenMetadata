@@ -624,8 +624,11 @@ Strict enforcement has consequences that the owner of a required property must a
 - A CSV row is checked for required values. A new term in the scope of a required property needs the
   value in its `properties` cell, and a row for an existing term in that scope that lacks a value
   fails until its cell supplies it.
-- A governed glossary's approval of a draft term that lacks a required value fails. The approval
-  task reports the 400, and the term stays in review until someone fills the value.
+- A governed glossary's approval of a draft term that lacks a required value still approves it. The
+  workflow writes the status as `governance-bot`, and a write made by a governance workflow skips the
+  required-value check, and only that check. The same holds for a workflow task that sets an
+  attribute, so a periodic workflow does not fail on every term in scope without a value. A person's
+  edit of the term still returns 400 until the value is filled.
 - A move under a parent, or into a glossary, with required properties needs the values first, on
   every term of the moved subtree.
 - Hard-deleting the only target of a required `entityReference` value leaves the term without a

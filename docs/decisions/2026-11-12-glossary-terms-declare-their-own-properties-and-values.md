@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full; governance workflows skip the required-value check; held changes that no longer fit are refused at approval)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -78,7 +78,10 @@ generic shape.
   both keep what they save, where a whole-container `add` from the second would replace the first.
 - A create or update of a term whose effective properties include a required property with no value
   returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt
-  when they leave the term's definitions, values and placement as stored (v6).
+  when they leave the term's definitions, values and placement as stored (v6). A write made by a
+  governance workflow, as `governance-bot` or impersonating it, such as the approval's status change
+  or a Set Entity Attribute task, skips this check and only this one. Type, declaration and
+  permission checks still run.
 - Deleting a definition removes the values stored for it in its scope in the same transaction. For
   a glossary that is every term in it. For a term it is the term's own entry and, if inheritable,
   every entry below. Turning `inheritable` off removes the entries below. Soft-deleted terms are
@@ -129,7 +132,10 @@ generic shape.
   `admin` as one, so they still check that account when it exists and is not an admin.
 - A required property is enforced strictly. Adding one, or making one required, blocks every later
   write to every term in scope that lacks a value, until someone fills it. That covers bot and
-  ingestion PUTs, CSV imports, moves, renames, approvals of draft terms and every PATCH. A move under a
+  ingestion PUTs, CSV imports, moves, renames and every PATCH made by a person or an integration. A
+  workflow's write is the exception: approving a draft term whose scope gained a required property
+  after it was written still approves it, and a periodic workflow that sets an attribute does not
+  fail on every term without a value. A move under a
   glossary or parent with required properties needs the values first. Hard-deleting the only target
   of a required reference leaves the term without a value. The impact count and the UI confirmation
   show the cost before `required: true` is saved.
@@ -193,6 +199,18 @@ v6, 2026-12-08. A PUT can restore a soft-deleted term or glossary and change its
 same write, and the exemption of a restore let that content skip every rule. The exemption now
 holds only while the definitions, values and placement equal the stored ones; a restoring PUT that
 changes any of them runs the checks and the reference index writes of an edit of a live term.
+
+v6, 2026-12-08. The required-value check made the governance bot's status write fail with 400 when
+a property became required while a draft term waited for approval. The approval task was then
+resolved, the workflow instance failed with a `BpmnError`, and the error showed only in the
+execution history. Periodic workflows that set an attribute would have failed on every term in
+scope that lacked a value, on every run. Writes made as `governance-bot`, or impersonating it
+(`EntityStatusWorkflows.isWorkflowChange`), now skip the required-value check and no other. Held
+changes are decided against the term as it is when a reviewer approves, so a held value change
+whose property was deleted in the meantime, or whose term now lacks a value for a property that
+became required, is refused with 409 "can no longer be applied", the request stays open and names
+the reason, and its requester submits an updated change. A definition change on a glossary that a
+workflow gates is held like one on a term, and so are a PUT and a CSV row that change values.
 
 Known limits, not fixed in v4.
 - Change events are built from the response body of the write, so the event, the activity feed
