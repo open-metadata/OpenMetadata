@@ -2279,13 +2279,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             null, fqn, repository.getFields(spec.requiredFields()), include, false);
     return new ChildFieldPageReader(repository, spec)
         .read(
-            parent,
-            limit,
-            offset,
-            fieldsParam,
-            sortBy,
-            sortOrder,
-            ChildFieldPageReader.ChildPageEnricher.NONE);
+            parent, limit, offset, fieldsParam, sortBy, sortOrder, repository.childPageEnricher());
   }
 
   protected static final MetadataOperation[] VIEW_ALL_OPERATIONS = {MetadataOperation.VIEW_ALL};

@@ -31,7 +31,7 @@ import {
   AppRdfInferenceMaterialization,
   Assignees as AssigneesIcon,
   Column,
-  Database01,
+  Database,
   Edit01,
   IconProps,
   Key01,
@@ -70,6 +70,10 @@ import {
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
 import Assignees from '../../../../pages/TasksPage/shared/Assignees';
 import {
   Option,
@@ -255,7 +259,7 @@ const TaskPayloadSchemaFields = withSuspenseFallback(
 );
 
 const DAR_FIELD_ICONS: Record<string, FC<IconProps>> = {
-  accessType: Database01,
+  accessType: Database,
   columns: Column,
   duration: Version,
   reason: AppRdfInferenceMaterialization,
@@ -390,10 +394,11 @@ export const TaskTabNew = ({
     updateTask,
     setActiveTask,
     fetchUpdatedThread,
-    updateTestCaseIncidentStatus,
-    testCaseResolutionStatus,
     isPostsLoading,
   } = useActivityFeedProvider();
+  const incidentStateId = getIncidentStateId(task);
+  const { statuses: testCaseResolutionStatus, addStatuses } =
+    useIncidentHistory(incidentStateId);
   const { fieldPath, suggestedValue } = useMemo(
     () => getNormalizedTaskPayload(task),
     [task]
@@ -772,13 +777,17 @@ export const TaskTabNew = ({
     ]
   );
 
-  const refreshIncidentStatus = async (taskId: string) => {
-    const refreshed = await getListTestCaseIncidentByStateId(taskId, {
+  const refreshIncidentStatus = async () => {
+    if (!incidentStateId) {
+      return;
+    }
+    const refreshed = await getListTestCaseIncidentByStateId(incidentStateId, {
       limit: 1,
     });
     const latest = refreshed?.data?.[0];
     if (latest) {
-      updateTestCaseIncidentStatus([...testCaseResolutionStatus, latest]);
+      addStatuses([latest]);
+      await fetchUpdatedThread(task.id, true);
     }
   };
 
@@ -802,6 +811,7 @@ export const TaskTabNew = ({
         })
       );
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
+      setShowEditTaskModel(false);
       showSuccessToast(
         taskRemainsOpen
           ? t('message.vote-recorded-waiting-for-other-approvers')
@@ -811,7 +821,7 @@ export const TaskTabNew = ({
       setActiveTask(updatedTask);
       updateTask(updatedTask);
 
-      await refreshIncidentStatus(task.id);
+      await refreshIncidentStatus();
 
       if (taskRemainsOpen) {
         await fetchUpdatedThread(task.id, true);
@@ -1143,7 +1153,7 @@ export const TaskTabNew = ({
       });
       setActiveTask(updatedTask);
       updateTask(updatedTask);
-      await refreshIncidentStatus(taskId);
+      await refreshIncidentStatus();
       setIsEditAssignee(false);
     } catch (error) {
       showErrorToast(error as AxiosError);
@@ -1173,7 +1183,7 @@ export const TaskTabNew = ({
         comment: testCaseFailureComment || undefined,
         payload: testCaseFailureReason ? { testCaseFailureReason } : undefined,
       });
-      await refreshIncidentStatus(taskId);
+      await refreshIncidentStatus();
       rest.onAfterClose?.();
       setShowEditTaskModel(false);
     } catch (error) {
