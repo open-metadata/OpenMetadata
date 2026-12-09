@@ -37,7 +37,10 @@ R9 is U5 and E7 in `java-tests.md`.
   - I1 (R3 today). Create everything you change under your `TestNamespace` (`ns.prefix(...)`).
     Seeded workflow definitions, roles, policies, teams (Organization), the admin user, bots,
     settings and app configs are read-only. If a test needs a changed copy, it creates its own
-    (its own workflow definition, policy, role, alert).
+    (its own workflow definition, policy, role, alert). Track every alert and workflow you deploy
+    (`ns.trackRoot`) so it is hard-deleted after the test: while it exists it is a scheduled
+    consumer that reads every event of its entity types, whoever wrote them. Give it the narrowest
+    source, never `all` unless `all` is the subject; a name filter stops it sending, not reading.
 - I2 (R4). Scope every assertion. Filter every list, search, count, event and SQL check to your own
   names or ids. Never assert on totals, `paging.total`, global counters, cache stats, "no other
   events", or the size of an unfiltered list. Workflows and alerts you deploy carry a filter on
