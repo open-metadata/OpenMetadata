@@ -115,6 +115,30 @@ class DomainAuthContextTwoProcessIT {
     }
   }
 
+  @Test
+  void domainRenamedThroughAKeepsMemberAccessOnB(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_rn", cleanup);
+      Table table = createTable(admin, p + "_t", createSchema(ns, cleanup), domain, cleanup);
+      User member = createMember(admin, p + "_renamed", domain, cleanup);
+      String token = CredentialFixtures.loginToken(member);
+      awaitBHandledEarlierMessages(member, "after-login", cleanup);
+      assertEquals(200, readOnB(table, token), "B caches the member with the original FQN");
+
+      Domain renamed = admin.domains().get(domain.getId().toString());
+      renamed.setName(p + "_rn_new");
+      admin.domains().update(domain.getId().toString(), renamed);
+      awaitBHandledEarlierMessages(member, "after-rename", cleanup);
+
+      assertEquals(200, readOnB(table, token), "B reloaded the member with the renamed FQN");
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   /**
    * B misses the delete's message while no server can subscribe, and keeps serving the member's old
    * context. Once B subscribes again it drops every user context, so the member is denied within
