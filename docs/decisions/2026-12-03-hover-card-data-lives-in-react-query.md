@@ -93,3 +93,30 @@ them:
   **A team's** users and sub-teams are `userCount` and `childrenCount` (direct children).
 - **A bot's roles** belong to its bot user, so the card reads that user with `fields=roles` as a
   live fact: a skeleton while it loads, `--` if it fails, no pill without a bot user.
+
+## Amendment (v5, 2026-12-08): quality cards
+
+The quality and observability cards (open-metadata/openmetadata-collate#9187) read what their pages
+read, plus one live fact:
+
+- **A test case** asks for `testCaseResult,incidentStatus` in `fields`, so its last run and its
+  latest incident record come with the entity; no second request. That record may be a resolved
+  one, and the card says so ("Incident: Resolved").
+- **An incident** has no entity of its own: it is the records of one `stateId`. The card reads
+  `testCaseIncidentStatus/stateId/{stateId}` (the incident page's request) and shows the newest
+  record's status, severity and assignee, timed from the oldest record (when it opened).
+- **A test suite's schedule** is a live fact: when the suite has exactly one pipeline, that
+  pipeline is read by FQN and its `scheduleInterval` described in words. The server lists
+  pipelines in no fixed order, so a suite with none or several sends no request and shows no
+  Schedule pill. Its pass rate comes from `summary` in `fields`.
+- **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
+- **A Data Insights chart** such as "Owner coverage by team" is a custom chart
+  (`DataInsightCustomChart`, what a KPI measures against), whose API has no GET by name (only
+  `/name/{fqn}/data`). These cards use existing endpoints only, so its card is built from the name
+  alone and sends no request. A name the server seeds as a system chart (the app's
+  `SystemChartType`, the KPI charts in `DataInsightChart`, and two live charts) is badged
+  "Data Insights" and titled in words; any other is badged "Custom" and keeps its name. The legacy
+  `dataInsightChart` type keeps the minimal card in the quality family.
+
+A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
+enabled green. Other families keep their colour whatever their status.

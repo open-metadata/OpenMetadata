@@ -32,6 +32,19 @@ export const allowAll = (resource = 'all') => ({
 export const EMPTY_LIST = { data: [], paging: { total: 0 } };
 
 export const defaultHandlers = [
+  // The app-wide configuration either shell loads at start: no limits, and
+  // the default lineage depths.
+  http.get('/api/v1/limits/config', () => HttpResponse.json({ enable: false })),
+  http.get('/api/v1/system/settings/lineageSettings', () =>
+    HttpResponse.json({
+      config_type: 'lineageSettings',
+      config_value: {
+        upstreamDepth: 2,
+        downstreamDepth: 2,
+        lineageLayer: 'EntityLineage',
+      },
+    })
+  ),
   http.get('/api/v1/system/config/*', () => HttpResponse.json({})),
   http.get('/api/v1/system/settings/entityRulesSettings/*', () =>
     HttpResponse.json([])

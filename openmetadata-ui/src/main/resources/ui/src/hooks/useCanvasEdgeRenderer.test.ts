@@ -66,6 +66,8 @@ jest.mock('../utils/EdgeStyleUtils', () => ({
     strokeWidth: 2,
   }),
   computeEdgeVisualState: jest.fn().mockReturnValue('default'),
+  withLayerOrderWarning: jest.requireActual('../utils/EdgeStyleUtils')
+    .withLayerOrderWarning,
 }));
 
 jest.mock('../utils/EntityLineageEdgeUtils', () => ({
