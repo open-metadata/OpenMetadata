@@ -63,9 +63,10 @@ on:
         type: boolean
         default: true
   # Playwright runs only in the merge queue. PRs still trigger the workflow
-  # because `playwright-summary` is a required check: every job is skipped by
-  # its `if:` (no runner starts), and GitHub counts a skipped required check
+  # because `playwright-summary` is a required check: every test job is skipped
+  # by its `if:` (no runner starts), and GitHub counts a skipped required check
   # as passing. With no PR trigger the check would hang at "Expected — waiting".
+  # `playwright-plan` reports the PR's selection without running any spec.
   pull_request:
     types:
       - opened
@@ -101,12 +102,50 @@ jobs:
       # coarse_bundle=true). `a && b || c` falls through to c when b is
       # false, so a dispatched `false` must not be written that way.
       full_suite: ${{ github.event_name != 'workflow_dispatch' || inputs.full_suite }}
+      # Repository variable PLAYWRIGHT_SELECTION: `shadow` (default) runs the
+      # full suite in the merge queue and records the plan; `enforce` runs the
+      # plan (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+      selection_mode: ${{ vars.PLAYWRIGHT_SELECTION || 'shadow' }}
       protocol: ${{ github.event_name == 'workflow_dispatch' && inputs.protocol || 'http' }}
       coarse_bundle: ${{ github.event_name != 'workflow_dispatch' || inputs.coarse_bundle }}
       # One retry everywhere while the first-attempt signal is collected: the
       # main-health job alerts Slack on every failure and flaky pass so each can
       # be fixed.
       retries: 1
+
+  # Plans the PR's Playwright coverage without running any of it: no build, no
+  # secrets, read-only token, fork PRs included. PR-reachable jobs may not
+  # write (check_pr_workflow_security.py), so the plan goes to the job summary
+  # instead of a PR comment.
+  playwright-plan:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The PR merge commit and its base parent: HEAD^1..HEAD is the PR diff.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Plan Playwright coverage
+        run: |
+          out="$RUNNER_TEMP/playwright-plan"
+          mkdir -p "$out"
+          git diff --name-only --no-renames HEAD^1 HEAD > "$out/changed-files.txt"
+          python3 .github/scripts/generate_playwright_impact_map.py \
+            --output "$out/impact-map.generated.json"
+          python3 .github/scripts/select_playwright_tests.py \
+            --event-name pull_request \
+            --changed-files "$out/changed-files.txt" \
+            --impact-map .github/playwright/impact-map.json \
+            --generated-impact-map "$out/impact-map.generated.json" \
+            --output "$out/plan.json" \
+            --summary-output "$out/plan.md"
+          cat "$out/plan.md" >> "$GITHUB_STEP_SUMMARY"
 
   playwright-summary:
     name: playwright-summary
@@ -166,7 +205,7 @@ jobs:
           # Current attempt only: artifacts belong to the run, so a re-run would
           # otherwise report tests that failed only in an earlier attempt.
           pattern: playwright-results-json-*-a${{ github.run_attempt }}*
-          path: queue-results
+          path: ${{ runner.temp }}/queue-results
           merge-multiple: false
 
       - name: Annotate the failed merge-queue tests
@@ -175,7 +214,7 @@ jobs:
         run: |
           set -uo pipefail
           # shellcheck disable=SC2016 # \(...) is jq interpolation, not shell
-          tests=$(find queue-results -name results.json -type f -print0 2>/dev/null |
+          tests=$(find "$RUNNER_TEMP/queue-results" -name results.json -type f -print0 2>/dev/null |
             xargs -0 -r jq -r '[.. | objects | select(has("tests") and has("title")) | . as $s | .tests[] | select(.status == "unexpected") | "\($s.file) › \($s.title)"] | .[]' 2>/dev/null |
             sort -u | head -n 15 || true)
           if [[ -z "$tests" ]]; then
@@ -256,6 +295,28 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Shadow mode runs the full suite in the queue; this records whether any
+      # failed test fell outside the computed plan (an escape).
+      - name: Download the Playwright selection
+        id: download-selection
+        if: ${{ always() && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: playwright-selection
+          path: ${{ runner.temp }}/playwright-selection
+
+      - name: Record selection escapes
+        if: ${{ always() && github.event_name == 'merge_group' && steps.download-selection.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          SELECTION_MODE: ${{ vars.PLAYWRIGHT_SELECTION || 'shadow' }}
+        run: |
+          python3 .github/scripts/playwright_selection_escapes.py \
+            --plan "$RUNNER_TEMP/playwright-selection/plan.json" \
+            --results "$RUNNER_TEMP/queue-results" \
+            --mode "$SELECTION_MODE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download blob reports
         id: download-blobs
