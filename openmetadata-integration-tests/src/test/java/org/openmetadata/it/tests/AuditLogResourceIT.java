@@ -26,7 +26,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -669,8 +671,7 @@ public class AuditLogResourceIT {
   @Test
   void test_search_isCaseInsensitive() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    String glossaryName =
-        "auditcasesearch" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    String glossaryName = "auditcasesearch" + UUID.randomUUID().toString().substring(0, 8);
     String createResponse =
         client
             .getHttpClient()
@@ -689,7 +690,7 @@ public class AuditLogResourceIT {
           waitForAuditLogEntry(client, glossaryName, "glossary", "entityCreated"),
           "entityCreated audit log entry should exist for: " + glossaryName);
 
-      for (String term : List.of(glossaryName, glossaryName.toUpperCase(java.util.Locale.ROOT))) {
+      for (String term : List.of(glossaryName, glossaryName.toUpperCase(Locale.ROOT))) {
         Map<String, String> params = new HashMap<>();
         params.put("q", term);
         params.put("entityType", "glossary");
