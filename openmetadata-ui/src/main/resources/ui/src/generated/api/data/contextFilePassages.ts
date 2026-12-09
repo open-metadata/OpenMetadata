@@ -1,5 +1,5 @@
 /*
- *  Copyright 2025 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -10,19 +10,23 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Page } from '@playwright/test';
+/**
+ * Passages from a Context Center file.
+ */
+export interface ContextFilePassages {
+    fileId:   string;
+    fileName: string;
+    /**
+     * Number of passages in the current extracted text.
+     */
+    passageCount: number;
+    passages:     Passage[];
+}
 
-export const advanceSearchSaveFilter = async (
-  page: Page,
-  propertyValue: string
-) => {
-  const searchResponse = page.waitForResponse(
-    '/api/v1/search/query?*index=dataAsset&from=0&size=15*'
-  );
-  await page.getByTestId('apply-btn').click();
-
-  const res = await searchResponse;
-  const json = await res.json();
-
-  expect(JSON.stringify(json)).toContain(propertyValue);
-};
+export interface Passage {
+    /**
+     * Zero-based index in the current extracted text's passages.
+     */
+    index: number;
+    text:  string;
+}
