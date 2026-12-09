@@ -302,6 +302,43 @@ describe('ContextCard.Header', () => {
     ).not.toBeNull();
   });
 
+  it('draws a badge beside the title, and none without one', () => {
+    const { rerender } = render(
+      <ContextCard.Header
+        title="Aaron Johnson"
+        titleBadge={<span>Admin</span>}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      'Aaron Johnson'
+    );
+    expect(screen.getByTestId('context-card-title-badge')).toHaveTextContent(
+      'Admin'
+    );
+
+    rerender(<ContextCard.Header title="Aaron Johnson" />);
+
+    expect(screen.queryByTestId('context-card-title-badge')).toBeNull();
+  });
+
+  it('takes a control as its title, such as a link to a profile', () => {
+    render(
+      <ContextCard.Header
+        title={
+          <a data-card-control href="/users/aaron">
+            Aaron Johnson
+          </a>
+        }
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'Aaron Johnson' })).toHaveAttribute(
+      'href',
+      '/users/aaron'
+    );
+  });
+
   it('draws a node icon (an avatar) without the family tile', () => {
     render(
       <ContextCard.Header

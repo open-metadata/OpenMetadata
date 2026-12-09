@@ -1,9 +1,9 @@
 # Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity) · v4 2026-12-07 (people counts; a bot's roles)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); `peopleHoverCard.configs.test.ts` and `PeopleHoverCards.browser.test.tsx` (people counts and a bot's roles request); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -78,3 +78,18 @@ The governance cards (open-metadata/openmetadata-collate#9186) count in two more
   (`superClasses`, `subClasses`): the concept API has no count endpoint. The server refuses a
   hierarchy past 10,000 axioms with a 400; the card then re-fetches with `lifecycleStatus` alone
   and shows the concept without its Hierarchy pill.
+
+## Amendment (v4, 2026-12-07): people counts and a bot's roles
+
+The people cards (open-metadata/openmetadata-collate#9186) never list a group's members to count
+them:
+
+- **A user's Owns and Follows** are counted the way the user page lists them: one search over
+  every index with `pageSize: 0`, for assets owned by the user or one of their teams
+  (`owners.id`), and for assets the user follows (`followers`).
+- **A role's users** are counted over the user index by `roles.id`, so a role such as
+  DataConsumer that every user holds is never listed. Its policies and teams come in `fields`.
+- **A persona's users** are `userCount`, which the server counts; `users` is not requested.
+  **A team's** users and sub-teams are `userCount` and `childrenCount` (direct children).
+- **A bot's roles** belong to its bot user, so the card reads that user with `fields=roles` as a
+  live fact: a skeleton while it loads, `--` if it fails, no pill without a bot user.

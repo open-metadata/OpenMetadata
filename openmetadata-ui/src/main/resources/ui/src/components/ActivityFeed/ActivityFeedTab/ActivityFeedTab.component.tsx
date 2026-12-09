@@ -476,6 +476,7 @@ const ActivityFeedTabRightPanel = ({
 };
 
 const ClassicActivityFeedTab = ({
+  bordered = true,
   owners = [],
   columns,
   entityType,
@@ -1101,6 +1102,7 @@ const ClassicActivityFeedTab = ({
   return (
     <div
       className={classNames('activity-feed-tab', {
+        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
         'two-panel-layout-container':
           layoutType === ActivityFeedLayoutType.TWO_PANEL,
       })}>

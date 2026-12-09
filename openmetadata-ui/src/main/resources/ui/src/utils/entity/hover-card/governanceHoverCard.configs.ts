@@ -105,7 +105,7 @@ interface GovernanceViewParts {
  * no Owner row unless the type lists one, and an empty people row is hidden.
  * Deleted wins over the type's status.
  */
-const getGovernanceHoverCardView = (
+export const getGovernanceHoverCardView = (
   entity: HoverCardEntityFields,
   entityType: string,
   fqn: string,
@@ -125,7 +125,7 @@ const getGovernanceHoverCardView = (
   };
 };
 
-const getPeopleRow = (
+export const getPeopleRow = (
   id: string,
   label: string,
   people?: EntityReference[]
@@ -166,7 +166,7 @@ const joinSynonyms = (synonyms?: string[]) =>
  * A count from the search index, made as the entity's own page makes it;
  * nothing is listed (`pageSize: 0`), and counts past 10,000 stay exact.
  */
-const getSearchCountFact = <E>({
+export const getSearchCountFact = <E>({
   id,
   labelKey,
   searchIndex,
@@ -175,16 +175,16 @@ const getSearchCountFact = <E>({
   id: string;
   labelKey: string;
   searchIndex: SearchIndex;
-  getQueryFilter: (fqn: string) => Record<string, unknown>;
+  getQueryFilter: (fqn: string, entity: E) => Record<string, unknown>;
 }): HoverCardLiveFact<E> => ({
   id,
   pills: (t) => [{ id, label: t(labelKey) }],
-  load: (_entity, fqn, t): Promise<HoverCardFactResult> =>
+  load: (entity, fqn, t): Promise<HoverCardFactResult> =>
     searchQuery({
       query: '',
       pageNumber: 1,
       pageSize: 0,
-      queryFilter: getQueryFilter(fqn),
+      queryFilter: getQueryFilter(fqn, entity),
       searchIndex,
       trackTotalHits: true,
     }).then((response) => ({

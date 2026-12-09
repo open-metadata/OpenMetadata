@@ -51,6 +51,8 @@ export interface EntityHoverCardData {
   isForbidden: boolean;
   /** The entity request failed for another reason (not found, server error). */
   isUnavailable: boolean;
+  /** The view is the entity's own, not the header built from the FQN. */
+  isLoaded: boolean;
   viewMoreHref?: string;
 }
 
@@ -212,6 +214,7 @@ export const useEntityHoverCard = (
     view,
     isForbidden: entityFailed && isForbidden(entityQuery.error),
     isUnavailable: entityFailed && !isForbidden(entityQuery.error),
+    isLoaded: entity !== undefined,
     viewMoreHref: isConfigSettled
       ? getHoverCardViewMoreHref(entityType, fqn, config)
       : undefined,
