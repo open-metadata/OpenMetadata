@@ -15,6 +15,8 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | Governance: domain, data product, glossary, glossary term, classification, tag, data contract, policy, ontology concept | `src/utils/entity/hover-card/governanceHoverCard.configs.ts` |
 | People: user, team, role, persona, bot | `src/utils/entity/hover-card/peopleHoverCard.configs.ts` |
 | Quality: test case, test suite, test definition, incident, KPI, alert, Data Insights chart | `src/utils/entity/hover-card/qualityHoverCard.configs.ts` |
+| AI: LLM model, MCP server, AI application, prompt template, context memory | `src/utils/entity/hover-card/aiHoverCard.configs.ts` |
+| Apps and collaboration: app, task, announcement, knowledge page, learning resource | `src/utils/entity/hover-card/appHoverCard.configs.ts` |
 | The owner hover card (`UserPopOverCard`, for owner chips and avatars): the user or team card with a profile link as its title | `src/components/common/PopOverCard/UserPopOverCard.tsx` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
@@ -89,6 +91,13 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   has no page). A Data Insights chart (`dataInsightCustomChart`) is built from its name alone, with
   no request: a system chart is badged "Data Insights", any other "Custom" (ADR v5 amendment). A
   markdown link to a type with no page keeps its hover card but does not navigate.
+- AI and app cards build on the governance view. An LLM model's status is its governance status;
+  an MCP server's and an AI application's is their development stage; a task's is its status, with
+  a badge for a Critical or High priority and a red Due pill once an open task is overdue. An app's
+  status is its last run, a live fact (ADR v6 amendment), and `appName` puts the app's own icon in
+  the tile. The AI types, memory, announcement and learning resource have no page: no View more,
+  and a markdown link to one keeps its card but does not navigate. A task opens its asset's Tasks
+  tab.
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

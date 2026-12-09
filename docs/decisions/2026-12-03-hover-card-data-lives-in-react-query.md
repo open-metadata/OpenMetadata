@@ -1,9 +1,9 @@
 # Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity) · v4 2026-12-07 (people counts; a bot's roles)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity) · v4 2026-12-07 (people counts; a bot's roles) · v5 2026-12-08 (quality cards) · v6 2026-12-09 (AI and app cards; an app's last run)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); `peopleHoverCard.configs.test.ts` and `PeopleHoverCards.browser.test.tsx` (people counts and a bot's roles request); reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); `peopleHoverCard.configs.test.ts` and `PeopleHoverCards.browser.test.tsx` (people counts and a bot's roles request); `aiHoverCard.configs.test.ts`, `appHoverCard.configs.test.ts`, `AiHoverCards.browser.test.tsx` and `AppHoverCards.browser.test.tsx` (per-type reads and an app's last-run request); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -120,3 +120,23 @@ read, plus one live fact:
 
 A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
 enabled green. Other families keep their colour whatever their status.
+
+## Amendment (v6, 2026-12-09): AI and app cards
+
+The AI and app cards (open-metadata/openmetadata-collate#9188) read one entity each, plus one live
+fact:
+
+- **An LLM model, MCP server, AI application and prompt template** have no handler in
+  `entityUtilClassBase.getEntityByFqn`, so each reads `/{collection}/name/{fqn}` (`rest/aiAssetAPI.ts`)
+  with `include=all`, so a deleted one still opens and reads Deleted. Their counts (tools,
+  resources, variables, the agents or apps that use them) are lengths of lists the entity carries;
+  only an MCP server asks for `tools,resources` in `fields`.
+- **A task** is read by its readable id (`/tasks/name/TASK-…`) with `assignees,about`; **an
+  announcement**, **a context memory** and **a learning resource** by their own GET by name.
+- **An app's last run** is a live fact: `apps/name/{name}/runs/latest`, one record, which the
+  server answers with 204 when the app has never run (the card then reads "Enabled"). A disabled
+  app sends no request and reads "Disabled". A cron schedule is described in words once the cron
+  parser has loaded, with no request.
+- The AI types, a memory, an announcement and a learning resource have no page in OpenMetadata, so
+  their cards have no View more; a task's View more waits for the task, then opens its asset's
+  Tasks tab.
