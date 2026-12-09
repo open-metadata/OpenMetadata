@@ -47,7 +47,7 @@ import { getAiAutomationsByService } from '../../rest/applicationAPI';
 import { getDashboards, getDataModels } from '../../rest/dashboardAPI';
 import { getDatabases } from '../../rest/databaseAPI';
 import {
-  getIngestionPipelines,
+  getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
 import { searchQuery } from '../../rest/searchAPI';
@@ -132,13 +132,10 @@ jest.mock(
 );
 
 jest.mock('../../rest/ingestionPipelineAPI', () => ({
-  getIngestionPipelines: jest.fn().mockImplementation(() =>
-    Promise.resolve({
-      paging: {
-        total: 0,
-      },
-    })
-  ),
+  ALL_INGESTION_PIPELINES_PAGE_SIZE: 100,
+  getAllIngestionPipelines: jest
+    .fn()
+    .mockImplementation(() => Promise.resolve([])),
   getPipelineServiceHostIp: jest
     .fn()
     .mockImplementation(() => Promise.resolve({})),
@@ -292,6 +289,8 @@ jest.mock('../../hooks/useFqn', () => ({
   })),
 }));
 
+const mockHandlePageChange = jest.fn();
+
 jest.mock('../../hooks/paging/usePaging', () => {
   const mockPaging = { total: 10 };
   const mockPagingCursor = {
@@ -308,7 +307,7 @@ jest.mock('../../hooks/paging/usePaging', () => {
       currentPage: 1,
       pagingCursor: mockPagingCursor,
       showPagination: true,
-      handlePageChange: jest.fn(),
+      handlePageChange: mockHandlePageChange,
       handlePagingChange: jest.fn(),
       handlePageSizeChange: jest.fn(),
     })),
@@ -405,9 +404,13 @@ jest.mock(
       .mockImplementation(
         ({
           handleSearchChange,
+          handleStatusFilterChange,
           refreshAgentsList,
         }: {
           handleSearchChange: (value: string) => void;
+          handleStatusFilterChange: (
+            status: Array<{ key: string; label: string }>
+          ) => void;
           refreshAgentsList: (agentListType: ServiceAgentSubTabs) => void;
         }) => (
           <div data-testid="ingestion-component">
@@ -416,6 +419,13 @@ jest.mock(
               data-testid="trigger-agents-search"
               onClick={() => handleSearchChange('agent')}>
               search
+            </button>
+            <button
+              data-testid="trigger-agents-status-filter"
+              onClick={() =>
+                handleStatusFilterChange([{ key: 'failed', label: 'Failed' }])
+              }>
+              filter
             </button>
             <button
               data-testid="trigger-metadata-refresh"
@@ -749,13 +759,13 @@ describe('ServiceDetailsPage', () => {
     it('should refetch the metadata list once per refresh', async () => {
       await renderComponent();
 
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('trigger-metadata-refresh'));
       });
 
-      expect(getIngestionPipelines).toHaveBeenCalledTimes(1);
+      expect(getAllIngestionPipelines).toHaveBeenCalledTimes(1);
     });
 
     it('should re-run the active search instead of discarding it', async () => {
@@ -765,7 +775,7 @@ describe('ServiceDetailsPage', () => {
         fireEvent.click(screen.getByTestId('trigger-agents-search'));
       });
 
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
       (searchQuery as jest.Mock).mockClear();
 
       await act(async () => {
@@ -775,7 +785,68 @@ describe('ServiceDetailsPage', () => {
       // Exactly one request, and it is the filtered read — a refresh must neither wipe the user's
       // search nor fall back to the unfiltered list.
       expect(searchQuery).toHaveBeenCalledTimes(1);
-      expect(getIngestionPipelines).not.toHaveBeenCalled();
+      expect(getAllIngestionPipelines).not.toHaveBeenCalled();
+    });
+
+    it('should read every match of a search, 100 per request', async () => {
+      const hit = (i: number) => ({
+        _source: { id: `p-${i}`, name: `p-${i}` },
+      });
+      await renderComponent();
+      (searchQuery as jest.Mock).mockClear();
+      (searchQuery as jest.Mock)
+        .mockResolvedValueOnce({
+          hits: {
+            hits: Array.from({ length: 100 }, (_, i) => hit(i)),
+            total: { value: 120 },
+          },
+        })
+        .mockResolvedValueOnce({
+          hits: {
+            hits: Array.from({ length: 20 }, (_, i) => hit(100 + i)),
+            total: { value: 120 },
+          },
+        });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trigger-agents-search'));
+      });
+
+      // The cards are paged on screen, so a search must not stop at one server page.
+      expect(
+        (searchQuery as jest.Mock).mock.calls.map(([req]) => [
+          req.pageNumber,
+          req.pageSize,
+        ])
+      ).toEqual([
+        [1, 100],
+        [2, 100],
+      ]);
+    });
+
+    it('should stop reading a search at an empty page', async () => {
+      await renderComponent();
+      (searchQuery as jest.Mock).mockClear();
+      (searchQuery as jest.Mock).mockResolvedValueOnce({
+        hits: { hits: [], total: { value: 50 } },
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trigger-agents-search'));
+      });
+
+      expect(searchQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('should send the pager back to the first page when a filter changes', async () => {
+      await renderComponent();
+      mockHandlePageChange.mockClear();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trigger-agents-status-filter'));
+      });
+
+      expect(mockHandlePageChange).toHaveBeenCalledWith(1);
     });
 
     it('should fetch the metadata list even when the pipeline service is unreachable', async () => {
@@ -784,12 +855,12 @@ describe('ServiceDetailsPage', () => {
         isFetchingStatus: false,
         platform: 'airflow',
       }));
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
 
       await renderComponent();
 
       // Pipelines are OpenMetadata entities; only the actions on them need that service.
-      expect(getIngestionPipelines).toHaveBeenCalled();
+      expect(getAllIngestionPipelines).toHaveBeenCalled();
     });
   });
 
