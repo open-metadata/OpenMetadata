@@ -11,24 +11,19 @@
  *  limitations under the License.
  */
 
+import { Box, ButtonUtility, Card } from '@openmetadata/ui-core-components';
 import {
-  Box,
-  Button,
-  ButtonUtility,
-  Card,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import { DotsGrid, Plus, XClose } from '@openmetadata/ui-core-components/icons';
+  DotsGrid,
+  LayoutGrid01,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AddPlaceHolderIcon } from '../../../../assets/svg/add-placeholder.svg';
-import { SIZE } from '../../../../enums/common.enum';
+import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
 import { EmptyWidgetPlaceholderProps } from './EmptyWidgetPlaceholder.interface';
 
 function EmptyWidgetPlaceholder({
-  iconHeight = SIZE.MEDIUM,
-  iconWidth = SIZE.MEDIUM,
   widgetKey,
   handleOpenAddWidgetModal,
   handlePlaceholderWidgetKey,
@@ -73,30 +68,14 @@ function EmptyWidgetPlaceholder({
             />
           </Box>
         )}
-        <Box
-          align="center"
-          className="tw:flex-1 tw:text-center"
-          direction="col"
-          justify="center">
-          <AddPlaceHolderIcon
-            data-testid="no-data-image"
-            height={iconHeight}
-            width={iconWidth}
+        <div className="tw:relative tw:min-h-60 tw:flex-1">
+          <CreatePlaceholder
+            buttonId="add-widget-button"
+            heading={t('label.widget')}
+            icon={<LayoutGrid01 />}
+            onCreate={handleAddClick}
           />
-          <Typography>
-            {t('message.adding-new-entity-is-easy-just-give-it-a-spin', {
-              entity: t('label.widget'),
-            })}
-          </Typography>
-          <Button
-            className="tw:mt-4"
-            color="secondary"
-            data-testid="add-widget-button"
-            iconLeading={Plus}
-            onPress={handleAddClick}>
-            {t('label.add')}
-          </Button>
-        </Box>
+        </div>
       </Card.Content>
     </Card>
   );
