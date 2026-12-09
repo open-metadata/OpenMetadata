@@ -1280,11 +1280,26 @@ public class VectorDocBuilder {
     return String.join(", ", values);
   }
 
+  /**
+   * A table's columns in the {@code name (description)} format, nested child columns flattened
+   * depth-first as dotted paths from the top-level column (as {@link #schemaFieldsText} does for a
+   * topic) so a term that only appears on a nested column still reaches the embedded and lexical
+   * text. A table without nested columns yields the same text as before the flattening.
+   */
   static String columnsToString(List<Column> columns) {
-    if (columns == null || columns.isEmpty()) return "[]";
-    return columns.stream()
-        .map(col -> nameWithDescription(col.getName(), col.getDescription()))
-        .collect(Collectors.joining(", "));
+    List<String> entries = new ArrayList<>();
+    appendColumns(entries, null, columns);
+    return entries.isEmpty() ? "[]" : String.join(", ", entries);
+  }
+
+  private static void appendColumns(List<String> entries, String parentPath, List<Column> columns) {
+    if (!nullOrEmpty(columns)) {
+      for (Column column : columns) {
+        String path = parentPath == null ? column.getName() : parentPath + "." + column.getName();
+        entries.add(nameWithDescription(path, column.getDescription()));
+        appendColumns(entries, path, column.getChildren());
+      }
+    }
   }
 
   /**
