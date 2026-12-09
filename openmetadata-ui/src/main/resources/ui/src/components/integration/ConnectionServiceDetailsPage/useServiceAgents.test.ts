@@ -247,6 +247,62 @@ describe('useServiceAgents', () => {
     expect(result.current.ingestionPipelines).toEqual([{ id: 'b1' }]);
   });
 
+  it('keeps the pipelines loading until the latest refresh lands, and drops the older answer', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    (getAllIngestionPipelines as jest.Mock).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve))
+    );
+    const { result } = renderAgents(SERVICE, false);
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.METADATA);
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[0]([{ id: 'old' }]);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(true);
+    expect(result.current.ingestionPipelines).toEqual([]);
+
+    await act(async () => {
+      pending[1]([{ id: 'new' }]);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(false);
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'new' }]);
+  });
+
+  it('keeps the AI agents loading until the latest refresh lands, and drops the older answer', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    (getAiAutomationsByService as jest.Mock).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve))
+    );
+    const { result } = renderAgents();
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.COLLATE_AI);
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[0]({ data: [{ id: 'old' }] });
+    });
+
+    expect(result.current.isCollateAgentLoading).toBe(true);
+    expect(result.current.collateAgentsList).toEqual([]);
+
+    await act(async () => {
+      pending[1]({ data: [{ id: 'new' }] });
+    });
+
+    expect(result.current.isCollateAgentLoading).toBe(false);
+    expect(result.current.collateAgentsList).toEqual([{ id: 'new' }]);
+  });
+
   it("reports a first load only until the current service's pipelines land, not on a refetch", async () => {
     const pending: Record<string, (value: unknown) => void> = {};
     (getAllIngestionPipelines as jest.Mock).mockImplementation(

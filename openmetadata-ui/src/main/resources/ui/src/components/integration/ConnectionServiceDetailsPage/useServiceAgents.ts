@@ -83,6 +83,11 @@ export const useServiceAgents = ({
   // switch belongs to the previous service and must not be stored.
   const currentFqnRef = useRef(serviceFqn);
   currentFqnRef.current = serviceFqn;
+  // Each list fetch takes a number, and only the latest one may store its answer or end the loading
+  // state. A service switch and a refresh both start a new fetch, so this also covers two fetches of
+  // the same service, which the fqn check above cannot tell apart.
+  const ingestionRequestRef = useRef(0);
+  const collateAgentRequestRef = useRef(0);
 
   const {
     isPending: isAgentActionPending,
@@ -123,6 +128,8 @@ export const useServiceAgents = ({
   // The whole list is read and the Metadata view pages it on screen, so the summary card and the
   // badge count every agent.
   const getAllIngestionWorkflows = useCallback(async () => {
+    const requestId = ++ingestionRequestRef.current;
+    const isLatest = () => requestId === ingestionRequestRef.current;
     if (!serviceFqn) {
       return;
     }
@@ -137,18 +144,18 @@ export const useServiceAgents = ({
         serviceType: getEntityTypeFromServiceCategory(serviceCategory),
         pipelineType: SERVICE_INGESTION_PIPELINE_TYPES,
       });
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setIngestionPipelines(pipelines);
         handleIngestionPagingChange({ total: pipelines.length });
       }
     } catch (error) {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setIngestionPipelines([]);
         handleIngestionPagingChange({} as Paging);
         showErrorToast(error as AxiosError);
       }
     } finally {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setIsIngestionPipelineLoading(false);
         setPipelinesLoadedFqn(serviceFqn);
       }
@@ -156,6 +163,8 @@ export const useServiceAgents = ({
   }, [serviceFqn, serviceCategory, handleIngestionPagingChange]);
 
   const fetchCollateAgentsList = useCallback(async () => {
+    const requestId = ++collateAgentRequestRef.current;
+    const isLatest = () => requestId === collateAgentRequestRef.current;
     // A deleted service has no live automations and the endpoint 404s on it.
     if (!fetchAiAgents || !serviceFqn || isServiceDeleted) {
       setCollateAgentsList([]);
@@ -169,16 +178,16 @@ export const useServiceAgents = ({
         serviceFqn,
         getEntityTypeFromServiceCategory(serviceCategory)
       );
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setCollateAgentsList(data);
         handleCollateAgentPagingChange({ total: data.length });
       }
     } catch (error) {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         showErrorToast(error as AxiosError);
       }
     } finally {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setIsCollateAgentLoading(false);
       }
     }
