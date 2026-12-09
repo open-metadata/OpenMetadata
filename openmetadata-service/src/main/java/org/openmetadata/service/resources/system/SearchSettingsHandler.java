@@ -388,11 +388,6 @@ public class SearchSettingsHandler {
             ? incomingGlobalSettings.getMaxAnalyzedOffset()
             : defaultGlobalSettings.getMaxAnalyzedOffset());
 
-    mergedGlobalSettings.setEnableAccessControl(
-        incomingGlobalSettings != null && incomingGlobalSettings.getEnableAccessControl() != null
-            ? incomingGlobalSettings.getEnableAccessControl()
-            : defaultGlobalSettings.getEnableAccessControl());
-
     mergedGlobalSettings.setEnableColumnIndexing(
         incomingGlobalSettings != null && incomingGlobalSettings.getEnableColumnIndexing() != null
             ? incomingGlobalSettings.getEnableColumnIndexing()

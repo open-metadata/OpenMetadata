@@ -383,6 +383,7 @@ const ContextCardHeader = ({
   iconSrc,
   typeLabel,
   title,
+  titleBadge,
   path = [],
 }: ContextCardHeaderProps) => {
   const items = collapsePath(path);
@@ -391,14 +392,23 @@ const ContextCardHeader = ({
     <Box align="center" data-testid="context-card-header" gap={3}>
       <HeaderIcon icon={icon} iconSrc={iconSrc} typeLabel={typeLabel} />
       <Box className="tw:min-w-0 tw:flex-1" direction="col" justify="center">
-        <Typography
-          className="tw:min-w-0"
-          data-testid="context-card-title"
-          ellipsis={{ rows: 1 }}
-          size="text-lg"
-          weight="semibold">
-          {title}
-        </Typography>
+        <Box align="center" className="tw:min-w-0" gap={2} wrap="nowrap">
+          <Typography
+            className="tw:min-w-0"
+            data-testid="context-card-title"
+            ellipsis={{ rows: 1 }}
+            size="text-lg"
+            weight="semibold">
+            {title}
+          </Typography>
+          {titleBadge && (
+            <span
+              className="tw:flex tw:shrink-0"
+              data-testid="context-card-title-badge">
+              {titleBadge}
+            </span>
+          )}
+        </Box>
         {items.length > 0 && (
           <Box
             align="center"
