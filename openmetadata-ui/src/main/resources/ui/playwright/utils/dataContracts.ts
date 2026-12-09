@@ -13,8 +13,8 @@
 import { expect, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 import {
-  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
   DataContractSecuritySlaData,
+  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
 } from '../constant/dataContracts';
 import { SidebarItem } from '../constant/sidebar';
 import { TableClass } from '../support/entity/TableClass';
