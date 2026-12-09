@@ -87,16 +87,6 @@
       "count": 2
     }
   },
-  "playwright/e2e/Features/CustomizeDetailPage.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/CustomizeNavigationNewItems.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/DataAssetRulesDisabled.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -254,7 +244,7 @@
   },
   "playwright/e2e/Features/SettingsNavigationPage.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 3
+      "count": 1
     }
   },
   "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts": {
@@ -477,11 +467,6 @@
       "count": 8
     }
   },
-  "playwright/e2e/Pages/Roles.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
   "playwright/e2e/Pages/SearchSettings.spec.ts": {
     "om-playwright/justified-rule-disable": {
       "count": 1
@@ -520,12 +505,7 @@
   },
   "playwright/e2e/Pages/UserDetails.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Pages/Users.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 15
+      "count": 1
     }
   },
   "playwright/e2e/Search/SearchRelevance.spec.ts": {
@@ -602,11 +582,6 @@
       "count": 5
     }
   },
-  "playwright/utils/bot.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/utils/common.ts": {
     "om-playwright/no-positional-locator": {
       "count": 6
@@ -623,11 +598,6 @@
     }
   },
   "playwright/utils/customizeLandingPage.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/utils/customizeNavigation.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
     }
