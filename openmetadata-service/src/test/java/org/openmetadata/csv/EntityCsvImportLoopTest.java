@@ -81,6 +81,16 @@ class EntityCsvImportLoopTest {
   }
 
   @Test
+  void anImporterThatReadsEveryRowInOneCallSeesTheRunningRowCount() throws IOException {
+    final LoopCsv importer = new LoopCsv();
+    importer.readsAllRows = true;
+
+    importer.importCsv(csv("ok1", "ok2", "ok3"), false);
+
+    assertEquals(3, importer.rowsProcessedAfterLastRead);
+  }
+
+  @Test
   void cancelTakesEffectOnlyAfterTheBatchIsWrittenAndIndexed() {
     final LoopCsv importer = new LoopCsv();
     final String[] rows =
@@ -114,9 +124,11 @@ class EntityCsvImportLoopTest {
     return csv.toString();
   }
 
-  /** Mirrors the shapes real importers use: TestCaseCsv's ABORTED row flag, double failures, a row no branch handles. */
+  /** Mirrors the shapes real importers use: TestCaseCsv's ABORTED row flag and read-every-row loop, double failures, a row no branch handles. */
   private static final class LoopCsv extends EntityCsv<EntityInterface<?>> {
     private final List<String> indexed = new ArrayList<>();
+    private boolean readsAllRows;
+    private Integer rowsProcessedAfterLastRead;
 
     LoopCsv() {
       super(Entity.TABLE, HEADERS, "admin");
@@ -130,6 +142,13 @@ class EntityCsvImportLoopTest {
     @Override
     protected void createEntity(final CSVPrinter printer, final List<CSVRecord> records)
         throws IOException {
+      if (readsAllRows) {
+        while (recordIndex < records.size()) {
+          importSuccess(printer, getNextRecord(printer, records), "created");
+        }
+        rowsProcessedAfterLastRead = importResult.getNumberOfRowsProcessed();
+        return;
+      }
       final CSVRecord row = getNextRecord(printer, records);
       switch (row.get(0)) {
         case "aborted" -> {

@@ -325,7 +325,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           preloadTablesForBatch(records, recordIndex, boundary);
         }
         processRecord(resultsPrinter, records);
-        importResult.withNumberOfRowsProcessed(recordIndex - 1);
         rowsInBatch++;
 
         if (boundary.endsBatch(records, recordIndex, rowsInBatch)) {
@@ -1394,6 +1393,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       CSVPrinter resultsPrinter, List<CsvHeader> csvHeaders, List<CSVRecord> csvRecords)
       throws IOException {
     CSVRecord csvRecord = csvRecords.get(recordIndex++);
+    // Counted per row read, so an importer that reads every row in one call (e.g. test cases)
+    // sees the running count.
+    importResult.withNumberOfRowsProcessed(recordIndex - 1);
     // Every row must have total fields corresponding to the number of headers
     if (csvHeaders.size() != csvRecord.size()) {
       deferredFailure(csvRecord, invalidFieldCount(expectedHeaders.size(), csvRecord.size()));
