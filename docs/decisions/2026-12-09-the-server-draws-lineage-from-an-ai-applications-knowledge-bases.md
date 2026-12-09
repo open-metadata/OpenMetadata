@@ -32,13 +32,16 @@ application, following the pattern of ADR:2026-12-04-the-server-owns-dashboard-t
   their edges.
 - **Data sources.** `dataSources` lists what an application can reach, not what its answers are
   built from, so it draws no edges.
-- **Authorization.** Listing a knowledge base writes lineage out of it, so a write that adds one
-  needs EditLineage on it, as `PUT /v1/lineage` needs on an edge's ends; the application write
-  already covers the application end. Unlike Dashboard to Chart lineage, where the dashboard being
-  written is the upstream end, the upstream end here is another asset. REST create, PUT and PATCH
-  and the MCP `create_entity` tool check it through `KnowledgeBaseLineageAuthorizer`, and MCP
-  `patch_entity` refuses AI applications. Taking a knowledge base off the list needs nothing more:
-  it only removes the edge the server drew, and a knowledge base since deleted can still leave.
+- **Authorization.** Listing a knowledge base writes lineage between it and the application, so a
+  write that adds one needs EditLineage on both, as `PUT /v1/lineage` needs on an edge's ends.
+  Unlike Dashboard to Chart lineage, where the dashboard being written is the upstream end, the
+  upstream end here is another asset. A reference counts as already listed only with the same ID
+  and type, so giving a listed ID another type is checked like an addition, and a knowledge base
+  without an ID or type is refused when the application is saved, since a PATCH skips schema
+  validation. REST create, PUT and PATCH and the MCP `create_entity` tool check it through
+  `KnowledgeBaseLineageAuthorizer`, and MCP `patch_entity` refuses AI applications. Taking a
+  knowledge base off the list needs nothing more: it only removes the edge the server drew, and a
+  knowledge base since deleted can still leave.
 - **Ordering.** The edges are written after the application's transaction commits, each as its own
   lineage write, because a lineage write takes its guard locks first in its own transaction. The
   application save and its edges are therefore not atomic.

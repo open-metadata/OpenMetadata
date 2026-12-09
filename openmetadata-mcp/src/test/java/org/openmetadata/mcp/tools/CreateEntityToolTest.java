@@ -40,6 +40,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
@@ -61,6 +62,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -72,6 +74,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class CreateEntityToolTest {
@@ -234,6 +237,48 @@ class CreateEntityToolTest {
         () ->
             withRepository(
                 Entity.TEAM,
+                repository,
+                () ->
+                    new CreateEntityTool()
+                        .execute(authorizer, mock(Limits.class), securityContext(), params)));
+
+    verify(repository, never()).create(any(), any(), anyString(), any());
+  }
+
+  /** As AIApplicationResource.create: a knowledge base gets a lineage edge, so it needs EditLineage. */
+  @Test
+  void anAIApplicationWithAKnowledgeBaseNeedsEditLineage() {
+    EntityRepository<EntityInterface<?>> repository = repositoryFor(AIApplication.class);
+    Authorizer authorizer = mock(Authorizer.class);
+    doThrow(new AuthorizationException("Principal: caller cannot EditLineage"))
+        .when(authorizer)
+        .authorize(
+            any(CatalogSecurityContext.class),
+            argThat(
+                (OperationContext context) ->
+                    context.getOperations(null).contains(MetadataOperation.EDIT_LINEAGE)),
+            any());
+    Map<String, Object> params = params(Entity.AI_APPLICATION);
+    params.put(
+        "attributes",
+        Map.of(
+            "applicationType",
+            "Chatbot",
+            "modelConfigurations",
+            List.of(
+                Map.of(
+                    "model",
+                    Map.of("id", UUID.randomUUID().toString(), "type", Entity.LLM_MODEL),
+                    "purpose",
+                    "Primary")),
+            "knowledgeBases",
+            List.of(Map.of("id", UUID.randomUUID().toString(), "type", Entity.TABLE))));
+
+    assertThrows(
+        AuthorizationException.class,
+        () ->
+            withRepository(
+                Entity.AI_APPLICATION,
                 repository,
                 () ->
                     new CreateEntityTool()

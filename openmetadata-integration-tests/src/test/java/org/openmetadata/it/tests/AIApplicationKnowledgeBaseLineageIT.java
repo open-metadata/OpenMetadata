@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -49,6 +51,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -271,6 +274,94 @@ public class AIApplicationKnowledgeBaseLineageIT {
     caller.aiApplications().update(application.getId(), fetched);
 
     assertEquals(Map.of(), edgeSources(application));
+  }
+
+  @Test
+  void patchingInAKnowledgeBaseByNameNeedsEditLineageOnIt(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant");
+    OpenMetadataClient caller = clientFor(ns, "namepatcher", applicationRules(ns));
+    String path =
+        "/v1/aiApplications/name/"
+            + URLEncoder.encode(application.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                caller,
+                path,
+                "[{\"op\":\"add\",\"path\":\"/knowledgeBases\",\"value\":[{\"id\":\""
+                    + policies.getId()
+                    + "\",\"type\":\"table\"}]}]"));
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  /** A listed ID given another type names another asset, so it needs EditLineage on that one. */
+  @Test
+  void retypingAListedKnowledgeBaseNeedsEditLineageOnTheAssetItNowNames(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    EntityReference mistyped =
+        new EntityReference().withId(policies.getId()).withType(Entity.AI_APPLICATION);
+    AIApplication application = application(ns, "assistant", mistyped);
+    OpenMetadataClient caller = clientFor(ns, "retyper", applicationRules(ns));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                caller,
+                "/v1/aiApplications/" + application.getId(),
+                "[{\"op\":\"replace\",\"path\":\"/knowledgeBases/0/type\",\"value\":\"table\"}]"));
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  /** PATCH skips schema validation, so the repository refuses a knowledge base with no type. */
+  @Test
+  void aKnowledgeBaseWithoutATypeIsRefused(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant");
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            patch(
+                SdkClients.adminClient(),
+                "/v1/aiApplications/" + application.getId(),
+                "[{\"op\":\"add\",\"path\":\"/knowledgeBases\",\"value\":[{\"id\":\""
+                    + policies.getId()
+                    + "\"}]}]"));
+  }
+
+  /** As PUT /v1/lineage, the edge needs EditLineage on its application end too. */
+  @Test
+  void aDenyOnEditLineageOfApplicationsRefusesTheirKnowledgeBases(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(rule(ns, "lineage", Entity.TABLE, List.of(MetadataOperation.EDIT_LINEAGE)));
+    rules.add(
+        rule(ns, "denyapp", Entity.AI_APPLICATION, List.of(MetadataOperation.EDIT_LINEAGE))
+            .withEffect(Rule.Effect.DENY));
+    OpenMetadataClient caller = clientFor(ns, "denied", rules);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller
+                .aiApplications()
+                .create(
+                    create(ns.prefix("assistant"))
+                        .withKnowledgeBases(List.of(policies.getEntityReference()))));
+  }
+
+  private static void patch(OpenMetadataClient client, String path, String patch) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.readValue(patch, JsonNode.class),
+            AIApplication.class);
   }
 
   private static List<Rule> applicationRules(TestNamespace ns) {

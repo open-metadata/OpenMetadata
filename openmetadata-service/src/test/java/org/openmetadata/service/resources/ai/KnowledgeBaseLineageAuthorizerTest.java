@@ -46,6 +46,15 @@ class KnowledgeBaseLineageAuthorizerTest {
         KnowledgeBaseLineageAuthorizer.addedKnowledgeBases(List.of(POLICIES, SOPS), List.of(SOPS)));
   }
 
+  /** Giving a listed ID another type points the edge at another asset, so it is checked too. */
+  @Test
+  void aListedKnowledgeBaseGivenAnotherTypeNeedsAuthorizing() {
+    EntityReference retyped = new EntityReference().withId(POLICIES.getId()).withType("container");
+    assertEquals(
+        List.of(retyped),
+        KnowledgeBaseLineageAuthorizer.addedKnowledgeBases(List.of(POLICIES), List.of(retyped)));
+  }
+
   @Test
   void everyKnowledgeBaseOfANewApplicationNeedsAuthorizing() {
     assertEquals(

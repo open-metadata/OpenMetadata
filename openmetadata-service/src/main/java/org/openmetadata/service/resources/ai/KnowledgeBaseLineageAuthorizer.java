@@ -14,6 +14,7 @@
 package org.openmetadata.service.resources.ai;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.Entity.AI_APPLICATION;
 
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.SecurityContext;
@@ -26,17 +27,21 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.JsonPatchUtils;
 
 /**
  * The server draws a lineage edge from every knowledge base an AI application lists, so listing
- * one writes lineage out of that asset: it needs EditLineage on the knowledge base, as {@code PUT
- * /v1/lineage} needs on an edge's ends. Taking one off the list needs nothing more, as it only
- * removes the edge the server drew, and a knowledge base since deleted can still leave the list.
- * Shared by {@link AIApplicationResource} and the MCP {@code create_entity} tool so both refuse the
- * same writes. ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
+ * one writes lineage between that asset and the application: it needs EditLineage on both, as
+ * {@code PUT /v1/lineage} needs on an edge's ends. A reference counts as listed only with the same
+ * ID and type, so giving a listed ID another type is checked too. Taking one off the list needs
+ * nothing more, as it only removes the edge the server drew, and a knowledge base since deleted
+ * can still leave the list. Shared by {@link AIApplicationResource} and the MCP {@code
+ * create_entity} tool so both refuse the same writes.
+ * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
  */
 public final class KnowledgeBaseLineageAuthorizer {
   static final String KNOWLEDGE_BASES = "knowledgeBases";
@@ -51,16 +56,32 @@ public final class KnowledgeBaseLineageAuthorizer {
       final AIApplication written) {
     final List<EntityReference> storedKnowledgeBases =
         stored == null ? List.of() : stored.getKnowledgeBases();
-    for (final EntityReference knowledgeBase :
-        addedKnowledgeBases(storedKnowledgeBases, written.getKnowledgeBases())) {
+    final List<EntityReference> added =
+        addedKnowledgeBases(storedKnowledgeBases, written.getKnowledgeBases());
+    if (!added.isEmpty()) {
       authorizer.authorize(
-          securityContext,
-          new OperationContext(knowledgeBase.getType(), MetadataOperation.EDIT_LINEAGE),
-          new ResourceContext<>(
-              knowledgeBase.getType(),
-              knowledgeBase.getId(),
-              knowledgeBase.getFullyQualifiedName()));
+          securityContext, editLineage(AI_APPLICATION), application(stored, written));
+      for (final EntityReference knowledgeBase : added) {
+        authorizer.authorize(
+            securityContext,
+            editLineage(knowledgeBase.getType()),
+            new ResourceContext<>(
+                knowledgeBase.getType(),
+                knowledgeBase.getId(),
+                knowledgeBase.getFullyQualifiedName()));
+      }
     }
+  }
+
+  private static OperationContext editLineage(final String entityType) {
+    return new OperationContext(entityType, MetadataOperation.EDIT_LINEAGE);
+  }
+
+  private static ResourceContextInterface application(
+      final AIApplication stored, final AIApplication written) {
+    return stored == null
+        ? new CreateResourceContext<>(AI_APPLICATION, written)
+        : new ResourceContext<>(AI_APPLICATION, stored.getId(), stored.getFullyQualifiedName());
   }
 
   /** Patches the stored application as the repository will, then authorizes what the patch adds. */
@@ -86,16 +107,23 @@ public final class KnowledgeBaseLineageAuthorizer {
   }
 
   /**
-   * The knowledge bases in {@code written} but not in {@code stored}, matched by ID as the lineage
-   * sync matches them. A reference without an ID or type draws no edge, so it needs no check.
+   * The knowledge bases in {@code written} that {@code stored} does not list with the same ID and
+   * type. A reference without an ID or type is refused when the application is saved, so it needs
+   * no check here.
    */
   static List<EntityReference> addedKnowledgeBases(
       final List<EntityReference> stored, final List<EntityReference> written) {
-    final Set<UUID> storedIds =
-        listOrEmpty(stored).stream().map(EntityReference::getId).collect(Collectors.toSet());
+    final Set<Listed> listed =
+        listOrEmpty(stored).stream().map(Listed::of).collect(Collectors.toSet());
     return listOrEmpty(written).stream()
         .filter(reference -> reference.getId() != null && reference.getType() != null)
-        .filter(reference -> !storedIds.contains(reference.getId()))
+        .filter(reference -> !listed.contains(Listed.of(reference)))
         .toList();
+  }
+
+  private record Listed(UUID id, String type) {
+    static Listed of(final EntityReference reference) {
+      return new Listed(reference.getId(), reference.getType());
+    }
   }
 }
