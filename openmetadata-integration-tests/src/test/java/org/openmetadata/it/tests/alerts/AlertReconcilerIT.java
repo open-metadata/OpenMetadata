@@ -49,8 +49,7 @@ class AlertReconcilerIT {
   void reconcilerRearmsStuckTrigger(TestNamespace ns) throws Exception {
     EventSubscription inError = alert(ns, "trigger_in_error", null);
     EventSubscription frozen = alert(ns, "trigger_frozen", null);
-    QuietAlert.settle(inError);
-    QuietAlert.settle(frozen);
+    QuietAlert.settleAll(List.of(inError, frozen));
     AlertFixtures.updateTrigger("TRIGGER_STATE = 'ERROR'", inError.getId());
     AlertFixtures.updateTrigger("NEXT_FIRE_TIME = " + LONG_AGO, frozen.getId());
 
@@ -101,8 +100,7 @@ class AlertReconcilerIT {
   void jobWhoseClassIsNotAJobIsReplacedAndTheSchedulerCarriesOn(TestNamespace ns) throws Exception {
     EventSubscription broken = alert(ns, "class_not_a_job", null);
     EventSubscription other = alert(ns, "beside_class_not_a_job", null);
-    QuietAlert.settle(broken);
-    QuietAlert.settle(other);
+    QuietAlert.settleAll(List.of(broken, other));
     JobKey brokenJob = AlertFixtures.jobKey(broken.getId());
     AlertFixtures.updateJob("JOB_CLASS_NAME = 'java.lang.String'", broken.getId());
     AlertFixtures.updateTrigger("NEXT_FIRE_TIME = " + System.currentTimeMillis(), broken.getId());

@@ -43,8 +43,9 @@ class SlowEndpointIT {
       for (int number = 0; number < SCHEDULER_THREADS; number++) {
         slowAlerts.add(alert(ns, "slow_" + number, slowTargets(receiver)));
       }
-      slowAlerts.forEach(QuietAlert::settle);
-      QuietAlert.settle(waiting);
+      List<EventSubscription> created = new ArrayList<>(slowAlerts);
+      created.add(waiting);
+      QuietAlert.settleAll(created);
       AlertingSettings.use(new AlertingSettings(BUDGET, false));
 
       FixtureEvents.insert(FixtureEvents.tableEvents());

@@ -246,7 +246,8 @@ public class NativeOntologyEveryPackInstallIT extends BaseOntologyApprovalIT {
   private static OntologyPackInstallJob awaitTerminal(final Ontology ontology, final long jobId) {
     Awaitility.await()
         .atMost(INSTALL_TIMEOUT)
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .until(() -> isTerminal(get(ontology, jobId)));
     return get(ontology, jobId);
   }

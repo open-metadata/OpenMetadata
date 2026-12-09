@@ -145,6 +145,16 @@ jobs:
             echo "- Runner processors: $(nproc)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+          # A lane named <lane>-<index>-of-<count> runs one shard of <lane>'s test classes
+          # (ADR:2026-12-09-integration-lanes-shard-by-test-class).
+          lane="${IT_LANE}"
+          shard=""
+          if [[ "$lane" =~ ^(.+)-([0-9]+)-of-([0-9]+)$ ]]; then
+            lane="${BASH_REMATCH[1]}"
+            shard="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
+          fi
+          echo "- Shard: ${shard:-all}" | tee -a "$GITHUB_STEP_SUMMARY"
+
           diagnostics="openmetadata-integration-tests/target/ci-diagnostics"
           mkdir -p "$diagnostics"
           maven_log="$diagnostics/maven.log"
@@ -152,7 +162,8 @@ jobs:
           timeout --signal=TERM --kill-after=60s 65m \
             mvn --offline --no-snapshot-updates \
               verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
-              -DintegrationTests.lane="${IT_LANE}" \
+              -DintegrationTests.lane="${lane}" \
+              -DintegrationTests.shard="${shard}" \
               -DintegrationTests.parallelStrategy=fixed \
               -DintegrationTests.parallelism="${IT_PARALLELISM}" \
               -DintegrationTests.maxPoolSize="${IT_MAX_POOL_SIZE}" \

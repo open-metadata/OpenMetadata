@@ -32,8 +32,11 @@ class ConsumerIdMigrationIT {
 
   @Test
   void anAlertStoredUnderItsConsumersClassNamesItsId(TestNamespace ns) {
-    EventSubscription byClass = storedNaming(ns, "by_class", STORED_BEFORE_IDS);
-    EventSubscription byNobody = storedNaming(ns, "by_nobody", NOTHING_ANSWERS);
+    EventSubscription byClass = alert(ns, "by_class");
+    EventSubscription byNobody = alert(ns, "by_nobody");
+    QuietAlert.settleAll(List.of(byClass, byNobody));
+    storeNaming(byClass, STORED_BEFORE_IDS);
+    storeNaming(byNobody, NOTHING_ANSWERS);
 
     ConsumerIdMigration.storeConsumerIds(Entity.getCollectionDAO());
 
@@ -56,12 +59,13 @@ class ConsumerIdMigrationIT {
     assertEquals(0, runs.get(), "the upgrade already stored the ids, a re-run must not");
   }
 
+  private static EventSubscription alert(TestNamespace ns, String name) {
+    return AlertFixtures.tableAlert(
+        ns, name, null, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
+  }
+
   // As a previous release stored it, behind the server, and switched off so no tick runs it.
-  private static EventSubscription storedNaming(TestNamespace ns, String name, String className) {
-    EventSubscription alert =
-        AlertFixtures.tableAlert(
-            ns, name, null, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
-    QuietAlert.settle(alert);
-    return AlertFixtures.writeBehindTheServer(alert.withClassName(className).withEnabled(false));
+  private static void storeNaming(EventSubscription alert, String className) {
+    AlertFixtures.writeBehindTheServer(alert.withClassName(className).withEnabled(false));
   }
 }

@@ -16,6 +16,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.csv.CsvAsyncJobManager.RETAINED_EXPORTS_PER_USER;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,8 +25,11 @@ import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -65,6 +69,10 @@ import org.openmetadata.service.Entity;
 /**
  * Filters and pagination on {@code GET /v1/dataQuality/testCases/name/{name}/export} and its async
  * twin (issue #26756). Every case runs through both endpoints and requires the same rows from each.
+ *
+ * <p>A test's async exports are all queued before any is awaited: the background worker sleeps 10s
+ * whenever it finds its queue empty, so exports queued together finish in one wake rather than one
+ * wake each. Each export still gets its own job, result and sync twin.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -75,6 +83,12 @@ public class TestCaseExportFilterIT {
   private static final Duration SEARCH_CONVERGENCE_TIMEOUT = Duration.ofSeconds(90);
 
   private OpenMetadataClient exportClient;
+
+  /** One export: the table, test suite or {@code *} it is scoped to, and its filter query. */
+  private record ExportQuery(String name, String query) {}
+
+  /** A queued async export and the caller that owns its result. */
+  private record QueuedExport(ExportQuery export, OpenMetadataClient caller, String jobId) {}
 
   @BeforeEach
   void createExportCaller(TestNamespace ns) {
@@ -107,7 +121,12 @@ public class TestCaseExportFilterIT {
     // ViewAll grant on testCase cannot change the outcome; the deny test pins the operation.
     exportClient = createCaller(ns, new CreateUser());
 
-    assertEquals(names, exportedNames(tableFqn, "", names));
+    QueuedExport export =
+        new QueuedExport(
+            new ExportQuery(tableFqn, ""),
+            exportClient,
+            startExport(exportClient, exportPath(tableFqn, "exportAsync", "")));
+    assertEquals(names, exportedNames(export, names));
   }
 
   @Test
@@ -138,44 +157,41 @@ public class TestCaseExportFilterIT {
     String tableFqn = table.getFullyQualifiedName();
     awaitIndexed(tableFqn, all.size(), 2);
 
-    assertEquals(all, exportedNames(tableFqn, "", all), "No params must export everything");
-    assertEquals(
-        Set.of(failedTable.getName(), failedColumn.getName()),
-        exportedNames(tableFqn, "testCaseStatus=Failed", all));
-    assertEquals(all, exportedNames(tableFqn, "testCaseStatus=Failed&testCaseStatus=Success", all));
-    assertEquals(all, exportedNames(tableFqn, "testCaseStatus=Failed,Success", all));
-    assertEquals(
-        Set.of(failedColumn.getName()),
-        exportedNames(tableFqn, "testCaseStatus=Failed&testCaseType=column", all));
-    assertEquals(
-        Set.of(failedColumn.getName()),
-        exportedNames(tableFqn, "entityFQN=" + encode(tableFqn + ".id"), all));
-    assertEquals(
-        Set.of(failedColumn.getName()),
-        exportedNames(tableFqn, "entityLink=" + encode(failedColumn.getEntityLink()), all));
-
-    assertEquals(
-        Set.of(successTable.getName()),
-        exportedNames(tableFqn, "q=" + encode(successTable.getName()), all));
-    assertEquals(
-        all, exportedNames(tableFqn, "serviceName=" + encode(table.getService().getName()), all));
-    assertEquals(Set.of(), exportedNames(tableFqn, "serviceName=no_such_service", all));
-    assertEquals(Set.of(), exportedNames(tableFqn, "testPlatforms=dbt", all));
     long now = System.currentTimeMillis();
-    assertEquals(
-        all,
-        exportedNames(
-            tableFqn, "startTimestamp=" + (now - 3_600_000) + "&endTimestamp=" + now, all));
-    assertEquals(Set.of(), exportedNames(tableFqn, "startTimestamp=0&endTimestamp=1", all));
+    Map<String, Set<String>> expected = new LinkedHashMap<>();
+    expected.put("", all);
+    expected.put("testCaseStatus=Failed", Set.of(failedTable.getName(), failedColumn.getName()));
+    expected.put("testCaseStatus=Failed&testCaseStatus=Success", all);
+    expected.put("testCaseStatus=Failed,Success", all);
+    expected.put("testCaseStatus=Failed&testCaseType=column", Set.of(failedColumn.getName()));
+    expected.put("entityFQN=" + encode(tableFqn + ".id"), Set.of(failedColumn.getName()));
+    expected.put(
+        "entityLink=" + encode(failedColumn.getEntityLink()), Set.of(failedColumn.getName()));
+    expected.put("q=" + encode(successTable.getName()), Set.of(successTable.getName()));
+    expected.put("serviceName=" + encode(table.getService().getName()), all);
+    expected.put("serviceName=no_such_service", Set.of());
+    expected.put("testPlatforms=dbt", Set.of());
+    expected.put("startTimestamp=" + (now - 3_600_000) + "&endTimestamp=" + now, all);
+    expected.put("startTimestamp=0&endTimestamp=1", Set.of());
+    expected.put("limit=2&offset=3", Set.of());
+    String firstPageQuery = "limit=2&offset=0";
+    String secondPageQuery = "limit=2&offset=2";
+    List<String> queries = new ArrayList<>(expected.keySet());
+    queries.add(firstPageQuery);
+    queries.add(secondPageQuery);
 
-    Set<String> firstPage = exportedNames(tableFqn, "limit=2&offset=0", all);
-    Set<String> secondPage = exportedNames(tableFqn, "limit=2&offset=2", all);
+    Map<String, Set<String>> exported = exportAll(ns, tableFqn, queries, all);
+
+    expected.forEach(
+        (query, names) ->
+            assertEquals(names, exported.get(query), "Rows exported for '%s'".formatted(query)));
+    Set<String> firstPage = exported.get(firstPageQuery);
+    Set<String> secondPage = exported.get(secondPageQuery);
     assertEquals(2, firstPage.size());
     assertEquals(1, secondPage.size());
     Set<String> union = new HashSet<>(firstPage);
     union.addAll(secondPage);
     assertEquals(all, union, "Consecutive pages must cover every test case exactly once");
-    assertEquals(Set.of(), exportedNames(tableFqn, "limit=2&offset=3", all));
   }
 
   @Test
@@ -210,12 +226,20 @@ public class TestCaseExportFilterIT {
                         tableFqn,
                         "&owner=" + encode(ownerName) + "&tags=PII.Sensitive&tier=Tier.Tier1")));
 
-    assertEquals(names, exportedNames(tableFqn, "owner=" + encode(ownerName), names));
-    assertEquals(Set.of(), exportedNames(tableFqn, "owner=admin", names));
-    assertEquals(names, exportedNames(tableFqn, "tags=PII.Sensitive", names));
-    assertEquals(Set.of(), exportedNames(tableFqn, "tags=PII.NonSensitive", names));
-    assertEquals(names, exportedNames(tableFqn, "tier=Tier.Tier1", names));
-    assertEquals(Set.of(), exportedNames(tableFqn, "tier=Tier.Tier2", names));
+    Map<String, Set<String>> expected = new LinkedHashMap<>();
+    expected.put("owner=" + encode(ownerName), names);
+    expected.put("owner=admin", Set.of());
+    expected.put("tags=PII.Sensitive", names);
+    expected.put("tags=PII.NonSensitive", Set.of());
+    expected.put("tier=Tier.Tier1", names);
+    expected.put("tier=Tier.Tier2", Set.of());
+
+    Map<String, Set<String>> exported =
+        exportAll(ns, tableFqn, List.copyOf(expected.keySet()), names);
+
+    expected.forEach(
+        (query, matching) ->
+            assertEquals(matching, exported.get(query), "Rows exported for '%s'".formatted(query)));
   }
 
   @Test
@@ -251,15 +275,18 @@ public class TestCaseExportFilterIT {
                     searchTotal(table.getFullyQualifiedName(), "&testSuiteId=" + suite.getId())));
 
     Set<String> candidates = Set.of(member.getName(), nonMember.getName());
-    assertEquals(
-        Set.of(member.getName()),
-        exportedNames(suite.getFullyQualifiedName(), "testCaseStatus=Failed", candidates));
-    assertEquals(
-        Set.of(), exportedNames(suite.getFullyQualifiedName(), "testCaseType=column", candidates));
-    assertEquals(
-        Set.of(member.getName()),
-        exportedNames(
-            member.getTestSuite().getFullyQualifiedName(), "testCaseType=table", candidates));
+    ExportQuery suiteFailed =
+        new ExportQuery(suite.getFullyQualifiedName(), "testCaseStatus=Failed");
+    ExportQuery suiteColumn = new ExportQuery(suite.getFullyQualifiedName(), "testCaseType=column");
+    ExportQuery basicSuiteTable =
+        new ExportQuery(member.getTestSuite().getFullyQualifiedName(), "testCaseType=table");
+
+    Map<ExportQuery, Set<String>> exported =
+        exportAll(ns, List.of(suiteFailed, suiteColumn, basicSuiteTable), candidates);
+
+    assertEquals(Set.of(member.getName()), exported.get(suiteFailed));
+    assertEquals(Set.of(), exported.get(suiteColumn));
+    assertEquals(Set.of(member.getName()), exported.get(basicSuiteTable));
   }
 
   @Test
@@ -276,9 +303,14 @@ public class TestCaseExportFilterIT {
     String query = "entityFQN=" + encode(table.getFullyQualifiedName());
     Set<String> names = Set.of(tableTest.getName(), columnTest.getName());
 
-    assertEquals(names, exportedNames("*", query, names));
-    Set<String> first = exportedNames("*", query + "&limit=1&offset=0", names);
-    Set<String> second = exportedNames("*", query + "&limit=1&offset=1", names);
+    String firstQuery = query + "&limit=1&offset=0";
+    String secondQuery = query + "&limit=1&offset=1";
+    Map<String, Set<String>> exported =
+        exportAll(ns, "*", List.of(query, firstQuery, secondQuery), names);
+
+    assertEquals(names, exported.get(query));
+    Set<String> first = exported.get(firstQuery);
+    Set<String> second = exported.get(secondQuery);
     assertEquals(1, first.size());
     assertEquals(1, second.size());
     Set<String> union = new HashSet<>(first);
@@ -307,8 +339,9 @@ public class TestCaseExportFilterIT {
     String tableFqn = table.getFullyQualifiedName();
     awaitIndexed(tableFqn, 3, 2);
 
-    String jobId = startExport(exportPath(tableFqn, "exportAsync", "testCaseStatus=Failed"));
-    JsonNode job = awaitExport(jobId);
+    String jobId =
+        startExport(exportClient, exportPath(tableFqn, "exportAsync", "testCaseStatus=Failed"));
+    JsonNode job = awaitExport(exportClient, jobId);
 
     assertEquals(2, job.path("total").asInt(), "Progress total must count the filtered rows");
   }
@@ -400,20 +433,52 @@ public class TestCaseExportFilterIT {
     return MAPPER.readTree(response.body()).path("paging").path("total").asInt();
   }
 
-  /** Exports through both endpoints, asserts they agree, and returns the test case names seen. */
-  private Set<String> exportedNames(String tableFqn, String query, Set<String> candidates)
+  private Map<String, Set<String>> exportAll(
+      TestNamespace ns, String name, List<String> queries, Set<String> candidates)
       throws Exception {
-    String sync = exportBody(exportPath(tableFqn, "export", query));
+    Map<String, Set<String>> byQuery = new LinkedHashMap<>();
+    exportAll(ns, queries.stream().map(query -> new ExportQuery(name, query)).toList(), candidates)
+        .forEach((export, names) -> byQuery.put(export.query(), names));
+    return byQuery;
+  }
 
-    String jobId = startExport(exportPath(tableFqn, "exportAsync", query));
-    awaitExport(jobId);
-    String async = exportBody("/v1/csvAsyncJobs/" + jobId + "/result");
+  /**
+   * Queues every async export first, then awaits them, so one worker wake runs them all. A caller
+   * queues at most {@code RETAINED_EXPORTS_PER_USER} jobs: each completed export releases the
+   * caller's results beyond that cap, which could drop one this test has not downloaded yet.
+   */
+  private Map<ExportQuery, Set<String>> exportAll(
+      TestNamespace ns, List<ExportQuery> exports, Set<String> candidates) throws Exception {
+    List<QueuedExport> queued = new ArrayList<>();
+    OpenMetadataClient caller = null;
+    for (int i = 0; i < exports.size(); i++) {
+      if (i % RETAINED_EXPORTS_PER_USER == 0) {
+        caller = createCaller(ns, new CreateUser().withIsAdmin(true));
+      }
+      ExportQuery export = exports.get(i);
+      String path = exportPath(export.name(), "exportAsync", export.query());
+      queued.add(new QueuedExport(export, caller, startExport(caller, path)));
+    }
+    Map<ExportQuery, Set<String>> exported = new LinkedHashMap<>();
+    for (QueuedExport export : queued) {
+      exported.put(export.export(), exportedNames(export, candidates));
+    }
+    return exported;
+  }
+
+  /** Awaits a queued export, checks the sync export has the same rows, and returns the names. */
+  private Set<String> exportedNames(QueuedExport queued, Set<String> candidates) throws Exception {
+    ExportQuery export = queued.export();
+    OpenMetadataClient caller = queued.caller();
+    awaitExport(caller, queued.jobId());
+    String async = exportBody(caller, "/v1/csvAsyncJobs/" + queued.jobId() + "/result");
+    String sync = exportBody(caller, exportPath(export.name(), "export", export.query()));
 
     Set<String> syncNames = namesIn(sync, candidates);
     assertEquals(
         syncNames,
         namesIn(async, candidates),
-        "export and exportAsync must return the same rows for '" + query + "'");
+        "export and exportAsync must return the same rows for '%s'".formatted(export.query()));
     return syncNames;
   }
 
@@ -434,27 +499,27 @@ public class TestCaseExportFilterIT {
 
   private void assertRejected(String path, int status) {
     OpenMetadataException exception =
-        assertThrows(OpenMetadataException.class, () -> exportBody(path));
+        assertThrows(OpenMetadataException.class, () -> exportBody(exportClient, path));
     assertEquals(status, exception.getStatusCode(), exception.getMessage());
   }
 
-  private String exportBody(String path) {
-    return exportClient.getHttpClient().executeForString(HttpMethod.GET, path, null);
+  private static String exportBody(OpenMetadataClient caller, String path) {
+    return caller.getHttpClient().executeForString(HttpMethod.GET, path, null);
   }
 
-  private String startExport(String path) throws Exception {
-    String jobId = MAPPER.readTree(exportBody(path)).path("jobId").asText();
+  private static String startExport(OpenMetadataClient caller, String path) throws Exception {
+    String jobId = MAPPER.readTree(exportBody(caller, path)).path("jobId").asText();
     assertTrue(!jobId.isEmpty(), "Export must create a job");
     return jobId;
   }
 
-  private JsonNode awaitExport(String jobId) throws Exception {
+  private static JsonNode awaitExport(OpenMetadataClient caller, String jobId) {
     return Awaitility.await("export " + jobId + " completes")
         .atMost(Duration.ofMinutes(2))
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .until(
-            () -> MAPPER.readTree(exportBody("/v1/csvAsyncJobs/" + jobId)),
+            () -> MAPPER.readTree(exportBody(caller, "/v1/csvAsyncJobs/" + jobId)),
             job -> "COMPLETED".equals(job.path("status").asText()));
   }
 

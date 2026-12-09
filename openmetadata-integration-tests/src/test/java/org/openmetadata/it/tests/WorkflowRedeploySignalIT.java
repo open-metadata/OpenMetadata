@@ -8,9 +8,12 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,10 +30,15 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
+import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventRecord;
 
 /**
  * Every update of a workflow definition redeploys it. An entity event handled while the workflow
@@ -47,8 +55,9 @@ public class WorkflowRedeploySignalIT {
   private static final String MARKER = "redeployed";
   private static final int DOMAINS_CREATED_DURING_REDEPLOYS = 30;
   private static final Duration CREATE_INTERVAL = Duration.ofMillis(300);
-  private static final Duration REDEPLOYING_AFTER_CREATES = Duration.ofSeconds(15);
   private static final Duration STATUS_TIMEOUT = Duration.ofMinutes(3);
+  private static final String WORKFLOW_CONSUMER = "WorkflowEventConsumer";
+  private static final int CREATED_EVENTS_READ = 1000;
 
   @Test
   void entityCreatedWhileItsWorkflowRedeploysStillStartsTheWorkflow(TestNamespace ns)
@@ -93,8 +102,8 @@ public class WorkflowRedeploySignalIT {
   }
 
   /**
-   * Creates marked domains while the workflow redeploys, and keeps redeploying a while after:
-   * the workflow consumer handles the events after the domains are created.
+   * Creates marked domains while the workflow redeploys, and keeps redeploying until the workflow
+   * consumer has handled every one of them: it handles the events after the domains are created.
    */
   private static List<Domain> createDomainsWhileRedeploying(
       TestNamespace ns, String marker, ObjectNode request) throws Exception {
@@ -111,11 +120,12 @@ public class WorkflowRedeploySignalIT {
             });
     List<Domain> domains = new ArrayList<>();
     try {
+      long offsetBeforeDomains = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
       for (int i = 0; i < DOMAINS_CREATED_DURING_REDEPLOYS; i++) {
         domains.add(createDomain(ns, marker + i));
         Thread.sleep(CREATE_INTERVAL.toMillis());
       }
-      Thread.sleep(REDEPLOYING_AFTER_CREATES.toMillis());
+      awaitWorkflowConsumerHandled(domains, offsetBeforeDomains);
     } finally {
       redeploy.set(false);
       // A PUT still in flight would recreate the workflow after the test deletes it.
@@ -126,11 +136,64 @@ public class WorkflowRedeploySignalIT {
     return domains;
   }
 
+  /**
+   * The consumer sends an event's signal before it moves its position past the event, so once its
+   * position passes the created event of every domain, each signal was sent while redeploying.
+   */
+  private static void awaitWorkflowConsumerHandled(List<Domain> domains, long offsetBeforeDomains) {
+    UUID consumerId =
+        SdkClients.adminClient().eventSubscriptions().getByName(WORKFLOW_CONSUMER).getId();
+    Awaitility.await("the workflow consumer to handle the created event of every domain")
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(500))
+        .atMost(STATUS_TIMEOUT)
+        .until(() -> handledEveryCreatedEvent(consumerId, domains, offsetBeforeDomains));
+  }
+
+  private static boolean handledEveryCreatedEvent(
+      UUID consumerId, List<Domain> domains, long offsetBeforeDomains) {
+    List<Long> offsets = createdEventOffsets(domains, offsetBeforeDomains);
+    return offsets.size() == domains.size() && positionOf(consumerId) >= Collections.max(offsets);
+  }
+
+  // A create's change event is written after its request returns, so it may not be there yet.
+  private static List<Long> createdEventOffsets(List<Domain> domains, long offsetBeforeDomains) {
+    Set<UUID> ids = domains.stream().map(Domain::getId).collect(Collectors.toSet());
+    return Entity.getCollectionDAO()
+        .changeEventDAO()
+        .listAfter(
+            EventType.ENTITY_CREATED,
+            List.of(Entity.DOMAIN),
+            0L,
+            Long.MAX_VALUE,
+            offsetBeforeDomains,
+            CREATED_EVENTS_READ)
+        .stream()
+        .filter(record -> ids.contains(entityIdOf(record)))
+        .map(ChangeEventRecord::offset)
+        .toList();
+  }
+
+  private static UUID entityIdOf(ChangeEventRecord record) {
+    return JsonUtils.readValue(record.json(), ChangeEvent.class).getEntityId();
+  }
+
+  private static long positionOf(UUID consumerId) {
+    String stored =
+        Entity.getCollectionDAO()
+            .eventSubscriptionDAO()
+            .getSubscriberExtension(consumerId.toString(), LedgerKeys.POSITION);
+    return stored == null
+        ? -1L
+        : JsonUtils.readValue(stored, EventSubscriptionOffset.class).getCurrentOffset();
+  }
+
   private static void awaitWorkflowSetDraft(List<Domain> domains) {
     try {
       Awaitility.await("the workflow sets every marked domain to Draft")
           .atMost(STATUS_TIMEOUT)
-          .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofMillis(500))
           .until(() -> notDraft(domains).isEmpty());
     } catch (ConditionTimeoutException timeout) {
       throw new AssertionError(

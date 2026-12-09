@@ -46,8 +46,7 @@ class AlertListingLimitsIT {
       receiver.answer("/failing", 500);
       EventSubscription delivered = webhookAlert(ns, "listing_delivered", receiver);
       EventSubscription failed = webhookAlert(ns, "listing_failed", receiver, "/failing");
-      QuietAlert.settle(delivered);
-      QuietAlert.settle(failed);
+      QuietAlert.settleAll(List.of(delivered, failed));
 
       FixtureEvents.insert(FixtureEvents.tableEvents().subList(1, 2));
       DirectTick.run(delivered);

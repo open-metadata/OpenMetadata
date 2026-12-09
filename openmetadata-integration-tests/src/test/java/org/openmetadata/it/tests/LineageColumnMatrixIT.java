@@ -1,25 +1,28 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.APIServiceTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
@@ -89,6 +92,12 @@ import org.openmetadata.service.Entity;
  * <p>Each pair runs what the lineage page runs: add the edge with one column mapping, read it back
  * from {@code /getLineage}, export it as CSV, remove the column mapping by re-saving the edge
  * without it, then delete the edge.
+ *
+ * <p>Pairs are grouped by source type: one case links a source of that type to a fresh target of
+ * every type, so a single lineage export covers its eight edges. Every async export waits for a
+ * background worker that sleeps 10s when idle, so 8 exports instead of 64 is most of this class's
+ * time. The trade is granularity: a broken pair fails its source type's case, and the failure
+ * message names each failing pair.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -133,27 +142,33 @@ public class LineageColumnMatrixIT {
     apiCollection = createApiCollection().getFullyQualifiedName();
   }
 
-  static Stream<Arguments> everySourceTargetPair() {
-    return COLUMN_LINEAGE_TYPES.stream()
-        .flatMap(from -> COLUMN_LINEAGE_TYPES.stream().map(to -> Arguments.of(from, to)));
+  static Stream<String> sourceTypes() {
+    return COLUMN_LINEAGE_TYPES.stream();
   }
 
-  @ParameterizedTest(name = "{0} -> {1}")
-  @MethodSource("everySourceTargetPair")
-  void columnLineage_everySourceTargetPair(String fromType, String toType) throws Exception {
+  @ParameterizedTest(name = "{0} -> every type")
+  @MethodSource("sourceTypes")
+  void columnLineage_fromSourceToEveryTargetType(String fromType) throws Exception {
     ColumnEndpoint from = createEndpoint(fromType);
-    ColumnEndpoint to = createEndpoint(toType);
-    String pair = from.column() + "->" + to.column();
+    List<ColumnEndpoint> targets = COLUMN_LINEAGE_TYPES.stream().map(this::createEndpoint).toList();
 
-    saveEdge(from, to, List.of(columnLineage(from, to)));
-    awaitCanvasColumnPairs(from, to, Set.of(pair));
-    assertExportedColumnPair(from, to);
+    targets.forEach(to -> saveEdge(from, to, List.of(columnLineage(from, to))));
+    awaitCanvasColumnPairs(from, targets, to -> Set.of(pair(from, to)));
+    assertExportedColumnPairs(from, targets);
 
-    saveEdge(from, to, List.of());
-    awaitCanvasColumnPairs(from, to, Set.of());
+    targets.forEach(to -> saveEdge(from, to, List.of()));
+    awaitCanvasColumnPairs(from, targets, to -> Set.of());
 
-    deleteEdge(from, to);
-    assertFalse(storedEdgeExists(from, to), "Deleted edge " + pair + " is still stored");
+    targets.forEach(to -> deleteEdge(from, to));
+    Set<String> stored = storedDownstreamIds(from);
+    assertAll(
+        targets.stream()
+            .<Executable>map(
+                to ->
+                    () ->
+                        assertFalse(
+                            stored.contains(to.entity().getId().toString()),
+                            "Deleted edge %s is still stored".formatted(pair(from, to)))));
   }
 
   private ColumnEndpoint createEndpoint(String type) {
@@ -337,34 +352,40 @@ public class LineageColumnMatrixIT {
   }
 
   private void awaitCanvasColumnPairs(
-      ColumnEndpoint from, ColumnEndpoint to, Set<String> expectedPairs) {
-    Awaitility.await("canvas edge carries " + expectedPairs)
+      ColumnEndpoint from,
+      List<ColumnEndpoint> targets,
+      Function<ColumnEndpoint, Set<String>> expectedPairs) {
+    Map<String, Set<String>> expected =
+        targets.stream()
+            .collect(Collectors.toMap(to -> to.entity().getId().toString(), expectedPairs));
+    Awaitility.await("canvas edges from %s carry %s".formatted(from.column(), expected.values()))
         .atMost(INDEX_TIMEOUT)
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
-        .until(() -> Optional.of(expectedPairs).equals(canvasColumnPairs(from, to)));
+        .until(() -> expected.equals(canvasColumnPairs(from, expected.keySet())));
   }
 
-  /** The column pairs on the from -> to edge of the canvas graph, empty when there is no edge. */
-  private Optional<Set<String>> canvasColumnPairs(ColumnEndpoint from, ColumnEndpoint to) {
+  /**
+   * The column pairs on each from -> target edge of the canvas graph, keyed by target id. A target
+   * with no edge has no entry.
+   */
+  private Map<String, Set<String>> canvasColumnPairs(ColumnEndpoint from, Set<String> targetIds) {
     EntityReference root = from.entity();
     JsonNode lineage =
         JsonUtils.readTree(
             client
                 .lineage()
                 .searchLineage(root.getFullyQualifiedName(), root.getType(), 0, 1, false));
-    return StreamSupport.stream(lineage.path("downstreamEdges").spliterator(), false)
-        .filter(edge -> isEdge(edge, from, to))
-        .findFirst()
-        .map(LineageColumnMatrixIT::columnPairs);
-  }
-
-  private static boolean isEdge(JsonNode edge, ColumnEndpoint from, ColumnEndpoint to) {
-    String fromId = edge.path("fromEntity").path("id").asText();
-    String toId = edge.path("toEntity").path("id").asText();
-    return from.entity().getId().toString().equals(fromId)
-        && to.entity().getId().toString().equals(toId);
+    String rootId = root.getId().toString();
+    Map<String, Set<String>> pairsByTarget = new HashMap<>();
+    for (JsonNode edge : lineage.path("downstreamEdges")) {
+      String toId = edge.path("toEntity").path("id").asText();
+      if (rootId.equals(edge.path("fromEntity").path("id").asText()) && targetIds.contains(toId)) {
+        pairsByTarget.put(toId, columnPairs(edge));
+      }
+    }
+    return pairsByTarget;
   }
 
   private static Set<String> columnPairs(JsonNode edge) {
@@ -378,19 +399,31 @@ public class LineageColumnMatrixIT {
     return pairs;
   }
 
-  private void assertExportedColumnPair(ColumnEndpoint from, ColumnEndpoint to) throws Exception {
+  private void assertExportedColumnPairs(ColumnEndpoint from, List<ColumnEndpoint> targets)
+      throws Exception {
     List<CSVRecord> rows =
-        LineageCsvExport.edgeRows(
-            from.entity().getType(),
-            from.entity().getFullyQualifiedName(),
-            to.entity().getFullyQualifiedName());
-    assertTrue(
-        rows.stream()
-            .anyMatch(
-                row ->
-                    from.column().equals(row.get("fromChildEntityFQN"))
-                        && to.column().equals(row.get("toChildEntityFQN"))),
-        "Exported CSV has no row mapping " + from.column() + " -> " + to.column() + ": " + rows);
+        LineageCsvExport.downstreamRows(
+            from.entity().getType(), from.entity().getFullyQualifiedName());
+    assertAll(
+        targets.stream()
+            .<Executable>map(
+                to ->
+                    () ->
+                        assertTrue(
+                            rows.stream().anyMatch(row -> isExportedPair(row, from, to)),
+                            "Exported CSV has no row mapping %s: %s"
+                                .formatted(pair(from, to), rows))));
+  }
+
+  private static boolean isExportedPair(CSVRecord row, ColumnEndpoint from, ColumnEndpoint to) {
+    return from.entity().getFullyQualifiedName().equals(row.get("fromEntityFQN"))
+        && to.entity().getFullyQualifiedName().equals(row.get("toEntityFQN"))
+        && from.column().equals(row.get("fromChildEntityFQN"))
+        && to.column().equals(row.get("toChildEntityFQN"));
+  }
+
+  private static String pair(ColumnEndpoint from, ColumnEndpoint to) {
+    return from.column() + "->" + to.column();
   }
 
   private void deleteEdge(ColumnEndpoint from, ColumnEndpoint to) {
@@ -401,16 +434,16 @@ public class LineageColumnMatrixIT {
     return entity.getType() + ":" + entity.getId();
   }
 
-  private boolean storedEdgeExists(ColumnEndpoint from, ColumnEndpoint to) {
+  /** Ids of the entities the stored lineage graph has a from -> entity edge to. */
+  private Set<String> storedDownstreamIds(ColumnEndpoint from) {
     EntityReference root = from.entity();
     EntityLineage lineage =
         JsonUtils.readValue(
             client.lineage().getEntityLineage(root.getType(), root.getId().toString(), "0", "1"),
             EntityLineage.class);
     return lineage.getDownstreamEdges().stream()
-        .anyMatch(
-            edge ->
-                root.getId().equals(edge.getFromEntity())
-                    && to.entity().getId().equals(edge.getToEntity()));
+        .filter(edge -> root.getId().equals(edge.getFromEntity()))
+        .map(edge -> edge.getToEntity().toString())
+        .collect(Collectors.toSet());
   }
 }

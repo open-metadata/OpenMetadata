@@ -254,7 +254,7 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      lanes_json: '["parallel-1-of-4","parallel-2-of-4","parallel-3-of-4","parallel-4-of-4","global-state-1-of-2","global-state-2-of-2","multi-node","retry-queue","rdf"]'
       store_database_version: oldest
 
   # The merge queue runs these two only when Java paths change, and pushes to
@@ -269,7 +269,7 @@ jobs:
       profile_label: postgres-opensearch
       maven_profile: postgres-opensearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      lanes_json: '["parallel-1-of-2","parallel-2-of-2","global-state-1-of-2","global-state-2-of-2","multi-node","retry-queue","rdf"]'
 
   it-postgres-elasticsearch-redis:
     needs: integration-test-build
@@ -281,7 +281,7 @@ jobs:
       profile_label: postgres-elasticsearch-redis
       maven_profile: cache-tests
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue"]'
+      lanes_json: '["parallel-1-of-2","parallel-2-of-2","global-state-1-of-2","global-state-2-of-2","multi-node","retry-queue"]'
 
   nightly-status:
     name: Nightly status

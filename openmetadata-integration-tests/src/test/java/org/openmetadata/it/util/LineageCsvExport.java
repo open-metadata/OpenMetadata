@@ -37,11 +37,11 @@ public final class LineageCsvExport {
   }
 
   /**
-   * The server keeps only the last few export results per user and releases older ones, so under
-   * concurrent admin exports a finished job's result can be gone (404) before it is downloaded.
-   * Such an export is run again.
+   * Every row of one export: all edges one hop downstream of the entity. The server keeps only the
+   * last few export results per user and releases older ones, so under concurrent admin exports a
+   * finished job's result can be gone (404) before it is downloaded. Such an export is run again.
    */
-  private static List<CSVRecord> downstreamRows(final String entityType, final String fqn)
+  public static List<CSVRecord> downstreamRows(final String entityType, final String fqn)
       throws IOException {
     final String csv =
         Awaitility.await("lineage export of " + fqn)
