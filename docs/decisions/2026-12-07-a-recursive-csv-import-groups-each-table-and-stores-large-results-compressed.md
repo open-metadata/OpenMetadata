@@ -41,8 +41,9 @@ the async job table.
 - **Unchanged rows.** A row is skipped when `CsvEntityDiff` finds the stored entity and the row's
   result equal: the whole entity compared as JSON, without audit fields, with references compared
   by type and id, tags by source and FQN, and `DERIVED` tags ignored. A stored inherited reference
-  that the row names again is not an edit, because an export writes inherited values as plain
-  cells. Every importer uses this one check.
+  that the row names again in the same field is not an edit, because an export writes inherited
+  values as plain cells; the same reference named in another field is. Every importer uses this
+  one check.
 - **Search writes.** Table, column and entity index updates made during a batch are written in one
   bulk call with `refresh=false` when the batch ends.
 - **Lookup caches.** The per-import reference caches in `EntityCsv` (including ROLE, POLICY and
