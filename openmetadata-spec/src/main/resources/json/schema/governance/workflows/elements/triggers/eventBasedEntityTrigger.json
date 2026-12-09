@@ -65,8 +65,7 @@
         "startOnInheritedChanges": {
           "title": "Start on Inherited Changes",
           "description": "Also start this workflow for an entity when a field it inherits changes on a parent, for example a glossary's domains for its terms or a database's owners for its tables. The entity is judged as if it had changed that field: include, exclude and the filter apply, reading the inherited values. Runs only in Default approval mode.",
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         },
         "triggeringBots": {
           "title": "Triggering Bots",
