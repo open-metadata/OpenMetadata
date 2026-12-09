@@ -51,6 +51,7 @@ jest.mock('../../PopOverCard/EntityPopOverCard', () => ({
   ),
 }));
 
+const mockHasEntityLink = jest.fn().mockReturnValue(false);
 const mockGetEntityLink = jest.fn(
   (
     type: string,
@@ -97,10 +98,13 @@ jest.mock('../../../../utils/EntityUtilClassBase', () => ({
         serviceFqn
       ),
     getEntityTypes: () => Object.values(EntityType),
+    hasEntityLink: (type: string) => mockHasEntityLink(type),
   },
 }));
 
 describe('EntityMarkdownLink', () => {
+  afterEach(() => mockHasEntityLink.mockReturnValue(false));
+
   const renderWithRouter = (component: React.ReactElement) => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -306,6 +310,14 @@ describe('EntityMarkdownLink', () => {
       'Incident',
     ],
     ['#dataInsightCustomChart/assets_with_owners', 'Owner coverage'],
+    ['#llmModel/ai_llm.claude_sonnet', 'claude-sonnet'],
+    ['#mcpServer/mcp_registry.collate_mcp', 'collate-mcp'],
+    ['#aiApplication/support_copilot', 'Support Copilot'],
+    ['#promptTemplate/summarise_table', 'Summarise table'],
+    ['#contextMemory/mem_8f2a', 'Fiscal year'],
+    ['#task/TASK-00042', 'TASK-00042'],
+    ['#announcement/snowflake_migration', 'Migration'],
+    ['#learningResource/dq_basics', 'Data quality basics'],
   ])(
     'keeps the hover card but no link for %s, a type with no page',
     (href, text) => {
@@ -317,6 +329,24 @@ describe('EntityMarkdownLink', () => {
       expect(screen.queryByRole('link')).not.toBeInTheDocument();
     }
   );
+
+  it('links a type with no OpenMetadata page once a downstream build routes it', () => {
+    // Collate routes its AI asset pages, and says so through hasEntityLink.
+    mockHasEntityLink.mockImplementation(
+      (type: string) => type === EntityType.LLM_MODEL
+    );
+
+    renderWithRouter(
+      <EntityMarkdownLink href="#llmModel/ai_llm.claude_sonnet">
+        claude-sonnet
+      </EntityMarkdownLink>
+    );
+
+    expect(screen.getByRole('link', { name: 'claude-sonnet' })).toHaveAttribute(
+      'href',
+      mockGetEntityLink(EntityType.LLM_MODEL, 'ai_llm.claude_sonnet')
+    );
+  });
 
   it('should render regular link for unknown entity type', () => {
     renderWithRouter(
