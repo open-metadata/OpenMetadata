@@ -715,6 +715,7 @@ const ClassicActivityFeedTab = ({
   const { items: tasks } = taskList;
   const { items: entityThread } = conversationList;
   const { isBusy: loading, error: listError } = activeList;
+  const { refetch: refetchTasks } = taskList;
   // Only a "load more" page keeps the current rows on screen, with its loader
   // below them; a first page shows the loader in the list.
   const isFirstLoad = !activeList.isFetchingMore;
@@ -750,12 +751,12 @@ const ClassicActivityFeedTab = ({
       isTaskActiveTab
     ) {
       processedRefreshKeyRef.current = refreshKey;
-      taskList.refetch();
+      refetchTasks();
       navigate('.', { replace: true, state: {} });
     }
   }, [
     fqn,
-    taskList.refetch,
+    refetchTasks,
     isTaskActiveTab,
     location.key,
     location.state,
@@ -828,9 +829,9 @@ const ClassicActivityFeedTab = ({
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
-    taskList.refetch();
+    refetchTasks();
     fetchFeedsCount();
-  }, [taskList.refetch, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount]);
   const taskFilterOptions = useMemo(
     () => [
       {
