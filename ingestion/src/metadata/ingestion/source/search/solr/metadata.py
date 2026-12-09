@@ -27,6 +27,9 @@ from metadata.generated.schema.entity.data.searchIndex import (
 from metadata.generated.schema.entity.services.connections.search.solrConnection import (
     SolrConnection,
 )
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    StackTraceError,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
@@ -62,20 +65,9 @@ class SolrSource(SearchServiceSource):
         return cls(config, metadata)
 
     def get_search_index_list(self) -> Iterable[dict]:
-        """List Solr collections together with their schema."""
+        """List Solr collections; schemas are fetched per index after filtering."""
         for collection in self.client.list_collections():
-            try:
-                yield {
-                    "name": collection,
-                    "schema": self.client.get_schema(collection),
-                }
-            except Exception as exc:  # pylint: disable=broad-except
-                logger.debug(traceback.format_exc())
-                logger.warning(
-                    "Failed to retrieve schema for Solr collection '%s': %s",
-                    collection,
-                    exc,
-                )
+            yield {"name": collection}
 
     def get_search_index_name(self, search_index_details: dict) -> str | None:
         return search_index_details.get("name")
@@ -83,20 +75,39 @@ class SolrSource(SearchServiceSource):
     def yield_search_index(self, search_index_details: Any) -> Iterable[Either[CreateSearchIndexRequest]]:
         """Map a Solr collection into a SearchIndex entity."""
         index_name = self.get_search_index_name(search_index_details)
-        if index_name:
-            search_index_request = CreateSearchIndexRequest(
-                name=EntityName(index_name),
-                displayName=index_name,
-                service=FullyQualifiedEntityName(self.context.get().search_service),
-                fields=parse_solr_schema(search_index_details.get("schema")),
-                indexType=IndexType.Index,
+        try:
+            schema = self.client.get_schema(index_name)
+        except Exception as exc:
+            # Keep the index registered: a failed fetch must not mark it deleted.
+            self.index_source_state.add(
+                fqn.build(
+                    self.metadata,
+                    entity_type=SearchIndex,
+                    service_name=self.context.get().search_service,
+                    search_index_name=index_name,
+                )
             )
-            yield Either(right=search_index_request)
-            self.register_record(search_index_request=search_index_request)
+            yield Either(
+                left=StackTraceError(
+                    name=index_name,
+                    error=f"Failed to fetch the Solr schema for '{index_name}': {exc}",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
+            return
+        search_index_request = CreateSearchIndexRequest(
+            name=EntityName(index_name),
+            displayName=index_name,
+            service=FullyQualifiedEntityName(self.context.get().search_service),
+            fields=parse_solr_schema(schema),
+            indexType=IndexType.Index,
+        )
+        yield Either(right=search_index_request)
+        self.register_record(search_index_request=search_index_request)
 
     def yield_search_index_sample_data(self, search_index_details: Any) -> Iterable[Either[OMetaIndexSampleData]]:
         """Fetch sample documents from a Solr collection when enabled."""
-        if self.source_config.includeSampleData and self.context.get().search_index:
+        if self.source_config.includeSampleData:
             index_name = self.get_search_index_name(search_index_details)
             try:
                 sample_docs = self.client.get_sample_documents(index_name, self.source_config.sampleSize)
@@ -104,7 +115,7 @@ class SolrSource(SearchServiceSource):
                     metadata=self.metadata,
                     entity_type=SearchIndex,
                     service_name=self.context.get().search_service,
-                    search_index_name=self.context.get().search_index,
+                    search_index_name=index_name,
                 )
                 search_index_entity = self.metadata.get_by_name(entity=SearchIndex, fqn=search_index_fqn)
                 if not search_index_entity:

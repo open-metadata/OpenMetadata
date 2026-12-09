@@ -106,30 +106,41 @@ def solr_source() -> SolrSource:
     return source
 
 
-def test_get_search_index_list_pairs_collection_with_schema(solr_source):
+def test_get_search_index_list_yields_collection_names(solr_source):
     solr_source.client = MagicMock()
-    solr_source.client.list_collections.return_value = ["books"]
-    solr_source.client.get_schema.return_value = MOCK_SCHEMA
+    solr_source.client.list_collections.return_value = ["books", "movies"]
 
-    indexes = list(solr_source.get_search_index_list())
-
-    assert indexes == [{"name": "books", "schema": MOCK_SCHEMA}]
+    assert list(solr_source.get_search_index_list()) == [{"name": "books"}, {"name": "movies"}]
 
 
-def test_get_search_index_list_skips_collection_on_schema_error(solr_source):
+def test_yield_search_index_reports_schema_failure_and_keeps_index(solr_source):
     solr_source.client = MagicMock()
-    solr_source.client.list_collections.return_value = ["books", "broken"]
-    solr_source.client.get_schema.side_effect = [MOCK_SCHEMA, Exception("boom")]
+    solr_source.client.get_schema.side_effect = Exception("boom")
 
-    names = [index["name"] for index in solr_source.get_search_index_list()]
+    [result] = list(solr_source.yield_search_index({"name": "movies"}))
 
-    assert names == ["books"]
+    assert "movies" in result.left.error
+    assert "local_solr.movies" in solr_source.index_source_state
 
 
 def test_yield_search_index_builds_request(solr_source):
-    result = next(solr_source.yield_search_index({"name": "books", "schema": MOCK_SCHEMA})).right
+    solr_source.client = MagicMock()
+    solr_source.client.get_schema.return_value = MOCK_SCHEMA
+    result = next(solr_source.yield_search_index({"name": "books"})).right
 
     assert isinstance(result, CreateSearchIndexRequest)
     assert result.name.root == "books"
     assert result.service.root == "local_solr"
     assert SearchIndexField(name="id", dataType=DataType.KEYWORD, dataTypeDisplay="string") in result.fields
+
+
+def test_sample_data_is_attached_to_the_index_being_processed(solr_source):
+    solr_source.client = MagicMock()
+    solr_source.client.get_sample_documents.return_value = [{"id": "m1"}]
+    solr_source.context.get().__dict__["search_index"] = "books"  # left over from the previous index
+    solr_source.metadata = MagicMock()
+    solr_source.metadata.get_by_name.return_value = None
+
+    list(solr_source.yield_search_index_sample_data({"name": "movies"}))
+
+    assert solr_source.metadata.get_by_name.call_args.kwargs["fqn"] == "local_solr.movies"
