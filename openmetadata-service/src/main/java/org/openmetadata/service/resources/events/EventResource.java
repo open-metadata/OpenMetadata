@@ -38,6 +38,7 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.Entity.EntityList;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.ChangeEventRepository;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
@@ -161,14 +162,19 @@ public class EventResource {
     String decodedCursor = RestUtil.decodeCursor(after);
     long afterOffset = decodedCursor == null ? 0 : Long.parseLong(decodedCursor);
     long upperBound = endTs <= 0 ? Long.MAX_VALUE : endTs;
-    return repository.list(
-        timestamp,
-        upperBound,
-        entityCreatedList,
-        entityUpdatedList,
-        entityRestoredList,
-        entityDeletedList,
-        afterOffset,
-        limitParam);
+    ResultList<ChangeEvent> events =
+        repository.list(
+            timestamp,
+            upperBound,
+            entityCreatedList,
+            entityUpdatedList,
+            entityRestoredList,
+            entityDeletedList,
+            afterOffset,
+            limitParam);
+    // An event records what its write stored; a bot reads it as it would read the entity.
+    GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
+        .ifPresent(redaction -> events.setData(events.getData().stream().map(redaction).toList()));
+    return events;
   }
 }

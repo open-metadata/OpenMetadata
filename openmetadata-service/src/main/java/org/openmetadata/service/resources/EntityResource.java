@@ -101,6 +101,7 @@ import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.events.ChangeEventHandler;
+import org.openmetadata.service.events.RecordedEntity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -434,7 +435,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   /**
    * The response with the entity it carries shown as a read shows it, whether the entity is the
-   * body or the entity of the change event a vote or a follower change answers with.
+   * body or the entity of the change event a vote or a follower change answers with. The change
+   * event of the write still records the entity as it was handed in: the copy is for the caller.
    */
   @SuppressWarnings("unchecked")
   private Response withViewableValues(SecurityContext securityContext, Response response) {
@@ -442,18 +444,21 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     Response shown = response;
     if (entityClass.isInstance(body)) {
       T viewable = viewableValues(securityContext, (T) body);
-      shown =
-          viewable == body ? response : Response.fromResponse(response).entity(viewable).build();
+      shown = viewable == body ? response : showing(response, viewable);
     } else if (body instanceof ChangeEvent event && entityClass.isInstance(event.getEntity())) {
       T viewable = viewableValues(securityContext, (T) event.getEntity());
       shown =
           viewable == event.getEntity()
               ? response
-              : Response.fromResponse(response)
-                  .entity(ChangeEventHandler.copyChangeEvent(event).withEntity(viewable))
-                  .build();
+              : showing(response, ChangeEventHandler.copyChangeEvent(event).withEntity(viewable));
     }
     return shown;
+  }
+
+  private static Response showing(Response response, Object callerView) {
+    return Response.fromResponse(response)
+        .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
+        .build();
   }
 
   /** A reference-list field of {@code E} whose targets are filtered per caller. */
@@ -519,11 +524,13 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * write may still read, so the response carries a filtered copy instead.
    */
   private Response withViewableReferences(SecurityContext securityContext, Response sent) {
-    Response response = withViewableValues(securityContext, sent);
-    Object written = response.getEntity();
-    return entityClass.isInstance(written)
-        ? filterWriteResponse(securityContext, response, entityClass.cast(written))
-        : response;
+    Object written = sent.getEntity();
+    Response response =
+        entityClass.isInstance(written)
+            ? filterWriteResponse(securityContext, sent, entityClass.cast(written))
+            : sent;
+    // Last, so the change event records the entity as it stood before this copy.
+    return withViewableValues(securityContext, response);
   }
 
   private Response filterWriteResponse(

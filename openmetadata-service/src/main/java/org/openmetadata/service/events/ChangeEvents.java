@@ -99,29 +99,34 @@ public class ChangeEvents {
 
   private static ChangeEvent extractChangeEvent(
       ContainerResponseContext responseContext, String updateBy, EventType eventType) {
-    Object body = responseContext.getEntity();
-    Object entity = body instanceof RestUtil.MaskedEntity<?> masked ? masked.original() : body;
+    // The event records what the write stored, which a response can show its caller a copy of.
+    final Object body = responseContext.getEntity();
+    final Object written =
+        body instanceof RestUtil.MaskedEntity<?> masked
+            ? masked.original()
+            : RecordedEntity.of(body);
+
     // If the response entity is a ChangeEvent, then return it as is , example in case of
     // ENTITY_FIELDS_CHANGED
-    if (entity instanceof ChangeEvent fieldChangedChangeEvent) {
+    if (written instanceof ChangeEvent fieldChangedChangeEvent) {
       return fieldChangedChangeEvent;
     }
 
     // If the response entity is an EntityInterface, then create a ChangeEvent from it
-    if (entity instanceof EntityInterface<?> entityInterface) {
+    if (written instanceof EntityInterface<?> entityInterface) {
       return createChangeEventForEntity(updateBy, eventType, entityInterface);
     }
 
-    if (entity instanceof Conversation conversation) {
+    if (written instanceof Conversation conversation) {
       return Entity.getConversationRepository().buildChangeEvent(updateBy, eventType, conversation);
     }
 
-    if (entity instanceof ConversationReply reply) {
+    if (written instanceof ConversationReply reply) {
       return Entity.getConversationRepository().buildChangeEvent(updateBy, eventType, reply);
     }
 
     // if the response entity is an EntityTimeseriesInterface, then create a ChangeEvent from it
-    if (entity instanceof EntityTimeSeriesInterface entityTimeSeries) {
+    if (written instanceof EntityTimeSeriesInterface entityTimeSeries) {
       return createChangeEventForEntity(updateBy, eventType, entityTimeSeries);
     }
 

@@ -20,6 +20,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -65,6 +66,19 @@ public final class GlossaryTermPropertyVisibility {
                 authorizer)
             .viewableCopy(securityContext, term)
         : term;
+  }
+
+  /**
+   * Shows a stored change event of a term as a read shows the term; none for a caller shown
+   * everything. An event records what its write stored, whoever made it, so each reader of the
+   * event is filtered. One request applies it to every event it returns.
+   */
+  public static Optional<UnaryOperator<ChangeEvent>> eventRedaction(
+      final Authorizer authorizer, final SecurityContext securityContext) {
+    return new GlossaryTermPropertyVisibility(
+            (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM), authorizer)
+        .snapshotRedaction(securityContext)
+        .map(redaction -> event -> GlossaryTermPropertyEvents.shown(event, redaction));
   }
 
   /** Removes, from the terms a read returns, what the caller is not shown. */
