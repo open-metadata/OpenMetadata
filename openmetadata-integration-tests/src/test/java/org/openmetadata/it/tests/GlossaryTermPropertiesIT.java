@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.STORED_FIELDS;
+import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.createRequest;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.glossary;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.op;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.patch;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
@@ -766,6 +768,37 @@ class GlossaryTermPropertiesIT {
     EffectiveGlossaryTermProperty mobile =
         effective(withEffective(admin, tree.mobile()), "regulatoryScope");
     assertEquals(other.getFullyQualifiedName(), mobile.getDeclaredBy().getFullyQualifiedName());
+  }
+
+  @Test
+  void aPutThatRestoresATermIsCheckedLikeAnyOtherEdit(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "restore", null);
+    GlossaryTerm term =
+        term(
+            glossary,
+            null,
+            "Gone",
+            List.of(retentionDays()),
+            Map.of("retentionDays", List.of("30")));
+    admin.glossaryTerms().delete(term.getId().toString());
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            put(
+                createRequest(
+                    glossary, null, "Gone", null, Map.of("retentionDays", List.of("abc")))));
+    assertTrue(Boolean.TRUE.equals(stored(term.getId()).getDeleted()));
+    assertEquals(List.of("30"), stored(term.getId()).getPropertyValues().get("retentionDays"));
+
+    put(createRequest(glossary, null, "Gone", null, Map.of("retentionDays", List.of("30"))));
+    assertFalse(Boolean.TRUE.equals(stored(term.getId()).getDeleted()));
+  }
+
+  private GlossaryTerm put(CreateGlossaryTerm request) {
+    return admin
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/glossaryTerms", request, GlossaryTerm.class);
   }
 
   private static String parentReference(GlossaryTerm parent) {

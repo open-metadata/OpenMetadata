@@ -435,8 +435,24 @@ public final class GlossaryTermPropertyGuard {
     return found;
   }
 
-  private static boolean isExempt(final GlossaryTerm original, final GlossaryTerm updated) {
-    return Boolean.TRUE.equals(original.getDeleted()) || Boolean.TRUE.equals(updated.getDeleted());
+  /**
+   * A delete or restore that leaves the property content and placement as stored. A PUT can restore
+   * a term and change its content in one write, and that write is checked like any other edit.
+   */
+  static boolean isExempt(final GlossaryTerm original, final GlossaryTerm updated) {
+    final boolean changesDeletedState =
+        Boolean.TRUE.equals(original.getDeleted()) || Boolean.TRUE.equals(updated.getDeleted());
+    return changesDeletedState && !changesPropertyContent(original, updated);
+  }
+
+  private static boolean changesPropertyContent(
+      final GlossaryTerm original, final GlossaryTerm updated) {
+    return placementChanged(original, updated)
+        || !GlossaryTermPropertyChange.between(
+                original.getPropertyDefinitions(), updated.getPropertyDefinitions())
+            .isEmpty()
+        || GlossaryTermPropertyPermissions.changesValues(
+            original.getPropertyValues(), updated.getPropertyValues());
   }
 
   private boolean hasReferenceProperty(final GlossaryTerm term, final Above above) {

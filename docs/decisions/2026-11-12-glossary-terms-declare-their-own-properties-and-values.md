@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -77,8 +77,8 @@ generic shape.
   never by writing the whole list or map. Two editors who both read a term without properties then
   both keep what they save, where a whole-container `add` from the second would replace the first.
 - A create or update of a term whose effective properties include a required property with no value
-  returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt,
-  because they do not edit the term's content.
+  returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt
+  when they leave the term's definitions, values and placement as stored (v6).
 - Deleting a definition removes the values stored for it in its scope in the same transaction. For
   a glossary that is every term in it. For a term it is the term's own entry and, if inheritable,
   every entry below. Turning `inheritable` off removes the entries below. Soft-deleted terms are
@@ -188,6 +188,11 @@ v5, 2026-12-03. The UI wrote the first definition or value of a term as the whol
 replaces an existing member, so a second editor working from the same empty copy erased the first
 editor's definition or value, and no `test` caught it. The server now patches an absent container
 as empty, and the UI always appends or sets one key.
+
+v6, 2026-12-08. A PUT can restore a soft-deleted term or glossary and change its content in the
+same write, and the exemption of a restore let that content skip every rule. The exemption now
+holds only while the definitions, values and placement equal the stored ones; a restoring PUT that
+changes any of them runs the checks and the reference index writes of an edit of a live term.
 
 Known limits, not fixed in v4.
 - Change events are built from the response body of the write, so the event, the activity feed
