@@ -1419,6 +1419,83 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
         "Batch coverage report should match the single endpoint result");
   }
 
+  /**
+   * The Data Quality overview groups a table's test cases by dimension. A test case whose
+   * definition has no dimension lands in the NoDimension bucket instead of dropping out.
+   */
+  @Test
+  void test_dataQualityReport_groupsDimensionsWithNoDimensionBucket(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTableForBasicTestSuite(ns, "dq_dimensions");
+    String columnLink =
+        "<#E::table::%s::columns::%s>"
+            .formatted(table.getFullyQualifiedName(), table.getColumns().getFirst().getName());
+    org.openmetadata.schema.tests.TestDefinition noDimension =
+        client
+            .testDefinitions()
+            .create(
+                new org.openmetadata.schema.api.tests.CreateTestDefinition()
+                    .withName(ns.prefix("no_dimension"))
+                    .withDescription("A definition without a data quality dimension")
+                    .withEntityType(org.openmetadata.schema.type.TestDefinitionEntityType.TABLE)
+                    .withTestPlatforms(
+                        List.of(org.openmetadata.schema.tests.TestPlatform.OPEN_METADATA)));
+    List<TestCase> testCases =
+        List.of(
+            client
+                .testCases()
+                .create(
+                    new CreateTestCase()
+                        .withName(ns.prefix("dq_dim_accuracy"))
+                        .withEntityLink(columnLink)
+                        .withTestDefinition("columnValuesToBeBetween")),
+            dimensionTestCase(client, ns, table, "dq_dim_integrity_a", "tableRowCountToEqual"),
+            dimensionTestCase(client, ns, table, "dq_dim_integrity_b", "tableRowCountToEqual"),
+            dimensionTestCase(
+                client, ns, table, "dq_dim_none", noDimension.getFullyQualifiedName()));
+    recordTestCaseResults(client, testCases, testCases.size(), 0);
+
+    String query =
+        """
+        {"query":{"bool":{"must":[{"term":{"originEntityFQN":"%s"}}]}}}
+        """
+            .formatted(table.getFullyQualifiedName());
+    String aggregationQuery =
+        "bucketName=dimension:aggType=terms:field=dataQualityDimensionName&missing=NoDimension,"
+            + "bucketName=status:aggType=terms:field=testCaseResult.testCaseStatus";
+
+    Awaitility.await("the dimension report counts every test case, NoDimension included")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              Map<String, Integer> counts = new HashMap<>();
+              for (JsonNode row :
+                  JsonUtils.valueToTree(
+                      getDataQualityReport(query, "testCase", aggregationQuery).getData())) {
+                counts.merge(
+                    row.path("dataQualityDimensionName").asText(),
+                    Integer.parseInt(row.path("document_count").asText()),
+                    Integer::sum);
+              }
+              assertEquals(Map.of("Accuracy", 1, "Integrity", 2, "NoDimension", 1), counts);
+            });
+  }
+
+  private static TestCase dimensionTestCase(
+      OpenMetadataClient client, TestNamespace ns, Table table, String name, String definition) {
+    TestCaseBuilder builder =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix(name))
+            .forTable(table)
+            .testDefinition(definition);
+    if ("tableRowCountToEqual".equals(definition)) {
+      builder.parameter("value", "100");
+    }
+    return builder.create();
+  }
+
   @Test
   void test_dataQualityReportBatch_isolatesPerItemFailures(TestNamespace ns) {
     Table table = createTableForBasicTestSuite(ns, "dq_batch_isolation");
