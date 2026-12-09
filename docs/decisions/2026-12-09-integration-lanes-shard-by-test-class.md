@@ -33,11 +33,12 @@ a split by count is a split by luck.
   run. Refresh it when a shard drifts well above its siblings; nothing else depends on it.
 - Every shard is a separate runner with its own server, database and search engine, so classes
   in different shards never share state, and `@Isolated` and global-state classes can be sharded.
-- Counts per profile live in each caller's `lanes_json`: the parallel lane runs in 2 shards on
-  Postgres and 4 on MySQL (1.85× Postgres per class); the global-state lane in 2 everywhere.
+- Counts per profile live in each caller's `lanes_json`: the parallel lane runs in 3 shards on
+  Postgres (2 balanced shards still took 42–43 minutes) and 4 on MySQL (1.85× Postgres per
+  class); the global-state lane in 2 everywhere.
 
 ## Consequences
-Each shard pays the lane's fixed setup (about 5 minutes) again, so a CI run uses 8 more runner
+Each shard pays the lane's fixed setup (about 5 minutes) again, so a CI run uses 10 more runner
 jobs. A lane's slowest shard is bounded below by its longest class, so a class that alone nears
 the step timeout has to get faster or be split; raise a lane's shard count when its shards near
 the step timeout.
