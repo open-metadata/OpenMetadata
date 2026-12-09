@@ -126,6 +126,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
 ### Authorization, masking and trust
 
+- **Every RDF read states whose access applies.** Pass the effective caller's `AccessScope`
+  through to storage, and carry the caller's impersonation context across worker handoffs. Use a
+  named system scope for approved internal reads. If any scoped read is refused, refuse the entire
+  operation.
+
 - **Every path applies the canonical check.** Any path that creates, links, reveals, counts or
   returns an entity calls the same authorization and masking predicate as the canonical REST
   endpoint, and does not re-derive it. That covers:
