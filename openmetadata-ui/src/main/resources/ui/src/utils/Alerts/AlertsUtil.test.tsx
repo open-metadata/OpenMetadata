@@ -12,16 +12,17 @@
  */
 import {
   Alert,
+  AppMicrosoftTeams,
   Check,
   Clock02,
   GridView,
   Mail,
+  Slack as SlackIcon,
   Webhook,
 } from '@openmetadata/ui-core-components/icons';
 import { render, screen } from '@testing-library/react';
-import { ReactComponent as MSTeamsIcon } from '../../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../../assets/svg/slack.svg';
 import { AlertEventDetailsToDisplay } from '../../components/Alerts/AlertDetails/AlertRecentEventsTab/AlertRecentEventsTab.interface';
+import { MS_TEAMS_ICON_CLASS } from '../../constants/Teams.constants';
 import { AlertRecentEventFilters } from '../../enums/Alerts.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { EventType, Status } from '../../generated/events/api/typedEvent';
@@ -120,7 +121,7 @@ describe('AlertsUtil tests', () => {
   it('getAlertsActionTypeIcon should return correct icon for Slack', () => {
     const icon = getAlertsActionTypeIcon(SubscriptionType.Slack);
 
-    expect(icon).toStrictEqual(<SlackIcon height={16} width={16} />);
+    expect(icon).toStrictEqual(<SlackIcon size={16} />);
   });
 
   it('getAlertsActionTypeIcon should return correct icon for Email', () => {
@@ -134,7 +135,9 @@ describe('AlertsUtil tests', () => {
   it('getAlertsActionTypeIcon should return correct icon for MSTeam', () => {
     const icon = getAlertsActionTypeIcon(SubscriptionType.MSTeams);
 
-    expect(icon).toStrictEqual(<MSTeamsIcon height={16} width={16} />);
+    expect(icon).toStrictEqual(
+      <AppMicrosoftTeams className={MS_TEAMS_ICON_CLASS} size={16} />
+    );
   });
 
   it('getAlertsActionTypeIcon should return correct icon for ActivityFeed', () => {

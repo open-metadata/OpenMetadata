@@ -53,6 +53,12 @@ const ruleClasses = (dashed: boolean, axis: 'x' | 'y', color: DividerColor) => {
     : `tw:h-0 tw:border-t tw:border-dashed ${stroke}`;
 };
 
+/**
+ * **What it is:** a horizontal or vertical separator, optionally with a centred label.
+ *
+ * **Use for** separating groups inside a panel, or toolbar groups (`orientation="vertical"`).
+ * **Don't** add dividers around a `Dialog` header or footer — the dialog owns those.
+ */
 export const Divider = ({
   orientation = 'horizontal',
   label,

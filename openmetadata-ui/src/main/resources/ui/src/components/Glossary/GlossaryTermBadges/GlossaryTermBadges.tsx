@@ -54,7 +54,7 @@ export const SynonymBadge = ({
       excludeTriggerFromTabOrder
       isDisabled={!isClamped}
       title={synonym}
-      triggerClassName="tw:flex">
+      triggerClassName="tw:flex tw:w-fit">
       <Badge
         className={classNames('tw:max-w-50', versionProps.className, className)}
         color={versionProps.color}

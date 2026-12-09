@@ -86,9 +86,20 @@ final class RowStorages {
         dao.getTableName(),
         dao.getNameHashColumn(),
         source(repository.isSupportsOwners(), declared.owners(), RowStorage::owners),
-        source(repository.isSupportsDomains(), declared.domains(), RowStorage::domains),
+        domains(entityType, repository, declared),
         reviewers(repository.isSupportsReviewers(), declared),
         repository.isSupportsTags());
+  }
+
+  /**
+   * A data contract stores no domains, yet {@code ResourceContext#getDomains} gives it the domains
+   * of the entity it governs, so SQL cannot compute them and each row is checked after the query.
+   */
+  private static ValueSource domains(
+      String entityType, EntityRepository<?> repository, Declared declared) {
+    return Entity.DATA_CONTRACT.equals(entityType)
+        ? new Uncovered()
+        : source(repository.isSupportsDomains(), declared.domains(), RowStorage::domains);
   }
 
   /** The types whose owners and domains SQL computes. */

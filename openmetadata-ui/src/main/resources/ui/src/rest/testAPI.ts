@@ -384,6 +384,18 @@ export const getListTestDefinitions = async (
 
   return response.data;
 };
+export const getTestDefinitionByName = async (
+  name: string,
+  params?: Pick<ListParams, 'fields' | 'include'>
+) => {
+  const response = await APIClient.get<TestDefinition>(
+    `${testDefinitionUrl}/name/${getEncodedFqn(name)}`,
+    { params }
+  );
+
+  return response.data;
+};
+
 export const getTestDefinitionById = async (
   id: string,
   params?: Pick<ListParams, 'fields' | 'include'>

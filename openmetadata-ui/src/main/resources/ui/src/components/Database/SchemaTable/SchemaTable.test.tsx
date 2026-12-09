@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DefaultColumnOrder } from '../../../generated/api/configuration/appConfiguration';
@@ -27,6 +27,7 @@ import {
   updateTableColumn,
 } from '../../../rest/tableAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -476,7 +477,11 @@ describe('Test EntityTable Component', () => {
 
     try {
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(getTableColumnsByFQN).toHaveBeenCalledWith(
@@ -496,9 +501,11 @@ describe('Test EntityTable Component', () => {
 
   it('Initially, Table should load', async () => {
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getTableColumnsByFQN).toHaveBeenCalledWith(
@@ -521,9 +528,11 @@ describe('Test EntityTable Component', () => {
 
   it('Should render tags and description components', async () => {
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getTableColumnsByFQN).toHaveBeenCalledWith(
@@ -553,9 +562,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getAllTags).toHaveBeenCalledWith(mockColumns);
@@ -569,9 +580,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const entityTable = await screen.findByTestId('entity-table');
@@ -593,7 +606,11 @@ describe('Test EntityTable Component', () => {
     const setDisplayedColumns = mockGenericContextProps.setDisplayedColumns;
     setDisplayedColumns.mockClear();
 
-    render(<SchemaTable />, { wrapper: MemoryRouter });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     expect(await screen.findAllByTestId('column-name')).toHaveLength(3);
 
@@ -611,7 +628,11 @@ describe('Test EntityTable Component', () => {
       data: mockColumns,
       paging: { total: mockColumns.length },
     });
-    const { rerender } = render(<SchemaTable />, { wrapper: MemoryRouter });
+    const { rerender } = renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     expect(await screen.findAllByTestId('column-name')).toHaveLength(3);
     expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
@@ -631,7 +652,11 @@ describe('Test EntityTable Component', () => {
     (useGenericContext as jest.Mock).mockImplementation(() => editedContext);
 
     try {
-      rerender(<SchemaTable />);
+      rerender(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       expect(
         await screen.findByTestId('column-display-name')
@@ -650,7 +675,11 @@ describe('Test EntityTable Component', () => {
         data: table,
       }));
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
@@ -693,7 +722,11 @@ describe('Test EntityTable Component', () => {
       (useGenericContext as jest.Mock).mockImplementation(() =>
         withSuite('first-suite-id')
       );
-      const { rerender } = render(<SchemaTable />, { wrapper: MemoryRouter });
+      const { rerender } = renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
 
@@ -701,7 +734,11 @@ describe('Test EntityTable Component', () => {
         withSuite('second-suite-id')
       );
       await act(async () => {
-        rerender(<SchemaTable />);
+        rerender(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(getTestCaseExecutionSummary).toHaveBeenNthCalledWith(
@@ -719,9 +756,11 @@ describe('Test EntityTable Component', () => {
       data: mockColumns,
       paging: { total: mockColumns.length },
     });
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     const columnNames = await screen.findAllByTestId('column-name');
 
@@ -737,9 +776,11 @@ describe('Test EntityTable Component', () => {
       data: columnsWithDisplayName,
       paging: { total: columnsWithDisplayName.length },
     });
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     const columnDisplayName = await screen.findAllByTestId(
       'column-display-name'
@@ -758,9 +799,11 @@ describe('Test EntityTable Component', () => {
       ...MOCK_TABLE,
       columns: columnsWithDisplayName,
     } as Table;
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     expect(
       screen.queryByTestId('edit-displayName-button')
@@ -774,9 +817,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const copyButtons = await screen.findAllByTestId('copy-column-link-button');
@@ -802,9 +847,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const copyButtons = await screen.findAllByTestId('copy-column-link-button');
@@ -831,9 +878,11 @@ describe('Test EntityTable Component', () => {
       } as Table;
 
       await act(async () => {
-        render(<SchemaTable />, {
-          wrapper: MemoryRouter,
-        });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       const entityTable = await screen.findByTestId('entity-table');
@@ -868,9 +917,11 @@ describe('Test EntityTable Component', () => {
       } as Table;
 
       await act(async () => {
-        render(<SchemaTable />, {
-          wrapper: MemoryRouter,
-        });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(mockColumnsWithNested[1].children).toBeDefined();
@@ -907,9 +958,11 @@ describe('Test EntityTable Component', () => {
         EditAll: true,
       } as OperationPermission;
 
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       expect(
         await screen.findAllByTestId('edit-displayName-button')
@@ -931,9 +984,11 @@ describe('Test EntityTable Component', () => {
         EditDisplayName: false,
       };
 
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       await screen.findAllByTestId('column-name');
 
@@ -990,7 +1045,11 @@ describe('Test EntityTable Component', () => {
 
     it('does not fetch the column type when the user cannot view custom fields', async () => {
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       await screen.findAllByTestId('column-name');
@@ -999,21 +1058,33 @@ describe('Test EntityTable Component', () => {
       expect(screen.queryByText('Business Owner')).not.toBeInTheDocument();
     });
 
-    it('shows an error toast when the column type cannot be fetched', async () => {
+    it('shows an error toast and no property columns when the column type cannot be fetched', async () => {
       const error = new Error('type fetch failed');
       mockGenericContextProps.permissions = {
         ...DEFAULT_ENTITY_PERMISSION,
         ViewCustomFields: true,
       };
+      setSelectedTableColumns([
+        'description',
+        'columnCustomProperty.businessOwner',
+      ]);
       (getTypeByFQN as jest.Mock).mockRejectedValueOnce(error);
 
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
-      await screen.findAllByTestId('column-name');
+      expect(await screen.findAllByTestId('column-name')).toHaveLength(
+        columnsWithExtension.length
+      );
 
-      expect(showErrorToast).toHaveBeenCalledWith(error);
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+
+      expect(getTypeByFQN).toHaveBeenCalledWith('tableColumn');
       expect(screen.queryByText('Business Owner')).not.toBeInTheDocument();
     });
 
@@ -1024,7 +1095,11 @@ describe('Test EntityTable Component', () => {
       };
 
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       await screen.findAllByTestId('column-name');
@@ -1049,7 +1124,11 @@ describe('Test EntityTable Component', () => {
       ]);
 
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(await screen.findByText('Business Owner')).toBeInTheDocument();
@@ -1085,7 +1164,11 @@ describe('Test EntityTable Component', () => {
       });
 
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       const saveButtons = await screen.findAllByTestId(
@@ -1119,7 +1202,11 @@ describe('Test EntityTable Component', () => {
       });
 
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       const clearButtons = await screen.findAllByTestId(

@@ -380,7 +380,7 @@ export default defineConfig({
       // so the mid-run backend `authenticationConfiguration`
       // mutations this suite performs can't race feature specs.
       testMatch: ['**/Auth/**/*.spec.ts'],
-      // Login.spec.ts and LoginConfiguration.spec.ts read
+      // Login.spec.ts reads
       // `playwright/.auth/admin.json` (written by auth.setup.ts) via
       // test.use({storageState}), so the setup project must run
       // before this one. Per-provider SsoScenarios legs that mutate
@@ -494,7 +494,7 @@ export default defineConfig({
         ]
       : []),
     // Domain isolation E2E suite (issue #24180). Runs in the single-worker global-state lane
-    // because several specs toggle the global `enableAccessControl` search setting; each file
+    // because several specs toggle the global search enforcement in RBAC preferences; each file
     // restores it in afterAll, and serial execution (workers: 1) prevents cross-file races.
     {
       name: 'DomainIsolation',

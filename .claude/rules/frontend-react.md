@@ -48,8 +48,6 @@ file. Forms reference `openmetadata-ui/src/main/resources/ui/docs/formutils.md`.
   (`getField`/`FieldProp`/`FieldTypes`/`HookForm`/`FormFields`): `FieldProp[]` config + RHF state + a
   pure values→payload transform. Full reference:
   [`openmetadata-ui/src/main/resources/ui/docs/formutils.md`](../../openmetadata-ui/src/main/resources/ui/docs/formutils.md).
-  Do **not** use the legacy Ant Design `getField`/`generateFormFields` from `@utils/formUtils` for new
-  forms.
 
 ## Application config & service utilities
 

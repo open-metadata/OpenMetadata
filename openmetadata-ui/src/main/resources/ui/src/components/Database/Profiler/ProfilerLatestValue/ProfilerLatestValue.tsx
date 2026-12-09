@@ -18,7 +18,6 @@ import {
 } from '@openmetadata/ui-core-components/charts';
 import { isUndefined } from 'lodash';
 import { getStatisticsDisplayValue } from '../../../../utils/NumberUtils';
-import '../ProfilerDashboard/profiler-dashboard.less';
 import { ProfilerLatestValueProps } from '../ProfilerDashboard/profilerDashboard.interface';
 
 const ProfilerLatestValue = ({

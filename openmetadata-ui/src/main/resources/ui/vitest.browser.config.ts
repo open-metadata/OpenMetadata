@@ -103,7 +103,6 @@ export default defineConfig(async (env) => {
           'react',
           'react-dom',
           'react-dom/client',
-          'antd',
           'lodash-es',
         ],
       },
