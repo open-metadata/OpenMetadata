@@ -13,6 +13,8 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { EventSubscription } from '../../../generated/events/eventSubscription';
+import { serveAlerts } from '../fixtures/alerts';
 import { EMPTY_LIST, worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import { dataInsightsApp, serveApps } from './applications';
@@ -49,7 +51,7 @@ const ALERT = {
   ],
   owners: [],
   version: 0.1,
-};
+} as EventSubscription;
 
 // Forms whose unsaved state is computed from a baseline (schema defaults, the
 // loaded alert, the intake rows) must read clean until the user edits them.
@@ -94,33 +96,7 @@ describe(
     });
 
     test('an untouched alert edit form leaves without asking', async () => {
-      worker.use(
-        http.get('/api/v1/events/subscriptions/name/:name', () =>
-          HttpResponse.json(ALERT)
-        ),
-        // What the selected sources allow: the all-sources choice, no conditions.
-        http.post(
-          '/api/v1/events/subscriptions/capabilities',
-          async ({ request }) => {
-            const { sources } = (await request.json()) as { sources: string[] };
-
-            return HttpResponse.json({
-              alertType: 'Notification',
-              sources: [
-                {
-                  name: 'all',
-                  kind: 'all',
-                  canJoin: true,
-                  selected: sources.includes('all'),
-                },
-              ],
-              filters: [],
-              triggers: [],
-              recipientCategories: ['Admins', 'Owners', 'Followers', 'Users'],
-            });
-          }
-        )
-      );
+      serveAlerts([ALERT]);
       await renderSettings(`notification/alerts/edit/${ALERT_NAME}`);
 
       await expect

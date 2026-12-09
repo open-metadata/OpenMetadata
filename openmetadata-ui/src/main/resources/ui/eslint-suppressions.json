@@ -152,11 +152,6 @@
       "count": 5
     }
   },
-  "playwright/e2e/Features/Glossary/GlossaryStatusFilterNestedTerms.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/Glossary/GlossaryTermDetails.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -195,16 +190,6 @@
   "playwright/e2e/Features/OnlineUsers.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
-    }
-  },
-  "playwright/e2e/Features/Permissions/DataProductPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
-  "playwright/e2e/Features/Permissions/DomainPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
     }
   },
   "playwright/e2e/Features/Permissions/GlossaryPermissions.spec.ts": {
@@ -375,14 +360,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 2
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 7
-    }
-  },
   "playwright/e2e/Pages/DataProductAndSubdomains.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -416,22 +393,14 @@
       "count": 2
     }
   },
-  "playwright/e2e/Pages/ExplorePageRightPanel.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
-    }
-  },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 4
     }
   },
   "playwright/e2e/Pages/Glossary.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    },
     "om-playwright/no-positional-locator": {
-      "count": 4
+      "count": 3
     }
   },
   "playwright/e2e/Pages/GlossaryImportExport.spec.ts": {
@@ -604,11 +573,6 @@
       "count": 5
     }
   },
-  "playwright/utils/domain.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/utils/entity.ts": {
     "om-playwright/no-positional-locator": {
       "count": 12
@@ -631,7 +595,7 @@
   },
   "playwright/utils/glossary.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 8
+      "count": 7
     },
     "playwright/no-wait-for-selector": {
       "count": 1
