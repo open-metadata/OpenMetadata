@@ -88,6 +88,20 @@ export const createContract = async (contract: CreateDataContract) => {
   return response.data;
 };
 
+/**
+ * Create a data contract, or update the one with the same name on the same entity,
+ * in a single request. The server checks the contract before it writes anything, so
+ * a rejected request leaves an existing contract as it was.
+ */
+export const createOrUpdateContract = async (contract: CreateDataContract) => {
+  const response = await APIClient.put<
+    CreateDataContract,
+    AxiosResponse<DataContract>
+  >(BASE_URL, contract);
+
+  return response.data;
+};
+
 export const updateContract = async (id: string, data: Operation[]) => {
   const response = await APIClient.patch<
     Operation[],

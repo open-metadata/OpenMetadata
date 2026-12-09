@@ -50,13 +50,13 @@ import { DataContract } from '../../../generated/entity/data/dataContract';
 import { ContractValidation } from '../../../generated/entity/datacontract/contractValidation';
 import {
   createContract,
+  createOrUpdateContract,
   createOrUpdateContractFromODCSYaml,
-  deleteContractById,
   importContractFromODCSYaml,
   ODCSParseResult,
   parseODCSYaml,
   updateContract,
-  validateContractYaml,
+  validateContract,
   validateODCSYaml,
 } from '../../../rest/contractAPI';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -141,14 +141,34 @@ const normalizeTermsOfUseForPatch = (
   };
 };
 
-const applyReplaceImport = async (
-  existingContractId: string | undefined,
-  contractData: CreateDataContract
-): Promise<DataContract> => {
-  await deleteContractById(existingContractId ?? '');
+// An imported file may come from another asset, so it is pointed at the asset it
+// is imported into. Validation and import both use this request, so a file that
+// does not fit the asset is reported before Import, not after.
+const buildContractImportRequest = (
+  rawContent: Record<string, unknown>,
+  entityId: string,
+  entityType: string
+): CreateDataContract =>
+  ({
+    ...rawContent,
+    entity: {
+      id: entityId,
+      type: entityType,
+    },
+  } as CreateDataContract);
 
-  return createContract(contractData) as Promise<DataContract>;
-};
+// One upsert, not a delete followed by a create: the server checks the contract
+// before it writes anything, so a rejected import leaves the existing contract,
+// its test suite and its run history in place. Keeping the existing name keeps
+// the contract's fully qualified name, and with it the contract's id.
+const applyReplaceImport = async (
+  existingContract: DataContract,
+  contractData: CreateDataContract
+): Promise<DataContract> =>
+  createOrUpdateContract({
+    ...contractData,
+    name: existingContract.name,
+  });
 
 const applyMergeImport = async (
   existingContract: DataContract | undefined | null,
@@ -252,8 +272,13 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
             createTestCases
           );
         } else {
-          // OM format validation
-          validation = await validateContractYaml(yamlContent);
+          validation = await validateContract(
+            buildContractImportRequest(
+              parsedRawContent ?? {},
+              entityId,
+              entityType
+            )
+          );
         }
         if (isLatestRun) {
           setServerValidation(validation);
@@ -282,6 +307,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
     };
   }, [
     yamlContent,
+    parsedRawContent,
     isODCSFormat,
     entityId,
     entityType,
@@ -514,16 +540,14 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
         throw new Error('No content to import');
       }
 
-      const contractData = {
-        ...parsedRawContent,
-        entity: {
-          id: entityId,
-          type: entityType,
-        },
-      } as CreateDataContract;
+      const contractData = buildContractImportRequest(
+        parsedRawContent,
+        entityId,
+        entityType
+      );
 
-      if (hasExistingContract && importMode === 'replace') {
-        return applyReplaceImport(existingContract?.id, contractData);
+      if (existingContract && hasExistingContract && importMode === 'replace') {
+        return applyReplaceImport(existingContract, contractData);
       }
 
       if (hasExistingContract && importMode === 'merge') {

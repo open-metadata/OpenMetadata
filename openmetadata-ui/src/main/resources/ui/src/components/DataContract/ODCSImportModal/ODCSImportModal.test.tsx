@@ -24,12 +24,13 @@ import React from 'react';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import {
   createContract,
+  createOrUpdateContract,
   createOrUpdateContractFromODCSYaml,
   deleteContractById,
   importContractFromODCSYaml,
   parseODCSYaml,
   updateContract,
-  validateContractYaml,
+  validateContract,
   validateODCSYaml,
 } from '../../../rest/contractAPI';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -337,12 +338,13 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 
 jest.mock('../../../rest/contractAPI', () => ({
   createContract: jest.fn(),
+  createOrUpdateContract: jest.fn(),
   createOrUpdateContractFromODCSYaml: jest.fn(),
   deleteContractById: jest.fn(),
   importContractFromODCSYaml: jest.fn(),
   parseODCSYaml: jest.fn(),
   updateContract: jest.fn(),
-  validateContractYaml: jest.fn(),
+  validateContract: jest.fn(),
   validateODCSYaml: jest.fn(),
 }));
 
@@ -557,7 +559,7 @@ describe('ContractImportModal', () => {
         failedFields: [],
       },
     });
-    (validateContractYaml as jest.Mock).mockResolvedValue({
+    (validateContract as jest.Mock).mockResolvedValue({
       valid: true,
       schemaValidation: {
         passed: 1,
@@ -1676,6 +1678,42 @@ describe('ContractImportModal', () => {
   });
 
   describe('Import Flow', () => {
+    const uploadOpenMetadataFileForReplace = async (content: string) => {
+      render(
+        <ContractImportModal
+          visible
+          entityId="table-1"
+          entityType="table"
+          existingContract={mockExistingContract}
+          format="openmetadata"
+          onClose={mockOnClose}
+          onSuccess={mockOnSuccess}
+        />
+      );
+
+      const input = document.querySelector(
+        'input[type="file"]'
+      ) as HTMLInputElement;
+
+      await act(async () => {
+        fireEvent.change(input, {
+          target: {
+            files: [
+              new File([content], 'contract.yaml', {
+                type: 'application/x-yaml',
+              }),
+            ],
+          },
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('Contract Preview')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByDisplayValue('replace'));
+    };
+
     it('should call importContractFromODCSYaml for new contract', async () => {
       (importContractFromODCSYaml as jest.Mock).mockResolvedValue(
         mockImportedContract
@@ -2013,53 +2051,71 @@ describe('ContractImportModal', () => {
       });
     });
 
-    it('should handle OpenMetadata import with replace mode for existing contract', async () => {
-      (deleteContractById as jest.Mock).mockResolvedValue(undefined);
-      (createContract as jest.Mock).mockResolvedValue(mockImportedContract);
-
-      render(
-        <ContractImportModal
-          visible
-          entityId="table-1"
-          entityType="table"
-          existingContract={mockExistingContract}
-          format="openmetadata"
-          onClose={mockOnClose}
-          onSuccess={mockOnSuccess}
-        />
+    it('should replace an existing contract with one upsert that keeps its name', async () => {
+      (createOrUpdateContract as jest.Mock).mockResolvedValue(
+        mockImportedContract
       );
 
-      const file = new File([validOpenMetadataYaml], 'om-contract.yaml', {
-        type: 'application/x-yaml',
-      });
-
-      const input = document.querySelector(
-        'input[type="file"]'
-      ) as HTMLInputElement;
+      await uploadOpenMetadataFileForReplace(validOpenMetadataYaml);
 
       await act(async () => {
-        fireEvent.change(input, { target: { files: [file] } });
+        fireEvent.click(screen.getByRole('button', { name: 'Import' }));
       });
 
       await waitFor(() => {
-        expect(screen.getByText('Contract Preview')).toBeInTheDocument();
-      });
-
-      const replaceRadio = screen.getByDisplayValue('replace');
-      fireEvent.click(replaceRadio);
-
-      const importButton = screen.getByRole('button', { name: 'Import' });
-
-      await act(async () => {
-        fireEvent.click(importButton);
-      });
-
-      await waitFor(() => {
-        expect(deleteContractById).toHaveBeenCalledWith(
-          mockExistingContract.id
-        );
-        expect(createContract).toHaveBeenCalled();
         expect(mockOnSuccess).toHaveBeenCalledWith(mockImportedContract);
+      });
+
+      expect(createOrUpdateContract).toHaveBeenCalledTimes(1);
+      expect(createOrUpdateContract).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: mockExistingContract.name,
+          displayName: 'OM Contract',
+          entity: { id: 'table-1', type: 'table' },
+        })
+      );
+      expect(deleteContractById).not.toHaveBeenCalled();
+      expect(createContract).not.toHaveBeenCalled();
+    });
+
+    it('should leave the existing contract in place when a replace import is rejected', async () => {
+      const rejection = new AxiosError(
+        'Schema validation failed. The following fields specified in the data contract do not exist in the table: only_in_b'
+      );
+      (createOrUpdateContract as jest.Mock).mockRejectedValue(rejection);
+
+      await uploadOpenMetadataFileForReplace(validOpenMetadataYaml);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+      });
+
+      await waitFor(() => {
+        expect(showErrorToast).toHaveBeenCalledWith(rejection);
+      });
+
+      expect(deleteContractById).not.toHaveBeenCalled();
+      expect(mockOnSuccess).not.toHaveBeenCalled();
+    });
+
+    it('should validate the file against the asset it is imported into', async () => {
+      const yamlFromOtherTable = `name: repro_contract_from_b
+entity:
+  id: table-b
+  type: table
+schema:
+  - name: only_in_b
+    dataType: STRING`;
+
+      await uploadOpenMetadataFileForReplace(yamlFromOtherTable);
+
+      await waitFor(() => {
+        expect(validateContract).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'repro_contract_from_b',
+            entity: { id: 'table-1', type: 'table' },
+          })
+        );
       });
     });
 
