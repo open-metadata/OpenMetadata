@@ -41,10 +41,7 @@ import org.openmetadata.service.resources.bots.BotUserSeeder;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.RequestEntityCache;
 
-/**
- * Seeding a bot user on a restart. The seed carries no teams, and writing it as a whole user used to
- * remove the bot's team memberships, write a new version and reindex the bot on every start.
- */
+/** A restart keeps a seeded bot's teams and writes nothing when its seed is unchanged. */
 @ExtendWith(TestNamespaceExtension.class)
 public class BotUserSeederIT {
 

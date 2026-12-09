@@ -15,7 +15,7 @@
 Every start seeds the bot users from `json/data/botUser/*.json`. Seeding built a new `User` from
 the seed and wrote it with a PUT. A PUT replaces the whole user, and the seed carries no teams, so
 every start removed each bot's team memberships, wrote a new version and reindexed the bot and its
-teams. Personas, domains, profile and description were reset the same way.
+teams. Personas, profile and description were reset the same way.
 
 Skipping the write when "nothing changed" needs to know what the seed changes. A separate list of
 compared fields would have to track the fields the seed sets, and a field added to one but not the
@@ -39,8 +39,8 @@ Roles count as equal when they name the same roles by id.
 - A restart with an unchanged seed writes nothing: no version, change event or reindex.
 - A changed seed (a new role, a renamed bot) reaches existing installs on their next start without
   touching the bot's teams.
-- An admin's edits to fields the seed does not own (teams, description, personas, domains,
-  profile) survive restarts. Before this record a restart reset them.
+- An admin's edits to fields the seed does not own (teams, description, personas, profile)
+  survive restarts. Before this record a restart reset them.
 - A new seed-owned field is added to `applySeed` only. A field left out of it reaches neither new
   nor existing installs, so the omission shows on the first test of the seed.
 - Revisit if a seed must own a field whose stored form differs from what a read returns; the
