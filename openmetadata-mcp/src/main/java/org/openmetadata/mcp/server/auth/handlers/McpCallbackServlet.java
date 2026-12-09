@@ -249,110 +249,9 @@ public class McpCallbackServlet extends HttpServlet {
 
       if (isAnsweredOnAnotherHost(request, ssoHandler, pac4jState)) {
         relayToMcpHost(request, response);
-        return;
+      } else {
+        completeSsoCallback(request, response, ssoHandler, pendingRequest);
       }
-
-      HttpSession session = request.getSession(true);
-      String clientName = ssoHandler.getClient().getName();
-      LOG.debug("Restoring pac4j session attributes for client: {}", clientName);
-
-      OidcClient oidcClient = ssoHandler.getClient();
-      if (pendingRequest.pac4jState() != null) {
-        State stateObj = new State(pendingRequest.pac4jState());
-        session.setAttribute(oidcClient.getStateSessionAttributeName(), stateObj);
-        LOG.debug("Restored pac4j state for client {}", clientName);
-      }
-      if (pendingRequest.pac4jNonce() != null) {
-        session.setAttribute(
-            oidcClient.getNonceSessionAttributeName(), pendingRequest.pac4jNonce());
-        LOG.debug("Restored pac4j nonce for client {}", clientName);
-      }
-      if (pendingRequest.pac4jCodeVerifier() != null) {
-        CodeVerifier verifierObj = new CodeVerifier(pendingRequest.pac4jCodeVerifier());
-        session.setAttribute(oidcClient.getCodeVerifierSessionAttributeName(), verifierObj);
-        LOG.debug("Restored pac4j code verifier for client {}", clientName);
-      }
-
-      String ssoCallbackUrl = ssoHandler.getClient().getCallbackUrl();
-      session.setAttribute(AuthenticationCodeFlowHandler.SESSION_SSO_CALLBACK_URL, ssoCallbackUrl);
-      String baseUrl = UriUtils.withoutTrailingSlash(resolveBaseUrl());
-      session.setAttribute(
-          AuthenticationCodeFlowHandler.SESSION_REDIRECT_URI, baseUrl + MCP_CALLBACK_PATH);
-      LOG.debug("Set session SSO callback URL to: {}", ssoCallbackUrl);
-
-      BufferedServletResponseWrapper callbackResponse =
-          new BufferedServletResponseWrapper(response);
-      final JWTClaimsSet claimsSet =
-          ssoHandler.handleMcpCallback(
-              request,
-              callbackResponse,
-              token -> getIdTokenValidator(ssoHandler).validateAndDecode(token));
-
-      if (request.getAttribute(AuthenticationCodeFlowHandler.SIGN_IN_FAILURE_ATTRIBUTE)
-          == SignInFailure.ACCOUNT_NOT_ALLOWED) {
-        LOG.warn("MCP sign-in refused: the account may not use this server");
-        UserSSOOAuthProvider.writeAccessDenied(response, UserSSOOAuthProvider.ACCOUNT_NOT_ALLOWED);
-        return;
-      }
-
-      if (ssoHandler.isPublicMcpClient()
-          && request.getAttribute(AuthenticationCodeFlowHandler.SIGN_IN_FAILURE_ATTRIBUTE)
-              == SignInFailure.TOKEN_EXCHANGE_FAILED) {
-        response.sendError(
-            HttpServletResponse.SC_BAD_GATEWAY,
-            "The identity provider could not complete the server-side code exchange. "
-                + "Ask your administrator to check the public client registration for /mcp/callback.");
-        return;
-      }
-
-      if (callbackResponse.getStatusCode() >= HttpServletResponse.SC_BAD_REQUEST) {
-        String errorBody = callbackResponse.getCapturedBody();
-        LOG.error(
-            "SSO token exchange failed with HTTP {}: {}",
-            callbackResponse.getStatusCode(),
-            errorBody);
-        throw new IllegalStateException(
-            "SSO provider token exchange failed (HTTP "
-                + callbackResponse.getStatusCode()
-                + "): "
-                + errorBody);
-      }
-
-      if (claimsSet == null) {
-        throw new IllegalStateException("No verified MCP identity after SSO callback");
-      }
-
-      Map<String, Object> claims = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-      claims.putAll(claimsSet.getClaims());
-
-      ResolvedOidcIdentity identity = ssoHandler.resolveOidcIdentity(claims);
-      String email = identity.email();
-      // As in the web login and the SAML bridge: with emailClaim set, the account that owns the
-      // email is the user, not whichever account is named like the email's local part.
-      String userName =
-          identity.emailFirstFlow() ? UserUtil.resolveUserNameForEmail(email) : identity.userName();
-
-      if (userName == null || userName.trim().isEmpty()) {
-        LOG.error(
-            "Could not extract username from SSO claims. Available claims: {}", claims.keySet());
-        throw new IllegalStateException(
-            "SSO provider did not provide required user information (username). "
-                + "Please contact your administrator.");
-      }
-
-      LOG.debug("Extracted user identity from SSO callback");
-
-      processBufferedCallbackResponse(
-          response,
-          wrappedResponse ->
-              userSSOProvider.handleSSOCallbackWithDbState(
-                  request,
-                  wrappedResponse,
-                  userName,
-                  email,
-                  "mcp:" + pendingRequest.authRequestId()));
-
-      LOG.info("MCP OAuth SSO callback completed successfully");
 
     } catch (Exception e) {
       LOG.error("SSO callback handling failed", e);
@@ -371,6 +270,113 @@ public class McpCallbackServlet extends HttpServlet {
         }
       }
     }
+  }
+
+  private void completeSsoCallback(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      AuthenticationCodeFlowHandler ssoHandler,
+      McpPendingAuthRequest pendingRequest)
+      throws Exception {
+    HttpSession session = request.getSession(true);
+    String clientName = ssoHandler.getClient().getName();
+    LOG.debug("Restoring pac4j session attributes for client: {}", clientName);
+
+    OidcClient oidcClient = ssoHandler.getClient();
+    if (pendingRequest.pac4jState() != null) {
+      State stateObj = new State(pendingRequest.pac4jState());
+      session.setAttribute(oidcClient.getStateSessionAttributeName(), stateObj);
+      LOG.debug("Restored pac4j state for client {}", clientName);
+    }
+    if (pendingRequest.pac4jNonce() != null) {
+      session.setAttribute(oidcClient.getNonceSessionAttributeName(), pendingRequest.pac4jNonce());
+      LOG.debug("Restored pac4j nonce for client {}", clientName);
+    }
+    if (pendingRequest.pac4jCodeVerifier() != null) {
+      CodeVerifier verifierObj = new CodeVerifier(pendingRequest.pac4jCodeVerifier());
+      session.setAttribute(oidcClient.getCodeVerifierSessionAttributeName(), verifierObj);
+      LOG.debug("Restored pac4j code verifier for client {}", clientName);
+    }
+
+    String ssoCallbackUrl = ssoHandler.getClient().getCallbackUrl();
+    session.setAttribute(AuthenticationCodeFlowHandler.SESSION_SSO_CALLBACK_URL, ssoCallbackUrl);
+    String baseUrl = UriUtils.withoutTrailingSlash(resolveBaseUrl());
+    session.setAttribute(
+        AuthenticationCodeFlowHandler.SESSION_REDIRECT_URI, baseUrl + MCP_CALLBACK_PATH);
+    LOG.debug("Set session SSO callback URL to: {}", ssoCallbackUrl);
+
+    BufferedServletResponseWrapper callbackResponse = new BufferedServletResponseWrapper(response);
+    final JWTClaimsSet claimsSet =
+        ssoHandler.handleMcpCallback(
+            request,
+            callbackResponse,
+            token -> getIdTokenValidator(ssoHandler).validateAndDecode(token));
+
+    if (request.getAttribute(AuthenticationCodeFlowHandler.SIGN_IN_FAILURE_ATTRIBUTE)
+        == SignInFailure.ACCOUNT_NOT_ALLOWED) {
+      LOG.warn("MCP sign-in refused: the account may not use this server");
+      UserSSOOAuthProvider.writeAccessDenied(response, UserSSOOAuthProvider.ACCOUNT_NOT_ALLOWED);
+      return;
+    }
+
+    if (ssoHandler.isPublicMcpClient()
+        && request.getAttribute(AuthenticationCodeFlowHandler.SIGN_IN_FAILURE_ATTRIBUTE)
+            == SignInFailure.TOKEN_EXCHANGE_FAILED) {
+      response.sendError(
+          HttpServletResponse.SC_BAD_GATEWAY,
+          "The identity provider could not complete the server-side code exchange. "
+              + "Ask your administrator to check the public client registration for /mcp/callback.");
+      return;
+    }
+
+    if (callbackResponse.getStatusCode() >= HttpServletResponse.SC_BAD_REQUEST) {
+      String errorBody = callbackResponse.getCapturedBody();
+      LOG.error(
+          "SSO token exchange failed with HTTP {}: {}",
+          callbackResponse.getStatusCode(),
+          errorBody);
+      throw new IllegalStateException(
+          "SSO provider token exchange failed (HTTP "
+              + callbackResponse.getStatusCode()
+              + "): "
+              + errorBody);
+    }
+
+    if (claimsSet == null) {
+      throw new IllegalStateException("No verified MCP identity after SSO callback");
+    }
+
+    Map<String, Object> claims = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    claims.putAll(claimsSet.getClaims());
+
+    ResolvedOidcIdentity identity = ssoHandler.resolveOidcIdentity(claims);
+    String email = identity.email();
+    // As in the web login and the SAML bridge: with emailClaim set, the account that owns the
+    // email is the user, not whichever account is named like the email's local part.
+    String userName =
+        identity.emailFirstFlow() ? UserUtil.resolveUserNameForEmail(email) : identity.userName();
+
+    if (userName == null || userName.trim().isEmpty()) {
+      LOG.error(
+          "Could not extract username from SSO claims. Available claims: {}", claims.keySet());
+      throw new IllegalStateException(
+          "SSO provider did not provide required user information (username). "
+              + "Please contact your administrator.");
+    }
+
+    LOG.debug("Extracted user identity from SSO callback");
+
+    processBufferedCallbackResponse(
+        response,
+        wrappedResponse ->
+            userSSOProvider.handleSSOCallbackWithDbState(
+                request,
+                wrappedResponse,
+                userName,
+                email,
+                "mcp:" + pendingRequest.authRequestId()));
+
+    LOG.info("MCP OAuth SSO callback completed successfully");
   }
 
   private void processBufferedCallbackResponse(
