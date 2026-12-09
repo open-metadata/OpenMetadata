@@ -18,7 +18,7 @@ import math
 import traceback
 from collections.abc import Callable
 from copy import deepcopy
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, cast
 
 import msal
@@ -90,8 +90,11 @@ HTTP_TOO_MANY_REQUESTS = 429
 PUBLIC_POWERBI_API_URL = "https://api.powerbi.com"
 FABRIC_API_URL = "https://api.fabric.microsoft.com"
 HTTP_ACCEPTED = 202
-FABRIC_OPERATION_MAX_POLLS = 30
+# ADR:2026-12-09-powerbi-fabric-dataflow-definition-waits-at-most-120s
+FABRIC_OPERATION_TIMEOUT_SECONDS = 120
 FABRIC_OPERATION_DEFAULT_WAIT_SECONDS = 2
+FABRIC_MAX_RETRIES = 3
+FABRIC_RETRY_WAIT_SECONDS = 10
 
 
 class PowerBiApiError(Exception):
@@ -141,8 +144,8 @@ class PowerBiApiClient:
                 auth_token=self.get_auth_token,
                 auth_header="Authorization",
                 retry_codes=[429],
-                retry=5,
-                retry_wait=30,
+                retry=FABRIC_MAX_RETRIES,
+                retry_wait=FABRIC_RETRY_WAIT_SECONDS,
             ),
             source_name="powerbi",
         )
@@ -808,15 +811,20 @@ class PowerBiApiClient:
         """
         operation_id = response.headers["x-ms-operation-id"]
         wait = int(response.headers.get("Retry-After") or FABRIC_OPERATION_DEFAULT_WAIT_SECONDS)
-        for _ in range(FABRIC_OPERATION_MAX_POLLS):
-            sleep(wait)
+        deadline = monotonic() + FABRIC_OPERATION_TIMEOUT_SECONDS
+        status = "NotStarted"
+        while status in ("NotStarted", "Running"):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Fabric operation {operation_id} did not finish within {FABRIC_OPERATION_TIMEOUT_SECONDS}s"
+                )
+            sleep(min(wait, remaining))
             operation = self.fabric_client.get(f"/operations/{operation_id}")
             status = operation.get("status") if isinstance(operation, dict) else None
-            if status == "Succeeded":
-                return cast("dict", self.fabric_client.get(f"/operations/{operation_id}/result"))
-            if status not in ("NotStarted", "Running"):
-                raise RuntimeError(f"Fabric operation {operation_id} ended with status {status}")
-        raise TimeoutError(f"Fabric operation {operation_id} did not finish in time")
+        if status != "Succeeded":
+            raise RuntimeError(f"Fabric operation {operation_id} ended with status {status}")
+        return cast("dict", self.fabric_client.get(f"/operations/{operation_id}/result"))
 
 
 def dataflow_definition_to_export(payload: dict) -> DataflowExportResponse:
