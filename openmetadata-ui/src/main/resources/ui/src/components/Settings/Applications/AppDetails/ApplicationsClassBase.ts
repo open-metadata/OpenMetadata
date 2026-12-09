@@ -81,6 +81,11 @@ import {
   appScreenshotUrls,
 } from './ApplicationsClassBase.assets';
 
+// The lookup keys are built from the app name in the URL. A Map lookup only
+// returns loaders the glob produced, never an inherited object property.
+const schemaLoaderByPath = new Map(Object.entries(applicationSchemaLoaders));
+const logoLoaderByPath = new Map(Object.entries(appLogoLoaders));
+
 const ApplicationConfiguration =
   withSuspenseFallback<ApplicationConfigurationProps>(
     lazy(() => import('../ApplicationConfiguration/ApplicationConfiguration'))
@@ -194,13 +199,7 @@ const withSearchEntityTypes = async (
 class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
-    // `fqn` comes from the URL: only call a loader the glob actually produced.
-    const loader = Object.prototype.hasOwnProperty.call(
-      applicationSchemaLoaders,
-      key
-    )
-      ? applicationSchemaLoaders[key]
-      : undefined;
+    const loader = schemaLoaderByPath.get(key);
     if (!loader) {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
@@ -233,9 +232,7 @@ class ApplicationsClassBase {
   }
   public async importAppLogo(appName: string) {
     const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = Object.prototype.hasOwnProperty.call(appLogoLoaders, key)
-      ? appLogoLoaders[key]
-      : undefined;
+    const loader = logoLoaderByPath.get(key);
     if (!loader) {
       return { ReactComponent: LayoutGrid01 };
     }
