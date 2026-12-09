@@ -595,6 +595,33 @@ class StorageUnitTest(TestCase):
 
         self.assertListEqual(sorted(containers), ["dim_branch/2026", "dim_store/2026", "lake"])
 
+    def _ingest_year_foldered_bucket(self, **flags):
+        return self._ingest_bucket(
+            [
+                "dim_branch/2026/dim_branch_20260206.json.gz",
+                "dim_branch/2025/dim_branch_20251206.json.gz",
+                "fact_sales/2026/01/15/fact_sales_20260115.json.gz",
+                "dim_store/dim_store_20260206.json.gz",
+            ],
+            default_manifest={"entries": [{"containerName": "lake", "dataPath": "*/**/*.json.gz", **flags}]},
+        )
+
+    def test_get_containers_groups_year_folders_with_partition_folder_pattern(self):
+        containers = self._ingest_year_foldered_bucket(partitionFolderPattern=r"(19|20)\d{2}")
+
+        self.assertListEqual(sorted(containers), ["dim_branch", "dim_store", "fact_sales", "lake"])
+        self.assertTrue(containers["dim_branch"].data_model.isPartitioned)
+        self.assertTrue(containers["fact_sales"].data_model.isPartitioned)
+        self.assertFalse(containers["dim_store"].data_model.isPartitioned)
+
+    def test_auto_partition_detection_alone_keeps_year_folder_containers(self):
+        # Pipelines shipped with autoPartitionDetection must keep their container FQNs
+        containers = self._ingest_year_foldered_bucket(autoPartitionDetection=True)
+
+        self.assertListEqual(
+            sorted(containers), ["dim_branch/2025", "dim_branch/2026", "dim_store", "fact_sales/2026/01/15", "lake"]
+        )
+
     def test_get_containers_prefers_bucket_manifest_over_default(self):
         containers = self._ingest_bucket(
             ["transactions/t.csv", "dim_branch/2026/d.json.gz"],

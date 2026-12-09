@@ -25,6 +25,7 @@ import {
   Atom01,
   AuditReport,
   AutomatorBot,
+  BookOpen01,
   Bot,
   Classification,
   ClipboardMinus,
@@ -33,6 +34,7 @@ import {
   Container,
   ContextCenter,
   CpuChip01,
+  Cube01,
   Dashboard,
   DashboardDataModel,
   DashboardService,
@@ -53,6 +55,7 @@ import {
   Glossary,
   GlossaryTerm,
   Governance,
+  IncidentManager,
   IngestionPipeline,
   Kpi,
   LineChartUp01,
@@ -62,6 +65,7 @@ import {
   Marketplace,
   McpService,
   Memories,
+  MessageChatSquare,
   MessagingService,
   MetadataService,
   Metric,
@@ -75,6 +79,7 @@ import {
   Report,
   Role,
   Scales02,
+  Schema,
   SearchService,
   SecurityService,
   Server04,
@@ -101,6 +106,7 @@ import i18n from '../utils/i18next/LocalUtil';
 
 const BG_TEAL_50_DARK_BG_TEAL_950 = 'tw:bg-teal-50 tw:dark:bg-teal-950';
 const BG_UTILITY_BLUE_50 = 'tw:bg-utility-blue-50';
+const BG_UTILITY_ERROR_50 = 'tw:bg-utility-error-50';
 const BG_UTILITY_FUCHSIA_50 = 'tw:bg-utility-fuchsia-50';
 const BG_UTILITY_GRAY_50 = 'tw:bg-utility-gray-50';
 const BG_UTILITY_GRAY_BLUE_50 = 'tw:bg-utility-gray-blue-50';
@@ -113,6 +119,7 @@ const BG_UTILITY_WARNING_50 = 'tw:bg-utility-warning-50';
 const BORDER_TEAL_300_DARK_BORDER_TEAL_700 =
   'tw:border-teal-300 tw:dark:border-teal-700';
 const BORDER_UTILITY_BLUE_200 = 'tw:border-utility-blue-200';
+const BORDER_UTILITY_ERROR_200 = 'tw:border-utility-error-200';
 const BORDER_UTILITY_FUCHSIA_200 = 'tw:border-utility-fuchsia-200';
 const BORDER_UTILITY_GRAY_200 = 'tw:border-utility-gray-200';
 const BORDER_UTILITY_GRAY_BLUE_200 = 'tw:border-utility-gray-blue-200';
@@ -126,6 +133,7 @@ const BORDER_UTILITY_WARNING_300 = 'tw:border-utility-warning-300';
 const TEXT_TEAL_600_DARK_TEXT_TEAL_400 =
   'tw:text-teal-600 tw:dark:text-teal-400';
 const TEXT_UTILITY_BLUE_700 = 'tw:text-utility-blue-700';
+const TEXT_UTILITY_ERROR_600 = 'tw:text-utility-error-600';
 const TEXT_UTILITY_FUCHSIA_600 = 'tw:text-utility-fuchsia-600';
 const TEXT_UTILITY_GRAY_600 = 'tw:text-utility-gray-600';
 const TEXT_UTILITY_GRAY_BLUE_500 = 'tw:text-utility-gray-blue-500';
@@ -366,6 +374,12 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_BLUE_200,
     icon: Column,
   },
+  [EntityType.TOPIC_FIELD]: {
+    iconClass: TEXT_UTILITY_BLUE_700,
+    bgClass: BG_UTILITY_BLUE_50,
+    borderClass: BORDER_UTILITY_BLUE_200,
+    icon: Schema,
+  },
   [EntityType.PIPELINE]: {
     iconClass: TEXT_UTILITY_SUCCESS_600,
     bgClass: BG_UTILITY_SUCCESS_50,
@@ -407,6 +421,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_GRAY_BLUE_50,
     borderClass: BORDER_UTILITY_GRAY_BLUE_200,
     icon: GlossaryTerm,
+  },
+  [EntityType.ONTOLOGY_CONCEPT]: {
+    iconClass: TEXT_UTILITY_GRAY_BLUE_500,
+    bgClass: BG_UTILITY_GRAY_BLUE_50,
+    borderClass: BORDER_UTILITY_GRAY_BLUE_200,
+    icon: Cube01,
   },
   [EntityType.STORAGE_SERVICE]: {
     iconClass: TEXT_UTILITY_WARNING_600,
@@ -637,9 +657,9 @@ export const ENTITY_ICON_MAPPER: Record<
     icon: TestCase,
   },
   folder: {
-    iconClass: 'tw:text-utility-error-600',
+    iconClass: TEXT_UTILITY_ERROR_600,
     bgClass: 'tw:bg-error-primary',
-    borderClass: 'tw:border-utility-error-200',
+    borderClass: BORDER_UTILITY_ERROR_200,
     icon: Documents,
   },
   contextPlugin: {
@@ -726,6 +746,30 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_ORANGE_200,
     icon: AuditReport,
   },
+  [EntityType.PROMPT_TEMPLATE]: {
+    iconClass: TEXT_UTILITY_FUCHSIA_600,
+    bgClass: BG_UTILITY_FUCHSIA_50,
+    borderClass: BORDER_UTILITY_FUCHSIA_200,
+    icon: MessageChatSquare,
+  },
+  [EntityType.LEARNING_RESOURCE]: {
+    iconClass: TEXT_UTILITY_PINK_600,
+    bgClass: BG_UTILITY_PINK_50,
+    borderClass: BORDER_UTILITY_PINK_200,
+    icon: BookOpen01,
+  },
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]: {
+    iconClass: TEXT_UTILITY_INDIGO_600,
+    bgClass: BG_UTILITY_INDIGO_50,
+    borderClass: BORDER_UTILITY_INDIGO_200,
+    icon: LineChartUp01,
+  },
+  [EntityType.INCIDENT]: {
+    iconClass: TEXT_UTILITY_ERROR_600,
+    bgClass: BG_UTILITY_ERROR_50,
+    borderClass: BORDER_UTILITY_ERROR_200,
+    icon: IncidentManager,
+  },
   testDefinition: {
     iconClass: TEXT_TEAL_600_DARK_TEXT_TEAL_400,
     bgClass: BG_TEAL_50_DARK_BG_TEAL_950,
@@ -781,9 +825,9 @@ export const ENTITY_ICON_MAPPER: Record<
     icon: User01,
   },
   [EntityType.ALERT]: {
-    iconClass: 'tw:text-utility-error-600',
-    bgClass: 'tw:bg-utility-error-50',
-    borderClass: 'tw:border-utility-error-200',
+    iconClass: TEXT_UTILITY_ERROR_600,
+    bgClass: BG_UTILITY_ERROR_50,
+    borderClass: BORDER_UTILITY_ERROR_200,
     icon: Alert,
   },
   [EntityType.KPI]: {

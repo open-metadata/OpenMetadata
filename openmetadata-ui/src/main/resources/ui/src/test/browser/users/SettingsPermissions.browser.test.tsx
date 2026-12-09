@@ -131,7 +131,7 @@ describe('Settings › menu by role', suiteTimeout(150_000), () => {
     ['a data consumer', DATA_CONSUMER, false],
     ['a data steward', DATA_STEWARD, false],
   ])(
-    '%s sees Custom Properties and Bots only with the rights to manage them',
+    '%s sees Custom Properties, Bots and Preferences only with the rights to manage them',
     async (_, persona, visible) => {
       serveSettingsPages(persona);
       await renderApp('/settings', persona.user);
@@ -142,7 +142,7 @@ describe('Settings › menu by role', suiteTimeout(150_000), () => {
 
       await networkIdle();
 
-      for (const category of ['customProperties', 'bots']) {
+      for (const category of ['customProperties', 'bots', 'preferences']) {
         expect(Boolean(page.getByTestId(category).query())).toBe(visible);
       }
     }

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -27,6 +28,10 @@ import {
 import { settingClick } from '../../utils/sidebar';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
+
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/settings/ApplicationsSettingsModal.browser.test.tsx'
+);
 
 test.describe.serial('Data Insight Report Application', () => {
   test.beforeAll(
@@ -58,7 +63,7 @@ test.describe.serial('Data Insight Report Application', () => {
     await appsResponse;
   });
 
-  test('Install application', async ({ page }) => {
+  test('Install application', MIGRATED, async ({ page }) => {
     await page.click('[data-testid="add-application"]');
 
     await page.click(
@@ -79,7 +84,7 @@ test.describe.serial('Data Insight Report Application', () => {
     ).toBeVisible();
   });
 
-  test('Edit application', async ({ page }) => {
+  test('Edit application', MIGRATED, async ({ page }) => {
     await page.click(
       '[data-testid="data-insights-report-application-card"] [data-testid="config-btn"]'
     );

@@ -172,8 +172,9 @@ export interface JoinColumnPair {
 }
 
 /**
- * Whether a person has confirmed a join. An `inferred` join is a proposal, for example one
- * read from a declared foreign key.
+ * Whether a join is confirmed. A join is `confirmed` when a person confirmed it through the
+ * bindings API, or when a change set wrote it and the bound table declares that foreign
+ * key. An `inferred` join is a proposal.
  */
 export enum JoinStatus {
     Confirmed = "confirmed",

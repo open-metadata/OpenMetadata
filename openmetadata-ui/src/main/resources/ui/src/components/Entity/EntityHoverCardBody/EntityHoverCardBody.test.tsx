@@ -15,6 +15,7 @@ import { render, screen } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
+import applicationsClassBase from '../../Settings/Applications/AppDetails/ApplicationsClassBase';
 import { EntityHoverCardBody } from './EntityHoverCardBody';
 
 const VIEW: HoverCardView = {
@@ -126,5 +127,26 @@ describe('EntityHoverCardBody', () => {
     renderBody({ view: { ...VIEW, entityType: 'unknownType' } });
 
     expect(screen.queryByTestId('context-card-icon-tile')).toBeNull();
+  });
+
+  it("draws an app's own icon in the tile, as its settings page does", () => {
+    const getAppIcon = jest
+      .spyOn(applicationsClassBase, 'getAppIcon')
+      .mockReturnValue(() => <svg data-testid="data-insights-icon" />);
+
+    renderBody({
+      view: {
+        ...VIEW,
+        entityType: EntityType.APPLICATION,
+        appName: 'DataInsightsApplication',
+      },
+    });
+
+    expect(getAppIcon).toHaveBeenCalledWith('DataInsightsApplication');
+    expect(screen.getByTestId('context-card-icon-tile')).toContainElement(
+      screen.getByTestId('data-insights-icon')
+    );
+
+    getAppIcon.mockRestore();
   });
 });

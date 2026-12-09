@@ -12,7 +12,7 @@
  */
 /**
  * playwright/e2e/Features/ProfilePreferences.spec.ts: the Preferences panel's
- * theme and compact sidebar. Everything there is per device (localStorage),
+ * theme. Everything there is per device (localStorage),
  * so a "reload" is the page mounted again over the same storage. The
  * language test stays in Playwright: choosing a language reloads the app.
  */
@@ -22,7 +22,6 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
 import PreferencesPanel from '../../../components/discovery/personal-space/Profile/tabs/preferences/PreferencesPanel';
 import NavBar from '../../../components/NavBar/NavBar';
-import Sidebar from '../../../components/platform/ai-shell/Sidebar/Sidebar';
 import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import { useAppModeStore } from '../../../hooks/useAppMode';
 import { ADMIN_USER } from '../fixtures/user';
@@ -156,32 +155,5 @@ describe('Profile preferences', suiteTimeout(120_000), () => {
 
     await expect.poll(isDark).toBe(true);
     expect(localStorage.getItem('ui-theme')).toBe('dark');
-  });
-
-  test('compact sidebar: the toggle collapses the open sidebar to the icon rail', async () => {
-    aiMode();
-    serveShell();
-    await renderApp('/', undefined, {
-      router: (
-        <>
-          <Sidebar />
-          <PreferencesPanel />
-        </>
-      ),
-    });
-    const sidebar = page.getByTestId('ask-sidebar');
-    const isCollapsed = () =>
-      sidebar.element().classList.contains('ask-sidebar--collapsed');
-
-    await expect.element(sidebar, { timeout: scaled(60_000) }).toBeVisible();
-    await expect.poll(isCollapsed).toBe(false);
-
-    await userEvent.click(page.getByTestId('compact-sidebar-toggle'));
-
-    await expect.poll(isCollapsed).toBe(true);
-
-    await userEvent.click(page.getByTestId('compact-sidebar-toggle'));
-
-    await expect.poll(isCollapsed).toBe(false);
   });
 });

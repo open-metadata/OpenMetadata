@@ -16,6 +16,13 @@ entity instance:
 If live and reindex paths diverge for any of the four facets, the second
 pass fails and the offending facet is named in the assertion message.
 
+The doc shape of both passes is now asserted per entity type by the Java IT
+`SearchFacetSeparationIT` (`liveIndexKeepsFacetsSeparate`,
+`reindexEntitiesKeepsFacetsSeparate`), so these tests are tagged
+`@migrated-java-it`. Only Table (`ExploreFilterSeparation.spec.ts`, with
+`keepLive: true`) keeps its live pass untagged, as the one end-to-end check
+through Explore.
+
 ## Adding a new entity
 
 ```ts

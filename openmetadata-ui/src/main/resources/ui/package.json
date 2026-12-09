@@ -293,7 +293,7 @@
     "knip": "^6.51.1",
     "less": "4.9.1",
     "license-check-and-add": "^4.0.5",
-    "msw": "2.15.0",
+    "msw": "3.0.8",
     "organize-imports-cli": "^0.10.0",
     "pinst": "^3.0.0",
     "postcss": "8.5.34",

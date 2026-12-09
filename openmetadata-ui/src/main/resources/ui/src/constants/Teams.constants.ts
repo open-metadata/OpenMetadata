@@ -24,6 +24,9 @@ export const TABLE_CONSTANTS = {
   },
 };
 
+// Microsoft Teams brand purple for the monochrome core AppMicrosoftTeams glyph.
+export const MS_TEAMS_ICON_CLASS = 'tw:text-utility-indigo-600';
+
 export enum SUBSCRIPTION_WEBHOOK {
   MS_TEAMS = 'msTeams',
   SLACK = 'slack',

@@ -43,7 +43,7 @@ PROJECT_LANES = {
     "DataAssetRulesDisabled": "data-asset-rules",
     # DomainIsolation and search-nightly share the single-worker global-state
     # runner: each is a few minutes of tests behind ~3 minutes of environment
-    # setup. DomainIsolation toggles enableAccessControl inside each file's own
+    # setup. DomainIsolation toggles search enforcement inside each file's own
     # beforeAll/afterAll, and SearchSettings restores defaults in its afterAll,
     # so with one worker no setting leaks across files.
     "DomainIsolation": "global-state",

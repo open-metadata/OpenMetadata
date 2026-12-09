@@ -36,7 +36,7 @@ def search_backend(request):
     image = (
         "docker.elastic.co/elasticsearch/elasticsearch:9.3.0"
         if engine == "elasticsearch"
-        else "opensearchproject/opensearch:3.4.0"
+        else "opensearchproject/opensearch:3.10.1"
     )
     container = DockerContainer(image).with_env("discovery.type", "single-node")
     container.with_env("ES_JAVA_OPTS" if engine == "elasticsearch" else "OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")

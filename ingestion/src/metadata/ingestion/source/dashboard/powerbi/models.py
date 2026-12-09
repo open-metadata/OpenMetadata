@@ -158,6 +158,7 @@ class PowerBITableSource(BaseModel):
     """
 
     expression: str | list[str] | None = None
+    schemaName: str | None = None  # noqa: N815
 
     @field_validator("expression", mode="before")
     @classmethod
