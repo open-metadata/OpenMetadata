@@ -1,7 +1,7 @@
 # An approval task's threshold never exceeds the users able to vote on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-12-09 (open tasks re-capped when derived assignees change)
 - **Deciders:** Harshit Shah
 - **Guard:** `CreateTaskTest#approvalThresholdNeverExceedsTheUsersAbleToVote`, `CreateTaskTest#changeRequestPolicyNeverRequiresMoreApprovalsThanTheUsersAbleToVote`, `CreateTaskTest#rejectionThresholdNeverExceedsTheUsersAbleToVote`
 - **Related:** LHV support ticket 22036; amends ADR:2026-10-14-ontology-reviews-bind-workflow-tasks-to-revisions (v14: the `allAssignees` threshold is capped at the user entry count)
@@ -32,3 +32,10 @@ when the requester is one of the two eligible approvers. A workflow that needs t
 approvals in that case must name enough approvers, for example a team or a third reviewer, or use
 the admin fallback. The cap applies when the task is created; tasks already open keep the
 threshold they started with.
+
+## Amendment — 2026-12-09: open tasks whose assignees are derived again
+
+When an open approval task's assignees are derived again because the entity's owners or reviewers
+changed (ADR:2026-12-09-derived-task-assignees-follow-the-entity), its thresholds are capped by the
+same rule, counting the users now asked plus those who already voted that way. A refresh only
+lowers a threshold, never raises it back toward the node's configured value.

@@ -610,8 +610,7 @@ public class TaskRepository extends EntityRepository<Task> {
     try {
       List<EntityReference> owners = Entity.getOwners(about);
       if (!nullOrEmpty(owners)) {
-        List<EntityReference> expandedAssignees =
-            withoutCreator(expandTeamsToUsers(owners), task.getCreatedBy());
+        List<EntityReference> expandedAssignees = ownerAssignees(owners, task.getCreatedBy());
         task.setAssignees(expandedAssignees);
         LOG.debug(
             "Task {} defaulting assignees to entity owners: {}",
@@ -625,6 +624,15 @@ public class TaskRepository extends EntityRepository<Task> {
           about.getId(),
           e.getMessage());
     }
+  }
+
+  /**
+   * The assignees a task gets from owners when it is created without any: the owners with teams
+   * expanded to their members, without the task's creator.
+   */
+  public List<EntityReference> ownerAssignees(
+      List<EntityReference> owners, EntityReference creator) {
+    return withoutCreator(expandTeamsToUsers(owners), creator);
   }
 
   private static List<EntityReference> withoutCreator(
@@ -2008,6 +2016,36 @@ public class TaskRepository extends EntityRepository<Task> {
         .stream()
         .map(json -> hydrateStoredTask(JsonUtils.readValue(json, Task.class)))
         .toList();
+  }
+
+  /**
+   * One page, in id order after {@code afterId}, of the open tasks about the entity or anything
+   * under it by FQN, as stored: relationship fields such as the assignees are not read.
+   */
+  public List<Task> listOpenTasksUnder(String entityFqn, String afterId, int limit) {
+    return daoCollection
+        .taskDAO()
+        .listUnderAboutByStatuses(entityFqn, NON_TERMINAL_TASK_STATUS_VALUES, afterId, limit)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, Task.class))
+        .toList();
+  }
+
+  /**
+   * Stores assignees a refresh derived again from the entity, as the governance bot, and records
+   * the change so the new assignees are notified. Call under the task's row lock.
+   */
+  public Task writeDerivedAssignees(Task original, Task updated) {
+    PutResponse<Task> response =
+        update(
+            null,
+            original,
+            updated,
+            WorkflowEventConsumer.GOVERNANCE_BOT,
+            null,
+            Set.of(FIELD_ASSIGNEES));
+    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+    return response.getEntity();
   }
 
   public Task hydrateStoredTask(Task task) {

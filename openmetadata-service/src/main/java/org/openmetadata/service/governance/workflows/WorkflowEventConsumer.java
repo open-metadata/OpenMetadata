@@ -43,6 +43,8 @@ import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.tasks.AssigneeSourceChange;
+import org.openmetadata.service.tasks.DerivedAssigneeRefresh;
 import org.openmetadata.service.util.Registry;
 
 @Slf4j
@@ -150,6 +152,8 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
     }
 
     Author author = authorOf(event);
+    refreshDerivedAssignees(event, author);
+
     if (author == Author.OTHER_BOT) {
       LOG.debug(
           "Skipping bot change by {} for entity {} of type: {}",
@@ -193,6 +197,34 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
               subscriptionDestination.getType(), exc.getMessage()),
           Pair.of(subscriptionDestination.getId(), event));
     }
+  }
+
+  /**
+   * An entity's owners or reviewers changed, by anyone, a bot included: the open tasks whose
+   * assignees were derived from it or from what it passes down are derived again. A failure is
+   * logged and never holds back the workflows this event starts.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  private static void refreshDerivedAssignees(ChangeEvent event, Author author) {
+    AssigneeSourceChange.of(
+            event,
+            new AssigneeSourceChange.Author(
+                author != Author.OTHER_BOT,
+                author == Author.TRIGGERING_BOT ? event.getUserName() : null))
+        .ifPresent(
+            change -> {
+              try {
+                DerivedAssigneeRefresh.refreshAfter(change);
+              } catch (RuntimeException e) {
+                // Isolation boundary: the refresh only re-derives assignees; whatever it fails on
+                // must not fail the event, which would hold back every workflow trigger behind it.
+                LOG.error(
+                    "Could not refresh the task assignees derived from {} {}",
+                    event.getEntityType(),
+                    event.getEntityFullyQualifiedName(),
+                    e);
+              }
+            });
   }
 
   /** Who made a change, as far as deciding which workflows it reaches. */
