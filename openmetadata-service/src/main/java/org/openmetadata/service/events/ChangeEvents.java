@@ -54,6 +54,8 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class ChangeEvents {
+  private static final Set<String> OPAQUE_KEY_FIELDS =
+      Set.of(FIELD_EXTENSION, "propertyValues", "propertyDefinitions");
 
   ////// used in alerts rule evaluator///
   public static Set<String> getUpdatedField(ChangeEvent event) {
@@ -69,9 +71,11 @@ public class ChangeEvents {
             String fieldName = field.getName();
             if (fieldName.contains(".")) {
               String[] tokens = fieldName.split("\\.");
-              // Extension Parsing is different from entity fields
-              if (tokens[0].equals(FIELD_EXTENSION)) {
-                fields.add(FIELD_EXTENSION);
+              // The key after these prefixes is a user-chosen name that can collide with an entity
+              // field (description, owners) or contain dots, so only the prefix identifies the
+              // field.
+              if (OPAQUE_KEY_FIELDS.contains(tokens[0])) {
+                fields.add(tokens[0]);
               } else {
                 fields.add(tokens[tokens.length - 1]);
               }

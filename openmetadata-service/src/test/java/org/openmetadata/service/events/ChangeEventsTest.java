@@ -206,6 +206,23 @@ class ChangeEventsTest {
   }
 
   @Test
+  void getUpdatedFieldKeepsGlossaryPropertyChangesUnderTheirOwnField() {
+    ChangeDescription description =
+        new ChangeDescription()
+            .withFieldsAdded(List.of(new FieldChange().withName("propertyValues.owners")))
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange().withName("propertyValues.description"),
+                    new FieldChange().withName("propertyDefinitions.tags")))
+            .withFieldsDeleted(List.of(new FieldChange().withName("propertyValues.a.b")));
+
+    Set<String> updatedFields =
+        ChangeEvents.getUpdatedField(new ChangeEvent().withChangeDescription(description));
+
+    assertEquals(Set.of("propertyValues", "propertyDefinitions"), updatedFields);
+  }
+
+  @Test
   void getChangeEventFromResponseContextPassesThroughExistingChangeEvents() {
     ChangeEvent changeEvent =
         new ChangeEvent().withEntityType(Entity.TABLE).withEventType(EventType.ENTITY_UPDATED);
