@@ -14,8 +14,8 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,9 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
-import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
-import org.openmetadata.schema.entity.domains.Domain;
-import org.openmetadata.schema.api.domains.CreateDomain;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -46,6 +43,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
@@ -54,6 +52,7 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
@@ -70,6 +69,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -478,8 +478,7 @@ public class DerivedTaskAssigneesIT {
 
     addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "finance"));
 
-    awaitReviewTask(
-        term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
+    awaitReviewTask(term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
   }
 
   @Test
@@ -506,7 +505,6 @@ public class DerivedTaskAssigneesIT {
   void glossaryDomainAdded_leavesATermWithADomainOfItsOwn(TestNamespace ns) throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "own_domain", List.of(), List.of());
-    addDomain(Entity.GLOSSARY_TERM, term.getId(), createDomain(ns, "own"));
     WorkflowDefinition workflow =
         deployReview(
             ns,
@@ -516,10 +514,16 @@ public class DerivedTaskAssigneesIT {
                 REVIEWERS_RULE,
                 List.of(Entity.FIELD_DOMAINS),
                 true));
+    // The term's own domain is its own change: the workflow starts on it.
+    addDomain(Entity.GLOSSARY_TERM, term.getId(), createDomain(ns, "own"));
+    Task own =
+        awaitReviewTask(
+            term.getFullyQualifiedName(), workflow.getId(), Set.of(shared().USER1.getId()));
 
     addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "parent"));
 
-    holdNoReviewTask(term.getFullyQualifiedName(), workflow.getId());
+    // The glossary's domain does not reach a term with one of its own, so nothing replaces it.
+    holdOnlyReviewTask(term.getFullyQualifiedName(), workflow.getId(), own.getId());
   }
 
   @Test
@@ -529,11 +533,17 @@ public class DerivedTaskAssigneesIT {
     DatabaseSchema ownedSchema =
         DatabaseSchemaTestFactory.create(
             inheriting.database().getFullyQualifiedName(), ns.shortPrefix("owning_schema"));
-    replaceOwners(
-        SdkClients.adminClient(), Entity.DATABASE_SCHEMA, ownedSchema.getId(), shared().USER3);
     Table ownedTable = TableTestFactory.createSimple(ns, ownedSchema.getFullyQualifiedName());
     WorkflowDefinition inheritingReview = deployOwnersOnInheritedChanges(ns, inheriting.table());
     WorkflowDefinition ownedReview = deployOwnersOnInheritedChanges(ns, ownedTable);
+    // The schema's own owner is inherited by its table: that starts the table's workflow.
+    replaceOwners(
+        SdkClients.adminClient(), Entity.DATABASE_SCHEMA, ownedSchema.getId(), shared().USER3);
+    Task schemaOwners =
+        awaitReviewTask(
+            ownedTable.getFullyQualifiedName(),
+            ownedReview.getId(),
+            Set.of(shared().USER3.getId()));
 
     replaceOwners(
         SdkClients.adminClient(), Entity.DATABASE, inheriting.database().getId(), shared().USER2);
@@ -542,7 +552,8 @@ public class DerivedTaskAssigneesIT {
         inheriting.table().getFullyQualifiedName(),
         inheritingReview.getId(),
         Set.of(shared().USER2.getId()));
-    holdNoReviewTask(ownedTable.getFullyQualifiedName(), ownedReview.getId());
+    holdOnlyReviewTask(
+        ownedTable.getFullyQualifiedName(), ownedReview.getId(), schemaOwners.getId());
   }
 
   @Test
@@ -663,6 +674,31 @@ public class DerivedTaskAssigneesIT {
         id,
         "[{\"op\":\"add\",\"path\":\"/domains\",\"value\":[{\"id\":\"%s\",\"type\":\"domain\"}]}]"
             .formatted(domain.getId()));
+  }
+
+  // The workflow's only open review on the entity stays the given one: no run replaced it.
+  private void holdOnlyReviewTask(String aboutFqn, UUID workflowId, UUID expectedTaskId) {
+    Map<String, String> filters =
+        Map.of(
+            "limit",
+            "100",
+            "status",
+            TaskEntityStatus.Open.value(),
+            "aboutEntity",
+            aboutFqn,
+            "fields",
+            "about");
+    Awaitility.await("only review %s on %s".formatted(expectedTaskId, aboutFqn))
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
+        .until(
+            () ->
+                SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
+                    .filter(task -> workflowId.equals(task.getWorkflowDefinitionId()))
+                    .map(Task::getId)
+                    .toList()
+                    .equals(List.of(expectedTaskId)));
   }
 
   private void holdNoReviewTask(String aboutFqn, UUID workflowId) {
@@ -817,8 +853,7 @@ public class DerivedTaskAssigneesIT {
   private WorkflowDefinition deployReview(
       TestNamespace ns, String entityType, String fqn, String assigneeRule, int threshold)
       throws Exception {
-    return deployReview(
-        ns, ReviewSpec.heldDescription(entityType, fqn, assigneeRule, threshold));
+    return deployReview(ns, ReviewSpec.heldDescription(entityType, fqn, assigneeRule, threshold));
   }
 
   private WorkflowDefinition deployReview(TestNamespace ns, ReviewSpec spec) throws Exception {
