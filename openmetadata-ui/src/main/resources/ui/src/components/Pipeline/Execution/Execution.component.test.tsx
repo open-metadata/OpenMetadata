@@ -98,6 +98,28 @@ jest.mock('../../../hooks/paging/usePaging', () => ({
   usePaging: jest.fn(),
 }));
 
+let mockUrlFilters: Record<string, string | null> = {};
+
+jest.mock('../../../hooks/useTableFilters', () => ({
+  useTableFilters: (initialFilters: Record<string, string | null>) => {
+    const { useCallback, useState } = jest.requireActual('react');
+    const [filters, setUrlFilters] = useState({
+      ...initialFilters,
+      ...mockUrlFilters,
+    });
+    const setFilters = useCallback(
+      (next: Record<string, string | null>) =>
+        setUrlFilters((current: Record<string, string | null>) => ({
+          ...current,
+          ...next,
+        })),
+      []
+    );
+
+    return { filters, setFilters };
+  },
+}));
+
 const run = (timestamp: number): PipelineStatus => ({
   executionStatus: StatusType.Successful,
   timestamp,
@@ -144,6 +166,7 @@ const pageQuery = (extra: Record<string, unknown> = {}) => ({
 describe('Test Execution Component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockUrlFilters = {};
     mockPaging();
     (getPipelineStatus as jest.Mock).mockResolvedValue(page([], 0));
   });
@@ -170,6 +193,22 @@ describe('Test Execution Component', () => {
       after: 'oldest',
       total: 40,
     });
+  });
+
+  it('Should read the page with the filters the URL carries', async () => {
+    mockUrlFilters = { search: 'extract', taskStatus: 'Failed' };
+
+    render(<ExecutionsTab {...mockProps} />);
+
+    await waitFor(() =>
+      expect(getPipelineStatus).toHaveBeenCalledWith(
+        'pipelineFQN',
+        pageQuery({ search: 'extract', taskStatus: 'Failed' }),
+        expect.any(AbortSignal)
+      )
+    );
+
+    expect(screen.getByTestId('status-button')).toHaveTextContent('Failed');
   });
 
   it('Should read the page the URL cursor points at', async () => {

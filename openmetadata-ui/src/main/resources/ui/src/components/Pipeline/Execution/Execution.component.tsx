@@ -22,7 +22,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { WeeklyEmailPreferences } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { findKey, map } from 'lodash';
+import { map } from 'lodash';
 import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
@@ -37,6 +37,7 @@ import {
 } from '../../../constants/SegmentToggle.constants';
 import { PipelineStatus, Task } from '../../../generated/entity/data/pipeline';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useTableFilters } from '../../../hooks/useTableFilters';
 import {
   getAllPipelineStatuses,
   getPipelineStatus,
@@ -57,17 +58,24 @@ interface ExecutionProps {
   tasks: Task[];
 }
 
+const EXECUTION_URL_FILTERS: {
+  search: string | null;
+  taskStatus: string | null;
+} = {
+  search: null,
+  taskStatus: null,
+};
+
 const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   const { t } = useTranslation();
   const [view, setView] = useState(PIPELINE_EXECUTION_TABS.LIST_VIEW);
-  const [searchValue, setSearchValue] = useState<string>('');
   const [executions, setExecutions] = useState<Array<PipelineStatus>>();
   const [datesSelected, setDatesSelected] = useState<boolean>(false);
   const [startTime, setStartTime] = useState(() =>
     getEpochMillisForPastDays(EXECUTION_FILTER_RANGE.last365days.days)
   );
   const [endTime, setEndTime] = useState(() => getCurrentMillis());
-  const [status, setStatus] = useState(MenuOptions.all);
+  const { filters, setFilters } = useTableFilters(EXECUTION_URL_FILTERS);
   const [isLoading, setIsLoading] = useState(true);
   const {
     currentPage,
@@ -81,8 +89,14 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   } = usePaging();
 
   const isListView = view === PIPELINE_EXECUTION_TABS.LIST_VIEW;
+  const searchValue = filters.search ?? '';
+  const statusKey = (
+    filters.taskStatus && filters.taskStatus in MenuOptions
+      ? filters.taskStatus
+      : 'all'
+  ) as keyof typeof MenuOptions;
+  const status = MenuOptions[statusKey];
   const isStatusFiltered = status !== MenuOptions.all;
-  const statusKey = findKey(MenuOptions, (value) => value === status) ?? 'all';
 
   const loadExecutions = useCallback(
     (read: (signal: AbortSignal) => Promise<PipelineStatus[]>) => {
@@ -161,10 +175,10 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
 
   const handleMenuClick = useCallback(
     (key: Key) => {
-      setStatus(MenuOptions[key as keyof typeof MenuOptions]);
+      setFilters({ taskStatus: key === 'all' ? null : String(key) });
       resetPaging();
     },
-    [resetPaging]
+    [setFilters, resetPaging]
   );
 
   const onDateChange = (range?: { startTs: number; endTs: number }) => {
@@ -179,10 +193,10 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
 
   const handleSearch = useCallback(
     (value: string) => {
-      setSearchValue(value);
+      setFilters({ search: value || null });
       resetPaging();
     },
-    [resetPaging]
+    [setFilters, resetPaging]
   );
 
   const handleListPageChange = useCallback(

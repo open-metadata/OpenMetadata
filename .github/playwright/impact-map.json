@@ -1862,7 +1862,8 @@
       "_comment": "Pipeline Executions tab: the server-paged run list, its status and task filters, and the tree view.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Pipeline/Execution/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PipelineRepository.java"
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PipelineRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/pipelines/PipelineResource.java"
       ],
       "projects": ["chromium"],
       "specs": ["playwright/e2e/Pages/PipelineExecution.spec.ts"]

@@ -14,7 +14,6 @@
 import { render, screen } from '@testing-library/react';
 import { StatusType } from '../../../../generated/entity/data/pipeline';
 import { EXECUTION_LIST_MOCK } from '../../../../mocks/PipelineVersion.mock';
-import { MenuOptions } from '../../../../constants/execution.constants';
 import { getTableViewData } from '../../../../utils/executionUtils';
 import ListView from './ListViewTab.component';
 
@@ -31,6 +30,7 @@ jest.mock('../../../../utils/executionUtils', () => ({
 
 jest.mock('../../../../utils/date-time/DateTimeUtils', () => ({
   formatDateTime: jest.fn().mockImplementation((timestamp) => timestamp),
+  formatDuration: jest.fn().mockImplementation((ms) => `${ms}ms`),
   getCurrentMillis: jest.fn().mockImplementation(() => 1715404800000),
   getEpochMillisForPastDays: jest
     .fn()
@@ -184,12 +184,20 @@ describe('Test ListViewTab Component', () => {
   });
 
   it('Should show the page the server filtered without filtering it again', () => {
-    render(<ListView {...mockProps} searchString="extract" />);
-
-    expect(getTableViewData).toHaveBeenCalledWith(
-      EXECUTION_LIST_MOCK,
-      MenuOptions.all,
-      undefined
+    const { getTableViewData: actualGetTableViewData } = jest.requireActual(
+      '../../../../utils/executionUtils'
     );
+    (getTableViewData as jest.Mock).mockImplementation(actualGetTableViewData);
+
+    render(
+      <ListView
+        {...mockProps}
+        executions={[EXECUTION_LIST_MOCK[1]]}
+        searchString="not_a_listed_task"
+      />
+    );
+
+    expect(screen.getByText('dim_address_task')).toBeInTheDocument();
+    expect(screen.getByText('assert_table_exists')).toBeInTheDocument();
   });
 });

@@ -261,5 +261,14 @@ test.describe('Pipeline Execution list paging', () => {
     ).toBeVisible();
     await expect(page.getByTestId('page-indicator')).toHaveText(/1 of 1/);
     await expect(page.getByTestId('next')).toBeDisabled();
+
+    await test.step('A reload keeps the filter the URL carries', async () => {
+      const reloaded = statusPage(page, 'taskStatus');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await reloaded;
+
+      await expect(page.getByTestId('status-button')).toHaveText('Failed');
+      await expect(rows(page)).toHaveCount(1);
+    });
   });
 });
