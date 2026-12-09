@@ -123,6 +123,7 @@ import org.openmetadata.schema.services.connections.pipeline.openlineage.KafkaBr
 import org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBrokerConfig;
 import org.openmetadata.schema.services.connections.search.ElasticSearchConnection;
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
+import org.openmetadata.schema.services.connections.search.SolrConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
 import org.openmetadata.schema.services.connections.storage.S3Connection;
@@ -333,6 +334,11 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   SftpConnection.class,
                   Map.of("authType", List.of(SftpBasicAuth.class, SftpKeyAuth.class)))),
+          Map.entry(
+              SolrConnection.class,
+              new NestedConfigClassConverter(
+                  SolrConnection.class,
+                  Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               SsrsConnection.class,
               new NestedConfigClassConverter(
