@@ -16,6 +16,16 @@ import {
   ServiceSummary,
 } from '../../../generated/api/services/servicesOverview';
 import { DatabaseService } from '../../../generated/entity/services/databaseService';
+import {
+  IngestionPipeline,
+  PipelineState,
+  PipelineStatus,
+  PipelineType,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
+  ProgressUpdateType,
+  ServiceProgressEvent,
+} from '../../../generated/entity/services/ingestionPipelines/serviceProgressEvent';
 import { Include } from '../../../generated/type/include';
 import { uid } from '../fixtures/entities';
 import { makeDatabaseService } from '../fixtures/services';
@@ -160,4 +170,111 @@ export const serviceDetailsHandlers = (summary: ServiceSummary) => {
     ),
     http.get('/api/v1/databases', () => HttpResponse.json(EMPTY_LIST)),
   ];
+};
+
+/** A finished, successful run of an agent. */
+export const makeSuccessfulRun = (i: number): PipelineStatus => ({
+  runId: uid('2a110000', i),
+  pipelineState: PipelineState.Success,
+  startDate: 1_700_000_000_000,
+  endDate: 1_700_000_060_000,
+  timestamp: 1_700_000_000_000,
+});
+
+/** A deployed metadata agent of the service, with the runs given (newest first). */
+export const makeMetadataPipeline = (
+  service: DatabaseService,
+  name: string,
+  i: number,
+  pipelineStatuses: PipelineStatus[] = []
+): IngestionPipeline => ({
+  id: uid('a9e70000', i),
+  name,
+  displayName: name,
+  fullyQualifiedName: `${service.fullyQualifiedName}.${name}`,
+  pipelineType: PipelineType.Metadata,
+  enabled: true,
+  deployed: true,
+  airflowConfig: {},
+  sourceConfig: { config: {} },
+  service: {
+    id: service.id,
+    type: 'databaseService',
+    name: service.name,
+    fullyQualifiedName: service.fullyQualifiedName,
+  },
+  pipelineStatuses,
+});
+
+/** The service's agents, as `/services/ingestionPipelines` lists them, and each one's run history. */
+export const serviceAgentsHandlers = (pipelines: IngestionPipeline[]) => [
+  http.get('/api/v1/services/ingestionPipelines', () =>
+    HttpResponse.json({ data: pipelines, paging: { total: pipelines.length } })
+  ),
+  http.get(
+    '/api/v1/services/ingestionPipelines/:fqn/pipelineStatus',
+    ({ params }) => {
+      const runs =
+        pipelines.find(
+          ({ fullyQualifiedName }) => fullyQualifiedName === params.fqn
+        )?.pipelineStatuses ?? [];
+
+      return HttpResponse.json({ data: runs, paging: { total: runs.length } });
+    }
+  ),
+];
+
+/**
+ * A database service's progress stream, held open so the test decides when a
+ * frame arrives. `discover` pushes the DISCOVERY frame the server sends for an
+ * agent created after the page loaded; it carries the pipeline entity.
+ *
+ * Matches only this service's stream: a page an earlier test mounted can still
+ * connect late, and must not be taken for this test's page. A connection the
+ * page aborts (StrictMode mounts the page twice) leaves the set, so a frame
+ * only goes to the stream the page is reading.
+ */
+export const serveProgressStream = (service: DatabaseService) => {
+  const encoder = new TextEncoder();
+  const open = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const handler = http.get(
+    `/api/v1/services/ingestionPipelines/progress/service/databaseService/${encodeURIComponent(
+      service.fullyQualifiedName ?? service.name
+    )}/stream`,
+    () => {
+      let stream: ReadableStreamDefaultController<Uint8Array>;
+
+      return new HttpResponse(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            stream = controller;
+            open.add(controller);
+          },
+          cancel: () => {
+            open.delete(stream);
+          },
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    }
+  );
+
+  const discover = (pipeline: IngestionPipeline) => {
+    const runId = uid('5e0f0000', 1);
+    const frame: ServiceProgressEvent = {
+      event: {
+        runId,
+        timestamp: Date.now(),
+        updateType: ProgressUpdateType.Discovery,
+      },
+      ingestionPipeline: pipeline,
+      pipelineFqn: pipeline.fullyQualifiedName ?? pipeline.name,
+      runId,
+    };
+    open.forEach((controller) =>
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
+    );
+  };
+
+  return { discover, handler, isOpen: () => open.size > 0 };
 };
