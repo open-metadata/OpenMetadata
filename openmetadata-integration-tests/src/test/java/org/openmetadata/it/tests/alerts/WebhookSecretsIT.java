@@ -22,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -32,7 +31,6 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.entity.events.AlertType;
@@ -53,10 +51,6 @@ import org.openmetadata.service.fernet.Fernet;
  * with the alert is never stored, and a list of alerts reads it as a single alert does. The 2.1.0
  * data step reads the alert rows this class writes behind the server, so the two do not overlap.
  */
-// A save that lands while the alert's previous tick is still running is moved a full poll
-// interval later instead of firing at once, so the wait below can miss it. Serial only makes that
-// overlap rarer; it stays serial until the scheduler keeps a trigger written during a tick.
-@Tag(TestTags.SERIAL)
 @ResourceLock(
     value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,
     mode = ResourceAccessMode.READ_WRITE)
