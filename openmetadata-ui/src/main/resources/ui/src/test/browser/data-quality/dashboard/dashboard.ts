@@ -204,11 +204,25 @@ const slicePaths = (chart: HTMLElement) =>
     .map((path) => path.getAttribute('d'))
     .join('|');
 
+/** The point `angle` degrees clockwise from the top, inside the ring (60% to 80% radii). */
+const ringPoint = (svg: SVGSVGElement, angle: number) => {
+  const { width, height } = svg.getBoundingClientRect();
+  const radius = (Math.min(width, height) / 2) * 0.7;
+  const radians = (angle * Math.PI) / 180;
+
+  return {
+    x: width / 2 + radius * Math.sin(radians),
+    y: height / 2 - radius * Math.cos(radians),
+  };
+};
+
 /**
  * Clicks a pie slice the way a user does. ECharts hit-tests the pointer, so
- * the click lands inside the ring (between the 60% and 80% radii) at
- * `angle` degrees clockwise from the top, where slices start. The slices
- * grow in on mount; the click waits until two samples of their paths match.
+ * the click lands inside the ring at `angle` degrees clockwise from the top,
+ * where slices start. The slices sweep in clockwise on mount over the silent
+ * grey track, which ECharts draws first. Two equal samples of the paths alone
+ * can come from frames a slow runner has not painted yet, so the click also
+ * waits until a slice, not the track, is under that point.
  */
 export const clickPieAt = async (id: string, angle: number) => {
   const chart = pieChart(id).element() as HTMLElement;
@@ -219,20 +233,19 @@ export const clickPieAt = async (id: string, angle: number) => {
       const current = slicePaths(chart);
       const settled = current !== '' && current === previous;
       previous = current;
+      const svg = chart.querySelector('svg');
+      if (!settled || !svg) {
+        return false;
+      }
+      const { left, top } = svg.getBoundingClientRect();
+      const { x, y } = ringPoint(svg, angle);
+      const hit = document.elementFromPoint(left + x, top + y);
 
-      return settled;
+      return hit instanceof SVGPathElement && hit !== svg.querySelector('path');
     })
     .toBe(true);
 
   const svg = chart.querySelector('svg') as SVGSVGElement;
-  const { width, height } = svg.getBoundingClientRect();
-  const radius = (Math.min(width, height) / 2) * 0.7;
-  const radians = (angle * Math.PI) / 180;
 
-  await userEvent.click(svg, {
-    position: {
-      x: width / 2 + radius * Math.sin(radians),
-      y: height / 2 - radius * Math.cos(radians),
-    },
-  });
+  await userEvent.click(svg, { position: ringPoint(svg, angle) });
 };
