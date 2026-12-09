@@ -108,6 +108,8 @@ export interface HoverCardView {
   iconSrc?: string;
   /** A person's login: the card shows their avatar in place of the icon tile. */
   avatarName?: string;
+  /** An app's name: the tile shows that app's own icon, as its settings page does. */
+  appName?: string;
   typeLabel: string;
   title: string;
   /** Beside the title, such as a user's "Admin". */

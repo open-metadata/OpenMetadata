@@ -210,11 +210,14 @@ The `ui` job (`ui-ci.yml`) runs:
 
 | Check | Runs | Enforces |
 |---|---|---|
-| `ui / lint` | `.github/actions/ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle budget, knip |
+| `ui / lint` | `.github/actions/ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip |
 | `ui / unit` | `.github/actions/ui-unit`, four shards | Jest |
 | `ui / browser` | `ui-browser-tests.yml` | browser tests selected by impact |
 
 `ui / unit` and `ui / browser` start only after `ui / lint` passes.
+
+Bundle byte budgets (`yarn bundle:check`) do not run on pull requests. `ui-bundle-budget-nightly.yml` builds
+`main` every night and posts any breach, with its import chain, to Slack.
 
 ## Tracking the backlog
 

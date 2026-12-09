@@ -5,6 +5,10 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -20,12 +24,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.governance.workflows.LifecycleConfiguration;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 class EntityStatusWorkflowsTest {
   private static final String METRIC_APPROVAL_WORKFLOW =
@@ -149,6 +157,45 @@ class EntityStatusWorkflowsTest {
 
     assertEquals("before", inFlight.get(5, SECONDS));
     assertEquals("after", cache.get());
+  }
+
+  /**
+   * A restore runs the workflow hooks inside its transaction. A stage write that loads the
+   * workflows before the restore commits reads the workflow as still deleted; the restored workflow
+   * must own the stage as soon as the restore commits.
+   */
+  @Test
+  void aStageWorkflowRestoredInATransactionOwnsTheStageOnceItCommits() throws IOException {
+    WorkflowDefinition workflow = workflow(metricApprovalWorkflow());
+    AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(List.of());
+    WorkflowDefinitionRepository repository = mock(WorkflowDefinitionRepository.class);
+    WorkflowHandler handler = mock(WorkflowHandler.class);
+    when(repository.listReadable()).thenAnswer(invocation -> stored.get());
+    when(handler.isDeployed(any())).thenReturn(true);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> handlers = mockStatic(WorkflowHandler.class)) {
+      entity
+          .when(() -> Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+          .thenReturn(repository);
+      handlers.when(WorkflowHandler::isInitialized).thenReturn(true);
+      handlers.when(WorkflowHandler::getInstance).thenReturn(handler);
+      EntityStatusWorkflows.invalidate();
+      PostCommitActionQueue.begin();
+      try {
+        EntityStatusWorkflows.invalidate();
+        assertTrue(EntityStatusWorkflows.ACTIVE.owningStageOf(Entity.METRIC).isEmpty());
+        stored.set(List.of(workflow));
+        PostCommitActionQueue.run(PostCommitActionQueue.drain());
+      } finally {
+        PostCommitActionQueue.clear();
+      }
+      assertEquals(
+          List.of(workflow.getName()),
+          EntityStatusWorkflows.ACTIVE.owningStageOf(Entity.METRIC),
+          "A restored workflow must own the stage once its restore is committed");
+    } finally {
+      EntityStatusWorkflows.invalidate();
+    }
   }
 
   @Test
