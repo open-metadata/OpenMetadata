@@ -68,6 +68,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.API_SERVICE, "services/apiServices"),
           Map.entry(Entity.DRIVE_SERVICE, "services/driveServices"),
           Map.entry(Entity.GLOSSARY, "glossaries"),
+          Map.entry(Entity.WORKFLOW_DEFINITION, "governance/workflowDefinitions"),
           Map.entry(Entity.CLASSIFICATION, "classifications"),
           Map.entry(Entity.DOMAIN, "domains"),
           Map.entry(Entity.DATA_PRODUCT, "dataProducts"),

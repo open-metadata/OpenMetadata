@@ -71,6 +71,7 @@ import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.monitoring.OntologyMetrics;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
 import org.openmetadata.service.rdf.RdfGraphSerializer;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
@@ -1572,7 +1573,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private String resolvePolicyAstHeader(AccessScope scope) {
     String header = null;
-    if (scope.requiresUserPolicyPushdown()) {
+    if (KnowledgeGraphAccess.filtersFor(scope)) {
       if (!writeCapabilities().policyAstSupported()) {
         throw new RdfStorageUnsupportedException(
             "Fuseki dataset does not advertise "

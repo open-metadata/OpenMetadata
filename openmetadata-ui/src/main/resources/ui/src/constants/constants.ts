@@ -91,6 +91,9 @@ export const INGESTION_PROGRESS_START_VAL = 20;
 export const INGESTION_PROGRESS_END_VAL = 80;
 export const DEPLOYED_PROGRESS_VAL = 100;
 export const DESCRIPTION_MAX_PREVIEW_CHARACTERS = 350;
+// ADR:2026-12-08-description-previews-cut-at-fixed-character-limits-with-an-inline-toggle
+export const ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS = 600;
+export const SUMMARY_DESCRIPTION_MAX_PREVIEW_CHARACTERS = 120;
 export const MAX_CHAR_LIMIT_ENTITY_SUMMARY = 130;
 export const TEST_CASE_FEED_GRAPH_HEIGHT = 250;
 export const ONE_MINUTE_IN_MILLISECOND = 60000;

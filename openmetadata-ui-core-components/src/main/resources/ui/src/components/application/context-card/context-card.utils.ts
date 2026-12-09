@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { ReactNode } from 'react';
 import type {
   ContextCardChip,
   ContextCardPill,
@@ -22,7 +21,6 @@ export const MAX_ROWS = 2;
 export const MAX_CHIPS = 2;
 export const MAX_PATH_SEGMENTS = 3;
 export const UNAVAILABLE_VALUE = '--';
-export const EMPTY_PEOPLE_VALUE = '—';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -164,7 +162,8 @@ export const formatStatusTime = (
   return result;
 };
 
-const isEmptyValue = (value: ReactNode | number) =>
+const isEmptyValue = (value: ContextCardPill['value']) =>
+  (value instanceof Date && Number.isNaN(value.getTime())) ||
   value === null ||
   value === undefined ||
   value === false ||

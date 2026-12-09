@@ -58,6 +58,20 @@ export const ModalOverlay = ({
   );
 };
 
+/**
+ * **What it is:** `ModalOverlay` > `Modal` > `Dialog` (+ `Dialog.Header`, `.Content`,
+ * `.Footer`), opened by `DialogTrigger`.
+ *
+ * **Use for** a focused task that blocks the page: create, edit, confirm, share. **Don't use** for
+ * side detail that should keep the page visible (`SlideoutMenu`) or a one-line confirm
+ * (`ConfirmPopover`).
+ *
+ * **In AI mode:** `width` 480–600; `title` prop or `Dialog.Header`; new dialogs pass
+ * `dividers="scroll"`; fields in `Box direction="col" gap={4}`; footer `Button secondary sm` +
+ * `Button primary sm`.
+ *
+ * **Typography:** title 16/600. Don't replace it with an 18px or bold title.
+ */
 export const Modal = (props: AriaModalOverlayProps) => {
   const fullscreen = useContext(ModalPresentationContext) === 'fullscreen';
 

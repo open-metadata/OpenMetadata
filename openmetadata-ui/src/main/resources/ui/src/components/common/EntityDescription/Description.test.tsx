@@ -82,14 +82,17 @@ jest.mock('../../Suggestions/SuggestionsProvider/SuggestionsProvider', () => ({
 jest.mock('../RichTextEditor/RichTextEditorPreviewerV1', () =>
   jest
     .fn()
-    .mockImplementation(({ markdown, className, enableSeeMoreVariant }) => (
-      <div
-        data-classname={className}
-        data-see-more={String(enableSeeMoreVariant)}
-        data-testid="previewer">
-        {markdown}
-      </div>
-    ))
+    .mockImplementation(
+      ({ markdown, className, enableSeeMoreVariant, maxLength }) => (
+        <div
+          data-classname={className}
+          data-max-length={maxLength}
+          data-see-more={String(enableSeeMoreVariant)}
+          data-testid="previewer">
+          {markdown}
+        </div>
+      )
+    )
 );
 
 jest.mock(
@@ -177,6 +180,15 @@ describe('Description', () => {
     expect(screen.getByText('label.description')).toBeInTheDocument();
     expect(screen.getByTestId('previewer')).toHaveTextContent(
       'Sample description'
+    );
+  });
+
+  it('should preview the entity description up to the raised character limit', () => {
+    render(<Description {...defaultProps} />);
+
+    expect(screen.getByTestId('previewer')).toHaveAttribute(
+      'data-max-length',
+      '600'
     );
   });
 
