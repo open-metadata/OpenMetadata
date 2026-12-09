@@ -17,7 +17,12 @@ import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
-import './storylane-tour.less';
+import {
+  PLAYER_CONTAINER_CLASS,
+  PLAYER_IFRAME_CLASS,
+  PLAYER_LOADING_CLASS,
+  PLAYER_WRAPPER_CLASS,
+} from './ResourcePlayer.constants';
 
 interface StorylaneTourProps {
   url: string;
@@ -57,18 +62,26 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
     <div
       className={classNames(
         'storylane-tour-wrapper',
-        { 'storylane-tour-wrapper--fill': fill },
+        fill
+          ? 'storylane-tour-wrapper--fill tw:flex tw:items-center tw:justify-center'
+          : PLAYER_WRAPPER_CLASS,
         className
       )}>
-      <div className="storylane-tour-container">
+      <div
+        className={classNames(
+          'storylane-tour-container',
+          fill
+            ? 'tw:relative tw:h-full tw:w-full tw:overflow-hidden'
+            : PLAYER_CONTAINER_CLASS
+        )}>
         {isLoading && (
-          <div className="storylane-tour-loading">
+          <div className={`storylane-tour-loading ${PLAYER_LOADING_CLASS}`}>
             <Loader />
           </div>
         )}
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad hides spinner */}
         <iframe
-          className="storylane-tour-iframe"
+          className={`storylane-tour-iframe ${PLAYER_IFRAME_CLASS}`}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
           src={tourUrl}

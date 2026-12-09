@@ -17,7 +17,12 @@ import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
 import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
-import './video-player.less';
+import {
+  PLAYER_CONTAINER_CLASS,
+  PLAYER_IFRAME_CLASS,
+  PLAYER_LOADING_CLASS,
+  PLAYER_WRAPPER_CLASS,
+} from './ResourcePlayer.constants';
 
 interface VideoPlayerProps {
   resource: LearningResource;
@@ -113,10 +118,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   }
 
   return (
-    <div className="video-player-wrapper">
-      <div className="video-player-container">
+    <div className={`video-player-wrapper ${PLAYER_WRAPPER_CLASS}`}>
+      <div className={`video-player-container ${PLAYER_CONTAINER_CLASS}`}>
         {isLoading && (
-          <div className="video-player-loading">
+          <div className={`video-player-loading ${PLAYER_LOADING_CLASS}`}>
             <Loader />
           </div>
         )}
@@ -124,7 +129,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
         <iframe
           allowFullScreen
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-          className="video-player-iframe"
+          className={`video-player-iframe ${PLAYER_IFRAME_CLASS}`}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
           src={embedUrl}
