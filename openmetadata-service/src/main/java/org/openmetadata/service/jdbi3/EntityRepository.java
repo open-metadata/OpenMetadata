@@ -8032,6 +8032,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Removes everything stored for a dropped column and every column nested under it. Values are
+   * keyed by FQN, so a nested row left behind would come back if the column were re-added.
+   */
+  protected final void deleteColumnTreeExtensions(
+      UUID entityId, ExtensibleFieldInterface droppedColumn) {
+    EntityUtil.getFlattenedEntityField(List.of(droppedColumn))
+        .forEach(column -> deleteColumnExtension(entityId, column.getFullyQualifiedName()));
+  }
+
+  /**
    * Stores a column's non-reference values in its {@code entity_extension} row and returns its
    * reference values, name-only ones completed with their id. {@code replace} also deletes the row
    * when no non-reference value is left.
@@ -13994,7 +14004,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 .tagUsageDAO()
                 .deleteFieldTags(
                     deleted.getFullyQualifiedName(), addedColumnMap.containsKey(deleted.getName()));
-            deleteColumnExtension(entityId, deleted.getFullyQualifiedName());
+            deleteColumnTreeExtensions(entityId, deleted);
           });
 
       // Add tags related to newly added columns

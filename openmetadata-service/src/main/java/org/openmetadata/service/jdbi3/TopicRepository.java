@@ -801,7 +801,7 @@ public class TopicRepository extends EntityRepository<Topic> {
                 .tagUsageDAO()
                 .deleteFieldTags(
                     deleted.getFullyQualifiedName(), addedFieldMap.containsKey(deleted.getName()));
-            deleteColumnExtension(topicId, deleted.getFullyQualifiedName());
+            deleteColumnTreeExtensions(topicId, deleted);
           });
 
       // Add tags related to newly added fields

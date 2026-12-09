@@ -412,7 +412,7 @@ public class TopicFieldCustomPropertiesIT {
   }
 
   @Test
-  void test_topicField_removedField_dropsItsValues(TestNamespace ns) throws Exception {
+  void test_topicField_removedField_dropsItsOwnAndNestedValues(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String refProp = ns.prefix("keeper");
     String textProp = ns.prefix("label");
@@ -421,12 +421,14 @@ public class TopicFieldCustomPropertiesIT {
     try {
       Team team = createTeam(client, ns, "keeper");
       Topic topic = TopicTestFactory.createSimple(ns);
-      updateField(
-          client,
-          topic.getFullyQualifiedName() + ".default",
-          Map.of(refProp, teamRef(team), textProp, "pii"));
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      updateField(client, fieldFqn, Map.of(refProp, teamRef(team), textProp, "pii"));
+      updateField(client, fieldFqn + ".age", Map.of(refProp, teamRef(team), textProp, "years"));
+      assertEquals(2, referenceRowsTo(team.getId()).size());
       Topic stored = client.topics().get(topic.getId().toString(), "messageSchema");
-      fieldNamed(stored, "default").setExtension(null);
+      Field storedDefault = fieldNamed(stored, "default");
+      storedDefault.setExtension(null);
+      childNamed(storedDefault, "age").setExtension(null);
       Topic withoutDefault = JsonUtils.deepCopy(stored, Topic.class);
       withoutDefault
           .getMessageSchema()
@@ -437,8 +439,12 @@ public class TopicFieldCustomPropertiesIT {
       putTopic(client, reingested(topic, stored));
 
       Field field = fieldNamed(topicWith(client, topic), "default");
+      Field age = childNamed(field, "age");
       assertNull(valueOf(field, textProp));
       assertNull(referenceIdOf(field, refProp));
+      assertNull(valueOf(age, textProp));
+      assertNull(referenceIdOf(age, refProp));
+      assertTrue(referenceRowsTo(team.getId()).isEmpty());
     } finally {
       removeProperty(client, refProp);
       removeProperty(client, textProp);

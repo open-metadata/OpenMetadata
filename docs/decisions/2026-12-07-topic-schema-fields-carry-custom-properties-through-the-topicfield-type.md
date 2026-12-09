@@ -1,9 +1,9 @@
 # Topic schema fields carry custom properties through the topicField type
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial); v2 2026-12-09 (a removed field or column takes its nested values with it)
 - **Deciders:** Vansh0310
-- **Guard:** `TopicFieldCustomPropertiesIT` (`…_isServedByEveryRead`, `…_referenceIsServedByEveryChildRead`, `…_secondValue_keepsTheReferenceOnTheField`, `…_putWithoutFieldValues_keepsStoredValues`, `…_removedField_dropsItsValues`, `…_reference_hardDeletedTargetIsRemoved`, `…_referenceOnlyField_replacesItsReference`, `…_referenceOnlyField_clearsItsReference`, `…_valueWrite_needsEditCustomFields`); `JsonPatchUtilsTest.aTopicSchemaFieldValuePatchNeedsEditCustomFields`
+- **Guard:** `TopicFieldCustomPropertiesIT` (`…_isServedByEveryRead`, `…_referenceIsServedByEveryChildRead`, `…_secondValue_keepsTheReferenceOnTheField`, `…_putWithoutFieldValues_keepsStoredValues`, `…_removedField_dropsItsOwnAndNestedValues`, `…_reference_hardDeletedTargetIsRemoved`, `…_referenceOnlyField_replacesItsReference`, `…_referenceOnlyField_clearsItsReference`, `…_valueWrite_needsEditCustomFields`); `JsonPatchUtilsTest.aTopicSchemaFieldValuePatchNeedsEditCustomFields`; `ColumnCustomPropertiesIT.test_tableColumn_removedStructColumnDropsNestedValues`
 - **Related:** #38226, #39940, ADR:2026-11-24-free-form-config-objects-stay-out-of-the-search-mapping
 
 ## Context
@@ -20,6 +20,8 @@ in `entity_extension`, reference values held in `custom_property_reference`, and
   column values are: per field, keyed by the field's FQN. Reference values live only in reference
   rows and are returned only when the read asks for `extension`; without it a read returns the
   inline values minus references. A topic PUT that omits field values keeps the stored ones.
+- An update that removes a field or a column removes its stored values and reference rows, and
+  those of every field nested under it, so a field re-added under the same FQN starts empty.
 - Topic search documents index top-level field values as
   `messageSchema.schemaFields.customPropertiesTyped`. Hard-deleting a referenced entity removes its
   references there as it does for columns.
@@ -35,12 +37,11 @@ in `entity_extension`, reference values held in `custom_property_reference`, and
     `children` is `"enabled": false` in every topic mapping (en, jp, ko, ru, zh), so it stays in
     `_source`. Nested table columns have the same limit; it matters more here because Avro and
     Protobuf fields usually sit under one root record.
-  - A re-ingestion that changes a field's data type drops the field's values.
+  - A re-ingestion that changes a field's data type drops the field's values and those of its
+    nested fields.
     `EntityUtil.schemaFieldMatch` matches on name and data type, so the retyped field is a delete
     plus an add under the same FQN: the delete removes the stored values and the add stores only
     what the connector sent. Tables do the same in `EntityRepository.updateColumns`.
-  - Deleting a parent field removes only its own values. Its nested fields' values and reference
-    rows stay, and come back if the field is re-added. Tables do the same.
 
 ## Consequences
 Topic fields reuse the column machinery (`ExtensibleFieldInterface`, the column extension loader and
@@ -48,6 +49,6 @@ updater, the column API, the search reference cleanup) with no topic-specific st
 the SDKs and the Collate mirror see `extension` on every `Field`, including API endpoint fields
 where it has no meaning yet. Custom properties on API endpoint fields need their own child type,
 validation and mapping, and must not build on today's unvalidated inline value. Closing the
-inline-validation, retyped-field and parent-delete gaps should be done for columns and topic fields
-together: carry the stored values forward for a same-name re-add, as table column tags and
-descriptions already are, and delete by FQN prefix.
+inline-validation and retyped-field gaps should be done for columns and topic fields together:
+carry the stored values forward for a same-name re-add, as table column tags and descriptions
+already are.
