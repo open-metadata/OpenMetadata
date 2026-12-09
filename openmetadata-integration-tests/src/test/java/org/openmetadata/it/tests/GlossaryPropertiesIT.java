@@ -17,15 +17,18 @@ import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.withEffecti
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.withStored;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -444,6 +447,82 @@ class GlossaryPropertiesIT {
     assertTrue(seen.getLast().contains(shown), seen.getLast());
     assertTrue(read(admin, termPath + "/versions", Map.of()).contains(first));
     assertEquals(List.of(second), withStored(term).getPropertyValues().get("steward"));
+  }
+
+  @Test
+  void anEventRecordsWhatTheWriteStoredAndEachReaderIsShownWhatItMayView(TestNamespace ns) {
+    long since = System.currentTimeMillis();
+    User viewer = editorHidingUnownedTeams(ns);
+    OpenMetadataClient reader =
+        SdkClients.createClient(viewer.getEmail(), viewer.getEmail(), new String[] {});
+    String hidden = team(ns, "evt_hidden", null).getId().toString();
+    String shown = team(ns, "evt_shown", viewer.getEntityReference()).getId().toString();
+    GlossaryTerm term =
+        term(glossary(ns, "events", stewardProperty()), null, "Recorded", null, null);
+
+    patch(
+        admin,
+        term,
+        op("add", "/propertyValues/steward", "[\"" + hidden + "\",\"" + shown + "\"]"));
+
+    String recorded =
+        ChangeEventLog.awaitUpdates(
+                Entity.GLOSSARY_TERM, term.getId(), "propertyValues.steward", since, 1)
+            .getLast()
+            .toString();
+    assertTrue(recorded.contains(hidden), recorded);
+    assertTrue(recorded.contains(shown), recorded);
+
+    String versions = "/v1/glossaryTerms/" + term.getId() + "/versions";
+    String readerVersions = read(reader, versions, Map.of());
+    assertFalse(readerVersions.contains(hidden), readerVersions);
+    assertTrue(readerVersions.contains(shown), readerVersions);
+    assertTrue(read(admin, versions, Map.of()).contains(hidden));
+
+    // Audit entries are written from the events after the request, so the admin's read waits for
+    // the entry; the reader reaches the same entries through its view access to the term.
+    Map<String, String> ofTheTerm =
+        Map.of("entityType", Entity.GLOSSARY_TERM, "entityFQN", term.getFullyQualifiedName());
+    String adminAudit =
+        Awaitility.await("the audit entry of the edit of " + term.getFullyQualifiedName())
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofMillis(500))
+            .until(() -> read(admin, "/v1/audit/logs", ofTheTerm), audit -> audit.contains(shown));
+    String readerAudit = read(reader, "/v1/audit/logs", ofTheTerm);
+    assertTrue(adminAudit.contains(hidden), adminAudit);
+    assertFalse(readerAudit.contains(hidden), readerAudit);
+    assertTrue(readerAudit.contains(shown), readerAudit);
+  }
+
+  @Test
+  void anEditByAUserWhoIsNotShownAReferenceIsRecordedWithIt(TestNamespace ns) {
+    long since = System.currentTimeMillis();
+    User editor = editorHidingUnownedTeams(ns);
+    OpenMetadataClient client =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+    String hidden = team(ns, "act_hidden", null).getId().toString();
+    String shown = team(ns, "act_shown", editor.getEntityReference()).getId().toString();
+    GlossaryTerm term =
+        term(
+            glossary(ns, "actor", stewardProperty()),
+            null,
+            "Edited",
+            null,
+            Map.of("steward", List.of(shown, hidden)));
+
+    // The editor is shown one value and removes it. The stored change names both, as its old value.
+    String answered =
+        JsonUtils.pojoToJson(patch(client, term, removeOp("/propertyValues/steward/0")));
+
+    String recorded =
+        ChangeEventLog.awaitUpdates(
+                Entity.GLOSSARY_TERM, term.getId(), "propertyValues.steward", since, 1)
+            .getLast()
+            .toString();
+    assertFalse(answered.contains(hidden), answered);
+    assertTrue(recorded.contains(hidden), recorded);
+    assertTrue(recorded.contains(shown), recorded);
+    assertEquals(List.of(hidden), withStored(term).getPropertyValues().get("steward"));
   }
 
   private static String read(OpenMetadataClient client, String path, Map<String, String> query) {
