@@ -13,6 +13,7 @@
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { User } from '../../../generated/entity/teams/user';
 import {
   TriggerObject,
   Type,
@@ -126,9 +127,9 @@ export const serveWorkflow = (
   return server;
 };
 
-/** Opens a workflow in the builder, its canvas fitted to the view. */
-export const openWorkflow = async (name: string) => {
-  await renderApp(`/workflows/${encodeURIComponent(name)}/workflow`);
+/** Opens a workflow in the builder as `user` (the admin by default), its canvas fitted to the view. */
+export const openWorkflow = async (name: string, user?: User) => {
+  await renderApp(`/workflows/${encodeURIComponent(name)}/workflow`, user);
   const fit = page.getByTestId('fit-view-button');
 
   await expect.element(fit, { timeout: scaled(60_000) }).toBeVisible();
