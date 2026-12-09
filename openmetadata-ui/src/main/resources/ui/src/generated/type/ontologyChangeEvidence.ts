@@ -35,9 +35,11 @@ export interface OntologyChangeEvidence {
  * `lineage` is lineage that reaches the table or its columns. `profile` is a stored profile
  * of the table or its columns. `name` is the name of the table or of its columns.
  * `sampleData` is values seen in the sample rows that the catalog stores for the table.
- * `measured` is a count or a rate computed by running a query against the source table,
- * such as the distinct and null counts of a key column, or the share of the values of a
- * join column that find a match in the target column.
+ * `sampleDataFetched` is values seen in sample rows read from the source table because the
+ * catalog stores none for it. Those rows are not kept. `measured` is a count or a rate
+ * computed by running a query against the source table, such as the distinct and null counts
+ * of a key column, or the share of the values of a join column that find a match in the
+ * target column.
  */
 export enum EvidenceKind {
     DeclaredKey = "declaredKey",
@@ -46,6 +48,7 @@ export enum EvidenceKind {
     Name = "name",
     Profile = "profile",
     SampleData = "sampleData",
+    SampleDataFetched = "sampleDataFetched",
     StoredJoinCount = "storedJoinCount",
     TestCase = "testCase",
 }
