@@ -128,8 +128,7 @@ public final class DerivedAssigneeRefresh {
       final ApprovalStep step,
       final DerivedAssignees derived) {
     if (write(repository, task, references(derived.links()))) {
-      ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
-      followChangeRequest(task, step, derived);
+      followStep(task, step, derived);
     }
   }
 
@@ -165,9 +164,18 @@ public final class DerivedAssigneeRefresh {
   private static void syncStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
     if (!publishedLessVoters(step).equals(new LinkedHashSet<>(derived.links()))) {
-      ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
-      followChangeRequest(task, step, derived);
+      followStep(task, step, derived);
     }
+  }
+
+  /**
+   * The change request's policy first, then the step: a failure in either leaves the step behind
+   * the task row, so the next refresh finds it there and brings both in line.
+   */
+  private static void followStep(
+      final Task task, final ApprovalStep step, final DerivedAssignees derived) {
+    followChangeRequest(task, step, derived);
+    ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
   }
 
   private static Set<String> publishedLessVoters(final ApprovalStep step) {
