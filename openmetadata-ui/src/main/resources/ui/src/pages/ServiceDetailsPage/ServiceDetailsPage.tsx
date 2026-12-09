@@ -1727,7 +1727,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
         ? getAllIngestionWorkflows()
         : searchPipelines(searchText, currentIngestionPage);
     }
-  }, [searchText, ingestionPageSize, statusFilter, typeFilter]);
+    // Not keyed on the page size: the whole list is read and paged on screen, so a new page size
+    // only re-cuts the cards already loaded.
+  }, [searchText, statusFilter, typeFilter]);
 
   useEffect(() => {
     if (isCollateAIWidgetSupported) {
@@ -1739,7 +1741,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
       // release the seeded loading flag.
       setIsCollateAgentLoading(false);
     }
-  }, [collateAgentPageSize, isCollateAIWidgetSupported]);
+    // Not keyed on the page size either: both pagers share the URL `pageSize`, and the automations
+    // are read whole, so a Metadata page-size change must not re-read them.
+  }, [isCollateAIWidgetSupported]);
 
   useEffect(() => {
     fetchWorkflowInstanceStates();

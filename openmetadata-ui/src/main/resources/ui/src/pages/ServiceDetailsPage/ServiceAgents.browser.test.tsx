@@ -101,7 +101,8 @@ const servePipelinePages = () => {
 
 /**
  * The badge counts every agent, the list was read in two requests (the second picks up from the
- * first one's cursor), and the cards are paged on screen without asking the server again.
+ * first one's cursor), and the cards are paged, and re-cut to a new page size, on screen without
+ * asking the server again.
  */
 const expectEveryAgentPaged = async (requests: URL[], agentsBadge: Locator) => {
   const lastPage = Math.ceil(AGENT_COUNT / PAGE_SIZE);
@@ -134,8 +135,19 @@ const expectEveryAgentPaged = async (requests: URL[], agentsBadge: Locator) => {
     .element(page.getByTestId('page-indicator'))
     .toHaveTextContent(`2 of ${lastPage}`);
 
+  await userEvent.click(page.getByTestId('page-size-selection-dropdown'));
+  await userEvent.click(page.getByRole('menuitem', { name: '25 / Page' }));
+
+  await expect
+    .poll(() => page.getByTestId(/^agent-card-/).elements().length)
+    .toBe(25);
+  await expect
+    .element(page.getByTestId('page-indicator'))
+    .toHaveTextContent(`1 of ${Math.ceil(AGENT_COUNT / 25)}`);
+
   await networkIdle();
 
+  // Neither the page change nor the page-size change reads the list again.
   expect(requests).toHaveLength(2);
 };
 
