@@ -795,6 +795,24 @@ class GlossaryTermPropertiesIT {
     assertFalse(Boolean.TRUE.equals(stored(term.getId()).getDeleted()));
   }
 
+  @Test
+  void aPatchAndAPutAnswerWithTheEffectivePropertiesOfTheTerm(TestNamespace ns) {
+    Tree tree = tree(ns);
+
+    GlossaryTerm patched =
+        patch(admin, tree.work(), op("add", "/description", "\"A description\""));
+    GlossaryTerm put =
+        put(
+            createRequest(tree.glossary(), tree.email(), "Work", null, null)
+                .withDescription("Put description"));
+
+    for (GlossaryTerm answer : List.of(patched, put)) {
+      EffectiveGlossaryTermProperty scope = effective(answer, "regulatoryScope");
+      assertEquals(1, answer.getEffectiveProperties().size());
+      assertTrue(scope.getInherited());
+    }
+  }
+
   private GlossaryTerm put(CreateGlossaryTerm request) {
     return admin
         .getHttpClient()
