@@ -2,15 +2,21 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -24,16 +30,25 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.ApplicationType;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -51,6 +66,21 @@ public class AIApplicationKnowledgeBaseLineageIT {
   private static final LineageDetails.Source SERVER_SOURCE =
       LineageDetails.Source.KNOWLEDGE_BASE_LINEAGE;
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final List<MetadataOperation> APPLICATION_OPERATIONS =
+      List.of(MetadataOperation.CREATE, MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL);
+
+  private final Deque<Runnable> fixtureCleanups = new ArrayDeque<>();
+
+  @AfterEach
+  void removeFixtures() {
+    while (!fixtureCleanups.isEmpty()) {
+      try {
+        fixtureCleanups.pop().run();
+      } catch (Exception ignored) {
+        // Best-effort teardown so cleanup never hides the assertion result.
+      }
+    }
+  }
 
   @Test
   void creatingAnApplicationDrawsAnEdgeFromEachKnowledgeBase(TestNamespace ns) {
@@ -164,6 +194,123 @@ public class AIApplicationKnowledgeBaseLineageIT {
         .atMost(Duration.ofSeconds(60))
         .ignoreExceptions()
         .until(() -> searchLineageNodes(client, options).has(policies.getFullyQualifiedName()));
+  }
+
+  @Test
+  void creatingAnApplicationNeedsEditLineageOnItsKnowledgeBases(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    OpenMetadataClient caller = clientFor(ns, "creator", applicationRules(ns));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller
+                .aiApplications()
+                .create(
+                    create(ns.prefix("assistant"))
+                        .withKnowledgeBases(List.of(policies.getEntityReference()))));
+  }
+
+  @Test
+  void patchingInAKnowledgeBaseNeedsEditLineageOnIt(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant");
+    OpenMetadataClient caller = clientFor(ns, "patcher", applicationRules(ns));
+
+    AIApplication fetched = caller.aiApplications().get(application.getId().toString());
+    fetched.setKnowledgeBases(List.of(policies.getEntityReference()));
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> caller.aiApplications().update(application.getId(), fetched));
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  @Test
+  void puttingInAKnowledgeBaseNeedsEditLineageOnIt(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant");
+    OpenMetadataClient caller = clientFor(ns, "putter", applicationRules(ns));
+    CreateAIApplication replaced =
+        create(application.getName()).withKnowledgeBases(List.of(policies.getEntityReference()));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller
+                .getHttpClient()
+                .executeForString(HttpMethod.PUT, "/v1/aiApplications", replaced, null));
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  @Test
+  void aCallerWithEditLineageOnTheKnowledgeBaseGetsTheEdge(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(rule(ns, "lineage", Entity.TABLE, List.of(MetadataOperation.EDIT_LINEAGE)));
+    OpenMetadataClient caller = clientFor(ns, "lineager", rules);
+
+    AIApplication application =
+        caller
+            .aiApplications()
+            .create(
+                create(ns.prefix("assistant"))
+                    .withKnowledgeBases(List.of(policies.getEntityReference())));
+
+    assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
+  }
+
+  @Test
+  void takingAKnowledgeBaseOffTheListNeedsNoEditLineage(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant", policies.getEntityReference());
+    OpenMetadataClient caller = clientFor(ns, "remover", applicationRules(ns));
+
+    AIApplication fetched = caller.aiApplications().get(application.getId().toString());
+    fetched.setKnowledgeBases(List.of());
+    caller.aiApplications().update(application.getId(), fetched);
+
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  private static List<Rule> applicationRules(TestNamespace ns) {
+    return List.of(rule(ns, "apps", Entity.AI_APPLICATION, APPLICATION_OPERATIONS));
+  }
+
+  private static Rule rule(
+      TestNamespace ns, String label, String resource, List<MetadataOperation> operations) {
+    return new Rule()
+        .withName(ns.shortPrefix() + label)
+        .withResources(List.of(resource))
+        .withOperations(operations)
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
+  private OpenMetadataClient clientFor(TestNamespace ns, String label, List<Rule> rules) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String name = (ns.shortPrefix() + label).toLowerCase(Locale.ROOT);
+    Policy policy =
+        admin.policies().create(new CreatePolicy().withName(name + "_pol").withRules(rules));
+    fixtureCleanups.push(() -> admin.policies().delete(policy.getId()));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    fixtureCleanups.push(() -> admin.roles().delete(role.getId()));
+    String email = name + "_u@test.openmetadata.org";
+    User user =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name + "_u")
+                    .withEmail(email)
+                    .withRoles(List.of(role.getId())));
+    fixtureCleanups.push(() -> admin.users().delete(user.getId()));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   private static JsonNode searchLineageNodes(OpenMetadataClient client, RequestOptions options)

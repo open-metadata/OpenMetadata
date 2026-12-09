@@ -56,6 +56,8 @@ public class PatchEntityTool implements McpTool {
   // patch would skip. Derived by auditing every @PATCH endpoint under openmetadata-service for a
   // body that is not a bare patchInternal() delegation - re-run that audit before adding an entry
   // here or dropping one. What each entry protects:
+  //   aiApplication        EditLineage on each knowledge base a patch adds, as the server draws
+  //                        lineage from it
   //   announcement         authorizeAdminOrBot on system announcements (no entityLink)
   //   app                  system-app guard, scheduler teardown/reinstall
   //   contextFile          Private/Shared visibility, owner-only restriction of sharing
@@ -77,6 +79,7 @@ public class PatchEntityTool implements McpTool {
   // metric and metricGroup are not listed: their extra checks run in the repository write.
   private static final Set<String> DEDICATED_PATCH_LIFECYCLES =
       Set.of(
+          Entity.AI_APPLICATION,
           Entity.ANNOUNCEMENT,
           Entity.APPLICATION,
           Entity.CONTEXT_FILE,

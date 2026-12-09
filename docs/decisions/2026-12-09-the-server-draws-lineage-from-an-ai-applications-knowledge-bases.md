@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `AIApplicationKnowledgeBaseLineageIT`
+- **Guard:** `AIApplicationKnowledgeBaseLineageIT`, `KnowledgeBaseLineageAuthorizerTest`
 - **Related:** [#40168](https://github.com/open-metadata/OpenMetadata/issues/40168), ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage, ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
 
 ## Context
@@ -32,8 +32,13 @@ application, following the pattern of ADR:2026-12-04-the-server-owns-dashboard-t
   their edges.
 - **Data sources.** `dataSources` lists what an application can reach, not what its answers are
   built from, so it draws no edges.
-- **Authorization.** The edges follow the application's own list, which the application write
-  already authorized, so the server writes them without a separate lineage permission check.
+- **Authorization.** Listing a knowledge base writes lineage out of it, so a write that adds one
+  needs EditLineage on it, as `PUT /v1/lineage` needs on an edge's ends; the application write
+  already covers the application end. Unlike Dashboard to Chart lineage, where the dashboard being
+  written is the upstream end, the upstream end here is another asset. REST create, PUT and PATCH
+  and the MCP `create_entity` tool check it through `KnowledgeBaseLineageAuthorizer`, and MCP
+  `patch_entity` refuses AI applications. Taking a knowledge base off the list needs nothing more:
+  it only removes the edge the server drew, and a knowledge base since deleted can still leave.
 - **Ordering.** The edges are written after the application's transaction commits, each as its own
   lineage write, because a lineage write takes its guard locks first in its own transaction. The
   application save and its edges are therefore not atomic.

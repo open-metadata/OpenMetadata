@@ -79,11 +79,6 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
     syncKnowledgeBaseLineageAfterCommit(List.of(aiApplication));
   }
 
-  @Override
-  protected void storeEntitySpecificRelationshipsForMany(List<AIApplication> aiApplications) {
-    syncKnowledgeBaseLineageAfterCommit(aiApplications);
-  }
-
   /**
    * Lineage writes take their own locks in their own transaction, so the edges follow the
    * application's knowledge bases once its row has committed.
