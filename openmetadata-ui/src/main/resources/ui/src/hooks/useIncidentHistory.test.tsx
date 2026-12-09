@@ -24,7 +24,11 @@ import { getListTestCaseIncidentByStateId } from '../rest/incidentManagerAPI';
 import { Task, TaskEntityType } from '../rest/tasksAPI';
 import { renderWithQueryClient } from '../test/unit/test-utils';
 import { showErrorToast } from '../utils/ToastUtils';
-import { getIncidentStateId, useIncidentHistory } from './useIncidentHistory';
+import {
+  getIncidentStateId,
+  INCIDENT_HISTORY_QUERY_KEY,
+  useIncidentHistory,
+} from './useIncidentHistory';
 
 jest.mock('../rest/incidentManagerAPI', () => ({
   getListTestCaseIncidentByStateId: jest.fn(),
@@ -309,6 +313,17 @@ describe('useIncidentHistory', () => {
     );
 
     expect(history).not.toHaveBeenCalled();
+  });
+
+  it('drops added statuses when there is no incident to add them to', () => {
+    const { queryClient } = renderWithQueryClient(
+      <IncidentHistoryConsumer readOnly />
+    );
+    fireEvent.click(screen.getByText('resolve'));
+
+    expect(
+      queryClient.getQueryData([INCIDENT_HISTORY_QUERY_KEY, undefined])
+    ).toBeUndefined();
   });
 
   it('shows one error toast when a page fails', async () => {
