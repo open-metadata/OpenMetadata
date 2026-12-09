@@ -68,9 +68,8 @@ have left.
 An entity workflow's open approval stays with whoever its entity names now. A rule
 that a child's own owners replace the parent's, while reviewers merge, is honoured because each
 task is derived from its own entity. The cost is one indexed page query per owner or reviewer
-change, plus a re-derivation per open entity-workflow task under it. Domain-owner sources
-(`addDomainOwners`, the owner cascade to domains) and team membership changes are not reached,
-because the domain or team is not an FQN prefix of the asset. Moving a glossary term is not reached
+change, plus a re-derivation per open entity-workflow task under it. Team membership changes are
+not reached, because the team is not an FQN prefix of the asset. Moving a glossary term is not reached
 either: the move names `parent` and `glossary`, not owners or reviewers, so its sub-terms' open
 approvals keep the reviewers they inherited before the move. Revisit if they need to follow too,
 or if task volume under a single parent makes the page walk too slow for the consumer.
