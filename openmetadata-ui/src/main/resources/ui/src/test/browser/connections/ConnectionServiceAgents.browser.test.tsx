@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
@@ -118,6 +119,28 @@ describe('Connection service details: agents', suiteTimeout(90_000), () => {
 
     await expect.element(drawer).toBeVisible();
     await expect.element(drawer).toHaveTextContent(agent.name);
+  });
+
+  it('runs an agent from its card', async () => {
+    const { agent } = await openService('run-service', 7);
+    const triggered: string[] = [];
+    worker.use(
+      http.post(
+        '/api/v1/services/ingestionPipelines/trigger/:id',
+        ({ params }) => {
+          triggered.push(String(params.id));
+
+          return HttpResponse.json(agent);
+        }
+      )
+    );
+    await openAgentsTab();
+
+    await userEvent.click(
+      agentCard(agent.fullyQualifiedName ?? '').getByTestId('run-agent-button')
+    );
+
+    await expect.poll(() => triggered).toEqual([agent.id]);
   });
 
   it('shows an agent discovered on the stream, running, without a reload', async () => {
