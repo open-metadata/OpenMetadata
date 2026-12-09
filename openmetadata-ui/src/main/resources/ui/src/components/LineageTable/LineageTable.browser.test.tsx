@@ -315,21 +315,21 @@ describe('Impact analysis', () => {
       );
 
       await userEvent.click(page.getByTestId('filters-button'));
-      await applyFilter('Service', 'pw_snowflake');
-      const queryFilter = termFilter(
-        'service.displayName.keyword',
-        'pw_snowflake'
+      const queryFilter = JSON.stringify(
+        termFilter('service.displayName.keyword', 'pw_snowflake')
       );
 
       await userEvent.click(page.getByTestId('impact-on-dropdown'));
       await userEvent.click(
         page.getByRole('menuitemradio', { name: 'Column Level' })
       );
+      await applyFilter('Service', 'pw_snowflake');
       await applyFilter('Column', 'customer_id');
 
       await expect
         .poll(() => lastParam(directional, 'column_filter'))
         .toBe('columnName:customer_id');
+      expect(lastParam(directional, 'query_filter')).toBe(queryFilter);
 
       await userEvent.click(page.getByTestId('export-button'));
 
@@ -341,24 +341,28 @@ describe('Impact analysis', () => {
         downstreamDepth: '2',
         column_filter: 'columnName:customer_id',
       });
-      expect(JSON.parse(lastParam(exports, 'query_filter') ?? '')).toEqual(
-        queryFilter
-      );
+      expect(lastParam(exports, 'query_filter')).toBe(queryFilter);
       expect(lastParam(exports, 'size')).toBeNull();
 
       const previousTableRequests = entityCount.length;
       await userEvent.click(page.getByTestId('impact-on-dropdown'));
       await userEvent.click(
-        page.getByRole('menuitemradio', { name: 'Table Level' })
+        page.getByRole('menuitemradio', { name: 'Asset Level' })
       );
 
       await expect
         .poll(() => entityCount.length)
         .toBeGreaterThan(previousTableRequests);
       expect(lastParam(entityCount, 'column_filter')).toBeNull();
-      expect(JSON.parse(lastParam(entityCount, 'query_filter') ?? '')).toEqual(
-        queryFilter
-      );
+      expect(lastParam(entityCount, 'query_filter')).toBeNull();
+
+      // Switching modes clears the quick filters. Select Service in Table mode too.
+      await applyFilter('Service', 'pw_snowflake');
+
+      await expect
+        .poll(() => lastParam(entityCount, 'query_filter'))
+        .toBe(queryFilter);
+      expect(lastParam(entityCount, 'column_filter')).toBeNull();
 
       await userEvent.click(page.getByTestId('export-button'));
 
