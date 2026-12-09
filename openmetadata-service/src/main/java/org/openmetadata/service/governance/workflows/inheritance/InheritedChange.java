@@ -23,6 +23,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.FreshReadScope;
 
 /**
  * A change to fields an entity inherits, made on a parent: the parent and the fields. It travels
@@ -50,12 +51,18 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
    */
   public ChangeDescription changeFor(final EntityInterface child) {
     final String childType = child.getEntityReference().getType();
-    final JsonNode childNode =
-        JsonUtils.valueToTree(
-            Entity.getEntity(childType, child.getId(), childFields(childType), Include.ALL));
-    final JsonNode parentNode =
-        JsonUtils.valueToTree(
-            Entity.getEntity(parentType, parentId, fieldsOf(parentType), Include.ALL));
+    final JsonNode childNode;
+    final JsonNode parentNode;
+    // Runs on the engine's job threads, which no request clears: the inherited values must be read
+    // as committed, not from a cache filled before the parent changed.
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      childNode =
+          JsonUtils.valueToTree(
+              Entity.getEntity(childType, child.getId(), childFields(childType), Include.ALL));
+      parentNode =
+          JsonUtils.valueToTree(
+              Entity.getEntity(parentType, parentId, fieldsOf(parentType), Include.ALL));
+    }
     final List<FieldChange> followed =
         fields.stream()
             .filter(
