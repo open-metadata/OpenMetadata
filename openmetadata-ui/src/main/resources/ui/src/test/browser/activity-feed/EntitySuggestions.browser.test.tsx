@@ -28,9 +28,9 @@ import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
 import { TaskStatus, TaskType } from '../../../generated/entity/tasks/task';
 import { queryClient } from '../../../queryClient';
 import {
-  ENTITY_LABELS,
   entityConfig,
   EntityLike,
+  ENTITY_LABELS,
   mountEntityPage,
   PageConfig,
 } from '../entity-matrix/entityMatrix';

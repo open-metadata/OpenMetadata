@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { APIRequestContext, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
 import { TableClass } from '../../support/entity/TableClass';

@@ -11,9 +11,9 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../constant/migration';
 import { APIRequestContext } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';

@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../constant/migration';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 import { getWorkerAdminAPIContext, uuid } from '../../utils/common';

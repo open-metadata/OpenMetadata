@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../constant/migration';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
