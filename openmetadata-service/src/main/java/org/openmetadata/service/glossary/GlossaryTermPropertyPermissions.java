@@ -61,7 +61,10 @@ public final class GlossaryTermPropertyPermissions {
     return List.copyOf(merged.values());
   }
 
-  /** The values a PUT leaves behind, by the same rule as {@link #afterPut}. */
+  /**
+   * The values a PUT leaves behind, by the same rule as {@link #afterPut}. A bot's empty list is
+   * dropped before the merge, because a bot PUT never removes a stored value.
+   */
   public static Map<String, List<String>> valuesAfterPut(
       final Map<String, List<String>> stored,
       final Map<String, List<String>> sent,
@@ -73,8 +76,8 @@ public final class GlossaryTermPropertyPermissions {
       return normalized(sent);
     }
     final Map<String, List<String>> merged = new LinkedHashMap<>(normalized(stored));
-    merged.putAll(sent);
-    return normalized(merged);
+    merged.putAll(normalized(sent));
+    return merged;
   }
 
   private static Map<String, List<String>> normalized(final Map<String, List<String>> values) {
