@@ -10,12 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  ContractAborted as ContractAbortedIcon,
+  ContractFailed as ContractFailedIcon,
+  ContractRunning as ContractRunningIcon,
+} from '@openmetadata/ui-core-components/icons';
 import { dump } from 'js-yaml';
 import { isEmpty, omit } from 'lodash';
 import { DateTime } from 'luxon';
-import { ReactComponent as ContractAbortedIcon } from '../../assets/svg/ic-contract-aborted.svg';
-import { ReactComponent as ContractFailedIcon } from '../../assets/svg/ic-contract-failed.svg';
-import { ReactComponent as ContractRunningIcon } from '../../assets/svg/ic-contract-running.svg';
 import { StatusType } from '../../components/common/StatusBadge/StatusBadge.interface';
 import { DataContractProcessedResultCharts } from '../../components/DataContract/ContractExecutionChart/ContractExecutionChart.interface';
 import { EDataContractTab } from '../../constants/DataContract.constants';

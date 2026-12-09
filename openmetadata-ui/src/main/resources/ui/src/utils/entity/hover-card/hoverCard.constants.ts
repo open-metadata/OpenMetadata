@@ -63,9 +63,17 @@ export const HOVER_CARD_FAMILY_BY_TYPE: Partial<
   [EntityType.DATA_INSIGHT_CHART]: 'quality',
   [EntityType.DATA_INSIGHT_CUSTOM_CHART]: 'quality',
   [EntityType.BOT]: 'ai',
+  [EntityType.LLM_MODEL]: 'ai',
+  [EntityType.MCP_SERVER]: 'ai',
+  [EntityType.AI_APPLICATION]: 'ai',
+  [EntityType.PROMPT_TEMPLATE]: 'ai',
+  [EntityType.CONTEXT_MEMORY]: 'ai',
   [EntityType.APPLICATION]: 'app',
   [EntityType.APP_MARKET_PLACE_DEFINITION]: 'app',
   [EntityType.KNOWLEDGE_PAGE]: 'app',
+  [EntityType.TASK]: 'app',
+  [EntityType.ANNOUNCEMENT]: 'app',
+  [EntityType.LEARNING_RESOURCE]: 'app',
 };
 
 export const DEFAULT_HOVER_CARD_FAMILY: ContextCardFamily = 'service';

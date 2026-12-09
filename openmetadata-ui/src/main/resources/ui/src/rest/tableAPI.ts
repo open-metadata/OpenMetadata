@@ -15,6 +15,7 @@ import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse, RestoreRequestType } from 'Models';
 import { APPLICATION_JSON_CONTENT_TYPE_HEADER } from '../constants/constants';
+import { EntityType } from '../enums/entity.enum';
 import { SystemProfile } from '../generated/api/data/createTableProfile';
 import {
   Column,
@@ -23,6 +24,7 @@ import {
   TableProfile,
   TableProfilerConfig,
 } from '../generated/entity/data/table';
+import { Field } from '../generated/entity/data/topic';
 import { EntityHistory } from '../generated/type/entityHistory';
 import { EntityReference } from '../generated/type/entityReference';
 import { Include } from '../generated/type/include';
@@ -351,18 +353,6 @@ export const searchTableColumnsByFQN = async (
   return response.data;
 };
 
-export const updateTableColumn = async (
-  fqn: string,
-  data: Partial<Table['columns'][number]>
-) => {
-  const response = await APIClient.put<
-    Partial<Table['columns'][number]>,
-    AxiosResponse<Table['columns'][number]>
-  >(`/columns/name/${getEncodedFqn(fqn)}?entityType=table`, data);
-
-  return response.data;
-};
-
 export interface GetColumnByFQNParams {
   entityType: string;
   fields?: string;
@@ -380,3 +370,20 @@ export const getColumnByFQN = async (
 
   return response.data;
 };
+
+export const updateColumnByFQN = async <T extends Column | Field = Column>(
+  columnFqn: string,
+  data: Partial<T>,
+  entityType: string
+) => {
+  const response = await APIClient.put<Partial<T>, AxiosResponse<T>>(
+    `/columns/name/${getEncodedFqn(columnFqn)}`,
+    data,
+    { params: { entityType } }
+  );
+
+  return response.data;
+};
+
+export const updateTableColumn = (fqn: string, data: Partial<Column>) =>
+  updateColumnByFQN(fqn, data, EntityType.TABLE);
