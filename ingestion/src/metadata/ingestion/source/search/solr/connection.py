@@ -21,6 +21,7 @@ from metadata.generated.schema.entity.services.connections.search.solrConnection
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
+from metadata.generated.schema.security.ssl.verifySSLConfig import VerifySSL
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import test_connection_steps
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -57,7 +58,7 @@ class SolrConnection(BaseConnection[SolrConnectionConfig, SolrClient]):
         the optional client certificate/key for mutual TLS, are materialised to
         temp files via ``SSLManager`` and their paths handed to requests.
         """
-        verify_ssl = get_verify_ssl_fn(connection.verifySSL)(connection.sslConfig)
+        verify_ssl = get_verify_ssl_fn(connection.verifySSL or VerifySSL.no_ssl)(connection.sslConfig)
         cert = None
         if isinstance(verify_ssl, str) and connection.sslConfig:
             ssl_config = connection.sslConfig.root
@@ -97,7 +98,7 @@ class SolrConnection(BaseConnection[SolrConnectionConfig, SolrClient]):
         return test_connection_steps(
             metadata=metadata,
             test_fn=test_fn,
-            service_type=service_connection.type.value,
+            service_type=service_connection.type.value,  # pyright: ignore[reportOptionalMemberAccess]
             automation_workflow=automation_workflow,
             timeout_seconds=timeout_seconds,
         )

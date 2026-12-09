@@ -14,7 +14,7 @@ Solr source to extract search index (collection) metadata.
 
 import traceback
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from metadata.generated.schema.api.data.createSearchIndex import (
     CreateSearchIndexRequest,
@@ -40,16 +40,13 @@ from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.search_index_data import OMetaIndexSampleData
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.search.search_service import SearchServiceSource
-from metadata.ingestion.source.search.solr.client import SOLR_CLOUD_MODE
+from metadata.ingestion.source.search.solr.client import SOLR_CLOUD_MODE, SolrClient
 from metadata.ingestion.source.search.solr.parser import (
     build_solr_index_settings,
     parse_solr_schema,
 )
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
-
-if TYPE_CHECKING:
-    from metadata.ingestion.source.search.solr.client import SolrClient
 
 logger = ingestion_logger()
 
@@ -62,14 +59,14 @@ class SolrSource(SearchServiceSource):
         self.client: SolrClient = self.connection
 
     @classmethod
-    def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
+    def create(cls, config_dict: dict, metadata: OpenMetadata, pipeline_name: str | None = None):
         config: WorkflowSource = WorkflowSource.model_validate(config_dict)
-        connection: SolrConnection = config.serviceConnection.root.config
+        connection = config.serviceConnection.root.config  # pyright: ignore[reportOptionalMemberAccess]
         if not isinstance(connection, SolrConnection):
             raise InvalidSourceException(f"Expected SolrConnection, but got {connection}")
         return cls(config, metadata)
 
-    def get_search_index_list(self) -> Iterable[dict]:
+    def get_search_index_list(self) -> Iterable[dict]:  # pyright: ignore[reportIncompatibleMethodOverride]
         """List collections (SolrCloud) or cores (standalone); schemas are fetched after filtering."""
         mode = self.client.get_mode()
         if mode != SOLR_CLOUD_MODE:
@@ -86,8 +83,8 @@ class SolrSource(SearchServiceSource):
                 "aliases": sorted(alias for alias, targets in aliases.items() if name in str(targets).split(",")),
             }
 
-    def get_search_index_name(self, search_index_details: dict) -> str | None:
-        return search_index_details.get("name")
+    def get_search_index_name(self, search_index_details: dict) -> str:
+        return search_index_details["name"]
 
     def yield_search_index(self, search_index_details: Any) -> Iterable[Either[CreateSearchIndexRequest]]:
         """Map a Solr collection into a SearchIndex entity."""
@@ -100,11 +97,11 @@ class SolrSource(SearchServiceSource):
                 fqn.build(
                     self.metadata,
                     entity_type=SearchIndex,
-                    service_name=self.context.get().search_service,
+                    service_name=self.context.get().search_service,  # pyright: ignore[reportAttributeAccessIssue]
                     search_index_name=index_name,
                 )
             )
-            yield Either(
+            yield Either(  # pyright: ignore[reportCallIssue]
                 left=StackTraceError(
                     name=index_name,
                     error=f"Failed to fetch the Solr schema for '{index_name}': {exc}",
@@ -116,34 +113,42 @@ class SolrSource(SearchServiceSource):
         search_index_request = CreateSearchIndexRequest(
             name=EntityName(index_name),
             displayName=index_name,
-            service=FullyQualifiedEntityName(self.context.get().search_service),
+            service=FullyQualifiedEntityName(self.context.get().search_service),  # pyright: ignore[reportAttributeAccessIssue]
             fields=parse_solr_schema(schema),
             searchIndexSettings=SearchIndexSettings(settings) if settings else None,
             indexType=IndexType.Index,
         )
-        yield Either(right=search_index_request)
+        yield Either(right=search_index_request)  # pyright: ignore[reportCallIssue]
         self.register_record(search_index_request=search_index_request)
 
-    def yield_search_index_sample_data(self, search_index_details: Any) -> Iterable[Either[OMetaIndexSampleData]]:
+    def yield_search_index_sample_data(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, search_index_details: Any
+    ) -> Iterable[Either[OMetaIndexSampleData]]:
         """Fetch sample documents from a Solr collection when enabled."""
         if self.source_config.includeSampleData:
             index_name = self.get_search_index_name(search_index_details)
             try:
-                sample_docs = self.client.get_sample_documents(index_name, self.source_config.sampleSize)
+                sample_docs = self.client.get_sample_documents(
+                    index_name,
+                    self.source_config.sampleSize,  # pyright: ignore[reportArgumentType]
+                )
                 search_index_fqn = fqn.build(
                     metadata=self.metadata,
                     entity_type=SearchIndex,
-                    service_name=self.context.get().search_service,
+                    service_name=self.context.get().search_service,  # pyright: ignore[reportAttributeAccessIssue]
                     search_index_name=index_name,
                 )
-                search_index_entity = self.metadata.get_by_name(entity=SearchIndex, fqn=search_index_fqn)
+                search_index_entity = self.metadata.get_by_name(
+                    entity=SearchIndex,
+                    fqn=search_index_fqn,  # pyright: ignore[reportArgumentType]
+                )
                 if not search_index_entity:
                     logger.warning(
                         "Could not find search index entity with FQN: %s",
                         search_index_fqn,
                     )
                     return
-                yield Either(
+                yield Either(  # pyright: ignore[reportCallIssue]
                     right=OMetaIndexSampleData(
                         entity=search_index_entity,
                         data=SearchIndexSampleData(messages=[str(doc) for doc in sample_docs]),

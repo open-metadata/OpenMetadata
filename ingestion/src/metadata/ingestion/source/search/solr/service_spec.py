@@ -16,4 +16,4 @@ from metadata.ingestion.source.search.solr.connection import SolrConnection
 from metadata.ingestion.source.search.solr.metadata import SolrSource
 from metadata.utils.service_spec import BaseSpec
 
-ServiceSpec = BaseSpec(metadata_source_class=SolrSource, connection_class=SolrConnection)
+ServiceSpec = BaseSpec(metadata_source_class=SolrSource, connection_class=SolrConnection)  # pyright: ignore[reportArgumentType]
