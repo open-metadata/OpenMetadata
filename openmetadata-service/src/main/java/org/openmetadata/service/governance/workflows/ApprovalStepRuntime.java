@@ -72,6 +72,16 @@ public final class ApprovalStepRuntime {
    * task waits on it, it has no assignee rule, or it copied the task's own assignees.
    */
   public static Optional<ApprovalStep> read(final UUID taskId) {
+    return readStep(taskId, true);
+  }
+
+  /** The step holding the task, whether its rule chose its list or it copied the task's own. */
+  public static Optional<ApprovalStep> readHolding(final UUID taskId) {
+    return readStep(taskId, false);
+  }
+
+  private static Optional<ApprovalStep> readStep(
+      final UUID taskId, final boolean chosenByRuleOnly) {
     final WorkflowHandler handler = WorkflowHandler.getInstance();
     final Task runtimeTask = handler.flowableTaskOf(taskId);
     Optional<ApprovalStep> step = Optional.empty();
@@ -79,7 +89,7 @@ public final class ApprovalStepRuntime {
       final String node = handler.getParentActivityId(runtimeTask.getExecutionId());
       step =
           deployedNode(runtimeTask.getProcessDefinitionId(), node)
-              .flatMap(deployed -> stepOf(runtimeTask, deployed));
+              .flatMap(deployed -> stepOf(runtimeTask, deployed, chosenByRuleOnly));
     }
     return step;
   }
@@ -146,14 +156,16 @@ public final class ApprovalStepRuntime {
   private record DeployedNode(AssigneeRule rule, String assigneesVariable) {}
 
   private static Optional<ApprovalStep> stepOf(
-      final Task runtimeTask, final DeployedNode deployed) {
+      final Task runtimeTask, final DeployedNode deployed, final boolean chosenByRuleOnly) {
     final Map<String, Object> variables =
         WorkflowHandler.getInstance().getTaskService().getVariables(runtimeTask.getId());
     final boolean chosenByRule =
         Boolean.TRUE.equals(
             variables.get(
                 SetApprovalAssigneesImpl.chosenByRuleVariable(deployed.assigneesVariable())));
-    return chosenByRule ? Optional.of(stepOf(runtimeTask, deployed, variables)) : Optional.empty();
+    return chosenByRule || !chosenByRuleOnly
+        ? Optional.of(stepOf(runtimeTask, deployed, variables))
+        : Optional.empty();
   }
 
   private static ApprovalStep stepOf(
@@ -165,7 +177,8 @@ public final class ApprovalStepRuntime {
         links(variables.get(deployed.assigneesVariable())),
         requesterEntityLinks(variables),
         !Boolean.FALSE.equals(variables.get(WorkflowStartVariables.AUTO_ASSIGN_OWNERS)),
-        ApprovalAssigneeRules.expandTeams(references(variables.get(TASK_REVIEWERS_VARIABLE))),
+        ApprovalAssigneeRules.expandTeamsStrictly(
+            references(variables.get(TASK_REVIEWERS_VARIABLE))),
         voterEntityLinks(variables),
         new Votes(
             WorkflowHandler.parseThresholdValue(variables.get(APPROVAL_THRESHOLD_VARIABLE)),

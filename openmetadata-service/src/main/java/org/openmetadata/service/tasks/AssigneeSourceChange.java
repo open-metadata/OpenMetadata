@@ -35,17 +35,16 @@ import org.openmetadata.service.Entity;
 
 /**
  * A change to an entity's owners or reviewers, the fields open tasks derive their assignees from,
- * read from its change event: the entity, its owners as they were before the change, every field
- * the change named, and whether its author starts workflows (a bot starts only those that list it
- * in {@code triggeringBot}).
+ * read from its change event: the entity, its own owners as they were before the change, the version
+ * the change produced, and whether its author starts workflows (a bot starts only those that list
+ * it in {@code triggeringBot}).
  */
 public record AssigneeSourceChange(
     String entityFqn,
     boolean ownersChanged,
     List<EntityReference> previousOwners,
-    Set<String> changedFields,
-    boolean startsWorkflows,
-    String triggeringBot) {
+    Double version,
+    Author author) {
 
   private static final Set<String> ASSIGNEE_SOURCE_FIELDS =
       Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS);
@@ -72,15 +71,16 @@ public record AssigneeSourceChange(
                 event.getEntityFullyQualifiedName(),
                 namesField(change, Entity.FIELD_OWNERS),
                 previousOwners(event, change),
-                fieldChanges(change)
-                    .map(FieldChange::getName)
-                    .collect(Collectors.toUnmodifiableSet()),
-                author.startsWorkflows(),
-                author.triggeringBot()))
+                event.getCurrentVersion(),
+                author))
         : Optional.empty();
   }
 
-  /** The owners before the change: those after it, less the ones it added, plus the ones it removed. */
+  /**
+   * The entity's own owners before the change: those after it, less the ones it added, plus the
+   * ones it removed. The snapshot also carries owners the entity inherits, which this change did not
+   * touch, so they are left out.
+   */
   private static List<EntityReference> previousOwners(
       final ChangeEvent event, final ChangeDescription change) {
     final Set<UUID> added = ids(values(change.getFieldsAdded(), FieldChange::getNewValue));
@@ -98,8 +98,10 @@ public record AssigneeSourceChange(
   private static List<EntityReference> ownersAfter(final ChangeEvent event) {
     return event.getEntity() == null
         ? List.of()
-        : listOrEmpty(
-            JsonUtils.readOrConvertValue(event.getEntity(), OwnedSnapshot.class).owners());
+        : listOrEmpty(JsonUtils.readOrConvertValue(event.getEntity(), OwnedSnapshot.class).owners())
+            .stream()
+            .filter(owner -> !Boolean.TRUE.equals(owner.getInherited()))
+            .toList();
   }
 
   private static List<EntityReference> values(

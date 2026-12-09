@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Set;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalAssigneeRules;
@@ -51,7 +50,7 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
   }
 
   private static Set<String> ruleAssignees(final Task task, final ApprovalStep step) {
-    return ApprovalAssigneeRules.fromEntity(
+    return ApprovalAssigneeRules.fromEntityStrictly(
         step.rule(),
         new MessageParser.EntityLink(
             task.getAbout().getType(), task.getAbout().getFullyQualifiedName()),
@@ -73,12 +72,12 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
 
   /**
    * A threshold never exceeds the users still able to reach it: those asked now plus those who
-   * already voted that way. Lists holding a team, and empty lists, are not capped, as at creation
+   * already voted that way. Links are users, every team expanded; an empty list is not capped, as at creation
    * (ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters). A refresh only ever lowers a
    * threshold.
    */
   static Votes cappedThresholds(final List<String> links, final Votes votes) {
-    final boolean cappable = !links.isEmpty() && links.stream().allMatch(DerivedAssignees::isUser);
+    final boolean cappable = !links.isEmpty();
     return new Votes(
         cappable
             ? cap(votes.approvalThreshold(), links.size() + votes.approvals())
@@ -92,9 +91,5 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
 
   private static Integer cap(final Integer threshold, final int ableToVote) {
     return threshold == null ? null : Math.max(1, Math.min(threshold, ableToVote));
-  }
-
-  private static boolean isUser(final String link) {
-    return Entity.USER.equals(MessageParser.EntityLink.parse(link).getEntityType());
   }
 }

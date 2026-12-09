@@ -16,8 +16,10 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,6 +56,8 @@ import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 
 /**
@@ -157,10 +161,15 @@ public class DerivedTaskAssigneesIT {
         .ignoreExceptions()
         .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
     assertEquals(TaskEntityStatus.Approved, readTask(task.getId()).getStatus());
+    Awaitility.await("the run records the step as approved with nobody to ask")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> automaticReasons(term.getFullyQualifiedName()).contains("NoAssignees"));
   }
 
   @Test
-  void databaseOwnerChange_movesTableTaskCopiedFromOwnersThroughSchema(TestNamespace ns)
+  void databaseOwnerChange_movesTableTaskItsWorkflowRuleAssignedThroughSchema(TestNamespace ns)
       throws Exception {
     Hierarchy hierarchy = createHierarchy(ns, shared().USER1, null);
     Task task = createDescriptionTask(ns, hierarchy.table(), List.of());
@@ -170,6 +179,24 @@ public class DerivedTaskAssigneesIT {
         SdkClients.adminClient(), Entity.DATABASE, hierarchy.database().getId(), shared().USER2);
 
     awaitAssignees(task.getId(), Set.of(shared().USER2.getId()));
+  }
+
+  @Test
+  void tablesOwnOwnerRemoved_movesTaskCopiedFromItToTheInheritedOwner(TestNamespace ns)
+      throws Exception {
+    Hierarchy hierarchy = createHierarchy(ns, shared().USER1, shared().USER3);
+    replaceOwners(
+        SdkClients.adminClient(), Entity.TABLE, hierarchy.table().getId(), shared().USER2);
+    Task copied = createDescriptionTask(ns, hierarchy.table(), List.of());
+    assertEquals(Set.of(shared().USER2.getId()), ids(copied.getAssignees()));
+
+    patch(
+        SdkClients.adminClient(),
+        Entity.TABLE,
+        hierarchy.table().getId(),
+        "[{\"op\":\"replace\",\"path\":\"/owners\",\"value\":[]}]");
+
+    awaitAssignees(copied.getId(), Set.of(shared().USER3.getId()));
   }
 
   @Test
@@ -315,6 +342,7 @@ public class DerivedTaskAssigneesIT {
       case Entity.DATABASE -> client.databases().patch(id.toString(), json);
       case Entity.DATABASE_SCHEMA -> client.databaseSchemas().patch(id.toString(), json);
       case Entity.GLOSSARY_TERM -> client.glossaryTerms().patch(id.toString(), json);
+      case Entity.TABLE -> client.tables().patch(id.toString(), json);
       default -> throw new IllegalArgumentException("Unsupported type %s".formatted(entityType));
     }
   }
@@ -362,6 +390,31 @@ public class DerivedTaskAssigneesIT {
 
   private EntityStatus termStatus(UUID termId) {
     return SdkClients.adminClient().glossaryTerms().get(termId.toString()).getEntityStatus();
+  }
+
+  /** The automatic reasons recorded on the approval outcomes of the term's workflow runs. */
+  private static Set<String> automaticReasons(String termFqn) throws Exception {
+    long now = System.currentTimeMillis();
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("entityLink", "<#E::%s::%s>".formatted(Entity.GLOSSARY_TERM, termFqn))
+            .queryParam("startTs", String.valueOf(now - Duration.ofHours(1).toMillis()))
+            .queryParam("endTs", String.valueOf(now + Duration.ofHours(1).toMillis()))
+            .queryParam("limit", "50")
+            .build();
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/governance/workflowInstances", null, options);
+    Set<String> reasons = new HashSet<>();
+    for (JsonNode run : MAPPER.readTree(response).path("data")) {
+      for (JsonNode approval : run.path("variables").path("approvals")) {
+        if (approval.hasNonNull("automaticReason")) {
+          reasons.add(approval.get("automaticReason").asText());
+        }
+      }
+    }
+    return reasons;
   }
 
   private static Set<UUID> ids(List<EntityReference> references) {

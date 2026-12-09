@@ -37,13 +37,25 @@ import org.openmetadata.service.util.EntityUtil;
 @Slf4j
 public final class ApprovalAssigneeRules {
   private static final int ADMIN_PAGE_SIZE = 50;
-
-  private ApprovalAssigneeRules() {}
+  private static final ApprovalAssigneeRules OPENING_STEP = new ApprovalAssigneeRules(false);
+  private static final ApprovalAssigneeRules OPEN_STEP = new ApprovalAssigneeRules(true);
 
   /**
-   * Applies the rule to the entity, after the assignees the step already holds ({@code seed}, the
-   * task-provided reviewers). The requester is not removed here: callers remove it, and only the
-   * cascade below treats a step that resolved nobody but the requester as empty.
+   * Whether a team whose members cannot be read fails the resolution. A step being opened carries on
+   * without that team, as it always has; an open step being derived again must not, because an empty
+   * result can approve it, and an approval is not undone.
+   */
+  private final boolean failOnUnreadableTeam;
+
+  private ApprovalAssigneeRules(final boolean failOnUnreadableTeam) {
+    this.failOnUnreadableTeam = failOnUnreadableTeam;
+  }
+
+  /**
+   * Applies the rule to the entity for a step being opened, after the assignees the step already
+   * holds ({@code seed}, the task-provided reviewers). The requester is not removed here: callers
+   * remove it, and only the cascade below treats a step that resolved nobody but the requester as
+   * empty.
    */
   public static Set<String> fromEntity(
       final AssigneeRule rule,
@@ -51,18 +63,40 @@ public final class ApprovalAssigneeRules {
       final List<String> seed,
       final Set<String> requesterEntityLinks,
       final boolean ownersAssignable) {
+    return OPENING_STEP.resolve(rule, entityLink, seed, requesterEntityLinks, ownersAssignable);
+  }
+
+  /**
+   * As {@link #fromEntity} for an open step derived again: a team whose members cannot be read
+   * throws {@link IllegalStateException} instead of counting as nobody.
+   */
+  public static Set<String> fromEntityStrictly(
+      final AssigneeRule rule,
+      final MessageParser.EntityLink entityLink,
+      final List<String> seed,
+      final Set<String> requesterEntityLinks,
+      final boolean ownersAssignable) {
+    return OPEN_STEP.resolve(rule, entityLink, seed, requesterEntityLinks, ownersAssignable);
+  }
+
+  private Set<String> resolve(
+      final AssigneeRule rule,
+      final MessageParser.EntityLink entityLink,
+      final List<String> seed,
+      final Set<String> requesterEntityLinks,
+      final boolean ownersAssignable) {
     final EntityInterface<?> entity = loadEntity(rule, entityLink);
     final Set<String> assignees = new LinkedHashSet<>(seed);
-    assignees.addAll(expandTeams(resolveCandidates(rule.candidateIdsOrEmpty())));
+    assignees.addAll(expand(resolveCandidates(rule.candidateIdsOrEmpty())));
     if (rule.takesReviewers()) {
       assignees.addAll(
           reviewersOrOwnerFallback(entityLink.getEntityType(), entity, ownersAssignable));
     }
     if (rule.takesOwners() && ownersAssignable) {
-      assignees.addAll(expandTeams(listOrEmpty(entity.getOwners())));
+      assignees.addAll(expand(listOrEmpty(entity.getOwners())));
     }
     if (rule.takesDomainOwners()) {
-      assignees.addAll(expandTeams(OwnerCascade.domainOwners(entityLink.getEntityType(), entity)));
+      assignees.addAll(expand(OwnerCascade.domainOwners(entityLink.getEntityType(), entity)));
     }
     assignees.addAll(namedUsers(rule.usersOrEmpty()));
     assignees.addAll(namedTeamMembers(rule.teamsOrEmpty()));
@@ -95,8 +129,17 @@ public final class ApprovalAssigneeRules {
     return admins;
   }
 
-  /** Entity links for the references, with each team replaced by its members. */
+  /** Entity links for the references, with each team replaced by its members it can read. */
   public static List<String> expandTeams(final List<EntityReference> references) {
+    return OPENING_STEP.expand(references);
+  }
+
+  /** As {@link #expandTeams}, failing when a team's members cannot be read. */
+  public static List<String> expandTeamsStrictly(final List<EntityReference> references) {
+    return OPEN_STEP.expand(references);
+  }
+
+  private List<String> expand(final List<EntityReference> references) {
     final List<String> links = new ArrayList<>();
     for (final EntityReference reference : references) {
       if (Entity.TEAM.equals(reference.getType())) {
@@ -147,16 +190,16 @@ public final class ApprovalAssigneeRules {
    * The entity's reviewers; when it has none and owners may be assigned, its owners instead. A
    * parent clearing its reviewers therefore moves an approval to the owners.
    */
-  private static List<String> reviewersOrOwnerFallback(
+  private List<String> reviewersOrOwnerFallback(
       final String entityType, final EntityInterface<?> entity, final boolean ownersAssignable) {
     final boolean supportsReviewers = Entity.getEntityRepository(entityType).isSupportsReviewers();
     final List<EntityReference> reviewers =
         supportsReviewers ? effectiveReviewers(entityType, entity) : List.of();
     final List<String> assignees;
     if (!reviewers.isEmpty()) {
-      assignees = expandTeams(reviewers);
+      assignees = expand(reviewers);
     } else if (ownersAssignable && !nullOrEmpty(entity.getOwners())) {
-      assignees = expandTeams(entity.getOwners());
+      assignees = expand(entity.getOwners());
     } else {
       assignees = List.of();
     }
@@ -232,14 +275,14 @@ public final class ApprovalAssigneeRules {
         .toList();
   }
 
-  private static List<String> namedTeamMembers(final List<String> teamFqns) {
+  private List<String> namedTeamMembers(final List<String> teamFqns) {
     return teamFqns.stream()
         .filter(teamFqn -> teamFqn != null && !teamFqn.isBlank())
         .flatMap(teamFqn -> teamMembers(teamFqn).stream())
         .toList();
   }
 
-  private static List<String> teamMembers(final String teamFqn) {
+  private List<String> teamMembers(final String teamFqn) {
     List<String> members = List.of();
     try {
       final Team team =
@@ -252,7 +295,13 @@ public final class ApprovalAssigneeRules {
                       new MessageParser.EntityLink(user.getType(), user.getFullyQualifiedName())
                           .getLinkString())
               .toList();
-    } catch (JdbiException | EntityNotFoundException e) {
+    } catch (EntityNotFoundException e) {
+      LOG.warn("Team {} no longer exists: {}", teamFqn, e.getMessage());
+    } catch (JdbiException e) {
+      if (failOnUnreadableTeam) {
+        throw new IllegalStateException(
+            "Could not read the members of team %s".formatted(teamFqn), e);
+      }
       LOG.warn("Failed to expand team {}: {}", teamFqn, e.getMessage());
     }
     return members;
@@ -267,7 +316,7 @@ public final class ApprovalAssigneeRules {
     return requesterEntityLinks.containsAll(assignees) && ownersAssignable && rule.cascadesOwners();
   }
 
-  private static List<String> ownerCascade(
+  private List<String> ownerCascade(
       final EntityInterface<?> entity,
       final String entityType,
       final Set<String> requesterEntityLinks) {
@@ -275,7 +324,7 @@ public final class ApprovalAssigneeRules {
         entity,
         entityType,
         owners ->
-            expandTeams(owners).stream()
+            expand(owners).stream()
                 .filter(owner -> !requesterEntityLinks.contains(owner))
                 .toList());
   }

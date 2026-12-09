@@ -33,11 +33,12 @@ have left.
      assignees). They are derived again with the rule the running node was deployed with, applied
      to the entity as it is, without the requester and without the voters; votes already cast stay.
      The published variable, the runtime task's candidates and the thresholds follow the new list.
-   - **Assignees copied from owners at creation** while they equal the owners the changed entity had
-     before the change (from the change event), teams expanded, without the creator. They become the
-     task's entity's current owners. A child with owners of its own never matches, so a parent's
-     change does not reach it. A hand pick identical to the old owners cannot be told apart from
-     "assigned to the owners" and moves with them.
+   - **Assignees copied from owners at creation** (a task opened without assignees copies the
+     entity's own owners) while they equal the entity's own owners before the change, read from the
+     change event without the owners it inherits, teams expanded, without the creator. They become
+     the entity's owners now, inherited ones included: whom a task opened now would reach. A child
+     with owners of its own is not reached by a parent's change. A hand pick identical to the old
+     owners cannot be told apart from "assigned to the owners" and moves with them.
    - Any other task — reassigned by hand, or opened before steps published their choice — is left
      alone.
    - An approval step's task about the changed entity itself is left to its own workflow when that
@@ -48,10 +49,15 @@ have left.
 3. When a step's rule finds nobody, the node's empty-assignee strategy decides as it did when the
    step opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, `none` approves an
    entity workflow's step automatically (recorded as `NoAssignees`) and leaves a task workflow's task
-   unassigned. A threshold is lowered, never raised, to the users still able to reach it.
+   unassigned. "Nobody" must be a fact, never a failed read: a team whose members cannot be read
+   fails the refresh of that task, which stays as it is, and the task is read again just before an
+   automatic approval, which happens only if it is still open with the assignees the refresh saw.
+   A threshold is lowered, never raised, to the users still able to reach it.
 4. The write happens under the task's row lock and only while the task is as it was read, so a
    concurrent reassignment wins. It is recorded as the governance bot's change, so the new assignees
-   are notified. A failure is logged and never fails the change event.
+   are notified. The step follows after the row commits; a step left behind by a failure there is
+   brought back in line by the next refresh that finds the row already holding the derived list. A
+   failure is logged and never fails the change event.
 5. The parent's change is not part of a child task's approval preview: the preview and its
    rejection undo only the child's own versions.
 

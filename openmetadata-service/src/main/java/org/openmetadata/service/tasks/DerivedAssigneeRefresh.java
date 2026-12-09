@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -89,7 +90,11 @@ public final class DerivedAssigneeRefresh {
 
   private static void refresh(
       final TaskRepository repository, final Task task, final AssigneeSourceChange change) {
-    final Optional<ApprovalStep> step = ApprovalStepRuntime.read(task.getId());
+    // Only a task a workflow run holds has a step to read; the rest skip the workflow engine.
+    final Optional<ApprovalStep> step =
+        task.getWorkflowInstanceId() == null
+            ? Optional.empty()
+            : ApprovalStepRuntime.read(task.getId());
     if (step.isPresent()) {
       // A change the task's own workflow starts on again opens a new task that supersedes this one;
       // moving this one as well would notify the new assignees twice.
@@ -97,22 +102,37 @@ public final class DerivedAssigneeRefresh {
         refreshApprovalStep(repository, task, step.get());
       }
     } else if (copiedFromPreviousOwners(repository, task, change)) {
-      final List<EntityReference> owners = currentOwnerAssignees(repository, task);
-      if (write(repository, task, owners)) {
-        mirrorTaskWorkflowAssignees(task, owners);
-      }
+      refreshCopiedOwners(repository, task);
     }
   }
 
   private static void refreshApprovalStep(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
-    if (holdsWhatTheRulePublished(task, step)) {
-      final DerivedAssignees derived = DerivedAssignees.of(task, step);
+    final DerivedAssignees derived = DerivedAssignees.of(task, step);
+    if (holdsDerived(task, derived)) {
+      syncStep(step, derived);
+    } else if (holdsWhatTheRulePublished(task, step)) {
       if (derived.approvesAutomatically()) {
         approveAutomatically(repository, task, step);
       } else if (write(repository, task, references(derived.links()))) {
         ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
       }
+    }
+  }
+
+  private static boolean holdsDerived(final Task task, final DerivedAssignees derived) {
+    return !derived.links().isEmpty()
+        && new LinkedHashSet<>(derived.links()).equals(links(task.getAssignees()));
+  }
+
+  /**
+   * The task row already holds the derived list, but the step may not, when a refresh committed the
+   * row and then failed to update the workflow engine: bring the step in line so the task keeps
+   * following the rule.
+   */
+  private static void syncStep(final ApprovalStep step, final DerivedAssignees derived) {
+    if (!step.publishedEntityLinks().equals(new LinkedHashSet<>(derived.links()))) {
+      ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
     }
   }
 
@@ -133,10 +153,29 @@ public final class DerivedAssigneeRefresh {
             repository.ownerAssignees(change.previousOwners(), task.getCreatedBy()));
   }
 
+  /** The entity's owners now, inherited ones included: whom a task opened now would be given. */
   private static List<EntityReference> currentOwnerAssignees(
       final TaskRepository repository, final Task task) {
-    return repository.ownerAssignees(
-        listOrEmpty(Entity.getOwners(task.getAbout())), task.getCreatedBy());
+    final EntityInterface<?> about =
+        Entity.getEntity(task.getAbout(), Entity.FIELD_OWNERS, Include.NON_DELETED);
+    return repository.ownerAssignees(listOrEmpty(about.getOwners()), task.getCreatedBy());
+  }
+
+  /**
+   * A task copied from owners gets the owners now. The step that holds it, if any, follows: its
+   * candidates, its published list and its thresholds, as for a step whose rule chose its list.
+   */
+  private static void refreshCopiedOwners(final TaskRepository repository, final Task task) {
+    final List<EntityReference> owners = currentOwnerAssignees(repository, task);
+    if (!owners.isEmpty() && write(repository, task, owners)) {
+      mirrorTaskWorkflowAssignees(task, owners);
+      final List<String> links = List.copyOf(links(owners));
+      ApprovalStepRuntime.readHolding(task.getId())
+          .ifPresent(
+              step ->
+                  ApprovalStepRuntime.apply(
+                      step, links, DerivedAssignees.cappedThresholds(links, step.votes())));
+    }
   }
 
   // A task workflow carries the task's assignees into each stage; the next stage must not bring
@@ -156,7 +195,23 @@ public final class DerivedAssigneeRefresh {
    */
   private static void approveAutomatically(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
-    LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
+    if (unchangedSinceRead(repository, task)) {
+      LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
+      resolveAutomatically(repository, task, step);
+    }
+  }
+
+  // An approval is not undone, so it waits for nothing: a task decided, closed or reassigned since
+  // the refresh read it is left as it now is.
+  // Read inside the refresh's fresh-read scope, so neither the status nor the assignees are cached.
+  private static boolean unchangedSinceRead(final TaskRepository repository, final Task read) {
+    final Task current = repository.get(null, read.getId(), repository.getFields(TASK_FIELDS));
+    return !TaskRepository.isTerminalStatus(current.getStatus())
+        && sameAssignees(current.getAssignees(), read.getAssignees());
+  }
+
+  private static void resolveAutomatically(
+      final TaskRepository repository, final Task task, final ApprovalStep step) {
     ApprovalStepRuntime.prepareAutomaticApproval(step);
     try {
       repository.resolveTaskWithWorkflow(

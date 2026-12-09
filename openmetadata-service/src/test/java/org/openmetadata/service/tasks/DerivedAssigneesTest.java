@@ -31,7 +31,6 @@ import org.openmetadata.service.governance.workflows.elements.nodes.userTask.imp
 class DerivedAssigneesTest {
   private static final String ALICE = "<#E::user::alice>";
   private static final String BOB = "<#E::user::bob>";
-  private static final String TEAM = "<#E::team::stewards>";
 
   @Test
   void aThresholdDropsToTheUsersStillAbleToReachIt() {
@@ -50,12 +49,11 @@ class DerivedAssigneesTest {
   }
 
   @Test
-  void aListHoldingATeamOrNobodyIsNotCapped() {
-    Votes withTeam = DerivedAssignees.cappedThresholds(List.of(ALICE, TEAM), new Votes(3, 3, 0, 0));
+  void anEmptyListIsNotCapped() {
     Votes empty = DerivedAssignees.cappedThresholds(List.of(), new Votes(3, 3, 0, 0));
 
-    assertEquals(3, withTeam.approvalThreshold());
     assertEquals(3, empty.approvalThreshold());
+    assertEquals(3, empty.rejectionThreshold());
   }
 
   @Test
