@@ -1,12 +1,13 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full; governance workflows skip the required-value check; held changes that no longer fit are refused at approval)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full; governance workflows skip the required-value check; held changes that no longer fit are refused at approval; a term that loses a value to a definition change gets a version and a change event, the glossary's row orders definition changes and term writes, and a change event records the stored change and is filtered for each reader)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
   ADR:2026-10-17-glossaries-do-not-own-ontology-models, ADR:2026-11-03-input-parsing-is-bounded,
-  ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view
+  ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view,
+  ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
 
 ## Context
 
@@ -85,9 +86,32 @@ generic shape.
 - Deleting a definition removes the values stored for it in its scope in the same transaction. For
   a glossary that is every term in it. For a term it is the term's own entry and, if inheritable,
   every entry below. Turning `inheritable` off removes the entries below. Soft-deleted terms are
-  included. Those terms get no new version and no change event. Declaring a glossary property or an
-  inheritable term property, or turning `inheritable` on, first removes stale entries for that name
-  in the new scope.
+  included. Declaring a glossary property or an inheritable term property, or turning `inheritable`
+  on, first removes stale entries for that name in the new scope.
+- The removal is immediate and is not held for approval. It is recorded as a write of each term
+  that held a value. That term gets a new version whose change lists the value it lost under
+  `fieldsDeleted`, and a change event. Both name the user who changed the definition. A term that
+  held no value is not written. `GlossaryTermPropertyPurge` writes the versions and the rows in the
+  transaction of the definition change, 100 terms at a time, on rows it locks as it reads them.
+  After the commit it records the events and refreshes the graph, from the rows as they are then.
+  The search document of a term carries none of its property fields, so it is not rewritten. Its
+  `version` and `updatedAt` follow at the next write of the term or the next reindex.
+- The row of a glossary is the lock on the property scope of every term in it
+  (`GlossaryPropertyScopeLock`). A write that changes property definitions, on the glossary or on
+  a term, or that moves a term to another parent or glossary, holds the row with `SELECT ... FOR
+  UPDATE`. Every other create or update of a term holds it with `FOR SHARE`. The lock is decided
+  before the transaction opens and is taken before the transaction's first plain read, the rule
+  that ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order set for its guard
+  rows. A write that also moves domains takes that record's lock first. The values of a term are
+  checked inside the transaction, for an update and for a create, so a check never runs beside a
+  change of the definitions it reads.
+- A change event records what the write stored. The response of the write still shows its caller
+  only the references the caller may view. Each reader of an event is filtered when it reads, as a
+  read of the term is. That covers a stored version, the events API for a bot, and the audit log
+  for a reader who reached its entries through view access to an entity or a service. An admin, a
+  holder of the `AuditLogs` operation, the audit export and the destination of an alert read the
+  event as recorded. The activity feed shows a change of property values as an update of the term
+  and carries no values.
 - A change to `datatype` returns 400. A change to `enumValues`, `entityTypes` or `multiValued` that
   would break a stored value returns 409, and so does a move that would leave a value without a
   property. Neither removes a value.
@@ -123,7 +147,15 @@ generic shape.
 - A reader always sees which term a value belongs to. A team that wants one value on a whole subtree
   sets it on each term.
 - Deleting a property is immediate and final. The declaring entity's version records it, with the
-  value a declaring term loses, and the other terms that lose a value keep their version numbers.
+  value a declaring term loses. Each other term that loses a value gets a version and a change
+  event of its own, so alerts, webhooks, the activity feed and event-based workflows hear of it.
+  The cost is one version, one row write and one event for each term that held a value. The
+  version before it still shows the value.
+- A definition change holds the lock of its glossary until it commits, so other writes of terms in
+  that glossary wait for it. A change that removes values from many terms holds the lock for as
+  long as it writes them.
+- An alert or a webhook can now carry a reference the acting user may not view, because its
+  destination receives the event as recorded. An admin configures those destinations.
 - A caller who is not an admin sees an id a term no longer holds, in a change description or a
   stored version, only while a definition of its key says what it names, in that version or in
   effect now, and the caller may view the entity. Otherwise the id is left out, and a change whose
@@ -212,10 +244,37 @@ became required, is refused with 409 "can no longer be applied", the request sta
 the reason, and its requester submits an updated change. A definition change on a glossary that a
 workflow gates is held like one on a term, and so are a PUT and a CSV row that change values.
 
-Known limits, not fixed in v4.
-- Change events are built from the response body of the write, so the event, the activity feed
-  entry, alerts and the audit log carry the view of the user who acted. A reference that user may
-  not view is absent from the event, though it stays stored on the term.
+v6, 2026-12-08. Review of #37819 changed what a write records, in two ways. First, a definition
+change removed the values below with one update across the subtree. The terms that lost a value
+got no version and no event, so alerts, webhooks, the activity feed and event-based workflows
+never heard of it, and nothing ordered that update against a write of a term below. Each such
+term now gets a version and an event, and the row of the glossary orders the two writes. Locking
+only the rows the removal rewrites would not order it against a term that holds no entry yet and
+gains one. Locking every ancestor of a term would add a statement and a lock order for each level.
+One row for each glossary is coarser and needs neither. Second, a change event was built from the
+response of the write, so it carried the view of the user who acted and could miss a reference
+that is still stored. Governance teams read alerts, webhooks and the audit log as the record of
+what changed. The event now records the stored change, and each reader is filtered when it reads.
+The removal records its events after its commit and not inside it. A consumer of events waits 30
+seconds for an event that is not yet committed and then skips it, so an event inserted early in a
+long transaction could be lost.
+
+Known limits, not fixed in v6.
+- A bulk create or update of terms, which a CSV import and the bulk API use, stores rows outside
+  the flush of a single write and takes no scope lock. Its values are checked before it stores.
+- On MySQL a write that runs inside a transaction that has already read keeps the snapshot of that
+  transaction. Its check can then miss a definition change that committed while it waited.
+- A definition change that removes values from a very large subtree holds its lock long enough
+  for other writes in that glossary to reach the lock wait timeout of the database.
+- An approved change request locks the row of its term before the scope, and a removal locks them
+  in the other order. The database ends one of the two as a deadlock, and it is retried.
+- The events of a removal are recorded after its commit, 100 terms at a time. A server that
+  stops between the two leaves the versions without the events, as it does for any write. A page
+  of events that fails to record is logged, and the other pages are still recorded.
+- Two writes of one term are not ordered. A write built from a copy read before a removal can
+  store after it and replace the version the removal wrote. Its own check then drops the entry
+  again, and its change lists the value as deleted. The event of that write reports the loss, and
+  the removal records none for a row it finds replaced.
 - Reference validation tells a caller whether an id names an entity: a write with an id that does
   not exist gets 400, and one with an id that exists succeeds, whether or not the caller may view
   that entity.

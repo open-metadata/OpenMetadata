@@ -572,12 +572,12 @@ term, plus its subtree when the property is inheritable.
    returns 409. A missing required value returns 400. A move never removes a value.
 9. **Scope work.** Checks that read a scope page through it by `fqnHash` prefix, the glossary's for
    a glossary property and the declaring term's for a term property, 1,000 terms at a time. Rules 6
-   and 7 remove entries with one set-based `UPDATE`, and reference rows with one `DELETE`, inside
-   the write transaction.
+   and 7 remove entries as a write of each term that holds one, 100 terms at a time, and reference
+   rows with one `DELETE`, inside the write transaction.
 
 The removals in rules 6 and 7 include soft-deleted terms, so restoring a term can never bring back
-a removed value. They write no version and no change event for the terms that lose a value, see
-[Deleting an inherited property at the top](#deleting-an-inherited-property-at-the-top) for why.
+a removed value. Each term that loses a value gets a new version and a change event, see
+[Deleting an inherited property at the top](#deleting-an-inherited-property-at-the-top).
 
 ## Property lifecycle
 
@@ -689,55 +689,59 @@ sequenceDiagram
   API->>API: Diff definitions by name and authorize DeleteProperty on Customer
   API->>Repo: validatePatch checks rules 1 to 5 and 8
   Repo->>DB: Begin transaction
-  Repo->>DB: Store Customer at a new version, without the definition and its own entry
-  Repo->>DB: One UPDATE removes propertyValues.regulatoryScope under Customer's FQN prefix
+  Repo->>DB: Lock the glossary's row FOR UPDATE
+  Repo->>DB: Lock and read the terms under Customer that store the entry, 100 at a time
+  Repo->>DB: Store each at a new version without the entry, and keep its old version
   Repo->>DB: One DELETE removes the matching reference rows, if any
+  Repo->>DB: Store Customer at a new version, without the definition and its own entry
   Repo->>DB: Commit
-  Repo->>Repo: Evict the subtree from the entity cache
+  Repo->>DB: Insert one change event for each term that lost a value
+  Repo->>Repo: Evict those terms from the entity cache and refresh them in the graph
   API-->>UI: 200 with the new version of Customer
-  Note over API,DB: One change event, for Customer. No new version for any term below it.
+  Note over API,DB: One change event for Customer and one for each term that lost a value.
 ```
 
 What each party sees afterwards:
 - **Readers of any term in the subtree.** `effectiveProperties` no longer lists `regulatoryScope`.
   That holds from the commit on, because resolution finds no definition, whether or not a stored
   entry remains.
-- **Owners of the terms below.** Their terms no longer store the entry. Their version numbers and
-  histories do not change. `Customer`'s history records the deletion, with the definition and
-  `Customer`'s own values as the old value.
+- **Owners of the terms below.** Their terms no longer store the entry. Each term that held a
+  value is one version on. That version lists the value under `fieldsDeleted` and names the user
+  who deleted the property, and the version before it still shows the value. `Customer`'s history
+  records the deletion, with the definition and `Customer`'s own values as the old value.
 - **Event consumers.** One change event, for `Customer`, lists the deleted definition and
-  `propertyValues.regulatoryScope`. Nothing is published for the terms below.
+  `propertyValues.regulatoryScope`. One more for each term below that held a value lists the value
+  it lost. Alerts, webhooks, the activity feed and event-based workflows receive them.
 - **Soft-deleted terms below `Customer`.** Lose their entries too, so a later restore brings back
   no stale value.
 - **Anyone who declares `regulatoryScope` again.** Gets a new, empty property. Rule 7 removes any
   entry a concurrent edit left behind before the new definition takes effect.
 
-The deletion cannot be undone. The confirmation names the count from the impact endpoint, and the
-values of the terms below are not kept anywhere. The terms below get no new version, for three
-reasons.
-- The intent is recorded once, on the entity whose owner acted.
-- A version per term below would multiply writes, version rows and reindexing by the number of
-  terms that held a value.
-- The codebase already removes dependent values this way. Deleting a custom property deletes every
-  entity's value for it (`TypeRepository.java:470-500`), and deleting a glossary term deletes its
-  labels from every asset (`GlossaryTermRepository.java:2021`), without new versions of the
-  entities that held them.
+The deletion is immediate, is not held for approval and cannot be undone from the property. The
+confirmation names the count from the impact endpoint. Each term below that held a value gets a
+new version, so its version history keeps the value it lost. An earlier design wrote no version
+for those terms. Review of #37819 rejected that, because alerts, webhooks, the activity feed and
+event-based workflows then never heard of a value a term lost. The cost is one version, one row
+write and one change event for each term that held a value.
 
-The removal is one set-based statement, `JSON_REMOVE` on MySQL and the `#-` operator on Postgres,
-scoped by the declaring term's `fqnHash` prefix. Reference rows go with one `DELETE` on
-`holderType`, `propertyName` and the marker `columnKey`, for the term ids under the same prefix. A
-term rename rewrites the FQNs of its subtree the same way (`glossaryTermDAO().updateFqn`,
-`GlossaryTermRepository.java:2694`) and evicts the subtree from the entity cache with
-`invalidateCacheForRenameCascade` (`:2689-2690`). The removal reuses that eviction. A property name
-never reaches SQL as text. MySQL takes the JSON path as a bound parameter, and the name can hold no
-`"` or `\` to escape out of its quotes. Postgres takes the path as a bound text array.
+`GlossaryTermPropertyPurge` does the removal in the write transaction. It reads the terms that
+store the entry 100 at a time with `SELECT ... FOR UPDATE`, scoped by the declaring entity's
+`fqnHash` prefix and paged by `fqnHash`. For each page it stores the terms as they stood as
+versions, rewrites their rows without the entry and evicts them from the entity cache. Reference
+rows go with one `DELETE` on `holderType`, `propertyName` and the marker `columnKey`, for the term
+ids under the same prefix. After the commit it inserts the change events and refreshes the graph,
+from the rows as they are then. The transaction therefore holds no event it has not published. The
+search document of a term carries none of its property fields, so the removal does not rewrite it.
+A property name never reaches SQL as text. MySQL takes the JSON path as a bound parameter, and the
+name can hold no `"` or `\` to escape out of its quotes. Postgres takes the path as a bound text
+array.
 
 ### Deleting a glossary property
 
 Deleting a definition from a glossary is the same removal, scoped by the glossary's `fqnHash`
-prefix, so every term in the glossary loses its entry. The glossary gets a new version and the one
-change event. No term gets a new version. The UI confirms with the count from the glossary's impact
-endpoint.
+prefix, so every term in the glossary loses its entry. The glossary gets a new version and a
+change event, and so does each term that held a value. The UI confirms with the count from the
+glossary's impact endpoint.
 
 ### Turning inheritance off
 
@@ -806,18 +810,20 @@ with the rule's message.
 
 ### Concurrent edits
 
-No rule takes a row lock beyond what each write already takes.
+The row of a glossary is the lock on the property scope of its terms. A write that changes
+property definitions, or moves a term, holds it with `FOR UPDATE`. Every other create or update of
+a term holds it with `FOR SHARE`. Each takes it before the first plain read of its transaction
+and checks the term's values after it. The ADR lists what the lock does not cover.
 - **Different properties on one term.** Both edits apply, because a PATCH addresses a value by
   property name.
 - **The same value on one term.** The last write wins. Both writes are versions of the term.
 - **Definitions on one glossary or term.** The `test` operation on the name rejects a patch built
   from an older list, and the UI rebuilds it.
-- **A removal at the declaring entity while a term in scope sets a value.** The value can be
-  written after the removal commits. Resolution ignores it, the term's next write removes it
-  (rule 3), and declaring the name again removes it first (rule 7).
-- **Two entities declare one name at once.** Each check can pass before the other commits.
-  Resolution keeps the nearest definition, and the next definitions write on either entity returns
-  409 until one is removed.
+- **A removal at the declaring entity while a term in scope sets a value.** One waits for the
+  other. If the value is written first, the removal finds it and the term gets a version without
+  it. If the removal commits first, the term's check runs against the new definitions.
+- **Two entities declare one name at once.** Both hold the lock exclusively, so the second runs
+  its check after the first commits and returns 409.
 - **A property becomes required while a term removes its value.** Both can commit. The term then
   lacks a required value, and its next write returns 400 until someone fills it.
 - **A reference target is hard-deleted while a term adds it.** `CustomPropertyReferences.write`
@@ -1328,10 +1334,11 @@ stores `["GDPR", "CCPA"]`.
   term and then deleted, leaves the term property's reference rows in place.
 - `Customer` deleting `regulatoryScope` returns 200. `Customer` gets a new version whose change
   description lists the deleted definition and `propertyValues.regulatoryScope`. `Customer.Phone`
-  and `Customer.Phone.Mobile` no longer store the key, and their versions are unchanged. Exactly one
-  change event is published, for `Customer`. The impact endpoint then returns 0.
+  and `Customer.Phone.Mobile` no longer store the key. Each of them that held a value is one
+  version on, with the value under `fieldsDeleted`, and has a change event of its own. The impact
+  endpoint then returns 0.
 - `Data Glossary` deleting `dataSteward` removes the key and the reference rows from every term in
-  the glossary, with one change event, for the glossary.
+  the glossary, with a change event for the glossary and one for each term that held a value.
 - A soft-deleted term below `Customer` that stored a value no longer stores it after the deletion
   and a restore.
 - Turning `inheritable` off on `Customer` keeps `Customer`'s values and removes the entries below.
@@ -1435,8 +1442,8 @@ Review on 2026-12-03 decided these points.
 4. A term with nothing in scope reads with no `effectiveProperties`, not an empty list.
 
 Known limits, not fixed.
-- Change events, the activity feed, alerts and the audit log carry the acting user's view of the
-  values. A reference that user may not view is absent from the event, though it stays stored.
+- The scope lock does not cover a bulk create or update of terms, and a removal from a very large
+  subtree holds it long enough for other writes to time out. The ADR lists these limits.
 - Reference validation tells a caller whether an id names an entity.
 - A CSV import records no property change in the term's version.
 
