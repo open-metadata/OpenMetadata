@@ -684,13 +684,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       boolean knownEmpty,
       LongFunction<PipelineStatusFilter> beyond) {
     long timestamp = edge.getTimestamp();
-    PipelineStatusFilter past = beyond.apply(timestamp);
     boolean hasMore =
         !knownEmpty
-            && !daoCollection
+            && daoCollection
                 .entityExtensionTimeSeriesDao()
-                .listPipelineStatuses(fqn, past, 1, past.scanOrder())
-                .isEmpty();
+                .hasPipelineStatuses(fqn, beyond.apply(timestamp));
     return hasMore ? Long.toString(timestamp) : null;
   }
 

@@ -1105,12 +1105,13 @@ public interface TimeSeriesDAOs {
               WHERE """
             + POSTGRES_TASK_MATCH
             + ") END taskIndexes\n";
-    String PIPELINE_STATUS_PAGE =
+    String PIPELINE_STATUS_CURSORS =
         """
         AND (:beforeTs IS NULL OR history.timestamp > :beforeTs)
         AND (:afterTs IS NULL OR history.timestamp < :afterTs)
-        ORDER BY history.timestamp <scanOrder> LIMIT :limit
         """;
+    String PIPELINE_STATUS_PAGE =
+        PIPELINE_STATUS_CURSORS + "ORDER BY history.timestamp <scanOrder> LIMIT :limit\n";
 
     /**
      * The runtime of the run in row {@code eets}, null unless positive. The observability average and
@@ -1166,6 +1167,23 @@ public interface TimeSeriesDAOs {
         value = "SELECT COUNT(*) " + POSTGRES_FILTERED_PIPELINE_STATUSES,
         connectionType = POSTGRES)
     int countPipelineStatuses(
+        @BindFQN("entityFQNHash") String fqn, @BindMethods PipelineStatusFilter filter);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS (SELECT 1 "
+                + MYSQL_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS (SELECT 1 "
+                + POSTGRES_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = POSTGRES)
+    boolean hasPipelineStatuses(
         @BindFQN("entityFQNHash") String fqn, @BindMethods PipelineStatusFilter filter);
 
     @ConnectionAwareSqlQuery(
