@@ -27,7 +27,8 @@ public interface VectorIndexService {
   /**
    * The engine's kNN clause over the embedding field, for use inside a {@code bool} or {@code
    * function_score} query. Carries the structured filters, the query filter and the context memory
-   * visibility rule of {@code parameters}. {@code parameters.threshold()} is on the cosine score
+   * visibility rule of {@code parameters}. A captured Search decision controls the compiled row
+   * policy and its chunk version guard. {@code parameters.threshold()} is on the cosine score
    * scale {@code (1 + cosine) / 2}; 0 or less means top-k. An index whose mapping has no embedding
    * field contributes no match instead of failing its shard.
    */
