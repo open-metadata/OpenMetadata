@@ -18,6 +18,8 @@ import lombok.extern.slf4j.Slf4j;
 public final class TextChunkManager {
   private static final int MAX_UNITS_PER_CHUNK = 380;
   private static final int MAX_BLOB_LENGTH = 600;
+  // ASCII belongs to none of the unspaced scripts, so it can skip the script lookup.
+  private static final int MAX_ASCII_CODE_POINT = 0x7F;
   private static final Set<UnicodeScript> UNSPACED_SCRIPTS =
       EnumSet.of(
           UnicodeScript.HAN,
@@ -63,10 +65,15 @@ public final class TextChunkManager {
     boolean found = false;
     for (int index = start; index < end && !found; ) {
       final int codePoint = text.codePointAt(index);
-      found = codePoint > 0x7f && UNSPACED_SCRIPTS.contains(UnicodeScript.of(codePoint));
+      found = isUnspacedScript(codePoint);
       index += Character.charCount(codePoint);
     }
     return found;
+  }
+
+  private static boolean isUnspacedScript(int codePoint) {
+    return codePoint > MAX_ASCII_CODE_POINT
+        && UNSPACED_SCRIPTS.contains(UnicodeScript.of(codePoint));
   }
 
   private static final class ChunkBuilder {
