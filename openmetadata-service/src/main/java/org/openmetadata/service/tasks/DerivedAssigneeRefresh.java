@@ -22,7 +22,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -235,19 +234,22 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
-  // The step stays open, so the approval recorded on its change request is withdrawn. A step the
-  // failed resolution already completed has nothing left to undo in the engine; the failure that
-  // got here is the one to report.
+  /**
+   * Undoes an automatic approval whose resolution failed: the engine first, and only a step still
+   * open has its change request's approval withdrawn, since a step the resolution completed had
+   * its commit decided by it. The resolution's failure stays the one reported; anything the undo
+   * fails on is attached to it.
+   */
   private static void undoAutomaticApproval(
       final ApprovalStep step, final RuntimeException failure) {
-    if (step.reviewsChangeRequest()) {
-      ApprovalDecisionService.withdrawAutomaticApproval(
-          step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
-    }
     try {
       ApprovalStepRuntime.cancelAutomaticApproval(step);
-    } catch (FlowableObjectNotFoundException completed) {
-      failure.addSuppressed(completed);
+      if (step.reviewsChangeRequest()) {
+        ApprovalDecisionService.withdrawAutomaticApproval(
+            step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
+      }
+    } catch (RuntimeException undoFailed) {
+      failure.addSuppressed(undoFailed);
     }
   }
 
