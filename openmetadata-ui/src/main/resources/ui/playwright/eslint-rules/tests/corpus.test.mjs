@@ -44,7 +44,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 10,
+    'om-playwright/justified-rule-disable': 7,
     'om-playwright/no-blanket-test-slow': 1,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
@@ -81,8 +81,9 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // through selectTestType in the DataContracts, AddTestCaseNewFlow,
     // Dimensionality, TableLevelTests and TestSuiteMultiPipeline specs removes
     // five more. The task workflow helper targets the transition comment by
-    // its accessible name, one more.
-    'om-playwright/no-positional-locator': 504,
+    // its accessible name, one more. Deleting the Explore, data contract, bulk import, domain, glossary and port tests
+    // migrated to browser tests and Java ITs removes 66 more.
+    'om-playwright/no-positional-locator': 438,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 14,
