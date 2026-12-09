@@ -48,6 +48,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Triple;
@@ -666,11 +667,31 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     List<PipelineStatus> scanned =
         timeSeriesDAO.listPipelineStatuses(fqn, filter, limit, filter.scanOrder());
     List<PipelineStatus> page = filter.pagesBackward() ? scanned.reversed() : scanned;
-    return new ResultList<>(
-        page,
-        page.isEmpty() ? null : page.getFirst().getTimestamp().toString(),
-        page.isEmpty() ? null : page.getLast().getTimestamp().toString(),
-        total);
+    boolean reachedScanEnd = page.size() < limit;
+    boolean noNewer = filter.pagesBackward() ? reachedScanEnd : filter.afterTs() == null;
+    boolean noOlder = !filter.pagesBackward() && reachedScanEnd;
+    String before =
+        page.isEmpty() ? null : cursorWhenBeyond(fqn, page.getFirst(), noNewer, filter::newerThan);
+    String after =
+        page.isEmpty() ? null : cursorWhenBeyond(fqn, page.getLast(), noOlder, filter::olderThan);
+    return new ResultList<>(page, before, after, total);
+  }
+
+  /** The cursor at {@code edge} only when a status lies past it, so a list ends where its rows do. */
+  private String cursorWhenBeyond(
+      String fqn,
+      PipelineStatus edge,
+      boolean knownEmpty,
+      LongFunction<PipelineStatusFilter> beyond) {
+    long timestamp = edge.getTimestamp();
+    PipelineStatusFilter past = beyond.apply(timestamp);
+    boolean hasMore =
+        !knownEmpty
+            && !daoCollection
+                .entityExtensionTimeSeriesDao()
+                .listPipelineStatuses(fqn, past, 1, past.scanOrder())
+                .isEmpty();
+    return hasMore ? Long.toString(timestamp) : null;
   }
 
   @Override

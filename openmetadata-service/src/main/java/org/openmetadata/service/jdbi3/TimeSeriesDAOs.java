@@ -964,6 +964,27 @@ public interface TimeSeriesDAOs {
         return pagesBackward() ? "ASC" : "DESC";
       }
 
+      PipelineStatusFilter newerThan(long timestamp) {
+        return withCursors(timestamp, null);
+      }
+
+      PipelineStatusFilter olderThan(long timestamp) {
+        return withCursors(null, timestamp);
+      }
+
+      private PipelineStatusFilter withCursors(Long before, Long after) {
+        return new PipelineStatusFilter(
+            startTs,
+            endTs,
+            statusesJson,
+            taskNamePattern,
+            taskStatusesJson,
+            minDuration,
+            maxDuration,
+            before,
+            after);
+      }
+
       private static String buildStatusesJson(String statuses) {
         return nullOrEmpty(statuses)
             ? null

@@ -135,6 +135,7 @@ class PipelineStatusPaginationSqlIT {
 
       checkFiltersMatchTaskLevelTimings(repository);
       checkBeforeReturnsThePreviousPage(repository);
+      checkCursorsMarkTheRangeEnds(repository);
       checkTaskStatusFilter(repository);
       ResultList<PipelineStatus> totalOnly =
           page(repository, 0, null, null, null, null, null, null);
@@ -208,6 +209,23 @@ class PipelineStatusPaginationSqlIT {
         List.of(700L, 600L),
         9);
     assertPage(page(repository, 2, cursor(800), null, null, null, null, null), List.of(900L), 9);
+  }
+
+  /** A page carries a cursor only toward statuses that exist, so a list ends where its rows do. */
+  private void checkCursorsMarkTheRangeEnds(PipelineRepository repository) {
+    ResultList<PipelineStatus> newest = page(repository, 2, null, null, null, null, null, null);
+    assertNull(newest.getPaging().getBefore());
+    assertEquals(cursor(800), newest.getPaging().getAfter());
+    ResultList<PipelineStatus> oldest =
+        page(repository, 2, null, cursor(300), null, null, null, null);
+    assertPage(oldest, List.of(200L, 100L), 9);
+    assertEquals(cursor(200), oldest.getPaging().getBefore());
+    assertNull(oldest.getPaging().getAfter());
+    ResultList<PipelineStatus> backToNewest =
+        page(repository, 2, cursor(700), null, null, null, null, null);
+    assertPage(backToNewest, List.of(900L, 800L), 9);
+    assertNull(backToNewest.getPaging().getBefore());
+    assertEquals(cursor(800), backToNewest.getPaging().getAfter());
   }
 
   /** A task status keeps a run with a task in that status and narrows its tasks to those. */
@@ -547,8 +565,14 @@ class PipelineStatusPaginationSqlIT {
     assertEquals(timestamps, page.getData().stream().map(PipelineStatus::getTimestamp).toList());
     assertEquals(total, page.getPaging().getTotal());
     if (!timestamps.isEmpty()) {
-      assertEquals(cursor(timestamps.getFirst()), page.getPaging().getBefore());
-      assertEquals(cursor(timestamps.getLast()), page.getPaging().getAfter());
+      assertCursorAt(timestamps.getFirst(), page.getPaging().getBefore());
+      assertCursorAt(timestamps.getLast(), page.getPaging().getAfter());
+    }
+  }
+
+  private static void assertCursorAt(long timestamp, String actual) {
+    if (actual != null) {
+      assertEquals(cursor(timestamp), actual);
     }
   }
 }
