@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -204,37 +205,47 @@ test.describe(
       }
     });
 
-    test('user without a domain cannot see incidents belonging to a domain', async ({
-      noDomainPage,
-    }) => {
-      const listedFqns = await openIncidentManager(noDomainPage);
+    test(
+      'user without a domain cannot see incidents belonging to a domain',
+      migratedTo.javaIT(
+        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
+      ),
+      async ({ noDomainPage }) => {
+        const listedFqns = await openIncidentManager(noDomainPage);
 
-      await test.step('the domained incident is withheld', async () => {
-        expect(listedFqns).not.toContain(restrictedTestCaseFqn);
+        await test.step('the domained incident is withheld', async () => {
+          expect(listedFqns).not.toContain(restrictedTestCaseFqn);
 
-        await expect(
-          noDomainPage
-            .getByTestId('test-case-incident-manager-table')
-            .getByRole('link', { name: restrictedTestCaseName })
-        ).toHaveCount(0);
-      });
+          await expect(
+            noDomainPage
+              .getByTestId('test-case-incident-manager-table')
+              .getByRole('link', { name: restrictedTestCaseName })
+          ).toHaveCount(0);
+        });
 
-      await test.step('the domainless incident is still listed', async () => {
+        await test.step('the domainless incident is still listed', async () => {
+          expect(listedFqns).toContain(domainlessTestCaseFqn);
+
+          await expect(
+            noDomainPage
+              .getByTestId('test-case-incident-manager-table')
+              .getByRole('link', { name: domainlessTestCaseName })
+          ).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'admin sees incidents from every domain',
+      migratedTo.javaIT(
+        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
+      ),
+      async ({ adminPage }) => {
+        const listedFqns = await openIncidentManager(adminPage);
+
+        expect(listedFqns).toContain(restrictedTestCaseFqn);
         expect(listedFqns).toContain(domainlessTestCaseFqn);
-
-        await expect(
-          noDomainPage
-            .getByTestId('test-case-incident-manager-table')
-            .getByRole('link', { name: domainlessTestCaseName })
-        ).toBeVisible();
-      });
-    });
-
-    test('admin sees incidents from every domain', async ({ adminPage }) => {
-      const listedFqns = await openIncidentManager(adminPage);
-
-      expect(listedFqns).toContain(restrictedTestCaseFqn);
-      expect(listedFqns).toContain(domainlessTestCaseFqn);
-    });
+      }
+    );
   }
 );

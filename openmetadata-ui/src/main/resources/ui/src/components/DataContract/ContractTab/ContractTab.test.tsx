@@ -24,6 +24,7 @@ import { getEntityDataContractQueryKey } from '../../../hooks/governance/dataCon
 import {
   deleteContractById,
   getContractByEntityId,
+  getContractById,
 } from '../../../rest/contractAPI';
 import {
   renderWithQueryClient,
@@ -41,6 +42,7 @@ jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
 
 jest.mock('../../../rest/contractAPI', () => ({
   getContractByEntityId: jest.fn(),
+  getContractById: jest.fn(),
   deleteContractById: jest.fn(),
 }));
 
@@ -177,6 +179,7 @@ describe('ContractTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (getContractByEntityId as jest.Mock).mockResolvedValue(mockContract);
+    (getContractById as jest.Mock).mockResolvedValue(mockContract);
     jest
       .requireMock('../../Customization/GenericProvider/GenericContext')
       .useGenericContext.mockReturnValue({
@@ -275,6 +278,115 @@ describe('ContractTab', () => {
   });
 
   describe('Tab Mode Management', () => {
+    it('should edit the stored contract rather than the effective one shown', async () => {
+      (getContractByEntityId as jest.Mock).mockResolvedValue({
+        ...mockContract,
+        name: 'Effective Contract',
+      });
+      (getContractById as jest.Mock).mockResolvedValue({
+        ...mockContract,
+        name: 'Stored Contract',
+      });
+      renderWithQueryClient(<ContractTab />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+
+      expect(getContractById).toHaveBeenCalledWith('contract-1', [
+        'owners',
+        'reviewers',
+      ]);
+      expect(screen.getByText('Contract: Stored Contract')).toBeInTheDocument();
+    });
+
+    it('should open an empty form for an inherited contract without loading it', async () => {
+      (getContractByEntityId as jest.Mock).mockResolvedValue({
+        ...mockContract,
+        inherited: true,
+      });
+      renderWithQueryClient(<ContractTab />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+
+      expect(getContractById).not.toHaveBeenCalled();
+      expect(screen.getByText('Contract: New Contract')).toBeInTheDocument();
+    });
+
+    it('should stay in view mode and show an error when the stored contract fails to load', async () => {
+      const error = new Error('load failed') as AxiosError;
+      (getContractById as jest.Mock).mockRejectedValue(error);
+      renderWithQueryClient(<ContractTab />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+
+      expect(showErrorToast).toHaveBeenCalledWith(error);
+      expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+    });
+
+    it('should not open the edit form on another asset when the stored contract loads late', async () => {
+      const mockUseGenericContext = jest.requireMock(
+        '../../Customization/GenericProvider/GenericContext'
+      ).useGenericContext;
+      mockUseGenericContext.mockReturnValue({
+        data: { id: 'table-1', name: 'test-table' },
+      });
+      let resolveStored: (contract: DataContract) => void = jest.fn();
+      (getContractById as jest.Mock).mockReturnValue(
+        new Promise<DataContract>((resolve) => {
+          resolveStored = resolve;
+        })
+      );
+      const { rerender } = renderWithQueryClient(<ContractTab />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+
+      try {
+        mockUseGenericContext.mockReturnValue({
+          data: { id: 'table-2', name: 'different-table' },
+        });
+        rerender(<ContractTab />);
+
+        await act(async () => {
+          resolveStored(mockContract);
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+        });
+
+        expect(
+          screen.queryByTestId('add-data-contract')
+        ).not.toBeInTheDocument();
+      } finally {
+        mockUseGenericContext.mockReturnValue({
+          data: { id: 'table-1', name: 'test-table' },
+        });
+      }
+    });
+
     it('should switch to add mode when edit is clicked', async () => {
       renderWithQueryClient(<ContractTab />);
 

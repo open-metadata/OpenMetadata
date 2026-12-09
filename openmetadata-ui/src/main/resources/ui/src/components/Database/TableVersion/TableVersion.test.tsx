@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { useParams } from 'react-router-dom';
 import { EntityTabs } from '../../../enums/entity.enum';
 import { Column } from '../../../generated/entity/data/table';
@@ -20,6 +20,7 @@ import {
   mockTableData,
   tableVersionMockProps,
 } from '../../../mocks/TableVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import VersionTable from '../../Entity/VersionTable/VersionTable.component';
 import TableVersion from './TableVersion.component';
 
@@ -96,7 +97,7 @@ describe('TableVersion tests', () => {
 
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -118,7 +119,9 @@ describe('TableVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} isVersionLoading />);
+      renderWithQueryClient(
+        <TableVersion {...tableVersionMockProps} isVersionLoading />
+      );
     });
 
     const loader = screen.getByText('Loader');
@@ -142,7 +145,7 @@ describe('TableVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -162,7 +165,7 @@ describe('TableVersion tests', () => {
 
   it('Should use historical columns from currentVersionData, not live API columns', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     expect(VersionTable as jest.Mock).toHaveBeenCalled();
@@ -204,12 +207,16 @@ describe('TableVersion tests', () => {
       },
     };
 
-    let rerender: ReturnType<typeof render>['rerender'] = (_ui) => {
+    let rerender: ReturnType<typeof renderWithQueryClient>['rerender'] = (
+      _ui
+    ) => {
       throw new Error('rerender not initialized');
     };
 
     await act(async () => {
-      ({ rerender } = render(<TableVersion {...tableVersionMockProps} />));
+      ({ rerender } = renderWithQueryClient(
+        <TableVersion {...tableVersionMockProps} />
+      ));
     });
 
     await act(async () => {
@@ -232,7 +239,9 @@ describe('TableVersion tests', () => {
     (useParams as jest.Mock).mockReturnValue({
       tab: EntityTabs.CUSTOM_PROPERTIES,
     });
-    const { rerender } = render(<TableVersion {...tableVersionMockProps} />);
+    const { rerender } = renderWithQueryClient(
+      <TableVersion {...tableVersionMockProps} />
+    );
 
     expect(
       screen.getByRole('tab', { name: 'label.custom-property-plural' })
@@ -258,7 +267,7 @@ describe('TableVersion tests', () => {
 
     it('should render custom properties tab when ViewCustomFields is true', async () => {
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <TableVersion
             {...tableVersionMockProps}
             entityPermissions={{
@@ -280,7 +289,7 @@ describe('TableVersion tests', () => {
 
     it('should render custom properties tab when ViewCustomFields is false', async () => {
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <TableVersion
             {...tableVersionMockProps}
             entityPermissions={{

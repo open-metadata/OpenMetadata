@@ -39,6 +39,7 @@ import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ExtensibleFieldInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.data.BulkColumnUpdatePreview;
 import org.openmetadata.schema.api.data.BulkColumnUpdateRequest;
@@ -152,7 +153,18 @@ public class ColumnRepository {
                 () -> new EntityNotFoundException("Column not found: %s".formatted(columnFQN)));
     return child instanceof Column column
         ? enrichChild(securityContext, spec, parent, column, fieldsParam)
-        : child;
+        : enrichSchemaField(spec, parent, child, fieldsParam);
+  }
+
+  private FieldInterface enrichSchemaField(
+      ChildFieldResolver.ChildContainerSpec spec,
+      EntityInterface<?> parent,
+      FieldInterface child,
+      String fieldsParam) {
+    return Entity.getEntityRepository(spec.entityType())
+        .childPageEnricher()
+        .enrich(parent, List.of(child), fieldsParam)
+        .getFirst();
   }
 
   private EntityInterface<?> fetchAuthorizedParent(
@@ -378,21 +390,23 @@ public class ColumnRepository {
     Optional.ofNullable(updateColumn.getTags())
         .ifPresent(tags -> child.setTags(addDerivedTags(tags)));
 
-    if (child instanceof Column column) {
-      applyColumnOnlyUpdates(column, updateColumn, spec);
+    if (child instanceof Column column && TABLE.equals(spec.entityType())) {
+      applyConstraintUpdate(column, updateColumn);
+    }
+    if (child instanceof ExtensibleFieldInterface extensible) {
+      applyExtensionUpdate(extensible, updateColumn, spec);
     }
   }
 
-  private void applyColumnOnlyUpdates(
-      Column column, UpdateColumn updateColumn, ChildFieldResolver.ChildContainerSpec spec) {
-    if (TABLE.equals(spec.entityType())) {
-      applyConstraintUpdate(column, updateColumn);
-    }
+  private void applyExtensionUpdate(
+      ExtensibleFieldInterface child,
+      UpdateColumn updateColumn,
+      ChildFieldResolver.ChildContainerSpec spec) {
     if (spec.childExtensionType() != null) {
       Optional.ofNullable(updateColumn.getExtension())
           .ifPresent(
               ext ->
-                  column.setExtension(
+                  child.setExtension(
                       EntityRepository.validateAndTransformExtension(
                           ext, spec.childExtensionType())));
     }
