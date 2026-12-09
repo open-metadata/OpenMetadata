@@ -220,11 +220,6 @@ def test_event_exclusion_is_conservative(condition, excluded):
             "generate-types",
             "Fail workflow when generated sources are stale",
         ),
-        (
-            "playwright-impact-map-drift.yml",
-            "impact-map-drift",
-            "Report impact-map drift",
-        ),
     ],
 )
 def test_generation_drift_still_fails_without_auto_push(
@@ -305,7 +300,6 @@ await (async () => {
     "filename",
     [
         "typescript-type-generation.yml",
-        "playwright-impact-map-drift.yml",
     ],
 )
 def test_manual_generation_checkouts_stay_in_the_event_cache_scope(filename):
