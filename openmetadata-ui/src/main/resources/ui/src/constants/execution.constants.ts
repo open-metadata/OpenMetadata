@@ -13,8 +13,10 @@
 
 import { StatusType } from '../generated/entity/data/pipeline';
 
+export const ALL_EXECUTIONS_KEY = 'all';
+
 export const MenuOptions = {
-  all: 'All',
+  [ALL_EXECUTIONS_KEY]: 'All',
   [StatusType.Successful]: 'Success',
   [StatusType.Failed]: 'Failed',
   [StatusType.Pending]: 'Pending',

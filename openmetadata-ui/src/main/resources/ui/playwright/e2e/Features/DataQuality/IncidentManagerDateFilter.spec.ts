@@ -12,6 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
@@ -32,6 +33,13 @@ import {
   disableAiAppMode,
   stubUserPreferencesAppMode,
 } from '../../Utils/appMode';
+
+const MIGRATED_TO_ENTITY_TAB = migratedTo.browser(
+  'src/test/browser/data-quality/incident-manager/EntityIncidentsTab.browser.test.tsx'
+);
+const MIGRATED_TO_LIST_PAGE = migratedTo.browser(
+  'src/pages/IncidentManager/IncidentManagerPage.browser.test.tsx'
+);
 
 const dateRangeTrigger = (page: Page) =>
   page
@@ -197,40 +205,38 @@ test.describe(
       await responsePromise;
     });
 
-    test('Date picker shows placeholder when no date is selected', async ({
-      page,
-    }) => {
-      await expectEmptyDateRange(page);
-    });
+    test(
+      'Clear selected date range',
+      MIGRATED_TO_ENTITY_TAB,
+      async ({ page }) => {
+        await applyTodayRange(page);
+        await clearDateRange(page);
+      }
+    );
 
-    test('Select preset date range', async ({ page }) => {
-      await applyTodayRange(page);
-    });
-
-    test('Clear selected date range', async ({ page }) => {
-      await applyTodayRange(page);
-      await clearDateRange(page);
-    });
-
-    test('Date filter persists on page reload', async ({ page }) => {
-      const range = await applyTodayRange(page);
-      const label = await dateRangeTrigger(page).innerText();
-      const responsePromise = waitForIncidentList(
-        page,
-        (params) =>
-          params.get('startTs') === range.startTs &&
-          params.get('endTs') === range.endTs
-      );
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await responsePromise;
-      await waitForAllLoadersToDisappear(page);
-      await expect(dateRangeTrigger(page)).toHaveText(label);
-      await expect(page).toHaveURL(
-        (url) =>
-          url.searchParams.get('startTs') === range.startTs &&
-          url.searchParams.get('endTs') === range.endTs
-      );
-    });
+    test(
+      'Date filter persists on page reload',
+      MIGRATED_TO_ENTITY_TAB,
+      async ({ page }) => {
+        const range = await applyTodayRange(page);
+        const label = await dateRangeTrigger(page).innerText();
+        const responsePromise = waitForIncidentList(
+          page,
+          (params) =>
+            params.get('startTs') === range.startTs &&
+            params.get('endTs') === range.endTs
+        );
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await responsePromise;
+        await waitForAllLoadersToDisappear(page);
+        await expect(dateRangeTrigger(page)).toHaveText(label);
+        await expect(page).toHaveURL(
+          (url) =>
+            url.searchParams.get('startTs') === range.startTs &&
+            url.searchParams.get('endTs') === range.endTs
+        );
+      }
+    );
   }
 );
 
@@ -245,42 +251,46 @@ test.describe(
       await responsePromise;
     });
 
-    test('should show "Created At" as the default sort field label', async ({
-      page,
-    }) => {
-      await expect(
-        page.getByTestId('sort-field-dropdown-trigger')
-      ).toContainText('Created at');
-    });
+    test(
+      'should show "Created At" as the default sort field label',
+      MIGRATED_TO_LIST_PAGE,
+      async ({ page }) => {
+        await expect(
+          page.getByTestId('sort-field-dropdown-trigger')
+        ).toContainText('Created at');
+      }
+    );
 
-    test('should open sort field dropdown on click', async ({ page }) => {
-      const trigger = page.getByTestId('sort-field-dropdown-trigger');
-      await scrollIntoViewAndSettle(trigger);
-      await trigger.click();
-      const menu = page.getByTestId('drop-down-menu');
-      await expect(menu.getByTestId('timestamp')).toHaveText('Created at');
-      await expect(menu.getByTestId('updatedAt')).toHaveText('Updated at');
-    });
+    test(
+      'should open sort field dropdown on click',
+      MIGRATED_TO_LIST_PAGE,
+      async ({ page }) => {
+        const trigger = page.getByTestId('sort-field-dropdown-trigger');
+        await scrollIntoViewAndSettle(trigger);
+        await trigger.click();
+        const menu = page.getByTestId('drop-down-menu');
+        await expect(menu.getByTestId('timestamp')).toHaveText('Created at');
+        await expect(menu.getByTestId('updatedAt')).toHaveText('Updated at');
+      }
+    );
 
-    test('should switch to "Updated At" and call API with dateField=updatedAt', async ({
-      page,
-    }) => {
-      await selectDateField(page, 'updatedAt');
-    });
+    test(
+      'should switch back to "Created at" and call API with dateField=timestamp',
+      MIGRATED_TO_LIST_PAGE,
+      async ({ page }) => {
+        await selectDateField(page, 'updatedAt');
+        await selectDateField(page, 'timestamp');
+      }
+    );
 
-    test('should switch back to "Created at" and call API with dateField=timestamp', async ({
-      page,
-    }) => {
-      await selectDateField(page, 'updatedAt');
-      await selectDateField(page, 'timestamp');
-    });
-
-    test('should close sort dropdown after selecting an option', async ({
-      page,
-    }) => {
-      await selectDateField(page, 'updatedAt');
-      await expect(page.getByTestId('drop-down-menu')).not.toBeVisible();
-    });
+    test(
+      'should close sort dropdown after selecting an option',
+      MIGRATED_TO_LIST_PAGE,
+      async ({ page }) => {
+        await selectDateField(page, 'updatedAt');
+        await expect(page.getByTestId('drop-down-menu')).not.toBeVisible();
+      }
+    );
   }
 );
 
@@ -295,17 +305,13 @@ test.describe(
       await responsePromise;
     });
 
-    test('Date picker shows placeholder by default on Incident Manager page', async ({
-      page,
-    }) => {
-      await expectEmptyDateRange(page);
-    });
-
-    test('Select and clear date range on Incident Manager page', async ({
-      page,
-    }) => {
-      await applyTodayRange(page);
-      await clearDateRange(page);
-    });
+    test(
+      'Select and clear date range on Incident Manager page',
+      MIGRATED_TO_LIST_PAGE,
+      async ({ page }) => {
+        await applyTodayRange(page);
+        await clearDateRange(page);
+      }
+    );
   }
 );

@@ -36,6 +36,7 @@ import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowT
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Resolves the field-gating rules for an entity type from deployed governance workflows. A workflow
@@ -44,8 +45,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  * {@code include} fields (opt-in), the {@code exclude} fields (used when {@code include} is empty),
  * and the workflow's entity {@code filter}.
  *
- * <p>Rules are held in one snapshot. A workflow change made on this server replaces it at once; each
- * server also re-validates it against the workflow-definition epoch (row count and latest update)
+ * <p>Rules are held in one snapshot. A workflow change made on this server replaces it once the
+ * change commits; each server also re-validates it against the workflow-definition epoch (row count and latest update)
  * at most every few seconds, so a workflow created or changed on another server gates here within
  * that interval. Resolution failures refuse the write rather than letting it publish ungated.
  */
@@ -58,7 +59,8 @@ public final class GovernanceApprovalRegistry {
   private static final String START_ON_INHERITED_CHANGES = "startOnInheritedChanges";
 
   // Each server re-reads the stored workflow definitions at most this often, so an ordinary write
-  // does not query them. A workflow change made on this server applies at once (invalidate()).
+  // does not query them. A workflow change made on this server applies once it commits
+  // (invalidate()).
   private static final long RECHECK_MILLIS = 5_000L;
 
   private record Snapshot(
@@ -79,7 +81,20 @@ public final class GovernanceApprovalRegistry {
   private static final TriggeringBotUsers NO_TRIGGERING_BOTS =
       new TriggeringBotUsers(Map.of(), Map.of());
 
-  private static final AtomicReference<Snapshot> SNAPSHOT = new AtomicReference<>();
+  /**
+   * Holds the current snapshot. Every invalidation installs a new holder, and a rebuild stores its
+   * snapshot only if the holder it started from is still in place (compared by identity), so rules
+   * read before a workflow change can never be stored after that change dropped them.
+   */
+  private static final class Cache {
+    private final Snapshot snapshot;
+
+    private Cache(Snapshot snapshot) {
+      this.snapshot = snapshot;
+    }
+  }
+
+  private static final AtomicReference<Cache> CACHE = new AtomicReference<>(new Cache(null));
 
   private GovernanceApprovalRegistry() {}
 
@@ -133,7 +148,7 @@ public final class GovernanceApprovalRegistry {
    * for example right after a workflow changed, it cannot tell, so it answers true.
    */
   public static boolean mayHaveRules(String entityType) {
-    Snapshot snapshot = SNAPSHOT.get();
+    Snapshot snapshot = CACHE.get().snapshot;
     return snapshot == null || snapshot.rulesByEntityType().containsKey(entityType);
   }
 
@@ -190,8 +205,11 @@ public final class GovernanceApprovalRegistry {
             .asBoolean(false);
   }
 
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits; a rebuild that starts afterwards reads it. Outside a transaction it clears
+  // at once.
   public static void invalidate() {
-    SNAPSHOT.set(null);
+    PostCommitActionQueue.runOrDefer(() -> CACHE.set(new Cache(null)));
   }
 
   /**
@@ -215,8 +233,11 @@ public final class GovernanceApprovalRegistry {
     return types;
   }
 
+  // A rebuild that an invalidation overtook still answers its own request, which ran alongside the
+  // change, but is not stored: the next request rebuilds from the changed definitions.
   private static Snapshot currentSnapshot() {
-    Snapshot snapshot = SNAPSHOT.get();
+    Cache cache = CACHE.get();
+    Snapshot snapshot = cache.snapshot;
     long now = System.currentTimeMillis();
     if (snapshot == null || now - snapshot.checkedAt() >= RECHECK_MILLIS) {
       String epoch = currentEpoch();
@@ -230,7 +251,7 @@ public final class GovernanceApprovalRegistry {
                   snapshot.triggeringBotUsers(),
                   snapshot.inheritedChangeEntityTypes())
               : compute(epoch, now);
-      SNAPSHOT.set(snapshot);
+      CACHE.compareAndSet(cache, new Cache(snapshot));
     }
     return snapshot;
   }

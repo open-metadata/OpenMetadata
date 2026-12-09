@@ -55,7 +55,6 @@ import WidgetFooter from '../Widgets/Common/WidgetFooter/WidgetFooter';
 import WidgetHeader from '../Widgets/Common/WidgetHeader/WidgetHeader';
 import WidgetWrapper from '../Widgets/Common/WidgetWrapper/WidgetWrapper';
 import { CURATED_ASSETS_SORT_BY_KEYS } from '../Widgets/CuratedAssetsWidget/CuratedAssetsWidget.constants';
-import './following-widget.less';
 
 function FollowingWidget({
   isEditView,
@@ -182,7 +181,7 @@ function FollowingWidget({
 
   const followingContent = useMemo(() => {
     return (
-      <div className="entity-list-body">
+      <div className="entity-list-body tw:m-0 tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-5 tw:pt-5 tw:pb-1">
         <div className="cards-scroll-container flex-1 overflow-y-auto">
           {followedData.slice(0, PAGE_SIZE_BASE).map((item) => {
             const extraInfo = getEntityExtraInfo(item);
@@ -295,9 +294,9 @@ function FollowingWidget({
   const WidgetContent = useMemo(() => {
     return (
       <div
-        className="following-widget-container"
+        className="following-widget-container tw:flex tw:h-full tw:flex-col"
         data-testid="following-widget">
-        <div className="widget-content flex-1">
+        <div className="widget-content flex-1 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden">
           {isEmpty(followedData) ? emptyState : followingContent}
           <WidgetFooter
             moreButtonLink={getUserPath(

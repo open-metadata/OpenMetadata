@@ -189,7 +189,7 @@ jobs:
           E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run CLI E2E v2 tests
         id: e2e-v2-test
-        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift' && matrix.e2e-test != 'powerbi' && matrix.e2e-test != 'tableau' && matrix.e2e-test != 'dbt_redshift'
+        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift' && matrix.e2e-test != 'powerbi' && matrix.e2e-test != 'tableau' && matrix.e2e-test != 'dbt_redshift' && matrix.e2e-test != 'dbt_cloud'
         shell: bash
         run: *run-cli-e2e
         env:
@@ -247,6 +247,23 @@ jobs:
           E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
           E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           # Same owned-schema identity as the Redshift v2 step; dbt artifacts are rendered locally, no HTTP secrets.
+          E2E_REDSHIFT_DB: dev
+      - name: Run dbt Cloud CLI E2E v2 tests
+        id: e2e-v2-dbt-cloud-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'dbt_cloud'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_DBT_CLOUD_URL: ${{ secrets.E2E_DBT_CLOUD_URL }}
+          E2E_DBT_CLOUD_ACCOUNT_ID: ${{ secrets.E2E_DBT_CLOUD_ACCOUNT_ID }}
+          E2E_DBT_CLOUD_TOKEN: ${{ secrets.E2E_DBT_CLOUD_TOKEN }}
+          E2E_DBT_CLOUD_GITHUB_INSTALLATION_ID: ${{ secrets.E2E_DBT_CLOUD_GITHUB_INSTALLATION_ID }}
+          # dbt Cloud builds the test project into an owned schema of the Redshift v2 cluster.
+          E2E_REDSHIFT_HOST_PORT: ${{ secrets.E2E_REDSHIFT_HOST_PORT }}
+          E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
+          E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           E2E_REDSHIFT_DB: dev
       - name: Run PowerBI CLI E2E v2 tests
         id: e2e-v2-powerbi-test
