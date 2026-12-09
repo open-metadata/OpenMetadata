@@ -60,8 +60,10 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.PipelineExecutionTrend;
 import org.openmetadata.schema.type.PipelineExecutionTrendList;
 import org.openmetadata.schema.type.PipelineMetrics;
+import org.openmetadata.schema.type.PipelineRuntimeTrend;
 import org.openmetadata.schema.type.PipelineRuntimeTrendList;
 import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
@@ -935,6 +937,94 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertNull(
         noMatch.getErrorMessage(), "non-matching serviceType must not raise a dialect error");
     assertTrue(noMatch.getData().isEmpty());
+  }
+
+  /** One successful and one failed run on the same day count once each for that day. */
+  @Test
+  void get_pipelineExecutionTrend_countsSuccessAndFailurePerDay(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    long timestamp = System.currentTimeMillis();
+    addRun(trendPipeline(ns, service, "exec_trend_ok"), StatusType.Successful, timestamp);
+    addRun(trendPipeline(ns, service, "exec_trend_failed"), StatusType.Failed, timestamp);
+
+    PipelineRepository repository =
+        (PipelineRepository) Entity.getEntityRepository(Entity.PIPELINE);
+    PipelineExecutionTrendList trend =
+        repository.getPipelineExecutionTrend(
+            timestamp - 60_000L,
+            timestamp + 120_000L,
+            null,
+            service.getName(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+
+    assertNull(trend.getErrorMessage());
+    List<PipelineExecutionTrend> days =
+        trend.getData().stream().filter(day -> day.getTotalCount() > 0).toList();
+    assertEquals(1, days.size(), "both runs fall on one day: " + days);
+    assertEquals(1, days.getFirst().getSuccessCount());
+    assertEquals(1, days.getFirst().getFailedCount());
+    assertEquals(2, days.getFirst().getTotalCount());
+  }
+
+  /** Two pipelines that each run once on a day count as two pipelines for that day. */
+  @Test
+  void get_pipelineRuntimeTrend_countsTotalPipelinesPerDay(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    long timestamp = System.currentTimeMillis();
+    addRun(trendPipeline(ns, service, "runtime_trend_a"), StatusType.Successful, timestamp);
+    addRun(trendPipeline(ns, service, "runtime_trend_b"), StatusType.Successful, timestamp);
+
+    PipelineRepository repository =
+        (PipelineRepository) Entity.getEntityRepository(Entity.PIPELINE);
+    PipelineRuntimeTrendList trend =
+        repository.getPipelineRuntimeTrend(
+            timestamp - 60_000L,
+            timestamp + 120_000L,
+            null,
+            service.getName(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+
+    assertNull(trend.getErrorMessage());
+    List<PipelineRuntimeTrend> days =
+        trend.getData().stream().filter(day -> day.getTotalPipelines() > 0).toList();
+    assertEquals(1, days.size(), "both runs fall on one day: " + days);
+    assertEquals(2, days.getFirst().getTotalPipelines());
+  }
+
+  private Pipeline trendPipeline(TestNamespace ns, PipelineService service, String name) {
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix(name));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(List.of(new Task().withName("task1").withDescription("Task 1")));
+    return createEntity(request);
+  }
+
+  private static void addRun(Pipeline pipeline, StatusType status, long timestamp) {
+    PipelineStatus run =
+        new PipelineStatus()
+            .withExecutionStatus(status)
+            .withTimestamp(timestamp)
+            .withEndTime(timestamp + 60_000L)
+            .withTaskStatus(
+                List.of(
+                    new Status()
+                        .withName("task1")
+                        .withExecutionStatus(status)
+                        .withStartTime(timestamp)
+                        .withEndTime(timestamp + 60_000L)));
+    SdkClients.adminClient().pipelines().addPipelineStatus(pipeline.getFullyQualifiedName(), run);
   }
 
   @Test
