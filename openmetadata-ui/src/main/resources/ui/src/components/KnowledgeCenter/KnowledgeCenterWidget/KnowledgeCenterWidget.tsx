@@ -18,7 +18,6 @@ import {
   QuickLink as QuickLinkIcon,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { isEmpty, map } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -43,7 +42,6 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getKnowledgePagePath } from '../../../utils/KnowledgePagePureUtils';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import './KnowledgeCenterWidget.less';
 
 const KnowledgeCenterWidget = ({
   isEditView = false,
@@ -103,9 +101,9 @@ const KnowledgeCenterWidget = ({
 
   const articlesContent = useMemo(() => {
     return (
-      <div className="entity-list-body">
+      <div className="entity-list-body tw:m-0 tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto tw:p-5">
         <div
-          className={classNames('cards-scroll-container')}
+          className="cards-scroll-container tw:grid tw:content-start tw:gap-2"
           style={{
             gridTemplateColumns: isFullSizeWidget
               ? 'repeat(3, 1fr)'
@@ -119,13 +117,13 @@ const KnowledgeCenterWidget = ({
             return (
               <Box
                 align="center"
-                className="article-entry tw:hover:bg-primary_hover"
+                className="article-entry tw:rounded-lg tw:px-3 tw:py-1 tw:hover:bg-primary_hover"
                 data-testid="article-entry"
                 gap={2}
                 key={knowledgePage.id}>
                 <Box
                   align="center"
-                  className="knowledge-icon tw:shrink-0 tw:bg-utility-blue-light-100 tw:text-brand-tertiary"
+                  className="knowledge-icon tw:size-8 tw:shrink-0 tw:rounded-full tw:bg-utility-blue-light-100 tw:p-0.5 tw:text-brand-tertiary"
                   data-testid={isQuickLink ? 'link-icon' : 'article-icon'}
                   justify="center">
                   <KnowledgeIcon height="1em" width="1em" />
@@ -146,7 +144,7 @@ const KnowledgeCenterWidget = ({
                         }
                   }>
                   <Typography
-                    className="article-header tw:text-primary text-sm font-regular text-left cursor-pointer ellipsis-text"
+                    className="article-header tw:text-primary text-sm font-regular text-left cursor-pointer ellipsis-text tw:inline-block tw:max-w-57.5 tw:truncate tw:align-bottom"
                     ellipsis={{
                       tooltip: true,
                       excludeTriggerFromTabOrder: true,
@@ -170,6 +168,7 @@ const KnowledgeCenterWidget = ({
   const footer = useMemo(() => {
     return (
       <WidgetFooter
+        className="tw:shrink-0"
         moreButtonLink={ROUTES.CONTEXT_CENTER_ARTICLES}
         moreButtonText={t('label.view-more')}
         showMoreButton={showWidgetFooterMoreButton}
@@ -212,7 +211,7 @@ const KnowledgeCenterWidget = ({
       header={widgetHeader}
       loading={isLoading}>
       <div className="knowledge-center-widget-container d-flex flex-column h-full">
-        <div className="widget-content flex-1 knowledge-center-widget h-full">
+        <div className="widget-content flex-1 knowledge-center-widget h-full tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden">
           {isEmpty(data) ? emptyState : articlesContent}
         </div>
         {!isEmpty(data) && !isFullSizeWidget && footer}
