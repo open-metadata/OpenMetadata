@@ -57,12 +57,12 @@ import {
 import {
   downloadContractYamlFile,
   getConstraintStatus,
+  getContractVersionHistoryPath,
   getDataContractStatusIcon,
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityStatusBadgeConfig } from '../../../utils/EntityStatusUtils';
-import { getDataContractVersionPath } from '../../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -139,15 +139,7 @@ const ContractDetail: React.FC<{
   }, [latestContractResults]);
 
   const isInheritedContract = Boolean(contract?.inherited);
-
-  // An inherited contract's history belongs to the data product's contract, not this entity.
-  const versionHistoryPath =
-    isInheritedContract || !contract?.fullyQualifiedName
-      ? undefined
-      : getDataContractVersionPath(
-          contract.fullyQualifiedName,
-          String(contract.version)
-        );
+  const versionHistoryPath = getContractVersionHistoryPath(contract);
 
   const handleExportContract = useCallback(() => {
     if (!contract) {

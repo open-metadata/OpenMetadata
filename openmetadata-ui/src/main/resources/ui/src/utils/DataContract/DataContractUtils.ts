@@ -33,6 +33,7 @@ import {
 } from '../../generated/entity/datacontract/dataContractResult';
 import { customFormatDateTime, formatMonth } from '../date-time/DateTimeUtils';
 import i18n, { t } from '../i18next/LocalUtil';
+import { getDataContractVersionPath } from '../RouterUtils';
 
 export const semanticRuleValidator = (value?: string) =>
   isEmpty(value) || value === '""' || value === '{}'
@@ -149,6 +150,15 @@ export const getUpdatedContractDetails = (
     'incrementalChangeDescription',
   ]);
 };
+
+// An inherited contract's history belongs to the parent's contract, not this entity.
+export const getContractVersionHistoryPath = (contract?: DataContract | null) =>
+  contract?.inherited || !contract?.fullyQualifiedName
+    ? undefined
+    : getDataContractVersionPath(
+        contract.fullyQualifiedName,
+        String(contract.version)
+      );
 
 export const getContractYamlContent = (contract: DataContract) =>
   dump(getUpdatedContractDetails(contract, contract));

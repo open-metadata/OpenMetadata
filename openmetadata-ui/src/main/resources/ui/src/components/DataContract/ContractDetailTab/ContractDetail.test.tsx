@@ -258,6 +258,9 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
   downloadContractAsODCSYaml: jest.fn(),
   downloadContractYamlFile: jest.fn(),
   getConstraintStatus: jest.fn(),
+  getContractVersionHistoryPath: jest.requireActual(
+    '../../../utils/DataContract/DataContractUtils'
+  ).getContractVersionHistoryPath,
   getDataContractStatusIcon: jest.fn().mockReturnValue(null),
 }));
 
