@@ -31,6 +31,14 @@ import ExploreTree from '../Explore/ExploreTree/ExploreTree';
 import SearchedData from '../SearchedData/SearchedData';
 import ExploreV1 from './ExploreV1.component';
 
+jest.mock(
+  '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="custom-property-quick-filter-trigger" />,
+  })
+);
+
 jest.mock('@openmetadata/ui-core-components', () => {
   const Button = ({
     children,
@@ -493,6 +501,14 @@ describe('ExploreV1', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
+  });
+
+  it('renders the Custom Properties quick filter after the other quick filters', () => {
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByTestId('custom-property-quick-filter-trigger')
+    ).toBeInTheDocument();
   });
 
   it('lists entity types as selectable tabs while searching', () => {

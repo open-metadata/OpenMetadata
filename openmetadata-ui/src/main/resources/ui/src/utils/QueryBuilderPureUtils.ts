@@ -1360,15 +1360,16 @@ const getRootClauses = (queryBody: QueryFieldInterface) => {
   // `query.bool.must[0].bool.must[...]`; unwrap the inner `must` when
   // present so the branch handlers see the actual conditions. Only safe
   // for the `must` case — `should`/`filter`/`must_not` clauses carry
-  // their own semantics that unwrapping would lose.
-  const innerBool = grouping.unwrapInner
-    ? (clauses?.[0]?.bool as EsBoolQuery | undefined)
-    : undefined;
+  // their own semantics that unwrapping would lose. A root `must` over several
+  // clauses is already the rule list (one clause per rule), so it is read as is.
+  const innerBool =
+    grouping.unwrapInner && clauses?.length === 1
+      ? (clauses[0].bool as EsBoolQuery | undefined)
+      : undefined;
   const innerMust = innerBool?.must as QueryFieldInterface[] | undefined;
 
   const dropsInnerSiblings = Boolean(
-    innerMust &&
-      ((clauses?.length ?? 0) > 1 || Object.keys(innerBool ?? {}).length > 1)
+    innerMust && Object.keys(innerBool ?? {}).length > 1
   );
   const partial = hasUnreadBoolParts(bool) || dropsInnerSiblings;
 

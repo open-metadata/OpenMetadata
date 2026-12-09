@@ -304,6 +304,18 @@ describe('QueryBuilderRuleRow', () => {
     );
   });
 
+  it('should draw the delete control as a grey icon for the tertiary preset', () => {
+    renderRow(
+      {},
+      { preset: { ...EXPLORE_BUTTON_PRESET, delRuleColor: 'tertiary' } }
+    );
+
+    const button = screen.getByTestId('advanced-search-delete-rule');
+
+    expect(button).toHaveClass('tw:text-utility-gray-500');
+    expect(button).not.toHaveClass('tw:text-error-primary');
+  });
+
   it('should withhold the delete control from the last remaining rule', () => {
     renderRow({}, { canRemoveRule: false });
 

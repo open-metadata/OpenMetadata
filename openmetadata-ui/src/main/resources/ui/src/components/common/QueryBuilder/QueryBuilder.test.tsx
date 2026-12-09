@@ -21,6 +21,7 @@ import {
 } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
+import { getCustomPropertySubfields } from '../../../test/unit/queryBuilderHarness';
 import advancedSearchClassBase from '../../../utils/AdvancedSearchClassBase';
 import jsonLogicSearchClassBase from '../../../utils/JSONLogicSearchClassBase';
 import { buildQueryBuilderConfig } from '../../../utils/queryBuilder/config';
@@ -856,5 +857,166 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
     expect(searchQuery).not.toHaveBeenCalled();
     expect(countBanner()).toBeNull();
+  });
+
+  describe('rootField', () => {
+    const fields = {
+      extension: {
+        label: 'Custom Properties',
+        type: '!group',
+        subfields: getCustomPropertySubfields(false),
+      },
+    } as never;
+    const customPropertyRule = {
+      bool: {
+        must: [
+          {
+            nested: {
+              path: 'customPropertiesTyped',
+              ignore_unmapped: true,
+              query: {
+                bool: {
+                  must: [
+                    { term: { 'customPropertiesTyped.name': 'strCP' } },
+                    { term: { 'customPropertiesTyped.stringValue': 'x' } },
+                  ],
+                },
+              },
+            },
+          },
+          { term: { entityType: 'table' } },
+        ],
+      },
+    };
+    // What the flat builder writes for one Table rule: its group, the drill level, then the scoped rule.
+    const tableStringFilter = JSON.stringify({
+      query: { bool: { must: [{ bool: { must: [customPropertyRule] } }] } },
+    });
+
+    it('should start a new rule inside the root field and hide its control', async () => {
+      const onChange = jest.fn();
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        onChange,
+      });
+
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith(
+          '',
+          expect.objectContaining({
+            children1: [
+              expect.objectContaining({
+                type: 'rule_group',
+                properties: expect.objectContaining({ field: 'extension' }),
+              }),
+            ],
+          }),
+          expect.anything()
+        )
+      );
+
+      // The only Field control left is the entity type the root field groups by.
+      expect(
+        screen.getAllByTestId('advanced-search-field-select')
+      ).toHaveLength(1);
+      expect(screen.queryByDisplayValue('Custom Properties')).toBeNull();
+    });
+
+    it('should load a saved filter as entity type and property controls only', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        value: tableStringFilter,
+      });
+
+      expect(screen.getByDisplayValue('Table')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('strCP')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('Custom Properties')).toBeNull();
+    });
+
+    describe('row layout with two conditions', () => {
+      const twoTableRules = JSON.stringify({
+        query: {
+          bool: {
+            must: [
+              { bool: { must: [customPropertyRule, customPropertyRule] } },
+            ],
+          },
+        },
+      });
+
+      it('keeps each row on one line of equal columns on the bare surface', () => {
+        renderBuilder({
+          entityType: EntityType.ALL,
+          fields,
+          rootField: 'extension',
+          surface: 'bare',
+          value: twoTableRules,
+        });
+
+        const grids = screen.getAllByTestId('query-builder-rule-grid');
+
+        expect(grids).toHaveLength(2);
+
+        grids.forEach((grid) =>
+          expect(grid).toHaveStyle({
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          })
+        );
+
+        expect(screen.getAllByTestId('delete-condition-button')).toHaveLength(
+          2
+        );
+      });
+
+      it('keeps the wrapping auto-fit columns on a card surface', () => {
+        renderBuilder({
+          entityType: EntityType.ALL,
+          fields,
+          rootField: 'extension',
+          value: twoTableRules,
+        });
+
+        expect(
+          screen.getAllByTestId('query-builder-rule-grid')[0].style
+            .gridTemplateColumns
+        ).toContain('auto-fit');
+      });
+    });
+
+    it('should keep the root field control when no rootField is set', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        value: tableStringFilter,
+      });
+
+      expect(screen.getByDisplayValue('Custom Properties')).toBeInTheDocument();
+    });
+  });
+
+  describe('bare surface', () => {
+    it('draws no card and a compact AND/OR control', () => {
+      renderBuilder({ groupMode: 'flat', surface: 'bare' });
+
+      expect(screen.getByTestId('query-builder-group-card')).not.toHaveClass(
+        'tw:border',
+        'tw:bg-secondary'
+      );
+      expect(screen.getByTestId('advanced-search-conjunction-and')).toHaveClass(
+        'tw:text-xs'
+      );
+    });
+
+    it('keeps the regular AND/OR size on a card surface', () => {
+      renderBuilder({ groupMode: 'flat' });
+
+      expect(
+        screen.getByTestId('advanced-search-conjunction-and')
+      ).not.toHaveClass('tw:text-xs');
+    });
   });
 });

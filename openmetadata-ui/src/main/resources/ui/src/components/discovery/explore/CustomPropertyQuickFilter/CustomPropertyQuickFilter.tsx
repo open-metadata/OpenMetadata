@@ -1,0 +1,140 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import {
+  Box,
+  DropdownStagedFooter,
+  Popover,
+  PopoverTrigger,
+  TriggerButton,
+} from '@openmetadata/ui-core-components';
+import type { Config, JsonTree } from '@react-awesome-query-builder/ui';
+import { isEmpty, isString } from 'lodash';
+import Qs from 'qs';
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
+import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
+import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
+import Loader from '../../../common/Loader/Loader';
+import QueryBuilder from '../../../common/QueryBuilder/QueryBuilder';
+import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
+import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
+import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
+import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
+
+const CUSTOM_PROPERTY_FIELD = 'extension';
+
+const CustomPropertyQuickFilter = () => {
+  const { t } = useTranslation();
+  const location = useCustomLocation();
+  const navigate = useNavigate();
+  const { config } = useAdvanceSearch();
+  const [isOpen, setIsOpen] = useState(false);
+  const [draft, setDraft] = useState({ value: '', count: 0 });
+
+  const parsedSearch = useMemo(
+    () => Qs.parse(location.search, { ignoreQueryPrefix: true }),
+    [location.search]
+  );
+  const appliedValue = isString(parsedSearch.customPropertyFilter)
+    ? parsedSearch.customPropertyFilter
+    : '';
+
+  const extensionField = config.fields[CUSTOM_PROPERTY_FIELD];
+  const fields = useMemo(
+    () =>
+      (extensionField
+        ? { [CUSTOM_PROPERTY_FIELD]: extensionField }
+        : {}) as Config['fields'],
+    [extensionField]
+  );
+  // Saved rules on a property the builder does not know yet lose their field, so it mounts only once they are loaded.
+  const isLoadingProperties = isEmpty(
+    (extensionField as { subfields?: unknown } | undefined)?.subfields
+  );
+
+  const applyFilter = (value: string) => {
+    navigate({
+      pathname: location.pathname,
+      search: Qs.stringify({
+        ...parsedSearch,
+        currentPage: '1',
+        customPropertyFilter: value || undefined,
+      }),
+    });
+    setIsOpen(false);
+  };
+
+  const handleOpenChange = (open: boolean) => {
+    if (open) {
+      setDraft({ value: appliedValue, count: 0 });
+    }
+    setIsOpen(open);
+  };
+
+  const handleChange = (value: string, tree?: JsonTree) => {
+    setDraft({
+      value,
+      count: value ? countRules(tree as QueryBuilderNode | undefined) : 0,
+    });
+  };
+
+  const label = t('label.custom-property-plural');
+
+  return (
+    <PopoverTrigger isOpen={isOpen} onOpenChange={handleOpenChange}>
+      <TriggerButton
+        hasSelection={Boolean(appliedValue)}
+        isOpen={isOpen}
+        label={label}
+        testId={`search-dropdown-${CUSTOM_PROPERTY_FIELD}`}
+        text={label}
+        variant="button"
+      />
+      <Popover
+        aria-label={label}
+        className="tw:w-180 tw:max-w-[calc(100vw-2rem)]"
+        placement="bottom start">
+        <Box
+          className="tw:max-h-[60vh] tw:overflow-y-auto"
+          data-testid="custom-property-quick-filter"
+          direction="col">
+          {isLoadingProperties ? (
+            <Loader size="small" />
+          ) : (
+            <QueryBuilder
+              buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
+              entityType={EntityType.ALL}
+              fields={fields}
+              rootField={CUSTOM_PROPERTY_FIELD}
+              showCountPreview={false}
+              surface={QUERY_BUILDER_SURFACE.BARE}
+              value={appliedValue}
+              onChange={handleChange}
+            />
+          )}
+        </Box>
+        <DropdownStagedFooter
+          count={draft.count}
+          isClearDisabled={!appliedValue && !draft.value}
+          onApply={() => applyFilter(draft.value)}
+          onCancel={() => setIsOpen(false)}
+          onClear={() => applyFilter('')}
+        />
+      </Popover>
+    </PopoverTrigger>
+  );
+};
+
+export default CustomPropertyQuickFilter;

@@ -27,6 +27,29 @@ export const getQueryBuilderColumnRatios = (fieldCells: number): string =>
     ? `repeat(auto-fit, minmax(${QUERY_BUILDER_DRILL_CONTROL_MIN_WIDTH}px, 1fr))`
     : QUERY_BUILDER_COLUMN_RATIOS;
 
+// A popover row stays on one line: equal columns that shrink (labels truncate) instead of wrapping.
+export const getQueryBuilderSingleLineColumns = (fieldCells: number): string =>
+  `repeat(${fieldCells + 2}, minmax(0, 1fr))`;
+
+// The inline columns a row sets, or none when a lone Field control's container-query class lays it out.
+export const getQueryBuilderRowColumns = (
+  fieldCells: number,
+  isSingleLine: boolean
+): string | undefined => {
+  if (isSingleLine) {
+    return getQueryBuilderSingleLineColumns(fieldCells);
+  }
+
+  return fieldCells > 1 ? getQueryBuilderColumnRatios(fieldCells) : undefined;
+};
+
+// The `ButtonUtility` colour each preset's remove button renders in.
+export const DEL_RULE_BUTTON_COLOR = {
+  'link-destructive': 'tertiary-destructive',
+  secondary: 'secondary',
+  tertiary: 'tertiary',
+} as const;
+
 // Base testid of a row's Field control.
 export const QUERY_BUILDER_FIELD_TEST_ID = 'advanced-search-field-select';
 
@@ -57,4 +80,11 @@ export const PERSONA_BUTTON_PRESET: QueryBuilderButtonPreset = {
     ...CONDITION_BUTTON_PRESET.testIds,
     addRule: 'add-context-condition',
   },
+};
+
+// Explore's Custom Properties quick filter: form-embedded rules, labelled as conditions.
+export const CUSTOM_PROPERTY_FILTER_BUTTON_PRESET: QueryBuilderButtonPreset = {
+  ...CONDITION_BUTTON_PRESET,
+  addRuleLabelKey: 'label.add-condition',
+  delRuleColor: 'tertiary',
 };

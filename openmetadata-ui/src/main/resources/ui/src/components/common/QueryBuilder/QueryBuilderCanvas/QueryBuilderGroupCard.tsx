@@ -115,7 +115,9 @@ const QueryBuilderGroupCard: FC<QueryBuilderGroupCardProps> = ({
             iconLeading={Plus}
             size="sm"
             onClick={() => actions.addRule(path)}>
-            {t('label.add-new-entity', { entity: t('label.field') })}
+            {preset.addRuleLabelKey
+              ? t(preset.addRuleLabelKey)
+              : t('label.add-new-entity', { entity: t('label.field') })}
           </Button>
         )}
       </Box>

@@ -20,6 +20,7 @@ import {
 import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import type { QueryBuilderGroupHeaderProps } from './QueryBuilderCanvas.types';
 import { toFieldNodes } from './QueryBuilderCanvas.utils';
 import QueryBuilderConjunctionHint from './QueryBuilderConjunctionHint';
@@ -34,7 +35,8 @@ const QueryBuilderGroupHeader: FC<QueryBuilderGroupHeaderProps> = ({
   canRemove,
 }) => {
   const { t } = useTranslation();
-  const { actions, config, preset, readonly, showConjunction } = context;
+  const { actions, config, preset, readonly, showConjunction, surface } =
+    context;
   const conjunctions = Object.keys(config.conjunctions ?? {});
   // A fixed-conjunction caller still shows which conjunction applies; it just cannot change it.
   const canSetConjunction = !readonly && conjunctions.length > 1;
@@ -57,7 +59,7 @@ const QueryBuilderGroupHeader: FC<QueryBuilderGroupHeaderProps> = ({
           }>
           <TabList
             data-testid="advanced-search-conjunction"
-            size="sm"
+            size={surface === QUERY_BUILDER_SURFACE.BARE ? 'xs' : 'sm'}
             type="button-border">
             {conjunctions.map((key) => (
               <Tab

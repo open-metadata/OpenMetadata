@@ -86,6 +86,7 @@ import {
 } from '../common/EntityImport/CsvJobsTray/CsvJobsTray.constants';
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
+import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -1248,6 +1249,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             <ExploreQuickFilters
               immediateApply
               showSelectedCounts
+              additionalActions={<CustomPropertyQuickFilter />}
               aggregations={aggregations}
               defaultQueryFilter={
                 browseQueryFilter as unknown as Record<string, unknown>
