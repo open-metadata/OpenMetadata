@@ -123,7 +123,7 @@ import {
 import { getDatabases } from '../../rest/databaseAPI';
 import { getDriveAssets } from '../../rest/driveAPI';
 import {
-  getIngestionPipelines,
+  getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
 import { getMlModels } from '../../rest/mlModelAPI';
@@ -311,7 +311,6 @@ const ServiceDetailsPage: FunctionComponent = () => {
     paging: ingestionPaging,
     currentPage: currentIngestionPage,
     pageSize: ingestionPageSize,
-    pagingCursor: ingestionPagingCursor,
     handlePageChange: handleIngestionPageChange,
     handlePagingChange: handleIngestionPagingChange,
   } = ingestionPagingInfo;
@@ -680,39 +679,26 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
-  const getAllIngestionWorkflows = useCallback(
-    async (paging?: Omit<Paging, 'total'>, limit?: number) => {
-      try {
-        setIsIngestionPipelineLoading(true);
-        const response = await getIngestionPipelines({
-          arrQueryFields: [
-            TabSpecificField.OWNERS,
-            TabSpecificField.PIPELINE_STATUSES,
-          ],
-          serviceFilter: decodedServiceFQN,
-          serviceType: getEntityTypeFromServiceCategory(serviceCategory),
-          paging,
-          agentType: AgentType.Metadata,
-          limit,
-        });
+  // The Metadata view renders every agent as a card with no pager, so the whole list is read.
+  const getAllIngestionWorkflows = useCallback(async () => {
+    try {
+      setIsIngestionPipelineLoading(true);
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [
+          TabSpecificField.OWNERS,
+          TabSpecificField.PIPELINE_STATUSES,
+        ],
+        serviceFilter: decodedServiceFQN,
+        serviceType: getEntityTypeFromServiceCategory(serviceCategory),
+        agentType: AgentType.Metadata,
+      });
 
-        if (response.data) {
-          setIngestionPipelines(response.data);
-          handleIngestionPagingChange(response.paging);
-        } else {
-          handleIngestionPagingChange({} as Paging);
-        }
-      } finally {
-        setIsIngestionPipelineLoading(false);
-      }
-    },
-    [
-      decodedServiceFQN,
-      serviceCategory,
-      ingestionPaging,
-      handleIngestionPagingChange,
-    ]
-  );
+      setIngestionPipelines(pipelines);
+      handleIngestionPagingChange({ total: pipelines.length });
+    } finally {
+      setIsIngestionPipelineLoading(false);
+    }
+  }, [decodedServiceFQN, serviceCategory, handleIngestionPagingChange]);
 
   const searchPipelines = useCallback(
     async (searchText: string, page?: number) => {
@@ -1392,34 +1378,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, []);
 
   const onPageChange = useCallback(
-    ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (cursorType) {
-        getAllIngestionWorkflows(
-          { [cursorType]: ingestionPaging[cursorType] },
-          ingestionPageSize
-        );
-
-        handleIngestionPageChange(
-          currentPage,
-          {
-            cursorType: cursorType,
-            cursorValue: ingestionPaging[cursorType],
-          },
-          ingestionPageSize
-        );
-      } else if (!isEmpty(searchText)) {
+    ({ currentPage }: PagingHandlerParams) => {
+      // The unfiltered list is read whole, so only a search result has pages to move through.
+      if (!isEmpty(searchText)) {
         searchPipelines(searchText, currentPage);
         handleIngestionPageChange(currentPage);
       }
     },
-    [
-      ingestionPaging,
-      searchText,
-      ingestionPageSize,
-      handleIngestionPageChange,
-      searchPipelines,
-      getAllIngestionWorkflows,
-    ]
+    [searchText, handleIngestionPageChange, searchPipelines]
   );
 
   const onCollateAgentPageChange = useCallback(
@@ -1757,10 +1723,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   useEffect(() => {
     if (!isOpenMetadataService) {
       isEmpty(searchText) && isEmpty(statusFilter) && isEmpty(typeFilter)
-        ? getAllIngestionWorkflows(
-            {},
-            ingestionPagingCursor?.pageSize ?? ingestionPageSize
-          )
+        ? getAllIngestionWorkflows()
         : searchPipelines(searchText, currentIngestionPage);
     }
   }, [searchText, ingestionPageSize, statusFilter, typeFilter]);
@@ -1795,10 +1758,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
           limit: collateAgentPagingCursor?.pageSize ?? collateAgentPageSize,
         });
       } else if (isEmpty(searchText)) {
-        await getAllIngestionWorkflows(
-          {},
-          ingestionPagingCursor?.pageSize ?? ingestionPageSize
-        );
+        await getAllIngestionWorkflows();
       } else {
         // Refresh means "re-read what I am looking at", so a live search is re-run rather than
         // discarded. Clearing it instead would both wipe the user's filter and cost two requests,
@@ -1811,8 +1771,6 @@ const ServiceDetailsPage: FunctionComponent = () => {
       collateAgentPageSize,
       currentIngestionPage,
       getAllIngestionWorkflows,
-      ingestionPagingCursor,
-      ingestionPageSize,
       searchPipelines,
       searchText,
     ]

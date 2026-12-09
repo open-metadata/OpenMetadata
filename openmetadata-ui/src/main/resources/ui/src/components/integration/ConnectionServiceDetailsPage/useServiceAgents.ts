@@ -35,7 +35,7 @@ import {
   getAiAutomationsByService,
   triggerOnDemandApp,
 } from '../../../rest/applicationAPI';
-import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
+import { getAllIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import {
   getWorkflowInstancesForApplication,
   getWorkflowInstanceStateById,
@@ -120,43 +120,39 @@ export const useServiceAgents = ({
     serviceFqn
   );
 
-  const getAllIngestionWorkflows = useCallback(
-    async (paging?: Omit<Paging, 'total'>, limit?: number) => {
-      if (!serviceFqn) {
-        return;
+  // The Metadata view renders every agent as a card with no pager, so the whole list is read.
+  const getAllIngestionWorkflows = useCallback(async () => {
+    if (!serviceFqn) {
+      return;
+    }
+    try {
+      setIsIngestionPipelineLoading(true);
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [
+          TabSpecificField.OWNERS,
+          TabSpecificField.PIPELINE_STATUSES,
+        ],
+        serviceFilter: serviceFqn,
+        serviceType: getEntityTypeFromServiceCategory(serviceCategory),
+        pipelineType: SERVICE_INGESTION_PIPELINE_TYPES,
+      });
+      if (currentFqnRef.current === serviceFqn) {
+        setIngestionPipelines(pipelines);
+        handleIngestionPagingChange({ total: pipelines.length });
       }
-      try {
-        setIsIngestionPipelineLoading(true);
-        const response = await getIngestionPipelines({
-          arrQueryFields: [
-            TabSpecificField.OWNERS,
-            TabSpecificField.PIPELINE_STATUSES,
-          ],
-          serviceFilter: serviceFqn,
-          serviceType: getEntityTypeFromServiceCategory(serviceCategory),
-          paging,
-          pipelineType: SERVICE_INGESTION_PIPELINE_TYPES,
-          limit,
-        });
-        if (currentFqnRef.current === serviceFqn) {
-          setIngestionPipelines(response.data ?? []);
-          handleIngestionPagingChange(response.paging ?? ({} as Paging));
-        }
-      } catch (error) {
-        if (currentFqnRef.current === serviceFqn) {
-          setIngestionPipelines([]);
-          handleIngestionPagingChange({} as Paging);
-          showErrorToast(error as AxiosError);
-        }
-      } finally {
-        if (currentFqnRef.current === serviceFqn) {
-          setIsIngestionPipelineLoading(false);
-          setPipelinesLoadedFqn(serviceFqn);
-        }
+    } catch (error) {
+      if (currentFqnRef.current === serviceFqn) {
+        setIngestionPipelines([]);
+        handleIngestionPagingChange({} as Paging);
+        showErrorToast(error as AxiosError);
       }
-    },
-    [serviceFqn, serviceCategory, handleIngestionPagingChange]
-  );
+    } finally {
+      if (currentFqnRef.current === serviceFqn) {
+        setIsIngestionPipelineLoading(false);
+        setPipelinesLoadedFqn(serviceFqn);
+      }
+    }
+  }, [serviceFqn, serviceCategory, handleIngestionPagingChange]);
 
   const fetchCollateAgentsList = useCallback(async () => {
     // A deleted service has no live automations and the endpoint 404s on it.
@@ -327,20 +323,15 @@ export const useServiceAgents = ({
   ]);
 
   // One list per click: refreshing Metadata must not refetch the AI automations and vice versa.
-  // The page size is passed through so a refresh stays on the page size the user picked.
   const refreshAgentsList = useCallback(
     (agentListType: ServiceAgentSubTabs) => {
       if (agentListType === ServiceAgentSubTabs.COLLATE_AI) {
         fetchCollateAgentsList();
       } else {
-        getAllIngestionWorkflows({}, ingestionPagingInfo.pageSize);
+        getAllIngestionWorkflows();
       }
     },
-    [
-      getAllIngestionWorkflows,
-      fetchCollateAgentsList,
-      ingestionPagingInfo.pageSize,
-    ]
+    [getAllIngestionWorkflows, fetchCollateAgentsList]
   );
 
   const agentCounts: Record<ServiceAgentSubTabs, number> = useMemo(

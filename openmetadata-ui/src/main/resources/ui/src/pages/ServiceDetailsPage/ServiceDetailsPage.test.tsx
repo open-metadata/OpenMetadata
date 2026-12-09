@@ -46,7 +46,7 @@ import { getAiAutomationsByService } from '../../rest/applicationAPI';
 import { getDashboards, getDataModels } from '../../rest/dashboardAPI';
 import { getDatabases } from '../../rest/databaseAPI';
 import {
-  getIngestionPipelines,
+  getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
 import { searchQuery } from '../../rest/searchAPI';
@@ -153,13 +153,9 @@ jest.mock(
 );
 
 jest.mock('../../rest/ingestionPipelineAPI', () => ({
-  getIngestionPipelines: jest.fn().mockImplementation(() =>
-    Promise.resolve({
-      paging: {
-        total: 0,
-      },
-    })
-  ),
+  getAllIngestionPipelines: jest
+    .fn()
+    .mockImplementation(() => Promise.resolve([])),
   getPipelineServiceHostIp: jest
     .fn()
     .mockImplementation(() => Promise.resolve({})),
@@ -759,13 +755,13 @@ describe('ServiceDetailsPage', () => {
     it('should refetch the metadata list once per refresh', async () => {
       await renderComponent();
 
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('trigger-metadata-refresh'));
       });
 
-      expect(getIngestionPipelines).toHaveBeenCalledTimes(1);
+      expect(getAllIngestionPipelines).toHaveBeenCalledTimes(1);
     });
 
     it('should re-run the active search instead of discarding it', async () => {
@@ -775,7 +771,7 @@ describe('ServiceDetailsPage', () => {
         fireEvent.click(screen.getByTestId('trigger-agents-search'));
       });
 
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
       (searchQuery as jest.Mock).mockClear();
 
       await act(async () => {
@@ -785,7 +781,7 @@ describe('ServiceDetailsPage', () => {
       // Exactly one request, and it is the filtered read — a refresh must neither wipe the user's
       // search nor fall back to the unfiltered list.
       expect(searchQuery).toHaveBeenCalledTimes(1);
-      expect(getIngestionPipelines).not.toHaveBeenCalled();
+      expect(getAllIngestionPipelines).not.toHaveBeenCalled();
     });
 
     it('should fetch the metadata list even when the pipeline service is unreachable', async () => {
@@ -794,12 +790,12 @@ describe('ServiceDetailsPage', () => {
         isFetchingStatus: false,
         platform: 'airflow',
       }));
-      (getIngestionPipelines as jest.Mock).mockClear();
+      (getAllIngestionPipelines as jest.Mock).mockClear();
 
       await renderComponent();
 
       // Pipelines are OpenMetadata entities; only the actions on them need that service.
-      expect(getIngestionPipelines).toHaveBeenCalled();
+      expect(getAllIngestionPipelines).toHaveBeenCalled();
     });
   });
 
