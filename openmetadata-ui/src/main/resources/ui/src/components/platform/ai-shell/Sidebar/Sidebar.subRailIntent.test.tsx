@@ -34,7 +34,6 @@ let mockModules: AppModule[] = [];
 let mockPermissions: UIPermission | undefined;
 let mockHiddenSubNavIds = new Set<string>();
 let mockNodes: MainNavNode[] = [];
-let mockIsAdminUser = true;
 
 jest.mock('../sharedAppModules', () => ({
   useAllAppModules: () => mockModules,
@@ -45,10 +44,6 @@ jest.mock('./useCustomizedMainNav', () => ({
     nodes: mockNodes,
     hiddenSubNavIds: mockHiddenSubNavIds,
   }),
-}));
-
-jest.mock('../../../../hooks/authHooks', () => ({
-  useAuth: () => ({ isAdminUser: mockIsAdminUser }),
 }));
 
 jest.mock('./useContextCenterBadges', () => ({
@@ -191,7 +186,6 @@ beforeEach(() => {
   mockPermissions = permissionsWith(true);
   mockHiddenSubNavIds = new Set();
   mockNodes = [];
-  mockIsAdminUser = true;
   useActiveModuleStore.setState({ activeModule: 'observability' });
   localStorage.clear();
   lastPathname = '';
@@ -396,26 +390,13 @@ describe('Sidebar sub-menu visibility', () => {
     );
   };
 
-  it('hides Workflows from non-admins in the panel and the rail', () => {
-    mockIsAdminUser = false;
-    renderGovern();
-
-    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
-    expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('ask-sub-panel-collapse-btn'));
-
-    expect(screen.getByTestId('ask-sub-rail-item-glossary')).toBeVisible();
-    expect(screen.queryByTestId('ask-sub-rail-item-workflows')).toBeNull();
-  });
-
-  it('shows Workflows to admins', () => {
+  it('shows every sub-item when the persona hid none', () => {
     renderGovern();
 
     expect(screen.getByTestId('ask-sub-panel-item-workflows')).toBeVisible();
   });
 
-  it('drops the sub-items the persona hid, keeping the rest', () => {
+  it('drops the sub-items the persona hid from the panel and the rail', () => {
     mockHiddenSubNavIds = new Set(['govern.workflows', 'govern.metrics']);
     renderGovern();
 
@@ -423,6 +404,11 @@ describe('Sidebar sub-menu visibility', () => {
     expect(screen.getByTestId('ask-sub-panel-item-tags')).toBeVisible();
     expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
     expect(screen.queryByTestId('ask-sub-panel-item-metrics')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ask-sub-panel-collapse-btn'));
+
+    expect(screen.getByTestId('ask-sub-rail-item-glossary')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-rail-item-workflows')).toBeNull();
   });
 
   it('opens Governance on its first visible sub-item when Glossary is hidden', () => {

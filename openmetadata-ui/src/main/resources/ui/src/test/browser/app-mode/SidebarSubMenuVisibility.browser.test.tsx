@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 /**
- * Which Governance sub-menu items the AI-mode sidebar offers: Workflows only
- * to admins, and none the signed-in user's persona hid. A hidden default item
+ * Which Governance sub-menu items the AI-mode sidebar offers: none the
+ * signed-in user's persona hid, every one otherwise. A hidden default item
  * moves the module's entry to the first visible one
  * (ADR:2026-12-09-persona-sub-menu-hides-are-stored-as-module-children).
  */
@@ -40,8 +40,6 @@ import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveShellChrome } from './appMode';
-
-const NON_ADMIN: User = { ...ADMIN_USER, isAdmin: false };
 
 const subPanelItem = (key: string) =>
   page.getByTestId(`ask-sub-panel-item-${key}`);
@@ -81,18 +79,14 @@ describe('AI sidebar Governance sub-menu', suiteTimeout(120_000), () => {
     );
   });
 
-  test('offers Workflows to an admin', async () => {
+  test('offers every item when no persona hid any', async () => {
     await mount(ADMIN_USER);
 
+    await expect.element(subPanelItem('glossary')).toBeVisible();
     await expect.element(subPanelItem('workflows')).toBeVisible();
-    await expect.element(subPanelItem('glossary')).toBeVisible();
-  });
-
-  test('hides Workflows from a non-admin', async () => {
-    await mount(NON_ADMIN);
-
-    await expect.element(subPanelItem('glossary')).toBeVisible();
-    await expect.element(subPanelItem('workflows')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('ask-rail-item-govern'))
+      .toHaveAttribute('href', ROUTES.GLOSSARY);
   });
 
   test('hides the items the persona hid and opens Governance on the first visible one', async () => {

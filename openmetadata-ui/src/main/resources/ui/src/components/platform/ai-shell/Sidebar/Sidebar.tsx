@@ -16,7 +16,6 @@ import React, { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
-import { useAuth } from '../../../../hooks/authHooks';
 import { Intent, SubNavConfig, SubNavItem } from '../AppModule.types';
 import { useAllAppModules } from '../sharedAppModules';
 import { useActiveModuleStore } from '../state/useActiveModule';
@@ -57,17 +56,10 @@ const Sidebar: React.FC = () => {
   // top-level/More split) to the module-derived nav items.
   const { nodes: customizedNodes, hiddenSubNavIds } =
     useCustomizedMainNav(mainNavItems);
-  const { isAdminUser } = useAuth();
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
   const mainNavNodes = useMemo(
-    () =>
-      applySubNavEntryPaths(
-        customizedNodes,
-        subNavs,
-        hiddenSubNavIds,
-        Boolean(isAdminUser)
-      ),
-    [customizedNodes, subNavs, hiddenSubNavIds, isAdminUser]
+    () => applySubNavEntryPaths(customizedNodes, subNavs, hiddenSubNavIds),
+    [customizedNodes, subNavs, hiddenSubNavIds]
   );
 
   // Derive the sub-nav from the STICKY active module (kept in sync with the URL
@@ -82,13 +74,9 @@ const Sidebar: React.FC = () => {
       : undefined;
 
     return activeModule?.subNav
-      ? filterSubNavConfig(
-          activeModule.subNav,
-          hiddenSubNavIds,
-          Boolean(isAdminUser)
-        )
+      ? filterSubNavConfig(activeModule.subNav, hiddenSubNavIds)
       : null;
-  }, [activeModuleId, modules, hiddenSubNavIds, isAdminUser]);
+  }, [activeModuleId, modules, hiddenSubNavIds]);
 
   const inSubMode = activeSubNav !== null;
 

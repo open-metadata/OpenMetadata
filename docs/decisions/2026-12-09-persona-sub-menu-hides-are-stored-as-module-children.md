@@ -22,13 +22,11 @@ sub-item missing from the stored list stays visible, so items added to a module 
 without a re-save. Sub-items keep the order their module defines; the editor offers visibility
 toggles for them, not drag and drop.
 
-Separately, `SubNavItem.adminOnly` hides a sub-item from non-admins. Use it when the target route
-is wrapped in `AdminProtectedRoute`, so the menu never offers a page the user cannot open.
-
 ## Consequences
 When a module's default sub-item is hidden (Glossary for Governance), the module's main entry opens
 its first visible sub-item instead (`applySubNavEntryPaths`). Persona hides are navigation, not
 access control: a hidden page stays reachable by URL, and access is governed by policies and the
 route's own guard.
-Collate modules that define their own sub-menu get persona hiding through the shared sidebar, but
-must set `adminOnly` on their own admin-only items.
+Collate modules that define their own sub-menu get persona hiding through the shared sidebar.
+Hiding Workflows from users who cannot use it is left to the planned permission-based Workflows
+access, not to an admin-only flag on the menu item.

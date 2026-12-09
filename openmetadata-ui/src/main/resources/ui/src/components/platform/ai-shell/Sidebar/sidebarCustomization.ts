@@ -193,22 +193,18 @@ export const getHiddenSubNavItemIds = (
 };
 
 /**
- * Drops the sub-nav items a persona hid, and admin-only items for
- * non-admins. Sections keep their header even when emptied, matching the
+ * Drops the sub-nav items a persona hid. Sections keep their header even when emptied, matching the
  * permission filter in `SubPanel`.
  */
 export const filterSubNavConfig = (
   config: SubNavConfig,
-  hiddenIds: Set<string>,
-  isAdminUser: boolean
+  hiddenIds: Set<string>
 ): SubNavConfig => ({
   ...config,
   sections: config.sections.map((section) => ({
     ...section,
     items: section.items.filter(
-      (item) =>
-        !hiddenIds.has(getSubNavItemId(config.key, item.key)) &&
-        (!item.adminOnly || isAdminUser)
+      (item) => !hiddenIds.has(getSubNavItemId(config.key, item.key))
     ),
   })),
 });
@@ -216,8 +212,7 @@ export const filterSubNavConfig = (
 const withEntryPath = (
   item: MainNavItem,
   subNavs: Record<string, SubNavConfig>,
-  hiddenIds: Set<string>,
-  isAdminUser: boolean
+  hiddenIds: Set<string>
 ): MainNavItem => {
   const subNav = item.subNav ? subNavs[item.subNav] : undefined;
   if (!subNav) {
@@ -228,9 +223,7 @@ const withEntryPath = (
     config.sections.flatMap((section) =>
       section.items.flatMap((subItem) => (subItem.path ? [subItem.path] : []))
     );
-  const visiblePaths = pathsOf(
-    filterSubNavConfig(subNav, hiddenIds, isAdminUser)
-  );
+  const visiblePaths = pathsOf(filterSubNavConfig(subNav, hiddenIds));
   const defaultPath = item.action.path;
   const isDefaultHidden =
     pathsOf(subNav).includes(defaultPath) &&
@@ -243,25 +236,24 @@ const withEntryPath = (
 
 /**
  * Points a module's entry at its first visible sub-item when the sub-item it
- * normally opens (Governance → Glossary) is hidden for this user, so the main
+ * normally opens (Governance → Glossary) is hidden by the persona, so the main
  * nav never lands on a page the sub-menu no longer lists.
  */
 export const applySubNavEntryPaths = (
   nodes: MainNavNode[],
   subNavs: Record<string, SubNavConfig>,
-  hiddenIds: Set<string>,
-  isAdminUser: boolean
+  hiddenIds: Set<string>
 ): MainNavNode[] =>
   nodes.map((node) =>
     node.type === 'item'
       ? {
           ...node,
-          item: withEntryPath(node.item, subNavs, hiddenIds, isAdminUser),
+          item: withEntryPath(node.item, subNavs, hiddenIds),
         }
       : {
           ...node,
           children: node.children.map((item) =>
-            withEntryPath(item, subNavs, hiddenIds, isAdminUser)
+            withEntryPath(item, subNavs, hiddenIds)
           ),
         }
   );

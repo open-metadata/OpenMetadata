@@ -183,7 +183,6 @@ describe('filterSubNavConfig', () => {
             key: 'workflows',
             labelKey: 'label.workflow-plural',
             path: '/workflows',
-            adminOnly: true,
           },
         ],
       },
@@ -192,12 +191,8 @@ describe('filterSubNavConfig', () => {
   const keysOf = (filtered: SubNavConfig) =>
     filtered.sections.flatMap((section) => section.items.map((i) => i.key));
 
-  it('drops admin-only items for non-admins only', () => {
-    expect(keysOf(filterSubNavConfig(config, new Set(), false))).toEqual([
-      'glossary',
-      'tags',
-    ]);
-    expect(keysOf(filterSubNavConfig(config, new Set(), true))).toEqual([
+  it('keeps every item when the persona hid none', () => {
+    expect(keysOf(filterSubNavConfig(config, new Set()))).toEqual([
       'glossary',
       'tags',
       'workflows',
@@ -206,7 +201,7 @@ describe('filterSubNavConfig', () => {
 
   it('drops items the persona hid', () => {
     expect(
-      keysOf(filterSubNavConfig(config, new Set(['govern.tags']), true))
+      keysOf(filterSubNavConfig(config, new Set(['govern.tags'])))
     ).toEqual(['glossary', 'workflows']);
   });
 });
@@ -249,12 +244,7 @@ describe('applySubNavEntryPaths', () => {
 
     expect(
       entryPaths(
-        applySubNavEntryPaths(
-          nodes,
-          subNavs,
-          new Set(['govern.glossary']),
-          true
-        )
+        applySubNavEntryPaths(nodes, subNavs, new Set(['govern.glossary']))
       )
     ).toEqual(['/tags', '/tags']);
   });
@@ -263,15 +253,14 @@ describe('applySubNavEntryPaths', () => {
     const nodes: MainNavNode[] = [{ type: 'item', item: govern }];
 
     expect(
-      entryPaths(applySubNavEntryPaths(nodes, subNavs, new Set(), true))
+      entryPaths(applySubNavEntryPaths(nodes, subNavs, new Set()))
     ).toEqual(['/glossary']);
     expect(
       entryPaths(
         applySubNavEntryPaths(
           nodes,
           subNavs,
-          new Set(['govern.glossary', 'govern.tags']),
-          true
+          new Set(['govern.glossary', 'govern.tags'])
         )
       )
     ).toEqual(['/glossary']);

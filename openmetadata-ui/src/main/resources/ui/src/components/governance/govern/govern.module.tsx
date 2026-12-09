@@ -89,7 +89,6 @@ export const governModule: AppModule = {
             activeIcon: WorkflowsFilled,
             labelKey: 'label.workflow-plural',
             path: ROUTES.WORKFLOWS,
-            adminOnly: true,
           },
         ],
       },
