@@ -92,8 +92,10 @@ have left.
      asynchronously, so the engine's job executor filters and runs it) and then queues the next
      page; no page waits on a run or an approval it opens. While the engine has more than 2,000
      runs queued, the next page waits ten seconds, so the load stays at the executor's pace. A
-     page a lost or stopped server left behind is requeued by the stale-job cleanup, the next page
-     is queued before a page's entities are started, and a failing page is retried five times.
+     page a lost or stopped server left behind is requeued by the stale-job cleanup and run again
+     (its entities may start twice; the newer run replaces the open one), the next page is queued
+     only after a page's entities are started, so the rest of the walk is queued once, and a
+     failing page is retried five times.
    - **Bots.** As for an entity's own change: a change by a bot no workflow lists, or by workflow
      automation, starts nothing; a listed bot reaches only the types a workflow listing it
      targets, and each workflow's filter checks its own list.

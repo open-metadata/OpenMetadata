@@ -34,8 +34,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 /**
  * Starts the workflows of the entities under a changed parent that inherit the changed fields,
  * for workflows with {@code startOnInheritedChanges} on. Runs as durable background jobs, one page
- * of entities each: a job queues the job for the next page, then the page's runs, so a parent with
- * a hundred thousand children never holds a thread and the change-event consumer is never held up.
+ * of entities each: a job queues the page's runs, then the job for the next page, so a parent with a
+ * hundred thousand children never holds a thread and the change-event consumer is never held up.
  * A page a lost or stopped server left behind is requeued by the stale-job cleanup, and a page that
  * fails is retried, so the walk goes on.
  * ADR:2026-12-09-derived-task-assignees-follow-the-entity
@@ -111,20 +111,20 @@ public class InheritedChangeFanOut implements JobHandler {
     }
   }
 
-  // The next page is queued before this one's entities are started, so nothing that happens while
-  // starting them can end the walk.
+  // The next page is queued only after this one's entities are started, each of them isolated, so a
+  // page the stale-job cleanup runs again after a lost server queues the rest of the walk once.
   private static void runPage(final Args args) {
     final Scope scope = args.scopes().getFirst();
     final List<EntityIdFqnPair> page =
         Entity.getEntityRepository(scope.entityType())
             .getDao()
             .listDescendantsAfter(args.parentFqn(), args.afterHash(), PAGE_SIZE);
-    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
     final InheritedChange change =
         new InheritedChange(args.parentType(), args.parentId(), scope.fields());
     final InheritedChangeDispatcher.Author author =
         new InheritedChangeDispatcher.Author(args.updatedBy(), args.triggeringBot());
     page.forEach(child -> startQuietly(scope.entityType(), child, change, author));
+    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
   }
 
   // A page that could not be read or queued is tried again later; after the last attempt the rest
