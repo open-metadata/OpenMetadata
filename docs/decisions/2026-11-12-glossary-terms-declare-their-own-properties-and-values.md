@@ -96,6 +96,9 @@ generic shape.
   After the commit it records the events and refreshes the graph, from the rows as they are then.
   The search document of a term carries none of its property fields, so it is not rewritten. Its
   `version` and `updatedAt` follow at the next write of the term or the next reindex.
+- The change event of a removal starts no workflow run. An event-based trigger skips a term
+  change that only takes away values of properties the term no longer has; the definition change
+  is what a workflow reviews.
 - The row of a glossary is the lock on the property scope of every term in it
   (`GlossaryPropertyScopeLock`). A write that changes property definitions, on the glossary or on
   a term, or that moves a term to another parent or glossary, holds the row with `SELECT ... FOR
@@ -148,7 +151,8 @@ generic shape.
   sets it on each term.
 - Deleting a property is immediate and final. The declaring entity's version records it, with the
   value a declaring term loses. Each other term that loses a value gets a version and a change
-  event of its own, so alerts, webhooks, the activity feed and event-based workflows hear of it.
+  event of its own, so alerts, webhooks, the audit log and the activity feed hear of it. The event
+  starts no workflow run.
   The cost is one version, one row write and one event for each term that held a value. The
   version before it still shows the value.
 - A definition change holds the lock of its glossary until it commits, so other writes of terms in
@@ -190,7 +194,9 @@ generic shape.
   `Create`. The ids the importer may not view stay on the term, as they do for a PUT.
 - A server from an earlier release cannot load a glossary or term that stores the fields, or a
   policy that names the new operations, so a rollback strips the fields, deletes the marker rows and
-  removes the operations first.
+  removes the operations first. The 2.2.0 migration adds `EditPropertyValues` to the Data Steward
+  policy on every install, so a 2.1 server cannot read that policy after it runs. A rolling
+  upgrade must move every server to 2.2 before the migration runs.
 - The v2 amendment of ADR:2026-10-17-glossaries-do-not-own-ontology-models still holds. These
   properties are governance metadata, not OWL, whether a glossary or a term declares them.
 - Revisit keeping these on the glossary and term, instead of a separate entity, if a governed term
