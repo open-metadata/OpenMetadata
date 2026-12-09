@@ -952,7 +952,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
     // Use InheritedFieldQuery for data product assets
     InheritedFieldQuery query =
-        InheritedFieldQuery.forDataProduct(dataProduct.getFullyQualifiedName(), offset, limit)
+        InheritedFieldQuery.forDataProduct(dataProduct.getId().toString(), offset, limit)
             .forCaller(caller);
 
     InheritedFieldResult result =

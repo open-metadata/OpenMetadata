@@ -46,7 +46,6 @@ import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEd
 import PageLayoutV1 from '../../../PageLayoutV1/PageLayoutV1';
 import applicationsClassBase from '../AppDetails/ApplicationsClassBase';
 import AppLogo from '../AppLogo/AppLogo.component';
-import './market-place-app-details.less';
 
 const MarketPlaceAppDetails = () => {
   const { t } = useTranslation();
@@ -75,6 +74,7 @@ const MarketPlaceAppDetails = () => {
       return (
         <img
           alt={screenshotName}
+          className="tw:max-w-full"
           key={screenshotName}
           src={imageSrc}
           style={{ height: '320px' }}

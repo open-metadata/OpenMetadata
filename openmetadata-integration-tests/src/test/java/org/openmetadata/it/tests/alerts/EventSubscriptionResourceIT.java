@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.tests.BaseEntityIT;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -2897,6 +2898,75 @@ public class EventSubscriptionResourceIT
       assertEquals("/first", receiver.received().getFirst().path());
       assertEquals(headerValue, headerOf(receiver.received().getFirst(), "Authorization"));
     }
+  }
+
+  /**
+   * Create on notification templates and alerts is all a user needs to add a template and an alert
+   * that sends with it.
+   */
+  @Test
+  void test_createOnlyUserCreatesTemplateAndAlertUsingIt(TestNamespace ns) {
+    OpenMetadataClient creator = AlertFixtures.alertCreatorClient();
+    org.openmetadata.schema.entity.events.NotificationTemplate template =
+        creator
+            .notificationTemplates()
+            .create(
+                new CreateNotificationTemplate()
+                    .withName(ns.prefix("creator_template"))
+                    .withDescription("Template made by a create-only user")
+                    .withTemplateSubject("Notification Subject")
+                    .withTemplateBody("<div>Creator template</div>"));
+
+    EventSubscription alert =
+        creator
+            .eventSubscriptions()
+            .create(
+                new CreateEventSubscription()
+                    .withName(ns.prefix("creator_alert"))
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withResources(List.of("all"))
+                    .withEnabled(false)
+                    .withDestinations(getWebhookDestination(ns))
+                    .withNotificationTemplate(
+                        new org.openmetadata.schema.type.EntityReference()
+                            .withId(template.getId())
+                            .withType("notificationTemplate")));
+
+    assertEquals(
+        template.getId(), getEntity(alert.getId().toString()).getNotificationTemplate().getId());
+  }
+
+  /** A user without alert permissions can neither add an alert nor delete one. */
+  @Test
+  void test_userWithoutAlertPermission_createAndDelete_403(TestNamespace ns) {
+    EventSubscription existing = createEntity(createRequest(ns.prefix("sub_guarded_delete"), ns));
+    // Without the user row the token resolves to 404 (user not found) instead of 403.
+    UserTestFactory.getDataConsumer(ns);
+    OpenMetadataClient consumer = SdkClients.dataConsumerClient();
+
+    OpenMetadataException createRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                consumer
+                    .eventSubscriptions()
+                    .create(createRequest(ns.prefix("sub_refused_create"), ns)));
+    OpenMetadataException deleteRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> consumer.eventSubscriptions().delete(existing.getId().toString()));
+
+    assertEquals(403, createRefused.getStatusCode(), createRefused.getMessage());
+    assertEquals(403, deleteRefused.getStatusCode(), deleteRefused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .eventSubscriptions()
+                    .getByName(ns.prefix("sub_refused_create")));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+    assertEquals(existing.getId(), getEntity(existing.getId().toString()).getId());
   }
 
   /** Stored secrets are tested only by a caller allowed to edit the alert that holds them. */

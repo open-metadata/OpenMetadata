@@ -17,6 +17,7 @@ import {
   Announcement,
   AnnouncementType,
 } from '../generated/entity/feed/announcement';
+import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 const BASE_URL = '/announcements';
@@ -59,6 +60,14 @@ export const getActiveAnnouncements = async (entityLink?: string) => {
 
 export const getAnnouncementById = async (id: string) => {
   const response = await APIClient.get<AnnouncementEntity>(`${BASE_URL}/${id}`);
+
+  return response.data;
+};
+
+export const getAnnouncementByName = async (fqn: string) => {
+  const response = await APIClient.get<AnnouncementEntity>(
+    `${BASE_URL}/name/${getEncodedFqn(fqn)}`
+  );
 
   return response.data;
 };

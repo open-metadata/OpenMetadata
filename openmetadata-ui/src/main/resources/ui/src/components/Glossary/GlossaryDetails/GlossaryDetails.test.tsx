@@ -13,12 +13,20 @@
 
 import { act, render, screen } from '@testing-library/react';
 import React from 'react';
+import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import { EntityTabs } from '../../../enums/entity.enum';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
   mockedGlossaries,
   MOCK_PERMISSIONS,
 } from '../../../mocks/Glossary.mock';
 import GlossaryDetails from './GlossaryDetails.component';
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  ...jest.requireActual('../../../hooks/useAppMode'),
+  useIsAiMode: jest.fn().mockReturnValue(false),
+}));
 
 jest.mock('../../../hooks/useEntityFeedCounts', () => ({
   useEntityFeedCounts: jest.fn().mockReturnValue({
@@ -117,4 +125,41 @@ describe('Test Glossary-details component', () => {
     expect(glossaryDetails).toBeInTheDocument();
     expect(await screen.findByText('GenericTab')).toBeInTheDocument();
   });
+});
+
+describe('GlossaryDetails Activity Feeds & Tasks panel', () => {
+  beforeEach(() => {
+    (useParams as jest.Mock).mockReturnValue({
+      glossaryName: 'GlossaryName',
+      tab: EntityTabs.ACTIVITY_FEED,
+    });
+  });
+
+  afterEach(() => {
+    (useIsAiMode as jest.Mock).mockReturnValue(false);
+  });
+
+  it.each([
+    { mode: 'AI', isAiMode: true, fillsSpaceUnderHeader: true },
+    { mode: 'classic', isAiMode: false, fillsSpaceUnderHeader: false },
+  ])(
+    'in $mode mode, fills the space under the header: $fillsSpaceUnderHeader',
+    async ({ isAiMode, fillsSpaceUnderHeader }) => {
+      (useIsAiMode as jest.Mock).mockReturnValue(isAiMode);
+
+      await act(async () => {
+        render(<GlossaryDetails {...mockProps} />);
+      });
+
+      const panel = await screen.findByRole('tabpanel');
+
+      expect(panel.classList.contains('tw:flex-1')).toBe(fillsSpaceUnderHeader);
+      expect(
+        panel.classList.contains(
+          'tw:h-[calc(100vh-176px-var(--navbar-height))]'
+        )
+      ).toBe(!fillsSpaceUnderHeader);
+      expect(panel).toHaveClass('tw:overflow-y-auto');
+    }
+  );
 });

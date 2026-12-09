@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
+import defaultServiceLogo from '@openmetadata/ui-core-components/svg/icons-custom/default-service-icon.svg';
 import classNames from 'classnames';
-import defaultServiceIconUrl from '../assets/svg/default-service-icon.svg';
 import customizeMyDataPageClassBase from './CustomizeMyDataPageClassBase';
 import { DataAssetServiceLogo } from './DataAssetServiceUtils';
 import { EntityIconSize, ENTITY_ICON_SIZE_CLASS_MAP } from './EntityIconUtils';
@@ -75,7 +75,7 @@ export const getEntityIcon = (
     <img
       alt={item.name ?? entityType}
       className={iconClassName}
-      src={defaultServiceIconUrl}
+      src={defaultServiceLogo}
     />
   );
 };

@@ -21,7 +21,6 @@ export const MAX_ROWS = 2;
 export const MAX_CHIPS = 2;
 export const MAX_PATH_SEGMENTS = 3;
 export const UNAVAILABLE_VALUE = '--';
-export const EMPTY_PEOPLE_VALUE = '—';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
