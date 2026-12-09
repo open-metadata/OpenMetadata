@@ -31,7 +31,7 @@ import { getLanguageDirection } from '../../utils/i18next/i18nextUtil';
 import Banner from '../common/Banner/Banner';
 import { useEntityAttachment } from '../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import BarMenu from './BarMenu/BarMenu';
-import './block-editor.less';
+import './block-editor.css';
 import {
   BlockEditorProps,
   BlockEditorRef,
@@ -39,7 +39,6 @@ import {
   FileType,
 } from './BlockEditor.interface';
 import EditorSlots from './EditorSlots';
-import './Extensions/File/file-node.less';
 import { slashMenuPluginKey } from './Extensions/slash-command/slashCommand';
 import { useCustomEditor } from './hooks/useCustomEditor';
 
