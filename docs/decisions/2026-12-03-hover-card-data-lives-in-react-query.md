@@ -1,9 +1,9 @@
 # Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-07 (counts from the paging total; the service's last-run lookup) · v3 2026-12-07 (asset counts from the search index; counts carried on the entity) · v4 2026-12-07 (people counts; a bot's roles)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection), `serviceHoverCard.configs.test.ts` and `ServiceHoverCards.browser.test.tsx` (count and last-run requests), `governanceHoverCard.configs.test.ts` and `GovernanceHoverCards.browser.test.tsx` (asset-count and field requests); `peopleHoverCard.configs.test.ts` and `PeopleHoverCards.browser.test.tsx` (people counts and a bot's roles request); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -78,3 +78,45 @@ The governance cards (open-metadata/openmetadata-collate#9186) count in two more
   (`superClasses`, `subClasses`): the concept API has no count endpoint. The server refuses a
   hierarchy past 10,000 axioms with a 400; the card then re-fetches with `lifecycleStatus` alone
   and shows the concept without its Hierarchy pill.
+
+## Amendment (v4, 2026-12-07): people counts and a bot's roles
+
+The people cards (open-metadata/openmetadata-collate#9186) never list a group's members to count
+them:
+
+- **A user's Owns and Follows** are counted the way the user page lists them: one search over
+  every index with `pageSize: 0`, for assets owned by the user or one of their teams
+  (`owners.id`), and for assets the user follows (`followers`).
+- **A role's users** are counted over the user index by `roles.id`, so a role such as
+  DataConsumer that every user holds is never listed. Its policies and teams come in `fields`.
+- **A persona's users** are `userCount`, which the server counts; `users` is not requested.
+  **A team's** users and sub-teams are `userCount` and `childrenCount` (direct children).
+- **A bot's roles** belong to its bot user, so the card reads that user with `fields=roles` as a
+  live fact: a skeleton while it loads, `--` if it fails, no pill without a bot user.
+
+## Amendment (v5, 2026-12-08): quality cards
+
+The quality and observability cards (open-metadata/openmetadata-collate#9187) read what their pages
+read, plus one live fact:
+
+- **A test case** asks for `testCaseResult,incidentStatus` in `fields`, so its last run and its
+  latest incident record come with the entity; no second request. That record may be a resolved
+  one, and the card says so ("Incident: Resolved").
+- **An incident** has no entity of its own: it is the records of one `stateId`. The card reads
+  `testCaseIncidentStatus/stateId/{stateId}` (the incident page's request) and shows the newest
+  record's status, severity and assignee, timed from the oldest record (when it opened).
+- **A test suite's schedule** is a live fact: when the suite has exactly one pipeline, that
+  pipeline is read by FQN and its `scheduleInterval` described in words. The server lists
+  pipelines in no fixed order, so a suite with none or several sends no request and shows no
+  Schedule pill. Its pass rate comes from `summary` in `fields`.
+- **A KPI** asks for `kpiResult`; an **alert** for `filteringRules`.
+- **A Data Insights chart** such as "Owner coverage by team" is a custom chart
+  (`DataInsightCustomChart`, what a KPI measures against), whose API has no GET by name (only
+  `/name/{fqn}/data`). These cards use existing endpoints only, so its card is built from the name
+  alone and sends no request. A name the server seeds as a system chart (the app's
+  `SystemChartType`, the KPI charts in `DataInsightChart`, and two live charts) is badged
+  "Data Insights" and titled in words; any other is badged "Custom" and keeps its name. The legacy
+  `dataInsightChart` type keeps the minimal card in the quality family.
+
+A quality card's status tints the header (`tintByStatus`): failed red, at-risk amber, passing or
+enabled green. Other families keep their colour whatever their status.

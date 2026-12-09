@@ -14,6 +14,7 @@
 package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,6 +77,7 @@ import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.rdf.RdfQualityFixtures.FakeEvidence;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
@@ -224,6 +226,31 @@ class RdfQualityEvidenceTest {
     assertEquals(Set.of(), objects(graph, test, hasTestResult));
     assertEquals(Set.of(table), objects(graph, test, OM + "testsEntity"));
     assertEquals(List.of(TABLE_FQN), requeuedTables);
+  }
+
+  /**
+   * A recursive hard delete removes a term's required parent link before its row, so a queued
+   * refresh can find the row but not load it. That entity is on its way out of the graph; failing
+   * the write instead would leave a retry at the head of the queue and degrade every non-admin read.
+   */
+  @Test
+  void aRefreshOfAnEntityWhoseRequiredLinkIsGoneRemovesItFromTheGraph() {
+    final Table stored = profiledTable(100.0, 4.0);
+    final RdfRepository repository =
+        liveRepository(
+            FakeEvidence.storing(stored),
+            (type, id) -> {
+              throw new EntityRelationshipNotFoundException(
+                  "Entity type table %s does not have expected relationship".formatted(id));
+            },
+            requeuedTables::add);
+    repository.createOrUpdate(stored);
+    final Resource table = dataset.getNamedModel(GRAPH).createResource(TABLE_URI);
+    assertTrue(dataset.getNamedModel(GRAPH).contains(table, null));
+
+    repository.refreshEntity(Entity.TABLE, TABLE_ID);
+
+    assertFalse(dataset.getNamedModel(GRAPH).contains(table, null));
   }
 
   @Test
@@ -431,6 +458,13 @@ class RdfQualityEvidenceTest {
             })
         .when(storage)
         .executeSparqlQuery(anyString(), anyString());
+    doAnswer(
+            call -> {
+              UpdateAction.parseExecute(call.getArgument(0, String.class), dataset);
+              return null;
+            })
+        .when(storage)
+        .executeSparqlUpdate(anyString());
     return new RdfRepository(
         new RdfConfiguration().withEnabled(true).withBaseUri(URI.create(BASE)),
         storage,

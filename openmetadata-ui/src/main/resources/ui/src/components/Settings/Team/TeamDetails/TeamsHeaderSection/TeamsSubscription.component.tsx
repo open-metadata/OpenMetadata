@@ -40,7 +40,6 @@ import {
 } from '../../../../../utils/TeamUtils';
 
 import { SubscriptionWebhook, TeamsSubscriptionProps } from '../team.interface';
-import './teams-subscription.less';
 
 // react-aria keys cannot be empty, so the "None" option gets a sentinel id.
 const NO_WEBHOOK = 'none';

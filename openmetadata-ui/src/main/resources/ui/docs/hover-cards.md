@@ -13,6 +13,9 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | The other data asset configs (topic … worksheet) | `src/utils/entity/hover-card/dataAssetHoverCard.configs.ts` |
 | Services (13 kinds, one config), database, schema, ingestion pipeline | `src/utils/entity/hover-card/serviceHoverCard.configs.ts` |
 | Governance: domain, data product, glossary, glossary term, classification, tag, data contract, policy, ontology concept | `src/utils/entity/hover-card/governanceHoverCard.configs.ts` |
+| People: user, team, role, persona, bot | `src/utils/entity/hover-card/peopleHoverCard.configs.ts` |
+| Quality: test case, test suite, test definition, incident, KPI, alert, Data Insights chart | `src/utils/entity/hover-card/qualityHoverCard.configs.ts` |
+| The owner hover card (`UserPopOverCard`, for owner chips and avatars): the user or team card with a profile link as its title | `src/components/common/PopOverCard/UserPopOverCard.tsx` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
 | Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
@@ -42,20 +45,32 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 
 - `toCard` returns data (`HoverCardView`); the card component draws it, so configs stay free of
   React and are unit-tested as plain functions.
-- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn)` when the page is
-  somewhere else (a column opens its table's schema tab), or return `undefined` for none.
+- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn, entity)` when the page is
+  somewhere else (a column opens its table's schema tab), or return `undefined` for none. The
+  entity is passed once it has loaded, for a link that depends on it (an alert's page depends on
+  its type, a table's test suite opens the table).
 - Set `fetch` only when `entityUtilClassBase.getEntityByFqn` has no handler for the type (a column
   uses `/columns/name/{fqn}`).
 - The family colour (wash and icon tile) is not in the config: add the type to
   `HOVER_CARD_FAMILY_BY_TYPE`, which the card reads before the config has loaded.
 - A data asset builds its view with `getDataAssetHoverCardView` (header, Tier pill first, the Owner
   row that data assets always show), passing its own pills and any `leadingRows` / `trailingRows`.
-- Row kinds: `people`, `tags`, `domains`, `metrics` (MetricTag chips) and `text` (one value, such as
+- Row kinds: `people`, `tags`, `domains`, `metrics` (MetricTag chips), `refs` (plain name chips,
+  such as a user's teams and roles) and `text` (one value, such as
   a storage path; `getTextRows` omits it when there is no value). `badges` with `visualText` draw an
   endpoint's method and path; `code` draws a one-line preview such as a query's SQL.
   `visualTags` draws tag chips in the same slot, such as a tag card's own chip in its colour.
 - Governance types are not data assets: their cards (`getGovernanceHoverCardView`) show no Owner
-  row unless the type lists one, and hide an empty people row.
+  row unless the type lists one, and hide an empty people row. People cards build on the same view.
+- `avatarName` (a user's login) draws their avatar in place of the icon tile, and `titleBadge`
+  sits beside the title, such as "Admin".
+- `UserPopOverCard` renders the user and team cards through `useEntityHoverCard`, so an owner chip
+  and an entity link show the same card. Its title links to the profile and keeps the `user-name`
+  and `team-name` test ids. The title stays empty until the user loads, so the login never
+  stands in for the display name; when the user cannot be read, it shows the login. A click on
+  the title stops there, so a clickable row around the owner chip does not act on it too.
+- A user, team, role, persona or bot FQN is its name alone, and the header never splits it at a
+  dot: the owner popover opens the card by a raw login such as `john.doe`.
 - `iconSrc` puts a logo in the icon tile in place of the type glyph (a service's connector logo
   from `serviceUtilClassBase.getServiceLogo`); the glyph stays the fallback if the image fails.
 - A count of children is a live fact reading the list endpoint's `paging.total`, never a `fields`
@@ -65,7 +80,15 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   sub-domains and a domain's or data product's assets are counted by search, as on their pages
   (v3 amendment). The one exception is an ontology concept's hierarchy: its API has no count
   endpoint, so the card lists `superClasses`/`subClasses`, and re-fetches without them when the
-  server refuses a hierarchy past its 10,000-axiom cap.
+  server refuses a hierarchy past its 10,000-axiom cap. People counts are in the v4 amendment.
+- Quality cards (`getQualityHoverCardView`) set `tintByStatus`: an error, warning or success status
+  tints the header through `ContextCard.Tone`, as on the quality board (a failed test red, a suite
+  with failures amber). `progress` draws a bar in the visual slot, such as a suite's pass rate, or a
+  ring (`shape: 'circle'`), such as a KPI against its target. An incident is opened by its
+  `stateId` (its header reads "Incident" until it loads), and a test definition has no View more (it
+  has no page). A Data Insights chart (`dataInsightCustomChart`) is built from its name alone, with
+  no request: a system chart is badged "Data Insights", any other "Custom" (ADR v5 amendment). A
+  markdown link to a type with no page keeps its hover card but does not navigate.
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

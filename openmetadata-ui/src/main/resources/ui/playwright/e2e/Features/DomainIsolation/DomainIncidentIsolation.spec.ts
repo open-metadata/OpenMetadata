@@ -171,7 +171,7 @@ test.describe(
       }
     );
 
-    // `enableAccessControl` is global and other specs turn it off; re-assert it per test.
+    // Search enforcement is global and other specs turn it off; re-assert it per test.
     test.beforeEach(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
 

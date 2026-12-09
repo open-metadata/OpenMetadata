@@ -17,7 +17,7 @@ ingestion framework, and Docker infrastructure.
 - **Backend**: Java 21 + Dropwizard, multi-module Maven.
 - **Frontend**: React + TypeScript, built with **Vite** (dev server on :3000); component library
   `openmetadata-ui-core-components` — the **UntitledUI + Tailwind v4** (`tw:` prefix, react-aria-components)
-  go-forward design system; legacy stack is Ant Design + Less (deprecated). Machine-readable design-system
+  go-forward design system, which replaced Ant Design (removed); legacy `.less` styling is deprecated. Machine-readable design-system
   specs: `openmetadata-ui/src/main/resources/ui/specs/` (read `specs/README.md` before UI work).
 - **Ingestion**: Python (`>=3.10`, no pinned ceiling; **CI runs 3.10**) + Pydantic 2.x, 75+ connectors.
 - **Database**: MySQL (default) or PostgreSQL. **Search**: Elasticsearch 7.17+ or OpenSearch 2.6+.
@@ -119,7 +119,7 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `java.md` / `java-impact-map.md` | any `**/*.java` — style, spotless, no-wildcard, Kafka-grade method/class rules, ITs; own new code and ITs in `.github/java-tests/impact-map.json` before the PR |
 | `frontend-react.md` | UI `*.{ts,tsx}` — components, hooks, state, types, and the CI lint code-rules |
 | `frontend-styling.md` | UI `*.{ts,tsx,less,css}` — `tw:` prefix, design tokens, ring→border, token-audit |
-| `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components`, do not add Ant Design for new work |
+| `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components` (Ant Design is removed) |
 | `single-source.md` | UI `*.{ts,tsx}` — search core + this repo before creating any component; one component per concept; no `FooV2`/variant forks; grep Collate before deleting exports |
 | `page-structure.md` | UI `src/pages/**` — sanctioned layouts (core `PageLayout` default; `PageLayoutV1` legacy-only; `ResizablePanels` for splits) + `PageLayout.Header`/`.PageHeader` + ui-core `Tabs` |
 | `frontend-performance.md` | UI `*.{ts,tsx}` — waterfalls, barrel imports, re-renders, bundle discipline |
