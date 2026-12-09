@@ -126,11 +126,23 @@ public final class DerivedAssigneeRefresh {
     if (holdsDerived(task, derived)) {
       syncStep(step, derived);
     } else if (holdsWhatTheRulePublished(task, step)) {
-      if (derived.approvesAutomatically()) {
-        approveAutomatically(repository, task, step);
-      } else if (write(repository, task, references(derived.links()))) {
-        ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
+      switch (derived.outcome()) {
+        case APPROVE_AUTOMATICALLY -> approveAutomatically(repository, task, step);
+        case REASSIGN -> reassign(repository, task, step, derived);
+        case KEEP -> LOG.info(
+            "Task {} has nobody left to ask and a rejection decides it; left as it is",
+            task.getId());
       }
+    }
+  }
+
+  private static void reassign(
+      final TaskRepository repository,
+      final Task task,
+      final ApprovalStep step,
+      final DerivedAssignees derived) {
+    if (write(repository, task, references(derived.links()))) {
+      ApprovalStepRuntime.apply(step, derived.links(), derived.thresholds());
     }
   }
 

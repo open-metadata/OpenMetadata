@@ -37,9 +37,8 @@ public final class RecordVotedApprovalImpl {
           WorkflowHandler.getInstance().getProcessBusinessKey(delegateTask.getProcessInstanceId());
       Object automaticReason =
           delegateTask.getVariable(ApprovalStepRuntime.AUTOMATIC_REASON_VARIABLE);
-      // Flowable variables are untyped; the refresh that left the step with nobody to ask stores
-      // the
-      // reason as the enum's String value.
+      // Flowable variables are untyped; a refresh that found nobody to ask stores the reason as
+      // the enum's String value.
       if (automaticReason instanceof String reason) {
         ApprovalOutcomeRecorder.recordAutomatic(
             workflowInstanceId,

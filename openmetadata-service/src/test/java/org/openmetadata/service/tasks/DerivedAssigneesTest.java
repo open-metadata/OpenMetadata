@@ -101,22 +101,31 @@ class DerivedAssigneesTest {
   }
 
   @Test
-  void aStepWithNobodyLeftIsApprovedOnlyWhenNoRejectionDecidesIt() {
-    assertTrue(
-        DerivedAssignees.approvesAutomatically(
+  void aStepWithNobodyLeftIsApprovedUnlessARejectionDecidesIt() {
+    assertEquals(
+        DerivedAssignees.Outcome.APPROVE_AUTOMATICALLY,
+        DerivedAssignees.outcome(
             List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 1, 0), true));
-    assertFalse(
-        DerivedAssignees.approvesAutomatically(
+    assertEquals(
+        DerivedAssignees.Outcome.KEEP,
+        DerivedAssignees.outcome(
             List.of(), EmptyAssigneeStrategy.NONE, new Votes(2, 2, 0, 1), true));
-    assertFalse(
-        DerivedAssignees.approvesAutomatically(
+  }
+
+  @Test
+  void anyOtherStepTakesTheDerivedList() {
+    assertEquals(
+        DerivedAssignees.Outcome.REASSIGN,
+        DerivedAssignees.outcome(
             List.of(), EmptyAssigneeStrategy.WAIT, new Votes(1, 1, 0, 0), true));
-    assertFalse(
-        DerivedAssignees.approvesAutomatically(
+    assertEquals(
+        DerivedAssignees.Outcome.REASSIGN,
+        DerivedAssignees.outcome(
             List.of(), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 0), false));
-    assertFalse(
-        DerivedAssignees.approvesAutomatically(
-            List.of(ALICE), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 0), true));
+    assertEquals(
+        DerivedAssignees.Outcome.REASSIGN,
+        DerivedAssignees.outcome(
+            List.of(ALICE), EmptyAssigneeStrategy.NONE, new Votes(1, 1, 0, 1), true));
   }
 
   @Test

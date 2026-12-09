@@ -52,12 +52,14 @@ have left.
      new run ends before it opens a task leaves the old one with its old assignees; the seeded
      workflows close it through their status change.
 3. When a step's rule finds nobody, the node's empty-assignee strategy decides as it did when the
-   step opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, `none` approves an
-   entity workflow's step automatically (recorded as `NoAssignees`) unless a rejection has already
-   been cast, which nobody is left to overturn, and leaves a task workflow's task unassigned. "Nobody" must be a fact, never a failed read: a team whose members cannot be read
-   fails the refresh of that task, which stays as it is, and the task is read again just before an
-   automatic approval, which happens only if it is still open with the assignees the refresh saw.
-   A threshold is lowered, never raised, to the users still able to reach it.
+   step opened: `assignAdmins` asks the admins, `wait` leaves the task unassigned, and `none`
+   approves an entity workflow's step automatically (recorded as `NoAssignees`) and leaves a task
+   workflow's task unassigned. A `none` step that already has a rejection is left as it is instead:
+   the rejection decides it, and its current assignees can still act. "Nobody" must be a fact, never
+   a failed read: a team or the admins that cannot be read fail the refresh of that task, which
+   stays as it is, and the task is read again just before an automatic approval, which happens only
+   if it is still open with the assignees the refresh saw. A threshold is lowered, never raised, to
+   the users still able to reach it.
 4. The write happens under the task's row lock and only while the task is as it was read, so a
    concurrent reassignment wins. It is recorded as the governance bot's change, so the new assignees
    are notified. The step follows after the row commits; a step left behind by a failure there is

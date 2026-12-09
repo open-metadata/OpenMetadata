@@ -41,14 +41,14 @@ public final class ApprovalAssigneeRules {
   private static final ApprovalAssigneeRules OPEN_STEP = new ApprovalAssigneeRules(true);
 
   /**
-   * Whether a team whose members cannot be read fails the resolution. A step being opened carries on
+   * Whether a team or the admins that cannot be read fail the resolution. A step being opened carries on
    * without that team, as it always has; an open step being derived again must not, because an empty
    * result can approve it, and an approval is not undone.
    */
-  private final boolean failOnUnreadableTeam;
+  private final boolean failOnUnreadableRead;
 
-  private ApprovalAssigneeRules(final boolean failOnUnreadableTeam) {
-    this.failOnUnreadableTeam = failOnUnreadableTeam;
+  private ApprovalAssigneeRules(final boolean failOnUnreadableRead) {
+    this.failOnUnreadableRead = failOnUnreadableRead;
   }
 
   /**
@@ -108,6 +108,15 @@ public final class ApprovalAssigneeRules {
 
   /** Every platform admin, as user links. A lookup failure yields whoever was read before it. */
   public static List<String> admins() {
+    return OPENING_STEP.readAdmins();
+  }
+
+  /** As {@link #admins}, failing when the admins cannot be read. */
+  public static List<String> adminsStrictly() {
+    return OPEN_STEP.readAdmins();
+  }
+
+  private List<String> readAdmins() {
     final UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
     final ListFilter listFilter = new ListFilter(Include.NON_DELETED);
     listFilter.addQueryParam("isAdmin", "true");
@@ -122,6 +131,9 @@ public final class ApprovalAssigneeRules {
         after = page.getPaging().getAfter();
       } while (after != null);
     } catch (JdbiException | EntityNotFoundException e) {
+      if (failOnUnreadableRead) {
+        throw new IllegalStateException("Could not read the platform admins", e);
+      }
       // A transient admin-lookup failure must not fail the approval: the task opens with whoever
       // was read, possibly unassigned, instead of raising a BpmnError.
       LOG.warn("Failed to resolve admin assignees for empty-assignee fallback: {}", e.getMessage());
@@ -298,7 +310,7 @@ public final class ApprovalAssigneeRules {
     } catch (EntityNotFoundException e) {
       LOG.warn("Team {} no longer exists: {}", teamFqn, e.getMessage());
     } catch (JdbiException e) {
-      if (failOnUnreadableTeam) {
+      if (failOnUnreadableRead) {
         throw new IllegalStateException(
             "Could not read the members of team %s".formatted(teamFqn), e);
       }

@@ -30,7 +30,18 @@ import org.openmetadata.service.resources.feeds.MessageParser;
  * closable by them. When the rule finds nobody, the node's empty-assignee strategy decides, as it
  * did when the step opened (ADR:2026-11-25-an-approval-never-goes-to-its-requester).
  */
-record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAutomatically) {
+record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
+
+  /** What the refresh does with the step. */
+  enum Outcome {
+    // Write the derived list.
+    REASSIGN,
+    // Nobody is left and the node's strategy is none: approve as at opening.
+    APPROVE_AUTOMATICALLY,
+    // Nobody is left, but a rejection already cast decides the step: leave it as it is, so the
+    // assignees it has can still act.
+    KEEP
+  }
 
   static DerivedAssignees of(final Task task, final ApprovalStep step) {
     final Set<String> excluded = new LinkedHashSet<>(step.requesterEntityLinks());
@@ -39,12 +50,12 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
     final EmptyAssigneeStrategy strategy = step.rule().emptyStrategy();
     final List<String> links =
         fromRule.isEmpty() && strategy == EmptyAssigneeStrategy.ASSIGN_ADMINS
-            ? without(ApprovalAssigneeRules.admins(), excluded)
+            ? without(ApprovalAssigneeRules.adminsStrictly(), excluded)
             : fromRule;
     return new DerivedAssignees(
         List.copyOf(links),
         cappedThresholds(links, step.votes()),
-        approvesAutomatically(
+        outcome(
             links,
             strategy,
             step.votes(),
@@ -53,18 +64,21 @@ record DerivedAssignees(List<String> links, Votes thresholds, boolean approvesAu
 
   /**
    * An entity workflow's step under the {@code none} strategy with nobody left to ask is approved,
-   * as it would have been had it opened with nobody to ask. A rejection already cast is a decision
-   * nobody is left to overturn, so such a step is not approved for want of reviewers.
+   * as it would have been had it opened with nobody to ask, unless a rejection already cast decides
+   * it: then it is left as it is. Any other step takes the derived list.
    */
-  static boolean approvesAutomatically(
+  static Outcome outcome(
       final List<String> links,
       final EmptyAssigneeStrategy strategy,
       final Votes votes,
       final boolean entityEventWorkflow) {
-    return links.isEmpty()
-        && strategy == EmptyAssigneeStrategy.NONE
-        && votes.rejections() == 0
-        && entityEventWorkflow;
+    final Outcome outcome;
+    if (links.isEmpty() && strategy == EmptyAssigneeStrategy.NONE && entityEventWorkflow) {
+      outcome = votes.rejections() == 0 ? Outcome.APPROVE_AUTOMATICALLY : Outcome.KEEP;
+    } else {
+      outcome = Outcome.REASSIGN;
+    }
+    return outcome;
   }
 
   private static Set<String> ruleAssignees(final Task task, final ApprovalStep step) {
