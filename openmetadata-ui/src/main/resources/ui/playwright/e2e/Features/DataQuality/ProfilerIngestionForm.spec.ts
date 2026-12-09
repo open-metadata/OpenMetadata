@@ -27,6 +27,9 @@ import { test } from '../../fixtures/pages';
 
 const BROWSER_TEST =
   'src/test/browser/data-quality/profiler/ProfilerIngestionForm.browser.test.tsx';
+const MIGRATED = migratedTo.browser(BROWSER_TEST);
+// The sample config tests keep their @ingestion tag next to the migration's.
+const INGESTION_MIGRATED = { ...MIGRATED, tag: ['@ingestion', MIGRATED.tag] };
 
 const service = new DatabaseServiceClass();
 
@@ -49,10 +52,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends profileSample and no DYNAMIC-only keys',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -71,10 +71,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends all three static-only fields when set',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -107,10 +104,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling ON sends only DYNAMIC keys',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
 
@@ -133,10 +127,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling OFF and thresholds sends thresholds array',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -178,10 +169,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC threshold remove drops only the selected row',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -228,10 +216,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching DYNAMIC → STATIC does not leak smartSampling or thresholds',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await expect(page.getByTestId('smart-sampling-toggle')).toBeVisible();
@@ -253,10 +238,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching STATIC → DYNAMIC does not leak static-only fields',
-    {
-      ...migratedTo.browser(BROWSER_TEST),
-      tag: ['@ingestion', '@migrated-browser'],
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -324,7 +306,7 @@ test.describe(
 
     test(
       'hides automatic partition detection for unsupported services',
-      migratedTo.browser(BROWSER_TEST),
+      MIGRATED,
       async ({ page }) => {
         await page.goto(
           `/service/databaseServices/${encodeURIComponent(
@@ -347,7 +329,7 @@ test.describe(
 
     test(
       'allows disabling automatic partition detection and persists the choice',
-      migratedTo.browser(BROWSER_TEST),
+      MIGRATED,
       async ({ page }) => {
         await test.step('Disable the default for a supported service', async () => {
           await page.goto(

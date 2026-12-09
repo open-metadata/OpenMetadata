@@ -227,13 +227,7 @@ describe('Profiler › table settings', suiteTimeout(150_000), () => {
     const sliderInput = modal().getByTestId('slider-input');
     await userEvent.fill(sliderInput, '60');
     await userEvent.fill(modal().getByTestId('sample-data-count-input'), '100');
-    await userEvent.fill(
-      modal().getByTestId('exclude-column-select').getByRole('combobox'),
-      EXCLUDED.name
-    );
-    await userEvent.click(
-      page.getByRole('option', { name: EXCLUDED.name, exact: true })
-    );
+    await pickColumn('exclude-column-select', EXCLUDED.name);
     await userEvent.keyboard('{Escape}');
     await userEvent.click(modal().getByCSS('.cm-content'));
     await userEvent.keyboard('select * from table');

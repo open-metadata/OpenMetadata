@@ -96,7 +96,8 @@ describe('Preferences › Profiler Configuration', suiteTimeout(150_000), () => 
 
     await openFromPreferences();
 
-    expect(byTestId('profiler-data-type-0').query()).toBeNull();
+    // Cancel left the unsaved row unsaved.
+    expect(settings.puts).toEqual([]);
 
     await userEvent.click(byTestId('add-fields'));
     await pickDataType(0, 'AGG_STATE');
