@@ -497,8 +497,11 @@ class GlossaryTermPropertiesIT {
     assertEquals(Map.of("retentionDays", List.of("365")), storedCustomer.getPropertyValues());
     assertNull(stored(tree.phone().getId()).getPropertyValues());
     assertNull(stored(tree.mobile().getId()).getPropertyValues());
+    // Phone held a value, so losing it is a version of phone. Mobile held none and is not written.
     assertEquals(
-        phoneVersion, admin.glossaryTerms().get(tree.phone().getId().toString()).getVersion());
+        phoneVersion + 0.1,
+        admin.glossaryTerms().get(tree.phone().getId().toString()).getVersion(),
+        0.001);
     assertEquals(mobileVersion, stored(tree.mobile().getId()).getVersion());
     assertNull(effective(withEffective(admin, tree.work()), "regulatoryScope"));
     assertTrue(deletionIsRecorded(customer));
