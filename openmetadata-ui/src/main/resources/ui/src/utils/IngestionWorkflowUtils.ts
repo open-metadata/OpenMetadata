@@ -20,6 +20,7 @@ import {
 } from 'lodash';
 import { ServiceCategory } from '../enums/service.enum';
 import {
+  ClassificationLanguage,
   Pipeline,
   PipelineType as WorkflowType,
 } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
@@ -174,8 +175,10 @@ export const getSchemaByWorkflowType = (
   } as RJSFSchema;
 };
 
+// Edit forms also load saved API configs, where the server accepts non-canonical Any values.
 export const isAnyClassificationLanguage = (value: unknown): boolean =>
-  typeof value === 'string' && value.trim().toLowerCase() === 'any';
+  typeof value === 'string' &&
+  value.trim().toLowerCase() === ClassificationLanguage.Any;
 
 const normalizeSpacyModel = (value: string): string | undefined =>
   value.trim() || undefined;
@@ -211,18 +214,20 @@ export const cleanWorkFlowData = (workFlowData: Pipeline): Pipeline => {
   });
 
   if ('spacyModel' in cleanedWorkFlowData) {
-    if (
-      'classificationLanguage' in cleanedWorkFlowData &&
-      isAnyClassificationLanguage(cleanedWorkFlowData.classificationLanguage)
-    ) {
+    const classificationLanguage =
+      'classificationLanguage' in cleanedWorkFlowData
+        ? cleanedWorkFlowData.classificationLanguage
+        : undefined;
+    const model = isAnyClassificationLanguage(classificationLanguage)
+      ? undefined
+      : cleanedWorkFlowData.spacyModel;
+    const spacyModel =
+      typeof model === 'string' ? normalizeSpacyModel(model) : model;
+
+    if (spacyModel === undefined) {
       delete cleanedWorkFlowData.spacyModel;
-    } else if (typeof cleanedWorkFlowData.spacyModel === 'string') {
-      const spacyModel = normalizeSpacyModel(cleanedWorkFlowData.spacyModel);
-      if (spacyModel === undefined) {
-        delete cleanedWorkFlowData.spacyModel;
-      } else {
-        cleanedWorkFlowData.spacyModel = spacyModel;
-      }
+    } else {
+      cleanedWorkFlowData.spacyModel = spacyModel;
     }
   }
 
@@ -235,8 +240,9 @@ const OWNER_CONFIG_MAP_FIELDS = [
   'table',
 ] as const;
 
-const SPACY_MODEL_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
-const MAX_SPACY_MODEL_LENGTH = 128;
+const spacyModelSchema =
+  databaseAutoClassificationPipeline.properties.spacyModel;
+const SPACY_MODEL_PATTERN = new RegExp(spacyModelSchema.pattern);
 
 /**
  * Flags invalid spaCy model package names on auto-classification workflows. The shared
@@ -265,13 +271,12 @@ export const validateSpacyModel = (
 
   if (
     spacyModel !== undefined &&
-    (spacyModel.length > MAX_SPACY_MODEL_LENGTH ||
+    (spacyModel.length > spacyModelSchema.maxLength ||
       !SPACY_MODEL_PATTERN.test(spacyModel))
   ) {
     (errors as FormValidation<{ spacyModel?: string }>).spacyModel?.addError(
       t('message.field-text-is-invalid', {
-        fieldText:
-          databaseAutoClassificationPipeline.properties.spacyModel.title,
+        fieldText: spacyModelSchema.title,
       })
     );
   }

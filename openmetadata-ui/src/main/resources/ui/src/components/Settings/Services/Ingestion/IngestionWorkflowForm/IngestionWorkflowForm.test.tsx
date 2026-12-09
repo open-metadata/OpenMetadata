@@ -730,7 +730,6 @@ describe('IngestionWorkflowForm auto-classification spaCy model', () => {
     ) as HTMLInputElement;
 
     expect(spacyModelInput).toBeInTheDocument();
-    expect(spacyModelInput.placeholder).toBe('en_core_web_trf');
 
     await act(async () => {
       fireEvent.change(spacyModelInput, {

@@ -374,6 +374,9 @@ describe(
       await selectClassificationLanguage('fr');
 
       await expect.element(spacyModelInput()).toBeEnabled();
+      await expect
+        .element(spacyModelInput())
+        .not.toHaveAttribute('placeholder', 'en_core_web_trf');
 
       await userEvent.fill(spacyModelInput(), 'en_core_web_trf');
 

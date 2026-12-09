@@ -158,6 +158,7 @@ const SuspendedProfileSampleConfigField = withSuspenseFallback(
   ProfileSampleConfigField
 );
 
+// RJSF can retain a submit error after selecting Any disables the model field.
 const SpacyModelInputWidget = (props: WidgetProps) => (
   <CoreInputWidget
     {...props}
@@ -296,7 +297,6 @@ const IngestionWorkflowForm = forwardRef<
         },
         spacyModel: {
           'ui:disabled': isAnyLanguageSelected,
-          'ui:placeholder': 'en_core_web_trf',
           'ui:widget': 'spacyModelInput',
           ...(isAnyLanguageSelected && {
             'ui:help': t(
