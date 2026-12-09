@@ -122,16 +122,8 @@ class PipelineStatusPaginationSqlIT {
       assertPage(page(repository, 2, null, null, null, "%!\\'ö", null, null), List.of(700L), 1);
       assertPage(page(repository, 2, null, null, null, " ", null, null), List.of(), 0);
       assertPage(page(repository, 2, null, null, null, "target", 0L, 0L), List.of(100L), 1);
-      assertPage(
-          repository.getPipelineStatuses(
-              FQN, 700L, 700L, 2, null, null, null, null, null, null, null),
-          List.of(700L),
-          1);
-      assertPage(
-          repository.getPipelineStatuses(
-              FQN, 901L, 1000L, 2, null, null, null, null, null, null, null),
-          List.of(),
-          0);
+      assertPage(rangePage(repository, 700L, 700L), List.of(700L), 1);
+      assertPage(rangePage(repository, 901L, 1000L), List.of(), 0);
 
       checkFiltersMatchTaskLevelTimings(repository);
       checkBeforeReturnsThePreviousPage(repository);
@@ -243,8 +235,13 @@ class PipelineStatusPaginationSqlIT {
 
   private static ResultList<PipelineStatus> taskStatusPage(
       PipelineRepository repository, String taskStatus, String search) {
-    return repository.getPipelineStatuses(
-        FQN, 100L, 900L, 100, null, null, null, search, taskStatus, null, null);
+    return checkedPage(
+        (limit, before, after) ->
+            repository.getPipelineStatuses(
+                FQN, 100L, 900L, limit, before, after, null, search, taskStatus, null, null),
+        100,
+        null,
+        null);
   }
 
   private static List<String> taskNames(PipelineStatus status) {
@@ -556,23 +553,51 @@ class PipelineStatusPaginationSqlIT {
       String search,
       Long min,
       Long max) {
-    return repository.getPipelineStatuses(
-        FQN, 100L, 900L, limit, before, after, status, search, null, min, max);
+    return checkedPage(
+        (pageLimit, pageBefore, pageAfter) ->
+            repository.getPipelineStatuses(
+                FQN, 100L, 900L, pageLimit, pageBefore, pageAfter, status, search, null, min, max),
+        limit,
+        before,
+        after);
+  }
+
+  private static ResultList<PipelineStatus> rangePage(
+      PipelineRepository repository, long startTs, long endTs) {
+    return checkedPage(
+        (limit, before, after) ->
+            repository.getPipelineStatuses(
+                FQN, startTs, endTs, limit, before, after, null, null, null, null, null),
+        2,
+        null,
+        null);
+  }
+
+  /** A page carries each cursor exactly when a matching status lies past that edge. */
+  private static ResultList<PipelineStatus> checkedPage(
+      PageRead read, int limit, String before, String after) {
+    ResultList<PipelineStatus> page = read.read(limit, before, after);
+    List<Long> matching =
+        timestamps(read.read(PipelineRepository.MAX_PIPELINE_STATUS_PAGE_SIZE, null, null));
+    List<Long> shown = timestamps(page);
+    boolean hasNewer = !shown.isEmpty() && matching.stream().anyMatch(ts -> ts > shown.getFirst());
+    boolean hasOlder = !shown.isEmpty() && matching.stream().anyMatch(ts -> ts < shown.getLast());
+    assertEquals(hasNewer ? cursor(shown.getFirst()) : null, page.getPaging().getBefore());
+    assertEquals(hasOlder ? cursor(shown.getLast()) : null, page.getPaging().getAfter());
+    return page;
+  }
+
+  private static List<Long> timestamps(ResultList<PipelineStatus> page) {
+    return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
+  }
+
+  private interface PageRead {
+    ResultList<PipelineStatus> read(int limit, String before, String after);
   }
 
   private static void assertPage(
       ResultList<PipelineStatus> page, List<Long> timestamps, int total) {
-    assertEquals(timestamps, page.getData().stream().map(PipelineStatus::getTimestamp).toList());
+    assertEquals(timestamps, timestamps(page));
     assertEquals(total, page.getPaging().getTotal());
-    if (!timestamps.isEmpty()) {
-      assertCursorAt(timestamps.getFirst(), page.getPaging().getBefore());
-      assertCursorAt(timestamps.getLast(), page.getPaging().getAfter());
-    }
-  }
-
-  private static void assertCursorAt(long timestamp, String actual) {
-    if (actual != null) {
-      assertEquals(cursor(timestamp), actual);
-    }
   }
 }

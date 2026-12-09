@@ -55,5 +55,7 @@ A page returns `before` only when a newer status matches the filter and `after` 
 one does, so a client reaches the ends of the range without fetching an empty page. A `before`
 page is scanned oldest first and returned newest first, so it is the page just above the cursor
 rather than the newest page. Clients that stop at a missing `after` or a short page, as the SDKs
-do, are unaffected.
+do, are unaffected. The first page no longer carries a `before`; a client polling for newer runs
+anchors on the newest timestamp it holds, and a `before` cursor at that timestamp returns the runs
+just above it.
 
