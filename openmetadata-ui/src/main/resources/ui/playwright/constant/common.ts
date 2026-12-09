@@ -82,10 +82,3 @@ export const ASSET_FILTER_KEYS = [
   'service.displayName.keyword',
   'serviceType',
 ];
-
-export const KEY_PROFILE_METRICS = [
-  'Uniqueness',
-  'Nullness',
-  'Distinct',
-  'Value Count',
-];
