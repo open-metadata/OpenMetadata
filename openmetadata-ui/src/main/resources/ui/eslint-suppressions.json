@@ -389,11 +389,8 @@
     }
   },
   "playwright/e2e/Pages/Entity.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 2
-    },
     "om-playwright/no-positional-locator": {
-      "count": 12
+      "count": 2
     }
   },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
@@ -559,11 +556,6 @@
   "playwright/utils/customProperty.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
-    }
-  },
-  "playwright/utils/customPropertyAdvancedSearchUtils.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
     }
   },
   "playwright/utils/customizeLandingPage.ts": {

@@ -69,10 +69,3 @@ export const COMMON_TIER_TAG = [
     fullyQualifiedName: 'Tier.Tier5',
   },
 ];
-
-export const KEY_PROFILE_METRICS = [
-  'Uniqueness',
-  'Nullness',
-  'Distinct',
-  'Value Count',
-];
