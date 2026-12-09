@@ -788,9 +788,16 @@ public class DatabaseHierarchyCsvImportIT {
       final OpenMetadataClient client, final String schemaFqn, final String name) {
     final List<Column> columns =
         List.of(
-            new Column().withName("id").withDataType(ColumnDataType.INT),
-            new Column().withName("status").withDataType(ColumnDataType.VARCHAR).withDataLength(20),
-            new Column().withName("total").withDataType(ColumnDataType.DECIMAL));
+            new Column().withName("id").withDataType(ColumnDataType.INT).withOrdinalPosition(1),
+            new Column()
+                .withName("status")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(20)
+                .withOrdinalPosition(2),
+            new Column()
+                .withName("total")
+                .withDataType(ColumnDataType.DECIMAL)
+                .withOrdinalPosition(3));
     return client
         .tables()
         .create(
