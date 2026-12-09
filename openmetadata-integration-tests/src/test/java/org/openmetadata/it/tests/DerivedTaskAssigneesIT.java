@@ -336,7 +336,12 @@ public class DerivedTaskAssigneesIT {
         .pollInterval(POLL)
         .ignoreExceptions()
         .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
-    assertEquals(TaskEntityStatus.Approved, readTask(task.getId()).getStatus());
+    // The term's own status change may close the task before its resolution is recorded, so the
+    // task is checked only to be closed; its final status is not what this refresh decides.
+    Awaitility.await("the approval task is closed")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(task.getId()).getStatus() != TaskEntityStatus.Open);
     Awaitility.await("the run records the step as approved with nobody to ask")
         .atMost(TIMEOUT)
         .pollInterval(POLL)

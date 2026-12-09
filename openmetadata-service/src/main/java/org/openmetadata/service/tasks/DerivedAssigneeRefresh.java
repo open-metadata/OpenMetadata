@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -229,8 +230,19 @@ public final class DerivedAssigneeRefresh {
           "Approved automatically: nobody is left to ask after the owners or reviewers changed",
           WorkflowEventConsumer.GOVERNANCE_BOT);
     } catch (RuntimeException e) {
-      ApprovalStepRuntime.cancelAutomaticApproval(step);
+      undoAutomaticApproval(step, e);
       throw e;
+    }
+  }
+
+  // A step the failed resolution already completed has nothing left to undo; the failure that got
+  // here is the one to report.
+  private static void undoAutomaticApproval(
+      final ApprovalStep step, final RuntimeException failure) {
+    try {
+      ApprovalStepRuntime.cancelAutomaticApproval(step);
+    } catch (FlowableObjectNotFoundException completed) {
+      failure.addSuppressed(completed);
     }
   }
 
