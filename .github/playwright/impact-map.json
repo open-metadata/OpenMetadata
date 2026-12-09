@@ -376,7 +376,9 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/AirflowMessageBanner/**",
         "openmetadata-ui/src/main/resources/ui/src/context/AirflowStatusProvider/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts"
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.test.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/applicationAPI.test.ts"
       ],
       "projects": ["chromium"],
       "specs": [
