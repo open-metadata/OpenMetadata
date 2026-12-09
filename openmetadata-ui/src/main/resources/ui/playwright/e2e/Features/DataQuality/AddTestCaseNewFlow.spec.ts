@@ -15,7 +15,6 @@ import {
   DOMAIN_TAGS,
   PLAYWRIGHT_INGESTION_TAG_OBJ,
 } from '../../../constant/config';
-import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import {
@@ -30,9 +29,6 @@ import {
   waitForTestSuiteIngestionPipelinesListResponse,
 } from '../../../utils/testCases';
 import { test } from '../../fixtures/pages';
-
-const FORM_BROWSER_TEST =
-  'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx';
 
 /**
  * Data Quality: Add Test Case (New Flow)
@@ -82,7 +78,6 @@ test.describe(
       testTypeId: string;
       paramsValue?: string;
       expectSchedulerCard?: boolean;
-      createPipeline?: boolean;
     }) => {
       const {
         page,
@@ -90,9 +85,7 @@ test.describe(
         testTypeId,
         paramsValue,
         expectSchedulerCard = true,
-        createPipeline = true,
       } = data;
-      const expectPipeline = expectSchedulerCard && createPipeline;
       await page.getByTestId('test-case-name').click();
       await expectFormHint(page, 'Name');
 
@@ -116,18 +109,6 @@ test.describe(
         await expect(page.getByTestId('scheduler-card')).not.toBeVisible();
       }
 
-      if (expectSchedulerCard && !createPipeline) {
-        await page
-          .getByTestId('create-pipeline')
-          .getByTestId('toggle-root')
-          .click();
-
-        await expect(
-          page.getByTestId('create-pipeline').getByRole('switch')
-        ).not.toBeChecked();
-        await expect(page.getByTestId('pipeline-name')).not.toBeVisible();
-      }
-
       // Set up response tracking
       const tableTestCaseResponse = page.waitForResponse(
         (response: Response) =>
@@ -136,7 +117,7 @@ test.describe(
       );
 
       let ingestionPipelineCalled = false;
-      if (expectPipeline) {
+      if (expectSchedulerCard) {
         const ingestionPipeline = page.waitForResponse(
           (response: Response) =>
             response.url().includes('/api/v1/services/ingestionPipelines') &&
@@ -181,7 +162,7 @@ test.describe(
         .getByTestId('test-case-form-v1')
         .waitFor({ state: 'detached' });
 
-      if (!expectPipeline) {
+      if (!expectSchedulerCard) {
         expect(ingestionPipelineCalled).toBe(false);
       }
     };
@@ -273,122 +254,6 @@ test.describe(
         ).toHaveCount(1);
       });
     });
-
-    /**
-     * Tests creating a test case without a pipeline
-     * @description Creates a table-level test case with the Create Pipeline switch turned off and verifies no TestSuite pipeline is created for the table.
-     * Steps
-     * 1. Open the test case form and select a table that has no pipeline.
-     * 2. Fill the test details, switch off Create Pipeline, and submit.
-     * 3. Assert no pipeline creation call occurs and the table's pipeline tab stays empty.
-     */
-    test(
-      'Add Table Test Case without creating a pipeline',
-      migratedTo.browser(FORM_BROWSER_TEST),
-      async ({ page }) => {
-        const table = new TableClass();
-        const { apiContext } = await getApiContext(page);
-        await table.create(apiContext);
-
-        await visitDataQualityPage(page);
-
-        await test.step('Create table-level test case with pipeline switched off', async () => {
-          await openTestCaseForm(page);
-          await selectTable(page, table);
-          await createTestCase({
-            page,
-            ...tableTestCaseDetails,
-            createPipeline: false,
-          });
-          await waitForAllLoadersToDisappear(page);
-
-          await expect(page.getByTestId('entity-header-name')).toHaveText(
-            `${tableTestCaseDetails.testTypeId}_test_case`
-          );
-        });
-
-        await test.step('Validate no pipeline on the entity page', async () => {
-          const pipelineCountResponse = page.waitForResponse(
-            (response: Response) =>
-              response.url().includes('/api/v1/services/ingestionPipelines?') &&
-              response.url().includes('pipelineType=TestSuite') &&
-              response.url().includes('limit=0')
-          );
-          await visitDataQualityTab(page, table);
-          await pipelineCountResponse;
-
-          await expect(
-            page.getByTestId('tableRowCountToEqual_test_case')
-          ).toBeVisible();
-          await expect(
-            page.getByTestId('pipeline').getByTestId('count')
-          ).toHaveText('0');
-        });
-      }
-    );
-
-    /**
-     * Tests creating a column-level test case
-     * @description Creates a Column Values To Be Unique test case from the Data Quality page and validates the created test entity and test suite pipeline.
-     * Steps
-     * 1. Open the test case form, switch to Column Level, select table and a column.
-     * 2. Fill test metadata and submit the form.
-     * 3. Verify the created test displays on the entity page and pipeline tab shows the TestSuite pipeline.
-     */
-    test(
-      'Add Column Test Case',
-      migratedTo.browser(FORM_BROWSER_TEST),
-      async ({ page }) => {
-        const table = new TableClass();
-        const { apiContext } = await getApiContext(page);
-        await table.create(apiContext);
-
-        await visitDataQualityPage(page);
-
-        await test.step('Create column-level test case', async () => {
-          await visitDataQualityPage(page);
-          // Create column-level test case
-          await openTestCaseForm(page);
-          await page
-            .getByTestId('select-table-card')
-            .getByText('Column Level')
-            .click();
-          await selectTable(page, table);
-
-          await selectColumn(page, table.entity.columns[0].name);
-
-          await createTestCase({
-            page,
-            ...columnTestCaseDetails,
-          });
-
-          await expect(page.getByTestId('entity-header-name')).toHaveText(
-            `${columnTestCaseDetails.testTypeId}_test_case`
-          );
-        });
-
-        await test.step('Validate test case in Entity Page', async () => {
-          await visitDataQualityTab(page, table);
-
-          await expect(
-            page.getByTestId('columnValuesToBeUnique_test_case')
-          ).toBeVisible();
-          const ingestionPipelinesListResponse =
-            waitForTestSuiteIngestionPipelinesListResponse(page);
-
-          await page.getByTestId('pipeline').click();
-          await ingestionPipelinesListResponse;
-
-          await expect(
-            page
-              .getByTestId('ingestion-list-table')
-              .locator(
-                `[data-row-key*="${table.entityResponseData.fullyQualifiedName}.testSuite"]`
-              )
-          ).toHaveCount(1);
-        });
-      }
-    );
 
     /**
      * Tests bulk creation from entity page and pipeline validation
