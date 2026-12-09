@@ -4,16 +4,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Auth/SSOSelfSignup.spec.ts": {
-    "om-playwright/no-blanket-test-slow": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Auth/SSOSessionLimit.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Features/ActivityAPI.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
@@ -459,7 +449,7 @@
   },
   "playwright/e2e/Pages/GlossaryImportExport.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 3
+      "count": 2
     }
   },
   "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts": {

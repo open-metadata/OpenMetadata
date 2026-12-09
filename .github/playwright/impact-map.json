@@ -151,7 +151,6 @@
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/Tasks.spec.ts",
         "playwright/e2e/Pages/TasksUIFlow.spec.ts",
         "playwright/e2e/Pages/TaskComments.spec.ts"
       ]
@@ -509,7 +508,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/CustomPropertiesApiContract.spec.ts",
         "playwright/e2e/Pages/CustomProperties.spec.ts"
       ]
     },
@@ -522,7 +520,6 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Pages/CustomPropertiesApiContract.spec.ts",
         "playwright/e2e/Pages/CustomProperties.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts"
@@ -1552,7 +1549,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Auth/SSOSelfSignup.spec.ts",
         "playwright/e2e/Auth/OktaSelfSignupClaims.spec.ts"
       ]
     },
