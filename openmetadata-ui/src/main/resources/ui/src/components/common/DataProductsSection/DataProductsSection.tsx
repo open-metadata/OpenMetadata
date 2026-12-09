@@ -41,7 +41,7 @@ const CONTENT_CLASS = 'data-products-content tw:px-3.5 tw:pb-4';
 const SHOW_MORE_CLASS = classNames(
   'show-more-data-products-button tw:flex tw:h-auto tw:w-full tw:cursor-pointer tw:items-center tw:justify-start',
   'tw:border-none tw:bg-transparent tw:p-0 tw:text-(length:--tw-text-xs) tw:font-normal tw:text-(--theme-primary-7)',
-  'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:underline tw:focus:outline-none'
+  'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:underline'
 );
 
 const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
