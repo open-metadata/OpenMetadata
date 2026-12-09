@@ -40,3 +40,11 @@ The writer and page reader use the same chunker. Deploy them together as require
 ADR:2026-11-26-mcp-article-passages-match-indexed-chunks. Until an affected article is reindexed
 or edited, the reader matches hits using the same rules as for an edited article. If no stored
 hit matches, MCP returns the cleaned article and AI context uses the cleaned structural preview.
+
+Context Center file passage search (ADR:2026-12-03-context-files-answer-passage-searches) drops
+stale hits the same way. Until an affected file is reindexed, search returns no passages for that
+file, and reading a passage by index already returns the new chunks.
+
+Punctuation adjacent to a dropped group with no intervening space is dropped with the group.
+For example, a `。` immediately before an inline data URI is dropped, and the words on both sides
+are kept.
