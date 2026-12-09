@@ -183,7 +183,8 @@ public final class OntologyStatementService {
           mapped(access, subject, identity(subject, bindings, tables), List.of());
       return plan(
               OntologyStatementKind.FIND,
-              OntologyConceptSqlGenerator.find(type, asked.getMatchText()))
+              OntologyConceptSqlGenerator.find(
+                  type, asked.getMatchText(), OntologyStatementMasks.of(asked.getMask())))
           .withVersion(subject.version().read())
           .withBindingRevisions(revisions(bindings, Map.of(subject.id(), subject.iri())));
     }
@@ -206,7 +207,8 @@ public final class OntologyStatementService {
           OntologyConceptSqlGenerator.open(
               mapped(access, subject, identity, contributing),
               contributing.stream().map(tables::mapped).toList(),
-              request.getKey());
+              request.getKey(),
+              OntologyStatementMasks.of(request.getMask()));
       return plan(OntologyStatementKind.OPEN, statement)
           .withVersion(subject.version().read())
           .withBindingRevisions(revisions(bindings, Map.of(subject.id(), subject.iri())));
@@ -225,7 +227,10 @@ public final class OntologyStatementService {
       return plan(
               OntologyStatementKind.EXPAND,
               OntologyConceptSqlGenerator.expand(
-                  route.path(), request.getKey(), request.getAfter()))
+                  route.path(),
+                  request.getKey(),
+                  request.getAfter(),
+                  OntologyStatementMasks.of(request.getMask())))
           .withRelation(route.relation())
           .withVersion(start.version().read())
           .withBindingRevisions(route.revisions());
