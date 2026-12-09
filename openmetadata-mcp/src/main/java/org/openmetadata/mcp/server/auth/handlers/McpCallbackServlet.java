@@ -75,6 +75,7 @@ public class McpCallbackServlet extends HttpServlet {
   static final String ERR_MISSING_STATE = "Invalid MCP OAuth callback - missing state";
   static final String ERR_STATE_NOT_FOUND =
       "Invalid MCP OAuth callback - state not found or expired";
+  private static final String MCP_CALLBACK_PATH = "/mcp/callback";
 
   private final UserSSOOAuthProvider userSSOProvider;
   private final McpPendingAuthRequestRepository pendingAuthRepository;
@@ -106,13 +107,17 @@ public class McpCallbackServlet extends HttpServlet {
    */
   private boolean isAnsweredOnAnotherHost(
       HttpServletRequest request, AuthenticationCodeFlowHandler ssoHandler, String pac4jState) {
+    return request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI) != null
+        && isCallbackOnAnotherHost(ssoHandler)
+        && !ssoHandler.hasPendingLoginFor(request, pac4jState);
+  }
+
+  private boolean isCallbackOnAnotherHost(AuthenticationCodeFlowHandler ssoHandler) {
     String callbackOrigin = SecurityUtil.originOf(ssoHandler.getClient().getCallbackUrl());
     String mcpOrigin = SecurityUtil.originOf(resolveBaseUrl());
-    boolean onAnotherHost =
-        callbackOrigin != null && mcpOrigin != null && !callbackOrigin.equalsIgnoreCase(mcpOrigin);
-    return onAnotherHost
-        && request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI) != null
-        && !ssoHandler.hasPendingLoginFor(request, pac4jState);
+    return callbackOrigin != null
+        && mcpOrigin != null
+        && !callbackOrigin.equalsIgnoreCase(mcpOrigin);
   }
 
   private void relayToMcpHost(HttpServletRequest request, HttpServletResponse response) {
@@ -120,7 +125,8 @@ public class McpCallbackServlet extends HttpServlet {
     LOG.info("Passing the MCP sign-in answer on to the MCP base URL's host");
     response.setStatus(HttpServletResponse.SC_SEE_OTHER);
     response.setHeader(
-        "Location", UriUtils.withoutTrailingSlash(resolveBaseUrl()) + "/mcp/callback?" + query);
+        "Location",
+        UriUtils.withoutTrailingSlash(resolveBaseUrl()) + MCP_CALLBACK_PATH + "?" + query);
   }
 
   protected String resolveBaseUrl() {
@@ -271,7 +277,7 @@ public class McpCallbackServlet extends HttpServlet {
       session.setAttribute(AuthenticationCodeFlowHandler.SESSION_SSO_CALLBACK_URL, ssoCallbackUrl);
       String baseUrl = UriUtils.withoutTrailingSlash(resolveBaseUrl());
       session.setAttribute(
-          AuthenticationCodeFlowHandler.SESSION_REDIRECT_URI, baseUrl + "/mcp/callback");
+          AuthenticationCodeFlowHandler.SESSION_REDIRECT_URI, baseUrl + MCP_CALLBACK_PATH);
       LOG.debug("Set session SSO callback URL to: {}", ssoCallbackUrl);
 
       BufferedServletResponseWrapper callbackResponse =

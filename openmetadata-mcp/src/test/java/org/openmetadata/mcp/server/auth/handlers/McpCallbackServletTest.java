@@ -454,6 +454,19 @@ class McpCallbackServletTest {
     verify(response, never()).setStatus(HttpServletResponse.SC_SEE_OTHER);
   }
 
+  @Test
+  void doGet_answerOnTheMcpHost_isCheckedHere() throws Exception {
+    AuthenticationCodeFlowHandler ssoHandler = crossHostHandler();
+    when(ssoHandler.getClient().getCallbackUrl()).thenReturn("http://localhost:9000/callback");
+    HttpServletRequest request = forwardedFromCallback();
+    HttpServletResponse response = mock(HttpServletResponse.class);
+
+    crossHostServlet(ssoHandler).doGet(request, response);
+
+    verify(ssoHandler).handleMcpCallback(eq(request), any(), any());
+    verify(response, never()).setStatus(HttpServletResponse.SC_SEE_OTHER);
+  }
+
   private static AuthenticationCodeFlowHandler crossHostHandler() {
     AuthenticationCodeFlowHandler ssoHandler =
         mock(AuthenticationCodeFlowHandler.class, RETURNS_DEEP_STUBS);
