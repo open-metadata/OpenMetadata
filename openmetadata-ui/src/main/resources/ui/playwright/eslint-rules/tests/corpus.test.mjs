@@ -82,7 +82,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // five more. The task workflow helper targets the transition comment by
     // its accessible name, one more. Deleting the tests migrated to Java ITs only
     // migrated to browser tests and Java ITs removes 1 more.
-    'om-playwright/no-positional-locator': 503,
+    'om-playwright/no-positional-locator': 475,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 14,

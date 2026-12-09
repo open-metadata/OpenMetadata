@@ -283,11 +283,7 @@ public class KpiResourceIT extends BaseEntityIT<Kpi, CreateKpiRequest> {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled(
-      "KPI PUT expects CreateKpiRequest, not Kpi entity - needs SDK update")
   void test_kpiTargetValueUpdate(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
     CreateKpiRequest request =
         new CreateKpiRequest()
             .withName(ns.prefix("kpi_target"))
