@@ -255,6 +255,7 @@ export { Data } from './Data';
 export { DatabaseSchema } from './DatabaseSchema';
 export { DatabaseService } from './DatabaseService';
 export { Database } from './Database';
+export { Database01 } from './Database01';
 export { Dataflow01 } from './Dataflow01';
 export { Dataflow02 } from './Dataflow02';
 export { Dataflow03 } from './Dataflow03';

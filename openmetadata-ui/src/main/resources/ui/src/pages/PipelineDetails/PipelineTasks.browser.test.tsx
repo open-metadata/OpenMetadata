@@ -11,9 +11,20 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
+import { describe, expect, test } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { LabelType, State, TagSource } from '../../generated/type/tagLabel';
+import {
+  openPicker,
+  saveDescription,
+} from '../../test/browser/entity-matrix/entityMatrix';
 import { many, named } from '../../test/browser/fixtures/entities';
+import { serveEntity } from '../../test/browser/fixtures/entityPage';
 import { worker } from '../../test/browser/msw';
+import { networkIdle } from '../../test/browser/network';
 import { describeClientPagedTable } from '../../test/browser/paginationContract';
+import { renderApp } from '../../test/browser/renderWithApp';
+import { scaled, suiteTimeout } from '../../test/browser/timeouts';
 
 const PIPELINE_FQN = 'pw_airflow.pw_pipeline';
 const tasks = many(20, (i) => ({
@@ -53,4 +64,106 @@ describeClientPagedTable({
     worker.use(
       http.get('/api/v1/pipelines/name/:fqn', () => HttpResponse.json(pipeline))
     ),
+});
+
+const SENSITIVE = {
+  tagFQN: 'PII.Sensitive',
+  source: TagSource.Classification,
+  labelType: LabelType.Manual,
+  state: State.Confirmed,
+};
+// Stored out of name order, so sorting by Name moves every row.
+const unsortedTasks = ['task_c', 'task_a', 'task_b'].map((name) => ({
+  name,
+  displayName: name,
+  fullyQualifiedName: `${PIPELINE_FQN}.${name}`,
+  description: `${name} description`,
+  tags: name === 'task_c' ? [] : [SENSITIVE],
+}));
+
+const taskTable = () => page.getByTestId('task-table');
+const taskRow = (name: string) =>
+  taskTable().getByCSS(`tbody > tr[data-row-key="${name}"]`);
+const editDescription = (name: string) =>
+  taskRow(name).getByTestId('description').first().getByTestId('edit-button');
+const rowNames = () =>
+  Array.from(
+    taskTable()
+      .element()
+      .querySelectorAll<HTMLElement>('tbody > tr[data-row-key]')
+  )
+    .filter((row) => row.offsetParent !== null)
+    .map((row) => row.dataset.rowKey);
+
+const openTasks = async () => {
+  const server = serveEntity('pipelines', {
+    ...pipeline,
+    tasks: unsortedTasks,
+  });
+  await renderApp(`/pipeline/${PIPELINE_FQN}`);
+
+  await expect
+    .element(taskRow('task_c'), { timeout: scaled(90_000) })
+    .toBeVisible();
+
+  await networkIdle();
+
+  return server;
+};
+
+// Issue 39905: the table's sort and tag filter reorder rows, and a save must
+// still land on the task that was edited.
+describe('Pipeline › Tasks description edit', suiteTimeout(150_000), () => {
+  test('after sorting by name, saves to the edited task', async () => {
+    const server = await openTasks();
+
+    await userEvent.click(page.getByRole('columnheader', { name: 'Name' }));
+
+    await expect.poll(rowNames).toEqual(['task_a', 'task_b', 'task_c']);
+
+    await saveDescription(editDescription('task_a'), 'Edited');
+
+    await expect
+      .poll(() => server.patches)
+      .toEqual([
+        [
+          {
+            op: 'replace',
+            path: '/tasks/1/description',
+            value: '<p>Edited</p>',
+          },
+        ],
+      ]);
+  });
+
+  test('under a tag filter, saves only the description of the edited task', async () => {
+    const server = await openTasks();
+
+    await openPicker(
+      page
+        .getByRole('columnheader', { name: 'Tags' })
+        .getByTestId('filter-trigger'),
+      page.getByTestId('filter-dropdown')
+    );
+    await userEvent.click(
+      page.getByTestId('filter-dropdown').getByText('PII Sensitive')
+    );
+
+    await expect.poll(rowNames).toEqual(['task_a', 'task_b']);
+
+    await saveDescription(editDescription('task_b'), 'Edited');
+
+    // A filtered row carries `children`, which the server rejects on a task.
+    await expect
+      .poll(() => server.patches)
+      .toEqual([
+        [
+          {
+            op: 'replace',
+            path: '/tasks/2/description',
+            value: '<p>Edited</p>',
+          },
+        ],
+      ]);
+  });
 });
