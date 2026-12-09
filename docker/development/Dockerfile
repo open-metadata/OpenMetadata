@@ -44,7 +44,8 @@ RUN jlink \
       -delete
 
 # Final stage
-FROM alpine:3
+# Pinned to a minor release rather than alpine:3, so the base image only moves deliberately.
+FROM alpine:3.23
 
 EXPOSE 8585
 
