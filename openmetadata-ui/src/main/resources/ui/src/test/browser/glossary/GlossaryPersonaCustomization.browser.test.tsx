@@ -126,6 +126,11 @@ describe('Glossary persona customization', suiteTimeout(150_000), () => {
 
     await userEvent.click(relationsGraph);
 
-    await expect.element(page.getByTestId('ontology-explorer')).toBeVisible();
+    // OntologyExplorer is a lazy chunk; cold under coverage it outlasts the default wait.
+    await expect
+      .element(page.getByTestId('ontology-explorer'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
   });
 });
