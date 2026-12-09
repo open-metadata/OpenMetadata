@@ -20,7 +20,7 @@ import {
 } from '../../../hooks/useAppMode';
 import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 
 const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
 
@@ -91,10 +91,14 @@ export const serveShellChrome = () =>
  * directly, so the boot resolver is not under test. Expects
  * `serveShellChrome` to be registered.
  */
-export const mountApp = (url: string, mode: DefaultAppMode) => {
+export const mountApp = (
+  url: string,
+  mode: DefaultAppMode,
+  options: RenderAppOptions = {}
+) => {
   useAppModeStore.setState({ currentMode: CONFIG_MODE_TO_RUNTIME[mode] });
 
-  return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
+  return renderApp(url, ADMIN_USER, { ...options, router: <AppRouter /> });
 };
 
 /**

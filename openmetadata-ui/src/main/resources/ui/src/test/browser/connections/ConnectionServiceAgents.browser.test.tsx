@@ -16,6 +16,7 @@ import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
 import { currentUrl } from '../renderWithApp';
+import { closeToastsAfterEach, withToasts } from '../session';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -61,7 +62,8 @@ const openService = async (name: string, i: number) => {
   );
   await mountApp(
     `/connections/databaseServices/${encodeURIComponent(name)}`,
-    DefaultAppMode.AI
+    DefaultAppMode.AI,
+    withToasts()
   );
 
   await expect
@@ -78,6 +80,8 @@ const openAgentsTab = async () => {
 };
 
 beforeEach(serveShellChrome);
+
+closeToastsAfterEach();
 
 // Replaces the service details tests in Collate's ConnectionsPage.spec.ts
 // (open-metadata/openmetadata-collate#9316).
@@ -145,6 +149,9 @@ describe('Connection service details: agents', suiteTimeout(90_000), () => {
     );
 
     await expect.poll(() => triggered).toEqual([agent.id]);
+    await expect
+      .element(page.getByText('Pipeline triggered successfully!'))
+      .toBeVisible();
   });
 
   it('adds an agent through the in-app form, encoding a spaced name once', async () => {
@@ -186,6 +193,11 @@ describe('Connection service details: agents', suiteTimeout(90_000), () => {
 
   it('edits an agent through the in-app form', async () => {
     const { agent, service } = await openService('edit-service', 9);
+    worker.use(
+      http.get('/api/v1/services/ingestionPipelines/name/:fqn', () =>
+        HttpResponse.json(agent)
+      )
+    );
     await openAgentsTab();
 
     await userEvent.click(
@@ -200,6 +212,9 @@ describe('Connection service details: agents', suiteTimeout(90_000), () => {
           `^/connections/service/databaseServices/${service.name}/edit-ingestion/`
         )
       );
+    await expect
+      .element(page.getByTestId('add-ingestion-container'), firstRender)
+      .toBeVisible();
   });
 
   it('redirects a classic /service agents URL into Connections', async () => {
