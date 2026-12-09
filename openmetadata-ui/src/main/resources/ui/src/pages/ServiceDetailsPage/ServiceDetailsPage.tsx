@@ -657,7 +657,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
       try {
         setIsCollateAgentLoading(true);
         // AutoPilot creates at most one automation per template, so the list is
-        // bounded and served in a single unpaginated fetch.
+        // bounded; the helper follows the cursor so it is read whole.
         const { data } = await getAiAutomationsByService(
           decodedServiceFQN,
           getEntityTypeFromServiceCategory(serviceCategory)

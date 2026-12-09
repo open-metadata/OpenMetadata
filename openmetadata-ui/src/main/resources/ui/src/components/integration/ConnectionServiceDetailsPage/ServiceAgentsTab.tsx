@@ -133,7 +133,7 @@ const ServiceAgentsTab = ({
         )}
       />
       <Box data-testid="connection-agents-tab" direction="col" gap={4}>
-        {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
+        {/* `agents` is the service's whole list, read across every page, plus stream-discovered agents.
             Held back until that list is real — its counts read as "0 agents" otherwise. */}
         {!isIngestionPipelineFirstLoad && (
           <DeploymentSummaryCard
