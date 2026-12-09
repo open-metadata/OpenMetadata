@@ -16,7 +16,6 @@ import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MenuOptions } from '../../../../constants/execution.constants';
 import {
   PipelineStatus,
   StatusType,
@@ -65,10 +64,7 @@ const ListView = ({
 }: ListViewProps) => {
   const { t } = useTranslation();
 
-  const tableData = useMemo(
-    () => getTableViewData(executions, MenuOptions.all, undefined),
-    [executions]
-  );
+  const tableData = useMemo(() => getTableViewData(executions), [executions]);
 
   const searchProps = useMemo(
     () => ({
