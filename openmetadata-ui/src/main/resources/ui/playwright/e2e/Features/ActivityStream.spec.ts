@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../constant/migration';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test as base } from '../../support/fixtures/base';
@@ -68,203 +69,239 @@ test.describe('Activity Stream on Entity Pages', () => {
     await adminUser.signIn(page);
   });
 
-  test('activity feed tab shows activity events for entity', async ({
-    page,
-  }) => {
-    await testTable.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'activity feed tab shows activity events for entity',
+    migratedTo.browser(
+      'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await testTable.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    const activityFeedTab = page.getByRole('tab', {
-      name: 'Activity Feeds & Tasks',
-    });
+      const activityFeedTab = page.getByRole('tab', {
+        name: 'Activity Feeds & Tasks',
+      });
 
-    await expect(activityFeedTab).toBeVisible();
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
+      await expect(activityFeedTab).toBeVisible();
+      await activityFeedTab.click();
+      await waitForPageLoaded(page);
 
-    const activityTabContent = page.locator('.activity-feed-tab');
+      const activityTabContent = page.locator('.activity-feed-tab');
 
-    await expect(activityTabContent).toBeVisible();
+      await expect(activityTabContent).toBeVisible();
 
-    await expect(page.getByTestId('global-setting-left-panel')).toBeVisible();
+      await expect(page.getByTestId('global-setting-left-panel')).toBeVisible();
 
-    // Scoped to #feedData: the right-hand panel renders message-container for
-    // the auto-selected item too, so an unscoped match could pass on the panel
-    // without the event ever appearing in the list this test is about.
-    await expect(
-      page
-        .locator('#feedData [data-testid="message-container"]')
-        .filter({ hasText: seededActivitySummary })
-        .filter({ visible: true })
-    ).not.toHaveCount(0, { timeout: ACTION_TIMEOUT });
-  });
+      // Scoped to #feedData: the right-hand panel renders message-container for
+      // the auto-selected item too, so an unscoped match could pass on the panel
+      // without the event ever appearing in the list this test is about.
+      await expect(
+        page
+          .locator('#feedData [data-testid="message-container"]')
+          .filter({ hasText: seededActivitySummary })
+          .filter({ visible: true })
+      ).not.toHaveCount(0, { timeout: ACTION_TIMEOUT });
+    }
+  );
 
-  test('activity events are created when entity description is updated', async ({
-    page,
-  }) => {
-    await testTable.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'activity events are created when entity description is updated',
+    migratedTo.javaIT(
+      'ActivityFeedPipelineIT#updatingADescriptionRecordsADescriptionUpdatedActivity'
+    ),
+    async ({ page }) => {
+      await testTable.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    const editDescriptionButton = page.getByTestId('edit-description');
+      const editDescriptionButton = page.getByTestId('edit-description');
 
-    await expect(editDescriptionButton).toBeVisible();
-    await editDescriptionButton.click();
+      await expect(editDescriptionButton).toBeVisible();
+      await editDescriptionButton.click();
 
-    // Wait for editor to appear - TipTap uses ProseMirror contenteditable
-    const descriptionEditor = page
-      .locator(
-        '[data-testid="editor"] .ProseMirror, [data-testid="markdown-editor"] .ql-editor, .toastui-editor-contents'
-      )
-      .first();
+      // Wait for editor to appear - TipTap uses ProseMirror contenteditable
+      const descriptionEditor = page
+        .locator(
+          '[data-testid="editor"] .ProseMirror, [data-testid="markdown-editor"] .ql-editor, .toastui-editor-contents'
+        )
+        .first();
 
-    await expect(descriptionEditor).toBeVisible({ timeout: 10000 });
+      await expect(descriptionEditor).toBeVisible({ timeout: 10000 });
 
-    const testDescription = `Test description for activity stream - ${Date.now()}`;
-    await descriptionEditor.fill(testDescription);
+      const testDescription = `Test description for activity stream - ${Date.now()}`;
+      await descriptionEditor.fill(testDescription);
 
-    const saveButton = page.getByTestId('save');
-    const updateResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/tables/') &&
-        response.request().method() === 'PATCH'
-    );
-    await saveButton.click();
-    await updateResponse;
+      const saveButton = page.getByTestId('save');
+      const updateResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/tables/') &&
+          response.request().method() === 'PATCH'
+      );
+      await saveButton.click();
+      await updateResponse;
 
-    await waitForPageLoaded(page);
+      await waitForPageLoaded(page);
 
-    await page.reload();
-    await waitForAllLoadersToDisappear(page);
+      await page.reload();
+      await waitForAllLoadersToDisappear(page);
 
-    const activityFeedTab = page.getByRole('tab', {
-      name: 'Activity Feeds & Tasks',
-    });
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
+      const activityFeedTab = page.getByRole('tab', {
+        name: 'Activity Feeds & Tasks',
+      });
+      await activityFeedTab.click();
+      await waitForPageLoaded(page);
 
-    const messageContainers = page.locator('[data-testid="message-container"]');
-    const count = await messageContainers.count();
+      const messageContainers = page.locator(
+        '[data-testid="message-container"]'
+      );
+      const count = await messageContainers.count();
 
-    expect(count).toBeGreaterThanOrEqual(0);
-  });
+      expect(count).toBeGreaterThanOrEqual(0);
+    }
+  );
 
-  test('activity events are created when entity tags are updated', async ({
-    page,
-  }) => {
-    await testTable.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'activity events are created when entity tags are updated',
+    migratedTo.javaIT(
+      'ActivityFeedPipelineIT#updatingTagsRecordsATagsUpdatedActivity'
+    ),
+    async ({ page }) => {
+      await testTable.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    const addTagButton = page
-      .locator('[data-testid="entity-right-panel"]')
-      .getByTestId('add-tag');
+      const addTagButton = page
+        .locator('[data-testid="entity-right-panel"]')
+        .getByTestId('add-tag');
 
-    if (await addTagButton.isVisible()) {
-      await addTagButton.click();
+      if (await addTagButton.isVisible()) {
+        await addTagButton.click();
 
-      const pickerSearch = page.getByTestId('classification-tag-picker-search');
-
-      if (await pickerSearch.isVisible({ timeout: 5000 }).catch(() => false)) {
-        const searchResponse = page.waitForResponse(
-          `/api/v1/search/query?q=*${encodeURIComponent('PII')}*`
+        const pickerSearch = page.getByTestId(
+          'classification-tag-picker-search'
         );
-        await pickerSearch.fill('PII');
-        await searchResponse;
 
-        const tagNode = page.getByTestId('tree-node-PII.Sensitive');
+        if (
+          await pickerSearch.isVisible({ timeout: 5000 }).catch(() => false)
+        ) {
+          const searchResponse = page.waitForResponse(
+            `/api/v1/search/query?q=*${encodeURIComponent('PII')}*`
+          );
+          await pickerSearch.fill('PII');
+          await searchResponse;
 
-        if (await tagNode.isVisible({ timeout: 3000 }).catch(() => false)) {
-          await tagNode.click();
+          const tagNode = page.getByTestId('tree-node-PII.Sensitive');
 
-          const saveButton = page.getByTestId('update-btn');
+          if (await tagNode.isVisible({ timeout: 3000 }).catch(() => false)) {
+            await tagNode.click();
 
-          if (
-            await saveButton.isVisible({ timeout: 3000 }).catch(() => false)
-          ) {
-            const updateResponse = page.waitForResponse(
-              (response) =>
-                response.url().includes('/api/v1/tables/') &&
-                response.request().method() === 'PATCH'
-            );
-            await saveButton.click();
-            await updateResponse;
+            const saveButton = page.getByTestId('update-btn');
+
+            if (
+              await saveButton.isVisible({ timeout: 3000 }).catch(() => false)
+            ) {
+              const updateResponse = page.waitForResponse(
+                (response) =>
+                  response.url().includes('/api/v1/tables/') &&
+                  response.request().method() === 'PATCH'
+              );
+              await saveButton.click();
+              await updateResponse;
+            }
           }
         }
       }
+
+      await waitForPageLoaded(page);
+      await page.reload();
+      await waitForAllLoadersToDisappear(page);
+
+      const activityFeedTab = page.getByRole('tab', {
+        name: 'Activity Feeds & Tasks',
+      });
+      await activityFeedTab.click();
+      await waitForPageLoaded(page);
+
+      const allTabInLeftPanel = page.locator(
+        '[data-testid="global-setting-left-panel"]'
+      );
+      await allTabInLeftPanel
+        .waitFor({ state: 'visible', timeout: 2000 })
+        .catch(() => undefined);
+
+      if (await allTabInLeftPanel.isVisible()) {
+        await expect(allTabInLeftPanel).toBeVisible();
+      }
     }
+  );
 
-    await waitForPageLoaded(page);
-    await page.reload();
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'activity count badge is displayed in tab header',
+    migratedTo.browser(
+      'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await testTable.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    const activityFeedTab = page.getByRole('tab', {
-      name: 'Activity Feeds & Tasks',
-    });
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
+      const activityFeedTab = page.getByRole('tab', {
+        name: 'Activity Feeds & Tasks',
+      });
 
-    const allTabInLeftPanel = page.locator(
-      '[data-testid="global-setting-left-panel"]'
-    );
-    await allTabInLeftPanel
-      .waitFor({ state: 'visible', timeout: 2000 })
-      .catch(() => undefined);
+      await expect(activityFeedTab).toBeVisible();
 
-    if (await allTabInLeftPanel.isVisible()) {
-      await expect(allTabInLeftPanel).toBeVisible();
+      // The badge is feedCount.totalCount = conversations + activity + tasks.
+      // The seeded table has no conversations or tasks but does have its own
+      // entityCreated change-event, so the only correct value here is >= 1 —
+      // asserting >= 0 passed even when activity was left out of the total.
+      const countBadge = activityFeedTab.getByTestId('count');
+
+      await expect(countBadge).toBeVisible();
+      await expect(countBadge).toHaveText(/^[1-9]\d*$/, {
+        timeout: ACTION_TIMEOUT,
+      });
     }
-  });
+  );
 
-  test('activity count badge is displayed in tab header', async ({ page }) => {
-    await testTable.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'activity stream API is called when visiting entity page',
+    migratedTo.browser(
+      'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const responseBody = await visitTableActivityFeed(page, testTable);
 
-    const activityFeedTab = page.getByRole('tab', {
-      name: 'Activity Feeds & Tasks',
-    });
-
-    await expect(activityFeedTab).toBeVisible();
-
-    // The badge is feedCount.totalCount = conversations + activity + tasks.
-    // The seeded table has no conversations or tasks but does have its own
-    // entityCreated change-event, so the only correct value here is >= 1 —
-    // asserting >= 0 passed even when activity was left out of the total.
-    const countBadge = activityFeedTab.getByTestId('count');
-
-    await expect(countBadge).toBeVisible();
-    await expect(countBadge).toHaveText(/^[1-9]\d*$/, {
-      timeout: ACTION_TIMEOUT,
-    });
-  });
-
-  test('activity stream API is called when visiting entity page', async ({
-    page,
-  }) => {
-    const responseBody = await visitTableActivityFeed(page, testTable);
-
-    expect(responseBody).toHaveProperty('data');
-    expect(Array.isArray(responseBody.data)).toBe(true);
-  });
-
-  test('activity feed left panel shows All and Tasks options', async ({
-    page,
-  }) => {
-    await testTable.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    const activityFeedTab = page.getByRole('tab', {
-      name: 'Activity Feeds & Tasks',
-    });
-    await activityFeedTab.click();
-    await waitForPageLoaded(page);
-
-    const leftPanel = page.locator('[data-testid="global-setting-left-panel"]');
-
-    if (await leftPanel.isVisible()) {
-      const allOption = leftPanel.locator('li').filter({ hasText: 'All' });
-      const tasksOption = leftPanel.locator('li').filter({ hasText: 'Tasks' });
-
-      await expect(allOption).toBeVisible();
-      await expect(tasksOption).toBeVisible();
+      expect(responseBody).toHaveProperty('data');
+      expect(Array.isArray(responseBody.data)).toBe(true);
     }
-  });
+  );
+
+  test(
+    'activity feed left panel shows All and Tasks options',
+    migratedTo.browser(
+      'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await testTable.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
+
+      const activityFeedTab = page.getByRole('tab', {
+        name: 'Activity Feeds & Tasks',
+      });
+      await activityFeedTab.click();
+      await waitForPageLoaded(page);
+
+      const leftPanel = page.locator(
+        '[data-testid="global-setting-left-panel"]'
+      );
+
+      if (await leftPanel.isVisible()) {
+        const allOption = leftPanel.locator('li').filter({ hasText: 'All' });
+        const tasksOption = leftPanel
+          .locator('li')
+          .filter({ hasText: 'Tasks' });
+
+        await expect(allOption).toBeVisible();
+        await expect(tasksOption).toBeVisible();
+      }
+    }
+  );
 });
