@@ -14,7 +14,6 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.filterScopedTo;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.onlyPendingRequest;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.resolveAs;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.sendAsAdmin;
-import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.STORED_FIELDS;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.createRequest;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.glossary;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.op;
@@ -109,10 +108,12 @@ class GlossaryTermPropertiesApprovalIT {
                 op(
                     "add",
                     "/propertyDefinitions",
-                    JsonUtils.pojoToJson(List.of(regulatoryScope())))));
+                    JsonUtils.pojoToJson(List.of(regulatoryScope().withInheritable(null))))));
 
     Glossary stored =
-        SdkClients.adminClient().glossaries().get(glossary.getId().toString(), STORED_FIELDS);
+        SdkClients.adminClient()
+            .glossaries()
+            .get(glossary.getId().toString(), "propertyDefinitions");
     assertTrue(
         nullOrEmpty(stored.getPropertyDefinitions()),
         "the definition waits for approval: " + stored.getPropertyDefinitions());
