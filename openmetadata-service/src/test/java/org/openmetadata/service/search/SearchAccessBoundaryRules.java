@@ -13,10 +13,12 @@
 package org.openmetadata.service.search;
 
 import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.JavaMethodReference;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import java.io.IOException;
@@ -121,19 +123,30 @@ public final class SearchAccessBoundaryRules {
         .importPath(classesDir);
   }
 
-  /** Counts reads of the explicit off decision per originating method. */
-  public static Map<String, Integer> countSearchDecisionOffReads(JavaClasses classes) {
+  /** Counts restricted Search decision accesses per originating method and target member. */
+  public static Map<String, Integer> countRestrictedSearchDecisionAccesses(JavaClasses classes) {
     Map<String, Integer> counts = new TreeMap<>();
     for (JavaClass javaClass : classes) {
-      for (JavaFieldAccess access : javaClass.getFieldAccessesFromSelf()) {
-        if (access.getAccessType() == JavaFieldAccess.AccessType.GET
-            && access.getTargetOwner().isEquivalentTo(SearchAccessDecision.class)
-            && access.getName().equals("NOT_ENFORCED")) {
-          counts.merge(access.getOrigin().getFullName(), 1, Integer::sum);
+      for (JavaAccess<?> access : javaClass.getAccessesFromSelf()) {
+        if (access.getTargetOwner().isEquivalentTo(SearchAccessDecision.class)
+            && isRestrictedSearchDecisionAccess(access)) {
+          counts.merge(
+              access.getOrigin().getFullName() + " -> " + access.getName(), 1, Integer::sum);
         }
       }
     }
     return counts;
+  }
+
+  private static boolean isRestrictedSearchDecisionAccess(JavaAccess<?> access) {
+    boolean readsOffDecision =
+        access instanceof JavaFieldAccess field
+            && field.getAccessType() == JavaFieldAccess.AccessType.GET
+            && field.getName().equals("NOT_ENFORCED");
+    boolean usesEnumLookup =
+        (access instanceof JavaMethodCall || access instanceof JavaMethodReference)
+            && (access.getName().equals("valueOf") || access.getName().equals("values"));
+    return readsOffDecision || usesEnumLookup;
   }
 
   /**
