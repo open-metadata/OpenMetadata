@@ -272,6 +272,31 @@ describe('getJsonTreeFromQueryFilter – DSL shape coverage', () => {
     ]);
   });
 
+  it('reads a root OR over rule groups wrapped in a single must', () => {
+    const tree = getJsonTreeFromQueryFilter({
+      query: {
+        bool: {
+          must: [
+            {
+              bool: {
+                should: [
+                  { bool: { must: [{ term: { entityType: 'table' } }] } },
+                  { bool: { must: [{ term: { deleted: false } }] } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    } as unknown as QueryFilterInterface);
+
+    expect(collectRules(tree).map((r) => r.field)).toEqual([
+      'entityType',
+      'deleted',
+    ]);
+    expect(innerGroup(tree)?.properties?.conjunction).toBe('OR');
+  });
+
   it('reconstructs a top-level bool.should (root OR) shape', () => {
     const tree = getJsonTreeFromQueryFilter({
       query: {

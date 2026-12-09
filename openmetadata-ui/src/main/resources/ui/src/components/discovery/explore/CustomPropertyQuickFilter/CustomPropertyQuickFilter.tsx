@@ -26,12 +26,12 @@ import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
-import Loader from '../../../common/Loader/Loader';
 import QueryBuilder from '../../../common/QueryBuilder/QueryBuilder';
 import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
 import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
+import { countFilterConditions } from './CustomPropertyQuickFilter.utils';
 
 const CUSTOM_PROPERTY_FIELD = 'extension';
 
@@ -41,7 +41,7 @@ const CustomPropertyQuickFilter = () => {
   const navigate = useNavigate();
   const { config } = useAdvanceSearch();
   const [isOpen, setIsOpen] = useState(false);
-  const [draft, setDraft] = useState({ value: '', count: 0 });
+  const [draft, setDraft] = useState({ value: '', count: 0, isValid: true });
 
   const parsedSearch = useMemo(
     () => Qs.parse(location.search, { ignoreQueryPrefix: true }),
@@ -59,9 +59,12 @@ const CustomPropertyQuickFilter = () => {
         : {}) as Config['fields'],
     [extensionField]
   );
-  // Saved rules on a property the builder does not know yet lose their field, so it mounts only once they are loaded.
-  const isLoadingProperties = isEmpty(
+  const hasProperties = !isEmpty(
     (extensionField as { subfields?: unknown } | undefined)?.subfields
+  );
+  const appliedCount = useMemo(
+    () => countFilterConditions(appliedValue, fields),
+    [appliedValue, fields]
   );
 
   const applyFilter = (value: string) => {
@@ -78,19 +81,24 @@ const CustomPropertyQuickFilter = () => {
 
   const handleOpenChange = (open: boolean) => {
     if (open) {
-      setDraft({ value: appliedValue, count: 0 });
+      setDraft({ value: appliedValue, count: appliedCount, isValid: true });
     }
     setIsOpen(open);
   };
 
   const handleChange = (value: string, tree?: JsonTree) => {
-    setDraft({
-      value,
-      count: value ? countRules(tree as QueryBuilderNode | undefined) : 0,
-    });
+    const count = countFilterConditions(value, fields);
+    // An unfinished row is left out of the filter, so Applying would silently widen what the rows show.
+    const isValid = count === countRules(tree as QueryBuilderNode | undefined);
+
+    setDraft({ value, count, isValid });
   };
 
   const label = t('label.custom-property-plural');
+
+  if (!hasProperties) {
+    return null;
+  }
 
   return (
     <PopoverTrigger isOpen={isOpen} onOpenChange={handleOpenChange}>
@@ -110,23 +118,20 @@ const CustomPropertyQuickFilter = () => {
           className="tw:max-h-[60vh] tw:overflow-y-auto"
           data-testid="custom-property-quick-filter"
           direction="col">
-          {isLoadingProperties ? (
-            <Loader size="small" />
-          ) : (
-            <QueryBuilder
-              buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
-              entityType={EntityType.ALL}
-              fields={fields}
-              rootField={CUSTOM_PROPERTY_FIELD}
-              showCountPreview={false}
-              surface={QUERY_BUILDER_SURFACE.BARE}
-              value={appliedValue}
-              onChange={handleChange}
-            />
-          )}
+          <QueryBuilder
+            buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
+            entityType={EntityType.ALL}
+            fields={fields}
+            rootField={CUSTOM_PROPERTY_FIELD}
+            showCountPreview={false}
+            surface={QUERY_BUILDER_SURFACE.BARE}
+            value={appliedValue}
+            onChange={handleChange}
+          />
         </Box>
         <DropdownStagedFooter
           count={draft.count}
+          isApplyDisabled={!draft.isValid}
           isClearDisabled={!appliedValue && !draft.value}
           onApply={() => applyFilter(draft.value)}
           onCancel={() => setIsOpen(false)}

@@ -702,9 +702,23 @@ const ExploreV1: React.FC<ExploreProps> = ({
     () => Boolean(searchQueryParam),
     [searchQueryParam]
   );
+  const customPropertyFilter = parsedSearch.customPropertyFilter;
   const hasActiveFilters = useMemo(
-    () => Boolean(queryFilter || quickFilters || sqlQuery || searchQueryParam),
-    [queryFilter, quickFilters, sqlQuery, searchQueryParam]
+    () =>
+      [
+        queryFilter,
+        quickFilters,
+        sqlQuery,
+        searchQueryParam,
+        customPropertyFilter,
+      ].some(Boolean),
+    [
+      queryFilter,
+      quickFilters,
+      sqlQuery,
+      searchQueryParam,
+      customPropertyFilter,
+    ]
   );
   const pageResultCount = useMemo(
     () => searchResults?.hits?.hits?.length ?? 0,

@@ -1349,6 +1349,19 @@ const hasUnreadBoolParts = (bool: EsBoolQuery | undefined): boolean => {
   );
 };
 
+// A root OR over rule groups (each a `bool`), as a flat builder writes "Any condition can match": `{ should: [...] }`
+// alone. A `should` of bare terms is one multi-value rule, which the branch handlers read as such.
+const getInnerOrGroups = (
+  innerBool: EsBoolQuery | undefined
+): QueryFieldInterface[] | undefined => {
+  const should = toClauseArray(innerBool?.should as QueryFieldInterface[]);
+  const isOnlyShould = Object.keys(innerBool ?? {}).length === 1;
+
+  return isOnlyShould && should?.length && should.every((clause) => clause.bool)
+    ? should
+    : undefined;
+};
+
 // The clauses the tree is built from, and whether reading them left part of the
 // filter out (see hasUnreadBoolParts, plus siblings of the unwrapped inner `must`).
 const getRootClauses = (queryBody: QueryFieldInterface) => {
@@ -1367,13 +1380,21 @@ const getRootClauses = (queryBody: QueryFieldInterface) => {
       ? (clauses[0].bool as EsBoolQuery | undefined)
       : undefined;
   const innerMust = innerBool?.must as QueryFieldInterface[] | undefined;
+  const innerOrGroups = getInnerOrGroups(innerBool);
 
   const dropsInnerSiblings = Boolean(
     innerMust && Object.keys(innerBool ?? {}).length > 1
   );
   const partial = hasUnreadBoolParts(bool) || dropsInnerSiblings;
 
-  return { ...grouping, clauses: innerMust ?? clauses, partial };
+  return innerOrGroups
+    ? {
+        ...grouping,
+        conjunction: QUERY_BUILDER_CONJUNCTION.OR,
+        clauses: innerOrGroups,
+        partial: hasUnreadBoolParts(bool),
+      }
+    : { ...grouping, clauses: innerMust ?? clauses, partial };
 };
 
 // A nested `must` group keeps whichever children it can read, so it renders only when every

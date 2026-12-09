@@ -388,6 +388,53 @@ describe(
       expect(JSON.stringify(filter)).toContain('"should"');
 
       await expectResults([REVENUE, SESSIONS]);
+
+      await openFilter();
+
+      // Both conditions and the "any" match come back from the URL.
+      await expect.element(rule(1)).toBeVisible();
+      await expect
+        .element(panel().getByText('Any condition can match'))
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('update-btn'))
+        .toHaveTextContent('Apply (2)');
+    });
+
+    test('Apply stays disabled while a condition is unfinished', async () => {
+      serve();
+      await openExplore('/explore/tables');
+      await openFilter();
+      await fillCondition(0, {
+        property: 'data_steward',
+        operator: 'Is',
+        value: 'alice@brocc.com',
+      });
+
+      await expect.element(page.getByTestId('update-btn')).toBeEnabled();
+
+      await addCondition(1);
+      await pick(rule(1).getByTestId('advanced-search-field-select'), 'Table');
+      await pick(
+        rule(1).getByTestId('advanced-search-field-select-1'),
+        'region'
+      );
+
+      await expect.element(page.getByTestId('update-btn')).toBeDisabled();
+    });
+
+    test('a filter matching nothing shows the adjust-filter empty state', async () => {
+      const explore = serve();
+      await openExplore('/explore/tables');
+      await openFilter();
+      await fillCondition(0, {
+        property: 'data_steward',
+        operator: 'Is',
+        value: 'nobody@brocc.com',
+      });
+      await apply(explore);
+
+      await expect.element(page.getByTestId('no-search-results')).toBeVisible();
     });
 
     test('three conditions combine, and removing one widens the results', async () => {
@@ -421,10 +468,11 @@ describe(
 
       await openFilter();
 
-      await networkIdle();
-
       // Each saved condition comes back from the URL.
       await expect.element(rule(2)).toBeVisible();
+      await expect
+        .element(page.getByTestId('update-btn'))
+        .toHaveTextContent('Apply (3)');
 
       await userEvent.click(rule(2).getByTestId('delete-condition-button'));
 

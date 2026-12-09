@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Qs from 'qs';
 import { getCustomPropertySubfields } from '../../../../test/unit/queryBuilderHarness';
 import CustomPropertyQuickFilter from './CustomPropertyQuickFilter';
@@ -108,13 +108,34 @@ describe('CustomPropertyQuickFilter', () => {
     );
   });
 
-  it('waits for the custom properties before mounting the builder', () => {
+  it('renders nothing when no custom property is defined', () => {
     mockConfig.fields = { extension: { type: '!group', subfields: {} } };
+    render(<CustomPropertyQuickFilter />);
+
+    expect(
+      screen.queryByTestId('search-dropdown-extension')
+    ).not.toBeInTheDocument();
+  });
+
+  it('counts the applied conditions when reopened', () => {
+    mockLocation.search = `?customPropertyFilter=${encodeURIComponent(
+      APPLIED_FILTER
+    )}`;
     render(<CustomPropertyQuickFilter />);
     openFilter();
 
-    expect(screen.getByTestId('custom-property-quick-filter')).toBeVisible();
-    expect(screen.queryByTestId('query-builder')).not.toBeInTheDocument();
+    expect(screen.getByTestId('update-btn')).toHaveTextContent(
+      'label.apply-count'
+    );
+  });
+
+  it('disables Apply while a condition is unfinished', async () => {
+    render(<CustomPropertyQuickFilter />);
+    openFilter();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('update-btn')).toBeDisabled()
+    );
   });
 
   it('opens the builder on entity type and property, without a Custom Properties field control', () => {

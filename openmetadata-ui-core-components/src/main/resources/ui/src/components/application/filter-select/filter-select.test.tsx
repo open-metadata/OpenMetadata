@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
+import { DropdownStagedFooter } from './filter-select.shared';
 import type { FilterSelectProps } from './filter-select.types';
 
 // The test env registers no i18n backend, so resolve the keys this component
@@ -1242,5 +1243,33 @@ describe('FilterSelect', () => {
 
       expect(screen.queryByText('Important datasets')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('DropdownStagedFooter', () => {
+  it('disables Apply only when isApplyDisabled is set', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <DropdownStagedFooter
+        isApplyDisabled
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeDisabled();
+
+    rerender(
+      <DropdownStagedFooter
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeEnabled();
   });
 });
