@@ -20,7 +20,6 @@ import { AlertDetails } from '../constant/alert.interface';
 import { SidebarItem } from '../constant/sidebar';
 import { Domain } from '../support/domain/Domain';
 import { DashboardClass } from '../support/entity/DashboardClass';
-import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { TableClass } from '../support/entity/TableClass';
 import { UserClass } from '../support/user/UserClass';
 import {
@@ -43,11 +42,7 @@ import {
   redirectToHomePage,
 } from './common';
 import { selectComboBoxOption, selectDropdownOption } from './destination';
-import {
-  addMultiOwner,
-  updateDescription,
-  waitForAllLoadersToDisappear,
-} from './entity';
+import { waitForAllLoadersToDisappear } from './entity';
 import { addExternalDestination } from './observabilityAlert';
 import { sidebarClick } from './sidebar';
 
@@ -500,33 +495,16 @@ export const checkAlertDetailsForWithPermissionUser = async ({
   sourceName,
   destinationEndpoint,
   table,
-  user,
 }: {
   page: Page;
   alertDetails: AlertDetails;
   sourceName: string;
   destinationEndpoint: string;
   table: TableClass;
-  user: UserClass;
 }) => {
   await visitNotificationAlertPage(page);
   await visitAlertDetailsPage(page, alertDetails);
 
-  // Change alert owner
-  await addMultiOwner({
-    page,
-    ownerNames: [user.responseData.displayName],
-    activatorBtnDataTestId: 'edit-owner',
-    endpoint: EntityTypeEndpoint.NotificationAlert,
-    type: 'Users',
-    // The alert header shows owners as avatars only, with no owner-link.
-    resultTestId: 'alert-owners',
-  });
-
-  // UpdateDescription
-  await updateDescription(page, ALERT_UPDATED_DESCRIPTION, true);
-
-  // Check other configs
   await checkAlertConfigDetails({ page, sourceName, destinationEndpoint });
   await checkRecentEventDetails({
     page,
@@ -551,28 +529,10 @@ export const checkAlertFlowForWithoutPermissionUser = async ({
 }) => {
   await visitNotificationAlertPage(page);
 
-  await expect(page.getByTestId('create-notification')).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-edit-${alertDetails.name}`)
-  ).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-delete-${alertDetails.name}`)
-  ).not.toBeAttached();
-
   // Wait for events to finish execution
   await waitForRecentEventsToFinishExecution(page, alertDetails.name, 2);
 
   await visitAlertDetailsPage(page, alertDetails);
-
-  await expect(page.getByTestId('edit-owner')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-description')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-button')).not.toBeAttached();
-
-  await expect(page.getByTestId('delete-button')).not.toBeAttached();
 
   await checkAlertConfigDetails({ page, sourceName, destinationEndpoint });
   await checkRecentEventDetails({

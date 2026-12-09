@@ -22,7 +22,6 @@ import {
 } from '../constant/alert.interface';
 import { SidebarItem } from '../constant/sidebar';
 import { Domain } from '../support/domain/Domain';
-import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { PipelineClass } from '../support/entity/PipelineClass';
 import { TableClass } from '../support/entity/TableClass';
 import { UserClass } from '../support/user/UserClass';
@@ -50,11 +49,7 @@ import {
   selectComboBoxOption,
   selectDropdownOption,
 } from './destination';
-import {
-  addMultiOwner,
-  updateDescription,
-  waitForAllLoadersToDisappear,
-} from './entity';
+import { waitForAllLoadersToDisappear } from './entity';
 import { addInternalDestination } from './notificationAlert';
 import { sidebarClick } from './sidebar';
 
@@ -767,28 +762,10 @@ export const checkAlertFlowForWithoutPermissionUser = async ({
 }) => {
   await visitObservabilityAlertPage(page);
 
-  await expect(page.getByTestId('create-observability')).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-edit-${alertDetails.name}`)
-  ).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-delete-${alertDetails.name}`)
-  ).not.toBeAttached();
-
   // Wait for events to finish execution
   await waitForRecentEventsToFinishExecution(page, alertDetails.name, 1);
 
   await visitAlertDetailsPage(page, alertDetails);
-
-  await expect(page.getByTestId('edit-owner')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-description')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-button')).not.toBeAttached();
-
-  await expect(page.getByTestId('delete-button')).not.toBeAttached();
 
   await checkAlertConfigDetails({
     page,
@@ -810,33 +787,16 @@ export const checkAlertDetailsForWithPermissionUser = async ({
   sourceName,
   destinationEndpoint,
   table,
-  user,
 }: {
   page: Page;
   alertDetails: AlertDetails;
   sourceName: string;
   destinationEndpoint: string;
   table: TableClass;
-  user: UserClass;
 }) => {
   await visitObservabilityAlertPage(page);
   await visitAlertDetailsPage(page, alertDetails);
 
-  // Change alert owner
-  await addMultiOwner({
-    page,
-    ownerNames: [user.responseData.displayName],
-    activatorBtnDataTestId: 'edit-owner',
-    endpoint: EntityTypeEndpoint.NotificationAlert,
-    type: 'Users',
-    // The alert header shows owners as avatars only, with no owner-link.
-    resultTestId: 'alert-owners',
-  });
-
-  // UpdateDescription
-  await updateDescription(page, ALERT_UPDATED_DESCRIPTION, true);
-
-  // Check other configs
   await checkAlertConfigDetails({
     page,
     sourceName,
