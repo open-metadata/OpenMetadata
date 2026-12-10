@@ -84,8 +84,17 @@ between two nodes of the same level, which the path preserver this replaces retu
 callers that do not page, such as the export and the MCP root cause tool, still get every edge
 between kept nodes. A filtered
 request costs a whole-lineage walk of slim documents plus two searches; results of filtered
-requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
-levels that large appear, which would need a scrolling walk.
+requests are not cached.
+
+Two limits cut a filtered lineage without saying so. A walk reads at most 10,000 nodes per level,
+the search engine's default result window (`index.max_result_window`): a level beyond that is cut at
+10,000, so a match past it is not found, and neither the response nor the graph says the level was
+cut. For a non-admin, at most 10,000 nodes of the walk are checked for view permission
+(ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request): the rest are hidden, and only a
+server log line records it. Both are accepted for now, since the lineages measured are well below
+them (the largest reported level holds 1,477 nodes, the whole lineage about 6,600). Revisit when a
+level nears 10,000 nodes: read past the window with `search_after` under one configurable budget,
+check the nearest nodes first, and tell the caller when a result is cut.
 
 A non-admin's filtered graph page walks the whole lineage a second time only when a visible node
 is cut off on it, which every parent page is; a non-admin's filtered export always does. A domain-restricted user's graph always carries a
