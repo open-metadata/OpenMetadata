@@ -2,7 +2,7 @@
 
 - **Status:** Draft, awaiting review (reviewer: _to be named_)
 - **Tracks:** Collate issue #8875 (test reorganization and selection). CI rollout is #8046; connector CLI E2E is #5961
-- **Evidence revisions:** OpenMetadata `d37f1415276` (plus this change), Collate `c4c3becae9`
+- **Evidence revisions:** OpenMetadata `f072d648fa5` (plus this change), Collate `c4c3becae9`
 - **Reproduce:** `env/bin/python ingestion/scripts/python_test_inventory.py --csv inventory.csv`; for Collate
   add `--tests <collate>/ingestion-extension/tests --source <collate>/ingestion-extension/src/metadata`
 
@@ -60,13 +60,13 @@ The smells are a review queue, not a verdict.
 
 | Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Entrypoints | 91 | 53 | 38 | 847 | 15 | 39 | 15 | 1 |
-| Connectors | 597 | 0 | 597 | 8,575 | 41 | 172 | 146 | 57 |
+| Entrypoints | 90 | 53 | 37 | 845 | 15 | 39 | 15 | 1 |
+| Connectors | 599 | 0 | 599 | 8,584 | 41 | 172 | 146 | 57 |
 | Framework | 156 | 64 | 92 | 2,127 | 10 | 15 | 54 | 20 |
 | Entity resolution | 1 | 0 | 1 | 15 | 0 | 0 | 1 | 0 |
 | Primitives | 132 | 30 | 102 | 1,404 | 26 | 8 | 39 | 1 |
 | Generated | 10 | 0 | 10 | 106 | 11 | 0 | 34 | 0 |
-| Ambiguous | 85 | — | — | 1,247 | 4 | 8 | 15 | 8 |
+| Ambiguous | 84 | — | — | 1,240 | 4 | 8 | 15 | 8 |
 | Unclassified | 24 | — | — | 155 | 0 | 0 | 6 | 0 |
 
 Most of the misplacement is connector tests split across `unit/topology/` (241 files) and `unit/source/` (175),

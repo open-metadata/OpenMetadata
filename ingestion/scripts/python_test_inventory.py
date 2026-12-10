@@ -239,7 +239,7 @@ def describe(
     candidates = {match for module in imported_modules(tree) if (match := owning_package(module, layers, sources))}
     directories = relative.split("/")[:-1]
     named = next((connectors[part] for part in directories if part in connectors), None)
-    if named and not any(tail == CONNECTORS for _, tail, _ in candidates):
+    if named and not any(tail == CONNECTORS and package != CONNECTORS for _, tail, package in candidates):
         candidates.add((layers[CONNECTORS], CONNECTORS, named))
     # A test that gets its client from a fixture imports only models; its directory is the better signal.
     hint = _layer_named_by_directory(directories[1:], layers)
