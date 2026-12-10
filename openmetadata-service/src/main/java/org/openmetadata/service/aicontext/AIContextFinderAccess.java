@@ -26,12 +26,9 @@ import org.openmetadata.schema.type.aicontext.KnowledgeItem;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextFinder.CandidateAsset;
 import org.openmetadata.service.aicontext.AIContextFinder.FoundContext;
-import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.DefaultAuthorizer;
-import org.openmetadata.service.security.PolicyDeniedException;
+import org.openmetadata.service.security.EntityTypeAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
-import org.openmetadata.service.security.policyevaluator.PolicyEvaluator;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
 /** Knowledge-layer authorization shared by the find-context REST endpoint and MCP tool. */
@@ -45,37 +42,14 @@ public final class AIContextFinderAccess {
 
   /**
    * The caller must be allowed VIEW_ALL on every knowledge type the finder surfaces, on some items of
-   * it if not on all. This check names no item, so a rule conditioned on one cannot be decided here:
-   * an allow such as {@code isOwner()} admits the request and a conditional deny is left to the
-   * items. {@link #knowledgeViewer} and {@link #filterCandidates} then decide each item and
-   * candidate on its own entity. An unconditional deny, or no allow at all, refuses the request
-   * (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+   * it if not on all; {@link #knowledgeViewer} and {@link #filterCandidates} then decide each item
+   * and candidate on its own entity.
    */
   public static void authorizeKnowledgeAccess(
       Authorizer authorizer, SecurityContext securityContext) {
     for (String knowledgeType : KNOWLEDGE_TYPES) {
-      authorizeViewOfSomeItems(authorizer, securityContext, knowledgeType);
+      EntityTypeAccess.authorizeSomeEntities(authorizer, securityContext, knowledgeType, VIEW_ALL);
     }
-  }
-
-  private static void authorizeViewOfSomeItems(
-      Authorizer authorizer, SecurityContext securityContext, String knowledgeType) {
-    try {
-      authorizer.authorize(
-          securityContext,
-          new OperationContext(knowledgeType, VIEW_ALL),
-          ResourceContext.forEntityType(knowledgeType));
-    } catch (AuthorizationException e) {
-      if (e instanceof PolicyDeniedException
-          || !hasConditionalView(securityContext, knowledgeType)) {
-        throw e;
-      }
-    }
-  }
-
-  private static boolean hasConditionalView(SecurityContext securityContext, String knowledgeType) {
-    return PolicyEvaluator.hasConditionalAllow(
-        DefaultAuthorizer.getSubjectContext(securityContext), knowledgeType, VIEW_ALL);
   }
 
   /**

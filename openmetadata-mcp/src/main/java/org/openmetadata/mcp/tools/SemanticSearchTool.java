@@ -87,10 +87,15 @@ public class SemanticSearchTool implements McpTool {
         Authorizer authorizer, CatalogSecurityContext securityContext, Map<String, Object> hit);
   }
 
-  /** The named metrics with their parent, children count and group loaded. */
+  /**
+   * The named metrics with their parent, children count and group loaded as the caller may read
+   * them: a parent or group they may not view is left out and only the variants they may view are
+   * counted.
+   */
   @FunctionalInterface
   interface MetricHierarchy {
-    List<Metric> load(List<String> metricNames);
+    List<Metric> load(
+        List<String> metricNames, Authorizer authorizer, CatalogSecurityContext securityContext);
   }
 
   public SemanticSearchTool() {
@@ -178,7 +183,8 @@ public class SemanticSearchTool implements McpTool {
               response,
               size,
               from,
-              hit -> hitVisibility.isViewable(authorizer, securityContext, hit));
+              hit -> hitVisibility.isViewable(authorizer, securityContext, hit),
+              names -> metricHierarchy.load(names, authorizer, securityContext));
       personaScope.ifPresent(scope -> scope.annotate(result));
       return result;
     } catch (Exception e) {
@@ -280,7 +286,8 @@ public class SemanticSearchTool implements McpTool {
       VectorSearchResponse response,
       int requestedSize,
       int from,
-      Predicate<Map<String, Object>> isViewable) {
+      Predicate<Map<String, Object>> isViewable,
+      Function<List<String>, List<Metric>> hierarchyFor) {
     Map<String, Object> result = new HashMap<>();
     result.put("query", query);
     result.put("tookMillis", response.getTookMillis());
@@ -296,7 +303,7 @@ public class SemanticSearchTool implements McpTool {
     List<Map<String, Object>> ranked = collapseByParent(response.getHits());
     List<ViewableHit> viewable = viewableHits(ranked, isViewable);
     List<Map<String, Object>> cleanedResults = viewable.stream().map(ViewableHit::hit).toList();
-    attachMetricHierarchy(cleanedResults);
+    attachMetricHierarchy(cleanedResults, hierarchyFor);
 
     result.put("results", cleanedResults);
     result.put("returnedCount", cleanedResults.size());
@@ -321,21 +328,26 @@ public class SemanticSearchTool implements McpTool {
    * unrelated hits. It is read from the entity store, in the shape search_metadata returns: a chunk
    * is rewritten only when its embedded text changes, so a count kept there would go stale.
    */
-  private void attachMetricHierarchy(List<Map<String, Object>> hits) {
+  private static void attachMetricHierarchy(
+      List<Map<String, Object>> hits, Function<List<String>, List<Metric>> hierarchyFor) {
     List<Map<String, Object>> metricHits =
         hits.stream().filter(SemanticSearchTool::isMetricHit).toList();
     if (!metricHits.isEmpty()) {
       Map<String, Metric> byName =
-          metricHierarchy.load(metricHits.stream().map(SemanticSearchTool::fqnOf).toList()).stream()
+          hierarchyFor.apply(metricHits.stream().map(SemanticSearchTool::fqnOf).toList()).stream()
               .collect(Collectors.toMap(Metric::getFullyQualifiedName, Function.identity()));
       metricHits.forEach(hit -> putHierarchy(hit, byName.get(fqnOf(hit))));
     }
   }
 
-  private static List<Metric> loadMetricHierarchy(List<String> metricNames) {
+  private static List<Metric> loadMetricHierarchy(
+      List<String> metricNames, Authorizer authorizer, CatalogSecurityContext securityContext) {
     MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
-    return repository.getByNames(
-        null, metricNames, repository.getFields(METRIC_HIERARCHY_FIELDS), Include.NON_DELETED);
+    return MetricRelationVisibility.visibleTo(
+        repository.getByNames(
+            null, metricNames, repository.getFields(METRIC_HIERARCHY_FIELDS), Include.NON_DELETED),
+        authorizer,
+        securityContext);
   }
 
   private static boolean isMetricHit(Map<String, Object> hit) {

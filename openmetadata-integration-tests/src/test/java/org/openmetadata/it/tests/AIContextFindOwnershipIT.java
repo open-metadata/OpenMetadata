@@ -22,9 +22,6 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.it.tests.ChangeRequestITSupport.createBot;
-import static org.openmetadata.it.tests.ChangeRequestITSupport.createBotUser;
-import static org.openmetadata.it.tests.ChangeRequestITSupport.generateBotToken;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
@@ -43,11 +40,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
-import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
@@ -55,23 +50,14 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.teams.CreateRole;
-import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
-import org.openmetadata.schema.entity.policies.Policy;
-import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.entity.teams.Role;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkAssets;
-import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -107,47 +93,13 @@ class AIContextFindOwnershipIT extends McpTestBase {
   private Table ownedViaOtherTable;
   private Metric ownedMetric;
   private Metric otherMetric;
-  private String ownerBotToken;
-  private String noViewBotToken;
-  private String ownerUserToken;
-  private String plainUserToken;
-  private String deniedUserToken;
-  private String impersonatorToken;
-  private User ownerUser;
+  private OwnershipRuleCallers callers;
 
   @BeforeAll
   void setUp() throws Exception {
     initAuth();
-    Role ownerView =
-        role(
-            "find_owner_view",
-            rule(Rule.Effect.ALLOW, List.of("All"), MetadataOperation.VIEW_ALL, "isOwner()"));
-    Role tableView =
-        role(
-            "find_table_view",
-            rule(Rule.Effect.ALLOW, List.of(Entity.TABLE), MetadataOperation.VIEW_ALL, null));
-    Role unownedDenied =
-        role(
-            "find_unowned_denied",
-            rule(Rule.Effect.DENY, OWNED_TYPES, MetadataOperation.VIEW_ALL, "!isOwner()"));
-    Role metricsDenied =
-        role(
-            "find_metrics_denied",
-            rule(Rule.Effect.DENY, List.of(Entity.METRIC), MetadataOperation.VIEW_ALL, null));
-
-    User ownerBot = botWithOnly(ownerView, "fown");
-    ownerBotToken = bearerFor(ownerBot);
-    noViewBotToken = bearerFor(botWithOnly(tableView, "fnov"));
-    ownerUser = userWith(unownedDenied, "find_owner");
-    ownerUserToken = bearerFor(ownerUser);
-    deniedUserToken = bearerFor(userWith(metricsDenied, "find_denied"));
-    plainUserToken = bearerFor(UserTestFactory.createUser(namespace, "find_plain"));
-    User impersonator = createBotUser(namespace, "fimp");
-    namespace.trackRoot(Entity.USER, impersonator.getId());
-    createBot(namespace.prefix("find_imp_bot"), impersonator, true);
-    impersonatorToken = "Bearer " + generateBotToken(impersonator);
-
-    List<EntityReference> owners = List.of(reference(ownerBot), reference(ownerUser));
+    callers = OwnershipRuleCallers.create(namespace, OWNED_TYPES, List.of(Entity.METRIC));
+    List<EntityReference> owners = callers.owners();
     DatabaseSchema schema = schema();
     ownedTable = table(schema, "owned", owners);
     otherTable = table(schema, "other", List.of());
@@ -168,8 +120,8 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void anOwnerRuleCallerFindsOnlyTheMetricAndAssetsTheyOwn() throws Exception {
     withFixedVectorIndex(
         () -> {
-          assertOwnedOnly(restFind(ownerBotToken, null, 10));
-          assertOwnedOnly(mcpFind(ownerBotToken, null, 10));
+          assertOwnedOnly(restFind(callers.ownerBotToken(), null, 10));
+          assertOwnedOnly(mcpFind(callers.ownerBotToken(), null, 10));
         });
   }
 
@@ -177,8 +129,8 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void aCallerDeniedWhatTheyDoNotOwnFindsOnlyWhatTheyOwn() throws Exception {
     withFixedVectorIndex(
         () -> {
-          assertOwnedOnly(restFind(ownerUserToken, null, 10));
-          assertOwnedOnly(mcpFind(ownerUserToken, null, 10));
+          assertOwnedOnly(restFind(callers.ownerUserToken(), null, 10));
+          assertOwnedOnly(mcpFind(callers.ownerUserToken(), null, 10));
         });
   }
 
@@ -186,8 +138,8 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void aBotImpersonatingAnOwnerFindsOnlyWhatThatOwnerMayView() throws Exception {
     withFixedVectorIndex(
         () -> {
-          assertOwnedOnly(restFind(impersonatorToken, ownerUser.getName(), 10));
-          assertOwnedOnly(mcpFind(impersonatorToken, ownerUser.getName(), 10));
+          assertOwnedOnly(restFind(callers.impersonatorToken(), callers.ownerUserName(), 10));
+          assertOwnedOnly(mcpFind(callers.impersonatorToken(), callers.ownerUserName(), 10));
         });
   }
 
@@ -197,7 +149,7 @@ class AIContextFindOwnershipIT extends McpTestBase {
         () -> {
           assertEquals(
               Set.of(ownedMetric.getFullyQualifiedName()),
-              itemFqns(restFind(ownerBotToken, null, 1)));
+              itemFqns(restFind(callers.ownerBotToken(), null, 1)));
           assertEquals(
               Set.of(otherMetric.getFullyQualifiedName()), itemFqns(restFind(authToken, null, 1)));
         });
@@ -207,7 +159,7 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void aMetricsParentAndVariantsAnswerToTheCallersView() throws Exception {
     withFixedVectorIndex(
         () -> {
-          JsonNode asOwner = metricItem(mcpFind(ownerBotToken, null, 10), ownedMetric);
+          JsonNode asOwner = metricItem(mcpFind(callers.ownerBotToken(), null, 10), ownedMetric);
           assertTrue(asOwner.path("parent").isMissingNode(), asOwner::toString);
           assertEquals(0, asOwner.path("childrenCount").asInt(), asOwner::toString);
 
@@ -224,7 +176,7 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void anAdminAndAUserWithNoRoleStillFindEverything() throws Exception {
     withFixedVectorIndex(
         () -> {
-          for (String token : List.of(authToken, plainUserToken)) {
+          for (String token : List.of(authToken, callers.plainUserToken())) {
             assertEverything(restFind(token, null, 10));
             assertEverything(mcpFind(token, null, 10));
           }
@@ -235,20 +187,22 @@ class AIContextFindOwnershipIT extends McpTestBase {
   void aCallerWithNoViewOfKnowledgeIsStillRefused() throws Exception {
     withFixedVectorIndex(
         () -> {
-          for (String token : List.of(noViewBotToken, deniedUserToken)) {
+          for (String token : List.of(callers.noViewBotToken(), callers.deniedUserToken())) {
             assertEquals(FORBIDDEN, restFindResponse(token, null, 10).statusCode());
             assertMcpForbidden(mcpCall(token, null, 10));
           }
           assertEquals(
-              FORBIDDEN, attachedKnowledgeResponse(noViewBotToken, ownedTable).statusCode());
+              FORBIDDEN,
+              attachedKnowledgeResponse(callers.noViewBotToken(), ownedTable).statusCode());
         });
   }
 
   @Test
   void anOwnerRuleCallerReadsTheKnowledgeAttachedToTheAssetsTheyOwn() throws Exception {
     assertEquals(
-        Set.of(ownedMetric.getFullyQualifiedName()), attachedKnowledge(ownerBotToken, ownedTable));
-    assertEquals(Set.of(), attachedKnowledge(ownerBotToken, ownedViaOtherTable));
+        Set.of(ownedMetric.getFullyQualifiedName()),
+        attachedKnowledge(callers.ownerBotToken(), ownedTable));
+    assertEquals(Set.of(), attachedKnowledge(callers.ownerBotToken(), ownedViaOtherTable));
     assertEquals(
         Set.of(otherMetric.getFullyQualifiedName()),
         attachedKnowledge(authToken, ownedViaOtherTable));
@@ -416,77 +370,6 @@ class AIContextFindOwnershipIT extends McpTestBase {
         "Approved",
         "description",
         "Monthly revenue");
-  }
-
-  private Role role(String name, Rule rule) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Policy policy =
-        namespace.trackRoot(
-            Entity.POLICY,
-            admin
-                .policies()
-                .create(
-                    new CreatePolicy()
-                        .withName(namespace.prefix(name))
-                        .withDescription("find_context ownership test policy")
-                        .withRules(List.of(rule))));
-    return namespace.trackRoot(
-        Entity.ROLE,
-        admin
-            .roles()
-            .create(
-                new CreateRole()
-                    .withName(namespace.prefix(name + "_role"))
-                    .withDescription("find_context ownership test role")
-                    .withPolicies(List.of(policy.getFullyQualifiedName()))));
-  }
-
-  private static Rule rule(
-      Rule.Effect effect, List<String> resources, MetadataOperation operation, String condition) {
-    return new Rule()
-        .withName("rule")
-        .withEffect(effect)
-        .withResources(resources)
-        .withOperations(List.of(operation))
-        .withCondition(condition);
-  }
-
-  /** A bot is created with the default bot role, which views everything, so it is replaced. */
-  private User botWithOnly(Role role, String suffix) {
-    User bot = createBotUser(namespace, suffix);
-    namespace.trackRoot(Entity.USER, bot.getId());
-    SdkClients.adminClient()
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PATCH,
-            "/v1/users/" + bot.getId(),
-            "[{\"op\":\"replace\",\"path\":\"/roles\",\"value\":[{\"id\":\""
-                + role.getId()
-                + "\",\"type\":\"role\"}]}]",
-            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-    return bot;
-  }
-
-  private User userWith(Role role, String base) {
-    String name = namespace.shortPrefix(base);
-    return namespace.trackRoot(
-        Entity.USER,
-        SdkClients.adminClient()
-            .users()
-            .create(
-                new CreateUser()
-                    .withName(name)
-                    .withEmail(name + "@test.openmetadata.org")
-                    .withRoles(List.of(role.getId()))));
-  }
-
-  private static String bearerFor(User user) {
-    return "Bearer "
-        + JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[0], 3600);
-  }
-
-  private static EntityReference reference(User user) {
-    return new EntityReference().withId(user.getId()).withType(Entity.USER);
   }
 
   private DatabaseSchema schema() {

@@ -51,6 +51,7 @@ class SemanticSearchToolTest {
   private VectorIndexService vectorService;
   private final List<Metric> knownMetrics = new ArrayList<>();
   private final List<String> requestedMetricNames = new ArrayList<>();
+  private final List<Object> hierarchyCallers = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -58,8 +59,10 @@ class SemanticSearchToolTest {
         new SemanticSearchTool(
             ignored -> Optional.empty(),
             ALL_VIEWABLE,
-            names -> {
+            (names, caller, callerContext) -> {
               requestedMetricNames.addAll(names);
+              hierarchyCallers.add(caller);
+              hierarchyCallers.add(callerContext);
               return knownMetrics;
             });
     authorizer = mock(Authorizer.class);
@@ -483,6 +486,10 @@ class SemanticSearchToolTest {
     assertEquals("Finance", byName.get("RevenueEU").get("metricGroup"));
     assertFalse(byName.get("db.schema.revenue").containsKey("childrenCount"));
     assertEquals(List.of("Revenue", "RevenueEU"), requestedMetricNames);
+    assertEquals(
+        List.of(authorizer, securityContext),
+        hierarchyCallers,
+        "the hierarchy is read as the caller may read it");
   }
 
   @Test
