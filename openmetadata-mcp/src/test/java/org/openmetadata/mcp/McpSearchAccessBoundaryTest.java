@@ -34,6 +34,12 @@ class McpSearchAccessBoundaryTest {
     Path classesDir = Path.of("target/classes");
     JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
 
+    Map<String, Integer> restrictedDecisionAccesses =
+        SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(classes);
+    assertTrue(
+        restrictedDecisionAccesses.isEmpty(),
+        "MCP has no allowlisted Search decision accesses: " + restrictedDecisionAccesses);
+
     Map<String, Integer> rawDeps =
         SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
     assertTrue(

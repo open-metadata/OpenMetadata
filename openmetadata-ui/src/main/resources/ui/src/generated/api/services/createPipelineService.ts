@@ -126,6 +126,10 @@ export interface PipelineConnection {
  * SAP BW/4HANA Pipeline Connection Config for Process Chain extraction.
  *
  * Tableau Pipeline Connection Config
+ *
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
  */
 export interface AirflowConnectionObject {
     /**
@@ -157,6 +161,10 @@ export interface AirflowConnectionObject {
      * Host and port of the SAP HANA instance underlying BW/4HANA, e.g. hana-host:30015.
      *
      * Tableau Server URL.
+     *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
      */
     hostPort?: string;
     /**
@@ -513,6 +521,15 @@ export interface AirflowConnectionObject {
      * Tableau Site Name.
      */
     siteName?: string;
+    /**
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     */
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     [property: string]: any;
 }
 
@@ -1441,6 +1458,9 @@ export interface AuthConfigurationType {
  * Regex to only include/exclude Process Chains that match the pattern.
  *
  * Regex exclude or include pipelines that match the pattern.
+ *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
  */
 export interface FilterPattern {
     /**
@@ -1623,40 +1643,6 @@ export enum SnowplowDeployment {
 }
 
 /**
- * We support username/password or client certificate authentication
- *
- * Configuration for connecting to Nifi Basic Auth.
- *
- * Configuration for connecting to Nifi Client Certificate Auth.
- */
-export interface NifiCredentialsConfiguration {
-    /**
-     * Nifi password to authenticate to the API.
-     */
-    password?: string;
-    /**
-     * Nifi user to authenticate to the API.
-     */
-    username?: string;
-    /**
-     * Boolean marking if we need to verify the SSL certs for Nifi. False by default.
-     */
-    verifySSL?: boolean;
-    /**
-     * Path to the root CA certificate
-     */
-    certificateAuthorityPath?: string;
-    /**
-     * Path to the client certificate
-     */
-    clientCertificatePath?: string;
-    /**
-     * Path to the client key
-     */
-    clientkeyPath?: string;
-}
-
-/**
  * S3 Connection.
  *
  * ADLS Connection.
@@ -1706,6 +1692,40 @@ export enum S3ConnectionType {
 }
 
 /**
+ * We support username/password or client certificate authentication
+ *
+ * Configuration for connecting to Nifi Basic Auth.
+ *
+ * Configuration for connecting to Nifi Client Certificate Auth.
+ */
+export interface NifiCredentialsConfiguration {
+    /**
+     * Nifi password to authenticate to the API.
+     */
+    password?: string;
+    /**
+     * Nifi user to authenticate to the API.
+     */
+    username?: string;
+    /**
+     * Boolean marking if we need to verify the SSL certs for Nifi. False by default.
+     */
+    verifySSL?: boolean;
+    /**
+     * Path to the root CA certificate
+     */
+    certificateAuthorityPath?: string;
+    /**
+     * Path to the client certificate
+     */
+    clientCertificatePath?: string;
+    /**
+     * Path to the client key
+     */
+    clientkeyPath?: string;
+}
+
+/**
  * Service Type
  *
  * Service type.
@@ -1731,6 +1751,7 @@ export enum PipelineServiceType {
     GluePipeline = "GluePipeline",
     KafkaConnect = "KafkaConnect",
     KinesisFirehose = "KinesisFirehose",
+    Lobster = "Lobster",
     Matillion = "Matillion",
     MicrosoftFabricPipeline = "MicrosoftFabricPipeline",
     Mulesoft = "Mulesoft",
