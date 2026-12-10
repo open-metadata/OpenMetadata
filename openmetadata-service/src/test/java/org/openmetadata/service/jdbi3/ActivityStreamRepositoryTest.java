@@ -314,6 +314,11 @@ class ActivityStreamRepositoryTest {
   }
 
   @Test
+  void userActivityFirstFullPageWithinOneMillisecondMovesPastIt() {
+    assertEquals("100", userActivityNextEndTs(null, 2, 100L, 100L));
+  }
+
+  @Test
   void userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor() {
     long startTs = daysAgo(60);
 

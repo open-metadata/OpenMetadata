@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LongSummaryStatistics;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -125,7 +126,7 @@ public class ActivityStreamRepository {
     List<EntityReference> sources = activitySourcesOf(entityType, entityId);
     return page.limit() == 0
         ? new ResultList<>(List.of(), null, null, countAcross(sources, domainIds, range))
-        : pageResult(listAcross(sources, domainIds, range, page.limit()), range, page.limit());
+        : pageResult(listAcross(sources, domainIds, range, page.limit()), page.limit());
   }
 
   private int countAcross(List<EntityReference> sources, List<UUID> domainIds, TimeRange range) {
@@ -239,7 +240,6 @@ public class ActivityStreamRepository {
     return pageResult(
         listByActor(
             userId, getEffectiveDomainsByFqn(securityContext, page.domain()), range, page.limit()),
-        range,
         page.limit());
   }
 
@@ -828,18 +828,17 @@ public class ActivityStreamRepository {
   }
 
   /** A page whose {@code paging.after} is the next older page's {@code endTs}, none on the last. */
-  private ResultList<ActivityEvent> pageResult(
-      List<ActivityEvent> events, TimeRange range, int limit) {
+  private ResultList<ActivityEvent> pageResult(List<ActivityEvent> events, int limit) {
     ResultList<ActivityEvent> page = result(events);
-    page.getPaging()
-        .setAfter(events.size() < limit ? null : String.valueOf(nextEndTs(events, range.before())));
+    page.getPaging().setAfter(events.size() < limit ? null : String.valueOf(nextEndTs(events)));
     return page;
   }
 
-  /** Repeats the oldest millisecond, unless a full page shares it: then it moves past it. */
-  private static long nextEndTs(List<ActivityEvent> events, long endTs) {
-    long oldest = events.stream().mapToLong(ActivityEvent::getTimestamp).min().orElseThrow();
-    return oldest + 1 < endTs ? oldest + 1 : oldest;
+  /** Repeats the oldest millisecond, unless the whole page shares it: then it moves past it. */
+  private static long nextEndTs(List<ActivityEvent> events) {
+    LongSummaryStatistics times =
+        events.stream().mapToLong(ActivityEvent::getTimestamp).summaryStatistics();
+    return times.getMin() == times.getMax() ? times.getMin() : times.getMin() + 1;
   }
 
   private List<String> teamIds(User user) {
