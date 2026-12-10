@@ -4439,6 +4439,14 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     long now = System.currentTimeMillis();
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await("downstream upstreamLineage carries the pipeline")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .until(
+              () ->
+                  getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                      .contains(pipeline.getFullyQualifiedName()));
       for (StatusType status : List.of(StatusType.Successful, StatusType.Failed)) {
         client
             .pipelines()
