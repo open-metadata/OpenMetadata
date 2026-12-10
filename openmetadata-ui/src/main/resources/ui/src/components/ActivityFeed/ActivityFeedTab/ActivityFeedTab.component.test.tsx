@@ -18,6 +18,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { Settings } from 'luxon';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
 import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
@@ -42,6 +43,7 @@ const mockListConversations = jest.fn();
 const mockUseRequiredParams = jest.fn();
 const mockUseFeedActivity = jest.fn();
 const mockActivityLoadMore = jest.fn();
+const mockConversationLoadMore = jest.fn();
 const mockSetActiveThread = jest.fn();
 const mockSetActiveTask = jest.fn();
 const mockSetActiveActivity = jest.fn();
@@ -57,6 +59,8 @@ let mockTaskListState: {
 let mockConversationsLoading = false;
 let mockTasks: { id: string }[] = [];
 let mockActivityHasMore = false;
+let mockConversations: { id: string; updatedAt: number }[] = [];
+let mockConversationsHasMore = false;
 let mockIsAiMode = false;
 let mockLocation: { pathname: string; key: string; state: unknown } = {
   pathname: '/',
@@ -167,9 +171,14 @@ jest.mock('../ActivityFeedProvider/useFeedLists', () => ({
   useFeedConversations: (params: unknown, options: { enabled?: boolean }) => {
     mockUseFeedConversations(params, options);
 
-    return buildFeedList([], {
-      isLoading: Boolean(options.enabled) && mockConversationsLoading,
-    });
+    return buildFeedList(
+      options.enabled ? mockConversations : [],
+      {
+        isLoading: Boolean(options.enabled) && mockConversationsLoading,
+        hasMore: Boolean(options.enabled) && mockConversationsHasMore,
+      },
+      mockConversationLoadMore
+    );
   },
 }));
 
@@ -281,9 +290,21 @@ const renderUserComponent = (subTab = ActivityFeedTabs.TASKS) => {
 };
 
 describe('ActivityFeedTab', () => {
+  const realNow = Settings.now;
+
+  beforeAll(() => {
+    Settings.now = () => new Date(2026, 5, 15, 12).getTime();
+  });
+
+  afterAll(() => {
+    Settings.now = realNow;
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockActivityEvents = [];
+    mockConversations = [];
+    mockConversationsHasMore = false;
     mockConversationCount = 0;
     mockActivityCount = 0;
     mockTaskListState = {};
@@ -859,6 +880,19 @@ describe('ActivityFeedTab', () => {
         'data-activity-count',
         '1'
       );
+    });
+
+    it('reads more of only the list that cuts the merged feed on All', async () => {
+      mockActivityEvents = [{ id: 'a1', timestamp: 5 }];
+      mockActivityHasMore = true;
+      mockConversations = [{ id: 'c1', updatedAt: 50 }];
+      mockConversationsHasMore = true;
+      renderAt('/', ActivityFeedTabs.ALL);
+
+      fireEvent.click(await screen.findByTestId('load-more'));
+
+      expect(mockConversationLoadMore).toHaveBeenCalledTimes(1);
+      expect(mockActivityLoadMore).not.toHaveBeenCalled();
     });
   });
 });

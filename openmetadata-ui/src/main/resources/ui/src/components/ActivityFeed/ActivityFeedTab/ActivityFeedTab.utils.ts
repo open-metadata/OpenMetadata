@@ -12,7 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import { max, minBy } from 'lodash';
+import { isEmpty, max, minBy } from 'lodash';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 
@@ -45,29 +45,40 @@ const oldestIfMore = <T>(
   return hasMore && oldest ? getTimestamp(oldest) : undefined;
 };
 
+// A list with more extends the merged list when it sets the cut or has no rows yet.
+const isExtending = <T>(
+  { items, hasMore }: PagedFeedList<T>,
+  edge: number | undefined,
+  cutAt: number | undefined
+) => hasMore && (isEmpty(items) || edge === cutAt);
+
 /**
  * The activity events and conversations the All list shows together. Each is
  * read a page at a time, so below the oldest item of a list that has more, that
  * list may still hold items: the merged list stops at the newest such point, and
- * "Load more" extends it.
+ * "Load more" extends only the lists that set it.
  */
 export const cutMergedFeed = (
   activity: PagedFeedList<ActivityEvent>,
   conversations: PagedFeedList<Conversation>
 ) => {
-  const cutAt = max([
-    oldestIfMore(activity, getActivityTimestamp),
-    oldestIfMore(conversations, getConversationTimestamp),
-  ]);
+  const activityEdge = oldestIfMore(activity, getActivityTimestamp);
+  const conversationEdge = oldestIfMore(
+    conversations,
+    getConversationTimestamp
+  );
+  const cutAt = max([activityEdge, conversationEdge]);
+  const isShown = (timestamp: number) =>
+    cutAt === undefined || timestamp >= cutAt;
 
-  return cutAt === undefined
-    ? { activity: activity.items, conversations: conversations.items }
-    : {
-        activity: activity.items.filter(
-          (event) => getActivityTimestamp(event) >= cutAt
-        ),
-        conversations: conversations.items.filter(
-          (feed) => getConversationTimestamp(feed) >= cutAt
-        ),
-      };
+  return {
+    activity: activity.items.filter((event) =>
+      isShown(getActivityTimestamp(event))
+    ),
+    conversations: conversations.items.filter((feed) =>
+      isShown(getConversationTimestamp(feed))
+    ),
+    extendsActivity: isExtending(activity, activityEdge, cutAt),
+    extendsConversations: isExtending(conversations, conversationEdge, cutAt),
+  };
 };
