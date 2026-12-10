@@ -15,6 +15,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.FolderResource;
+import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -108,6 +109,21 @@ public class FolderRepository extends EntityRepository<Folder> {
             FOLDER_ENTITY,
             Relationship.CONTAINS.ordinal(),
             ContextFileRepository.CONTEXT_FILE_ENTITY);
+  }
+
+  /**
+   * A folder's domain reaches its files' search entries, as it does their reads; its owners do not
+   * (ADR:2026-12-08-documents-inherit-their-folders-domain).
+   */
+  @Override
+  public List<PropagationDescriptor> getSearchPropagationDescriptors() {
+    return super.getSearchPropagationDescriptors().stream()
+        .map(
+            descriptor ->
+                Entity.FIELD_OWNERS.equals(descriptor.fieldName())
+                    ? descriptor.skipping(ContextFileRepository.CONTEXT_FILE_ENTITY)
+                    : descriptor)
+        .toList();
   }
 
   /** A top-level folder's FQN is its bare name, dots included. */
