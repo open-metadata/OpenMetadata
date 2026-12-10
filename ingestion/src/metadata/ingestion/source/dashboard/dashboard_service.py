@@ -20,6 +20,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.domain.tags import TagDefinition, TagRegistry
 from metadata.generated.schema.api.data.createChart import CreateChartRequest
 from metadata.generated.schema.api.data.createDashboard import CreateDashboardRequest
@@ -752,6 +753,10 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def test_connection(self) -> None:
         if self._connection is not None:
+            # The startup test probes what this pipeline ingests, not the connection's own filters.
+            pipeline = getattr(self, "source_config", None)
+            if pipeline is not None:
+                self._connection.scope_to(ProbeScope.of_pipeline(pipeline, self.config.serviceName))
             run_test_connection(self.metadata, self._connection)
         else:
             test_connection_common(self.metadata, self.connection_obj, self.service_connection)
