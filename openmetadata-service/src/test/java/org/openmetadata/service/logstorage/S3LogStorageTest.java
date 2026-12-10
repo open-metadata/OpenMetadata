@@ -39,6 +39,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -58,10 +59,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
 import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.service.logstorage.S3LogStorage.LogWindow;
+import org.openmetadata.service.logstorage.S3LogStorage.StaleLogPositionException;
 import org.openmetadata.service.logstorage.S3LogStorage.WindowDirection;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
@@ -126,6 +129,10 @@ public class S3LogStorageTest {
             .withStorageClass(LogStorageConfiguration.StorageClass.STANDARD_IA)
             .withExpirationDays(30);
 
+    s3LogStorage = createStorage();
+  }
+
+  private S3LogStorage createStorage() throws IOException {
     try (MockedStatic<S3Client> s3ClientMock = mockStatic(S3Client.class);
         MockedStatic<S3AsyncClient> s3AsyncClientMock = mockStatic(S3AsyncClient.class)) {
 
@@ -145,14 +152,15 @@ public class S3LogStorageTest {
       when(mockAsyncBuilder.credentialsProvider(any())).thenReturn(mockAsyncBuilder);
       when(mockAsyncBuilder.build()).thenReturn(mockS3AsyncClient);
 
-      s3LogStorage = new S3LogStorage();
+      S3LogStorage storage = new S3LogStorage();
       Map<String, Object> config = new HashMap<>();
       config.put("config", testConfig);
 
       when(mockS3Client.headBucket(any(HeadBucketRequest.class)))
           .thenReturn(HeadBucketResponse.builder().build());
 
-      s3LogStorage.initialize(config);
+      storage.initialize(config);
+      return storage;
     }
   }
 
@@ -509,7 +517,8 @@ public class S3LogStorageTest {
   }
 
   @Test
-  void resumesFromTheSameByteCursorAfterPendingLogsFlushToS3() throws Exception {
+  void resumesAcrossReplicasAsEachReplicaFlushesItsPendingLogs() throws Exception {
+    S3LogStorage otherServer = createStorage();
     AtomicReference<byte[]> stored =
         new AtomicReference<>("flushed\n".getBytes(StandardCharsets.UTF_8));
     mockWindowObject("/partial.txt", stored);
@@ -527,20 +536,25 @@ public class S3LogStorageTest {
 
     LogWindow tail =
         s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.TAIL, null, 2);
-    assertEquals("flushed\n保留中\n", tail.logs());
+    assertEquals("flushed\n", tail.logs());
+    assertEquals(
+        "",
+        otherServer
+            .getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, tail.end(), 1)
+            .logs());
 
     var flush = S3LogStorage.class.getDeclaredMethod("writePartialLogsForStream", String.class);
     flush.setAccessible(true);
-    flush.invoke(s3LogStorage, testPipelineFQN + "/" + testRunId);
-    assertEquals(tail.logs(), new String(stored.get(), StandardCharsets.UTF_8));
-    s3LogStorage.appendLogs(testPipelineFQN, testRunId, "\nnew after the flush\n");
+    otherServer.appendLogs(testPipelineFQN, testRunId, "\nfrom the other server\n");
+    flush.invoke(otherServer, testPipelineFQN + "/" + testRunId);
 
     LogWindow next =
         s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, tail.end(), 1);
     assertEquals("\n", next.logs());
+    flush.invoke(s3LogStorage, testPipelineFQN + "/" + testRunId);
     LogWindow last =
-        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, next.end(), 5);
-    assertEquals("new after the flush\n", last.logs());
+        otherServer.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, next.end(), 5);
+    assertEquals("from the other server\n保留中\n", last.logs());
     assertEquals(last.totalBytes(), last.end().offset());
   }
 
@@ -573,6 +587,48 @@ public class S3LogStorageTest {
                   GetObjectResponse.builder().contentLength((long) bytes.length).build(),
                   new ByteArrayInputStream(bytes));
             });
+  }
+
+  @Test
+  void rejectsACursorFromAPreviousReopeningOfTheSameChunk() throws IOException {
+    Instant modified = Instant.parse("2026-03-19T12:00:00Z");
+    HeadObjectResponse archive =
+        HeadObjectResponse.builder().lastModified(modified.minusSeconds(1)).build();
+    HeadObjectResponse partial =
+        HeadObjectResponse.builder()
+            .lastModified(modified)
+            .contentLength(4L)
+            .metadata(Map.of("log-generation", "first"))
+            .build();
+    HeadObjectResponse replacement =
+        partial.toBuilder().metadata(Map.of("log-generation", "second")).build();
+    when(mockS3Client.headObject(any(HeadObjectRequest.class)))
+        .thenReturn(partial, archive, replacement, archive);
+    when(mockS3Client.getObject(any(GetObjectRequest.class)))
+        .thenReturn(createResponseInputStream("one\n"));
+
+    LogWindow tail =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.TAIL, null, 1);
+    assertEquals("one\n", tail.logs());
+    assertThrows(
+        StaleLogPositionException.class,
+        () ->
+            s3LogStorage.getLogWindow(
+                testPipelineFQN, testRunId, WindowDirection.AFTER, tail.end(), 1));
+  }
+
+  @Test
+  void reportsSdkClientFailuresAsLogReadFailures() {
+    when(mockS3Client.headObject(any(HeadObjectRequest.class)))
+        .thenThrow(SdkClientException.create("S3 timed out"));
+
+    IOException error =
+        assertThrows(
+            IOException.class,
+            () ->
+                s3LogStorage.getLogWindow(
+                    testPipelineFQN, testRunId, WindowDirection.TAIL, null, 1));
+    assertInstanceOf(SdkClientException.class, error.getCause());
   }
 
   @Test

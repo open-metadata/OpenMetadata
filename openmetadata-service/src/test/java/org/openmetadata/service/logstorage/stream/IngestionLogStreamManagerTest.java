@@ -27,6 +27,8 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEvent
 import org.openmetadata.service.logstorage.stream.IngestionLogStreamManager.LogStreamRequest;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.LogStreamRun;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.RunState;
+import org.openmetadata.service.logstorage.stream.IngestionLogTailer.WindowStart;
+import org.openmetadata.service.logstorage.stream.LogTailSource.LogChunk;
 
 /**
  * Whether viewers of the same run really do share one reader, and what happens once the server's
@@ -94,6 +96,28 @@ class IngestionLogStreamManagerTest {
 
     LogStreamEvent event = refused.events().get(refused.events().size() - 1);
     assertEquals(LogStreamEventType.ERROR, event.getEventType());
+    assertTrue(refused.isClosed());
+  }
+
+  @Test
+  void aWindowViewerPastTheConnectionCapReceivesOnlyAnError() {
+    LogStreamRun run =
+        new LogStreamRun("runner", () -> new LogChunk("", "9", 9, 9), () -> RunState.RUNNING, "9");
+    LogStreamEvent snapshot =
+        new LogStreamEvent()
+            .withRunId(run.runId())
+            .withEventType(LogStreamEventType.LOGS)
+            .withLogs("snapshot\n")
+            .withAfter(run.startCursor());
+    LogStreamRequest request = new LogStreamRequest("runner", run, new WindowStart(9, snapshot));
+    manager.stream(request, new RecordingSseEventSink(), sse);
+    manager.stream(request, new RecordingSseEventSink(), sse);
+    RecordingSseEventSink refused = new RecordingSseEventSink();
+
+    manager.stream(request, refused, sse);
+
+    assertEquals(1, refused.events().size());
+    assertEquals(LogStreamEventType.ERROR, refused.events().getFirst().getEventType());
     assertTrue(refused.isClosed());
   }
 

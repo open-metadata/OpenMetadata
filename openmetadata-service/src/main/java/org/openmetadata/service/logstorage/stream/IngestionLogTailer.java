@@ -64,11 +64,21 @@ public final class IngestionLogTailer {
 
   public IngestionLogTailer(
       LogStreamRun run, LogStreamSettings settings, LongSupplier nanoTime, Runnable onTerminate) {
+    this(run, settings, nanoTime, onTerminate, -1);
+  }
+
+  IngestionLogTailer(
+      LogStreamRun run,
+      LogStreamSettings settings,
+      LongSupplier nanoTime,
+      Runnable onTerminate,
+      long startOffset) {
     this.run = run;
     this.settings = settings;
     this.nanoTime = nanoTime;
     this.onTerminate = onTerminate;
     this.cursor = run.startCursor();
+    this.offset = startOffset;
     this.startedAt = nanoTime.getAsLong();
     this.lastContentAt = startedAt;
     this.lastProbeAt = startedAt;
@@ -93,9 +103,6 @@ public final class IngestionLogTailer {
     if (window == null) {
       replayTo(subscriber, fromCursor);
     } else {
-      if (viewers.isEmpty()) {
-        offset = window.offset();
-      }
       if (window.snapshot() != null) {
         subscriber.send(window.snapshot());
       }

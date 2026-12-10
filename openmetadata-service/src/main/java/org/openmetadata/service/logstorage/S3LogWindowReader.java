@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.Objects;
+import java.util.UUID;
 import org.openmetadata.service.logstorage.S3LogStorage.LogPosition;
 import org.openmetadata.service.logstorage.S3LogStorage.LogWindow;
 import org.openmetadata.service.logstorage.S3LogStorage.WindowDirection;
@@ -33,7 +35,7 @@ final class S3LogWindowReader {
   static LogWindow read(
       Bytes bytes,
       long size,
-      boolean reopened,
+      UUID generation,
       WindowDirection direction,
       LogPosition position,
       int limit)
@@ -41,7 +43,7 @@ final class S3LogWindowReader {
     long offset = size;
     if (direction != WindowDirection.TAIL) {
       offset = position.offset();
-      if (position.reopened() != reopened || offset > size) {
+      if (!Objects.equals(position.generation(), generation) || offset > size) {
         throw new S3LogStorage.StaleLogPositionException();
       }
       if (offset > 0 && offset < size && bytes.read(offset - 1, offset)[0] != '\n') {
@@ -50,12 +52,12 @@ final class S3LogWindowReader {
     }
 
     return direction == WindowDirection.AFTER
-        ? forward(bytes, offset, size, reopened, limit)
-        : backward(bytes, offset, size, reopened, limit);
+        ? forward(bytes, offset, size, generation, limit)
+        : backward(bytes, offset, size, generation, limit);
   }
 
   private static LogWindow backward(
-      Bytes bytes, long end, long size, boolean reopened, int remaining) throws IOException {
+      Bytes bytes, long end, long size, UUID generation, int remaining) throws IOException {
     Deque<byte[]> parts = new ArrayDeque<>();
     long start = end;
     while (start > 0 && remaining > 0) {
@@ -75,11 +77,11 @@ final class S3LogWindowReader {
 
     ByteArrayOutputStream content = new ByteArrayOutputStream();
     parts.forEach(content::writeBytes);
-    return window(content, start, end, size, reopened);
+    return window(content, start, end, size, generation);
   }
 
   private static LogWindow forward(
-      Bytes bytes, long start, long size, boolean reopened, int remaining) throws IOException {
+      Bytes bytes, long start, long size, UUID generation, int remaining) throws IOException {
     ByteArrayOutputStream content = new ByteArrayOutputStream();
     long end = start;
     while (end < size && remaining > 0) {
@@ -93,15 +95,15 @@ final class S3LogWindowReader {
       content.write(block, 0, length);
       end += length;
     }
-    return window(content, start, end, size, reopened);
+    return window(content, start, end, size, generation);
   }
 
   private static LogWindow window(
-      ByteArrayOutputStream content, long start, long end, long size, boolean reopened) {
+      ByteArrayOutputStream content, long start, long end, long size, UUID generation) {
     return new LogWindow(
         content.toString(StandardCharsets.UTF_8),
-        new LogPosition(start, reopened),
-        new LogPosition(end, reopened),
+        new LogPosition(start, generation),
+        new LogPosition(end, generation),
         size);
   }
 

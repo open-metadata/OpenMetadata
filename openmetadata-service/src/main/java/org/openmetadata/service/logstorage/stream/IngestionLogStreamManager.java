@@ -15,6 +15,7 @@ package org.openmetadata.service.logstorage.stream;
 import jakarta.ws.rs.sse.Sse;
 import jakarta.ws.rs.sse.SseEventSink;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -100,12 +101,32 @@ public final class IngestionLogStreamManager {
   public void stream(LogStreamRequest request, SseEventSink sink, Sse sse) {
     final LogStreamSubscriber subscriber =
         new LogStreamSubscriber(sink, sse, settings.maxPendingBytesPerClient());
-    final TailedRun tailed = acquire(request, subscriber);
-    if (tailed == null) {
-      reject(subscriber, request.run().runId(), TOO_MANY_RUNS);
-    } else if (!connections.register(sink, sse, () -> tailed.tailer().detach(subscriber))) {
-      tailed.tailer().detach(subscriber);
+    final CompletableFuture<TailedRun> attachment = new CompletableFuture<>();
+    if (!connections.register(
+        sink,
+        sse,
+        () ->
+            attachment.thenAccept(
+                tailed -> {
+                  if (tailed != null) {
+                    tailed.tailer().detach(subscriber);
+                  }
+                }))) {
       reject(subscriber, request.run().runId(), TOO_MANY_VIEWERS);
+      return;
+    }
+
+    TailedRun tailed = null;
+    try {
+      tailed = acquire(request, subscriber);
+      if (tailed == null) {
+        reject(subscriber, request.run().runId(), TOO_MANY_RUNS);
+      }
+    } finally {
+      attachment.complete(tailed);
+      if (tailed == null) {
+        connections.close(sink);
+      }
     }
   }
 
@@ -157,7 +178,11 @@ public final class IngestionLogStreamManager {
       final TailedRun tailed = new TailedRun();
       tailed.bind(
           new IngestionLogTailer(
-              request.run(), settings, System::nanoTime, () -> release(key, tailed)));
+              request.run(),
+              settings,
+              System::nanoTime,
+              () -> release(key, tailed),
+              request.window() == null ? -1 : request.window().offset()));
       built = tailed;
       LOG.debug("Started log tailer for {}", key);
     } else {

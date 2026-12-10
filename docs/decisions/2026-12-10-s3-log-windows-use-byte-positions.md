@@ -11,10 +11,10 @@ The forward log API starts at the beginning of a log and reports S3 object size 
 
 ## Decision
 
-S3 log windows use exclusive byte positions and return complete lines in file order. A window that reads backward scans S3 ranges from the requested end. Pending local UTF-8 bytes use the same positions before and after a flush. A partial log that reopens after its archive has closed has a separate sequence of positions.
+S3 log windows use exclusive byte positions and return complete lines in file order. A window that reads backward scans S3 ranges from the requested end. Windows include only persisted bytes so a cursor can resume on another server. A partial log that reopens after its archive has closed has a separate sequence of positions.
 
-A Server-Sent Events viewer can start with a window that ends at a byte position. The tailer sends that window first and filters shared live pages to bytes beyond the viewer's position. The first event can carry `before` for older history. Events carry `after` for resuming at the end of their content.
+A Server-Sent Events viewer can start with a window that ends at a byte position. The tailer sends that window first and filters shared live pages to bytes beyond the viewer's position. The window can carry `before` for older history. The window and each subsequent log page carry `after` for resuming at the end of their content.
 
 ## Consequences
 
-Consumers can open at the newest lines and page backward without a line count. Each consumer scopes opaque cursors to its log and defines how to restart when the cursor expires. The existing forward log API keeps its line cursor and response shape.
+Consumers can open at the newest persisted lines and page backward without a line count. A window reads newly written lines after their next S3 flush. Each consumer scopes opaque cursors to its log and defines how to restart when the cursor expires. The existing forward log API keeps its line cursor and response shape.

@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,6 +57,7 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3AsyncClientBuilder;
@@ -118,6 +120,7 @@ public class S3LogStorage implements LogStorageInterface {
   private static final int DEFAULT_EXPIRATION_DAYS = 30;
   private static final long MIN_MPU_PART_BYTES = 5L * 1024 * 1024;
   private static final int LOCK_STRIPE_COUNT = 256;
+  private static final String LOG_GENERATION = "log-generation";
   private static final Duration S3_API_CALL_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration S3_API_CALL_ATTEMPT_TIMEOUT = Duration.ofSeconds(10);
 
@@ -656,8 +659,8 @@ public class S3LogStorage implements LogStorageInterface {
     AFTER
   }
 
-  /** Byte position in a chunk's original log or in a partial log that reopened after close. */
-  public record LogPosition(long offset, boolean reopened) {
+  /** Byte position. A non-null generation identifies a partial log reopened after close. */
+  public record LogPosition(long offset, UUID generation) {
     public LogPosition {
       if (offset < 0) {
         throw new IllegalArgumentException("Log offsets must be non-negative");
@@ -674,8 +677,8 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   /**
-   * Read a window of complete lines without walking the earlier history. Offsets include the
-   * pending UTF-8 bytes exactly as they will be written by the next partial flush.
+   * Read a window of persisted lines without walking the earlier history. Only S3 bytes have
+   * positions that a caller can reuse when its next request lands on a different server.
    */
   public LogWindow getLogWindow(
       String pipelineFQN, UUID runId, WindowDirection direction, LogPosition position, int limit)
@@ -693,7 +696,7 @@ public class S3LogStorage implements LogStorageInterface {
               S3LogWindowReader.read(
                   (start, end) -> readLogRange(snapshot, start, end),
                   snapshot.size(),
-                  snapshot.reopened(),
+                  snapshot.generation(),
                   direction,
                   position,
                   limit);
@@ -707,7 +710,7 @@ public class S3LogStorage implements LogStorageInterface {
           }
         }
       }
-    } catch (S3Exception e) {
+    } catch (SdkException e) {
       if (metrics != null) {
         metrics.recordS3Error();
       }
@@ -720,34 +723,31 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private LogSnapshot snapshotLogs(String pipelineFQN, UUID runId) {
-    String streamKey = pipelineFQN + "/" + runId;
     String partialKey = buildPartialS3Key(pipelineFQN, runId);
     String archiveKey = buildS3Key(pipelineFQN, runId);
-    Lock lock = acquireStreamLock(streamKey);
-    try {
-      HeadObjectResponse partial = headLogObject(partialKey);
-      HeadObjectResponse archive = headLogObject(archiveKey);
-      List<String> pending = pendingFlush.get(streamKey);
-      byte[] unflushed =
-          pending == null || pending.isEmpty()
-              ? new byte[0]
-              : (String.join("\n", pending) + "\n").getBytes(StandardCharsets.UTF_8);
-      // A partial created after finalization contains a different sequence of bytes. The two
-      // objects can also briefly coexist during normal finalization, when the archive is newer.
-      boolean reopened =
-          archive != null
-              && (partial == null
-                  ? unflushed.length > 0
-                  : partial.lastModified().isAfter(archive.lastModified()));
-      boolean usePartial = archive == null || reopened;
-      return new LogSnapshot(
-          usePartial ? partialKey : archiveKey,
-          usePartial ? partial : archive,
-          unflushed,
-          reopened);
-    } finally {
-      releaseStreamLock(streamKey, lock);
-    }
+    HeadObjectResponse partial = headLogObject(partialKey);
+    HeadObjectResponse archive = headLogObject(archiveKey);
+    // A partial created after finalization contains a different sequence of bytes. The two
+    // objects can also briefly coexist during normal finalization, when the archive is newer.
+    boolean reopened = partial != null && archive != null && isReopened(partial, archive);
+    boolean usePartial = archive == null || reopened;
+    UUID generation = reopened ? reopenedGeneration(partial) : null;
+    return new LogSnapshot(
+        usePartial ? partialKey : archiveKey, usePartial ? partial : archive, generation);
+  }
+
+  private static boolean isReopened(HeadObjectResponse partial, HeadObjectResponse archive) {
+    int age = partial.lastModified().compareTo(archive.lastModified());
+    return age > 0
+        || (age == 0
+            && !Objects.equals(
+                partial.metadata().get(LOG_GENERATION), archive.metadata().get(LOG_GENERATION)));
+  }
+
+  private static UUID reopenedGeneration(HeadObjectResponse partial) {
+    // Older writers did not include a generation. Their reopened snapshots expire on replacement.
+    String generation = partial.metadata().getOrDefault(LOG_GENERATION, partial.eTag());
+    return UUID.nameUUIDFromBytes(generation.getBytes(StandardCharsets.UTF_8));
   }
 
   private HeadObjectResponse headLogObject(String key) {
@@ -762,38 +762,26 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private byte[] readLogRange(LogSnapshot snapshot, long start, long end) throws IOException {
-    long storedBytes = snapshot.storedBytes();
-    byte[] result = new byte[Math.toIntExact(end - start)];
-    int stored = (int) Math.max(0, Math.min(storedBytes, end) - start);
-    if (stored > 0) {
-      GetObjectRequest request =
-          GetObjectRequest.builder()
-              .bucket(bucketName)
-              .key(snapshot.key())
-              .ifMatch(snapshot.object().eTag())
-              .range("bytes=" + start + "-" + (start + stored - 1))
-              .build();
-      try (InputStream input = s3Client.getObject(request)) {
-        if (input.readNBytes(result, 0, stored) != stored) {
-          throw new IOException("Incomplete log range received from S3");
-        }
+    int length = Math.toIntExact(end - start);
+    GetObjectRequest request =
+        GetObjectRequest.builder()
+            .bucket(bucketName)
+            .key(snapshot.key())
+            .ifMatch(snapshot.object().eTag())
+            .range("bytes=" + start + "-" + (end - 1))
+            .build();
+    try (InputStream input = s3Client.getObject(request)) {
+      byte[] result = input.readNBytes(length);
+      if (result.length != length) {
+        throw new IOException("Incomplete log range received from S3");
       }
+      return result;
     }
-    if (stored < result.length) {
-      int pendingStart = Math.toIntExact(Math.max(0, start - storedBytes));
-      System.arraycopy(snapshot.unflushed(), pendingStart, result, stored, result.length - stored);
-    }
-    return result;
   }
 
-  private record LogSnapshot(
-      String key, HeadObjectResponse object, byte[] unflushed, boolean reopened) {
-    long storedBytes() {
-      return object == null ? 0 : object.contentLength();
-    }
-
+  private record LogSnapshot(String key, HeadObjectResponse object, UUID generation) {
     long size() {
-      return storedBytes() + unflushed.length;
+      return object == null ? 0 : object.contentLength();
     }
   }
 
@@ -1298,7 +1286,8 @@ public class S3LogStorage implements LogStorageInterface {
     long lastFlushedLine = counter.get();
 
     Map<String, String> metadata =
-        buildPartialMetadata(lastFlushedLine, probe.size + newContentBytes.length);
+        buildPartialMetadata(
+            lastFlushedLine, probe.size + newContentBytes.length, probe.generation);
 
     try {
       if (probe.useMpu) {
@@ -1319,12 +1308,14 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
-  private Map<String, String> buildPartialMetadata(long lastFlushedLine, long totalBytes) {
+  private Map<String, String> buildPartialMetadata(
+      long lastFlushedLine, long totalBytes, String generation) {
     Map<String, String> metadata = new HashMap<>();
     metadata.put("last-flushed-line", Long.toString(lastFlushedLine));
     metadata.put("total-bytes", Long.toString(totalBytes));
     metadata.put("writer-epoch", Long.toString(writerEpoch));
     metadata.put("writer-version", "streamable-logs-v2");
+    metadata.put(LOG_GENERATION, generation == null ? UUID.randomUUID().toString() : generation);
     return metadata;
   }
 
@@ -1340,17 +1331,18 @@ public class S3LogStorage implements LogStorageInterface {
       Long contentLength = response.response().contentLength();
       long size = contentLength != null ? contentLength : 0L;
       long priorFlushedLine = parseLastFlushedLine(response.response().metadata());
+      String generation = response.response().metadata().get(LOG_GENERATION);
 
       if (size >= MIN_MPU_PART_BYTES) {
         response.abort();
-        return new PartialProbe(size, priorFlushedLine, null, true);
+        return new PartialProbe(size, priorFlushedLine, null, true, generation);
       }
       try (response) {
         String existingBody = new String(response.readAllBytes(), StandardCharsets.UTF_8);
-        return new PartialProbe(size, priorFlushedLine, existingBody, false);
+        return new PartialProbe(size, priorFlushedLine, existingBody, false, generation);
       }
     } catch (NoSuchKeyException e) {
-      return new PartialProbe(0L, 0L, "", false);
+      return new PartialProbe(0L, 0L, "", false, null);
     }
   }
 
@@ -1469,12 +1461,15 @@ public class S3LogStorage implements LogStorageInterface {
     final long priorFlushedLine;
     final String existingBody;
     final boolean useMpu;
+    final String generation;
 
-    PartialProbe(long size, long priorFlushedLine, String existingBody, boolean useMpu) {
+    PartialProbe(
+        long size, long priorFlushedLine, String existingBody, boolean useMpu, String generation) {
       this.size = size;
       this.priorFlushedLine = priorFlushedLine;
       this.existingBody = existingBody;
       this.useMpu = useMpu;
+      this.generation = generation;
     }
   }
 
