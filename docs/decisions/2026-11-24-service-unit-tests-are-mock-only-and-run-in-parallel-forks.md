@@ -1,7 +1,7 @@
 # openmetadata-service unit tests are mock-only and run in parallel forks
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-09 (per-fork heap, ArchUnit import scope)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-09 (per-fork heap, ArchUnit import scope) · v3 2026-12-10 (container-free and fake-first, not mock-only)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `openmetadata-service/pom.xml` has no Testcontainers dependency, so a container test
   there does not compile
@@ -46,3 +46,17 @@ The unit job no longer needs Docker. The moved tests run in the merge-queue IT l
 every PR, so a PR that touches their code runs them with the `java-affected-tests` skill before it
 merges. A parameterized MySQL/PostgreSQL test runs one dialect per lane, so the per-lane test count
 of those classes halves while the total coverage is unchanged.
+
+## Amendment v3: container-free and fake-first, not mock-only
+
+"Mock their boundaries" is replaced. A unit test in `openmetadata-service` is container-free and
+fake-first: it uses the real class for our own collaborators, or a fake of a narrow interface we
+own. A third-party type is wrapped behind an interface we own and faked there; the wrapper gets a
+store or adapter test. A mock is the last resort, for a third-party interface too costly to wrap
+(for example Flowable's `DelegateExecution`), and it asserts on results, not calls. Mocking types we
+do not own copies assumptions about behaviour we do not control (Freeman and Pryce, "Growing
+Object-Oriented Software", "Only mock types that you own"; Google Testing on the Toilet, "Don't
+Mock Types You Don't Own"). The no-container rule and the forked runs are unchanged. The rule text
+is U1 in `.claude/rules/java-tests.md`. New SQL in an adapter runs on both databases through a
+store test (`.claude/rules/java-it.md`, "Store tests"), not through a mocked DAO.
+
