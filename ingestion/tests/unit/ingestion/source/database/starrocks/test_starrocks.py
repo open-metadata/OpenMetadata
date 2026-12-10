@@ -15,6 +15,7 @@ Test StarRocks using the topology
 
 from copy import deepcopy
 from fnmatch import fnmatch
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 
@@ -128,6 +129,8 @@ class StarRocksUnitTest(TestCase):
     def test_close_connection(self, engine, connection):
         connection.return_value = True
         self.starrocks_source.close()
+        self.assertIsNone(self.starrocks_source.engine)
+        self.assertIsNone(self.starrocks_source.connection_obj)
 
 
 class StarRocksSSLUnitTest(TestCase):
@@ -143,6 +146,10 @@ class StarRocksSSLUnitTest(TestCase):
     def test_ssl_manager_initialized(self):
         """Test that SSL manager is initialized when SSL config is provided"""
         self.assertIsNotNone(self.starrocks_source.ssl_manager)
+        ca_certificate = mock_starrocks_config_with_ssl["source"]["serviceConnection"]["config"]["sslConfig"][
+            "caCertificate"
+        ]
+        self.assertEqual(Path(self.starrocks_source.ssl_manager.ca_file_path).read_text(), ca_certificate)
 
 
 class TestStarRocksTypeMappings:
@@ -177,10 +184,12 @@ class TestStarRocksTypeMappings:
             f"_get_sqlalchemy_type('{type_str}') returned {type(result).__name__}, "
             f"expected {expected_sqa_class.__name__}"
         )
+        assert type(result) is expected_sqa_class
 
     def test_unknown_type_returns_null_type(self):
         result = _get_sqlalchemy_type("UNKNOWN_CUSTOM_TYPE")
         assert isinstance(result, sqltypes.NullType)
+        assert type(result) is sqltypes.NullType
 
 
 class TestStarRocksIcebergMapping(TestCase):

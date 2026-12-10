@@ -937,7 +937,7 @@ class HiveUnitTest(TestCase):
         """
         # Mock SSL manager
         mock_ssl_manager_instance = Mock()
-        mock_ssl_manager_instance.setup_ssl.return_value = mock_hive_connection_ssl
+        mock_ssl_manager_instance.setup_ssl.side_effect = lambda connection: connection
         mock_ssl_manager.return_value = mock_ssl_manager_instance
 
         # Test that SSL manager is called when SSL is enabled
@@ -951,6 +951,12 @@ class HiveUnitTest(TestCase):
 
         # Test the configuration
         self.assertTrue(ssl_connection.useSSL)
+
+        engine = HiveConnectionHandler(ssl_connection).client
+
+        self.assertEqual(str(engine.url), "hive://username@localhost:1466")
+        self.assertIs(ssl_connection._ssl_manager, mock_ssl_manager_instance)
+        self.assertEqual(ssl_connection.connectionArguments.root["use_ssl"], True)
 
         # Note: The SSL manager would be called when get_connection is actually invoked
         # This test just verifies the SSL configuration is properly set
