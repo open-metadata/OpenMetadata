@@ -8,7 +8,7 @@
 
 ## Unit Tests
 
-Location: `ingestion/tests/unit/topology/{service_type}/test_{name}.py`
+Location: `ingestion/tests/unit/ingestion/source/{service_type}/{name}/test_{name}.py`
 
 ### Structure
 
@@ -87,7 +87,7 @@ class TestSource:
 
 ### Connection Test
 
-Location: `ingestion/tests/integration/connections/test_{name}_connection.py`
+Location: `ingestion/tests/integration/ingestion/connections/test_{name}_connection.py`
 
 Tests that the connection can be established against a real or containerized service. Uses `testcontainers` when a Docker image is available.
 

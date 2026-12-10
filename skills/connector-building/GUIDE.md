@@ -111,8 +111,8 @@ ingestion/src/metadata/ingestion/source/{service_type}/{name}/
 Tests are **not** scaffolded — write them using the reference connector's tests as a pattern:
 
 ```
-ingestion/tests/unit/topology/{service_type}/test_{name}.py
-ingestion/tests/integration/connections/test_{name}_connection.py
+ingestion/tests/unit/ingestion/source/{service_type}/{name}/test_{name}.py
+ingestion/tests/integration/ingestion/connections/test_{name}_connection.py
 ingestion/tests/integration/{name}/conftest.py
 ingestion/tests/integration/{name}/test_metadata.py
 ```
@@ -182,7 +182,7 @@ make py_format
 mvn spotless:apply
 
 # Tests
-python -m pytest ingestion/tests/unit/topology/{service_type}/test_{name}.py
+python -m pytest ingestion/tests/unit/ingestion/source/{service_type}/{name}/test_{name}.py
 ```
 
 ### Step 7: Test Locally in Docker

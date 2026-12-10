@@ -68,7 +68,7 @@ make static-checks
 python -m pytest tests/unit/<relevant_test>.py -v
 
 # 4. For connector changes: run connector-specific tests
-python -m pytest tests/unit/topology/<service_type>/ -v
+python -m pytest tests/unit/ingestion/source/<service_type>/<connector>/ -v
 ```
 
 ### Frontend Changes

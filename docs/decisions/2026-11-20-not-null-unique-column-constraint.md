@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-20 (initial)
 - **Deciders:** Kefia-02, ulixius9
-- **Guard:** `ingestion/tests/integration/sql_server/test_metadata.py`, `ingestion/tests/unit/ingestion/source/database/bigquery/test_complex_column_constraints.py`, `openmetadata-service/src/test/java/org/openmetadata/service/util/ODCSConverterTest.java`
+- **Guard:** `ingestion/tests/integration/ingestion/source/database/mssql/test_metadata.py`, `ingestion/tests/unit/ingestion/source/database/bigquery/test_complex_column_constraints.py`, `openmetadata-service/src/test/java/org/openmetadata/service/util/ODCSConverterTest.java`
 - **Related:** #37986, #38251
 
 ## Context

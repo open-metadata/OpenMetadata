@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-18 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `ingestion/tests/unit/ingestion/source/database/greenplum/test_greenplum.py`, `ingestion/tests/integration/greenplum/test_metadata.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/greenplum/test_greenplum.py`, `ingestion/tests/integration/ingestion/source/database/greenplum/test_metadata.py`
 - **Related:** #34860, #38131
 
 ## Context

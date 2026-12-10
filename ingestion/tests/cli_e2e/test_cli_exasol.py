@@ -20,7 +20,7 @@ import pytest
 import yaml
 from sqlalchemy import text
 
-from ingestion.tests.integration.sources.database.exasol.base import wait_for_system_table
+from ingestion.tests.integration.ingestion.source.database.exasol.base import wait_for_system_table
 from metadata.generated.schema.entity.data.table import Table
 from metadata.ingestion.api.status import Status
 from metadata.ingestion.source.database.exasol.queries import EXASOL_SQL_STATEMENT

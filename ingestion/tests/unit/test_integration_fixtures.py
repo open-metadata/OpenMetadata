@@ -18,10 +18,15 @@ import pytest
 from sqlalchemy import create_engine, inspect, text
 from testcontainers.core import waiting_utils
 
-from ..integration.cassandra.conftest import ReadyCassandraContainer  # noqa: TID252
+from ingestion.tests.integration.ingestion.source.database.cassandra.conftest import (
+    ReadyCassandraContainer,
+)
+from ingestion.tests.integration.ingestion.source.database.mssql.conftest import (
+    CustomSqlServerContainer,
+)
+
 from ..integration.great_expectations import test_great_expectation_integration as gx  # noqa: TID252
 from ..integration.orm_profiler import test_orm_profiler_e2e as orm  # noqa: TID252
-from ..integration.sql_server.conftest import CustomSqlServerContainer  # noqa: TID252
 
 
 @pytest.mark.parametrize("uri", [orm.sqlite_shared, gx.SQLLITE_SHARD], ids=["orm", "great-expectations"])

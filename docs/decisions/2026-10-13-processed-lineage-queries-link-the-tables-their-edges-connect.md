@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-13 (initial)
 - **Deciders:** harshsoni2024
-- **Guard:** `ingestion/tests/integration/lineage/test_query_lineage_rebuild.py` (edge restored after re-ingestion, also when usage ran in between; only the affected query processed again; a third run processes nothing); `TestProcessedQueryLineage` in `ingestion/tests/unit/lineage/test_lineage_processors.py`; `test_soft_deleted_table_stays_indexed_until_hard_deleted` and `test_upstream_entity_ids_follow_the_lineage_edges` in `ingestion/tests/integration/ometa/test_ometa_es_api.py`
+- **Guard:** `ingestion/tests/integration/ingestion/lineage/test_query_lineage_rebuild.py` (edge restored after re-ingestion, also when usage ran in between; only the affected query processed again; a third run processes nothing); `TestProcessedQueryLineage` in `ingestion/tests/unit/lineage/test_lineage_processors.py`; `test_soft_deleted_table_stays_indexed_until_hard_deleted` and `test_upstream_entity_ids_follow_the_lineage_edges` in `ingestion/tests/integration/ingestion/ometa/test_ometa_es_api.py`
 - **Related:** open-metadata/openmetadata-collate#5936, #29125 (same linkage for Snowflake ACCESS_HISTORY lineage, 1.12.11)
 
 ## Context
