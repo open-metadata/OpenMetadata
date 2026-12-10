@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
@@ -645,6 +646,24 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
               .withTimestamp(System.currentTimeMillis());
       daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(event));
     }
+  }
+
+  // Listing totals are cached per filter and dropped only on create or delete, but a link change
+  // moves the file in or out of an asset's relatedEntityId listing.
+  @Override
+  protected void postUpdate(ContextFile original, ContextFile updated) {
+    super.postUpdate(original, updated);
+    if (changesRelatedEntities(updated.getIncrementalChangeDescription())) {
+      ListCountCache.invalidate(entityType);
+    }
+  }
+
+  private static boolean changesRelatedEntities(ChangeDescription change) {
+    return change != null
+        && Stream.concat(
+                listOrEmpty(change.getFieldsAdded()).stream(),
+                listOrEmpty(change.getFieldsDeleted()).stream())
+            .anyMatch(field -> FIELD_RELATED_ENTITIES.equals(field.getName()));
   }
 
   @Override

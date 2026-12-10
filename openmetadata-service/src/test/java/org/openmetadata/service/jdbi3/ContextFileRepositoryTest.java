@@ -13,6 +13,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.ExtractionStats;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
@@ -46,6 +48,7 @@ import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
+import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -53,6 +56,7 @@ import org.openmetadata.service.jdbi3.EntityRepository.Operation;
 import org.openmetadata.service.search.SearchConstants;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Isolated
@@ -438,6 +442,28 @@ class ContextFileRepositoryTest {
     return uploadedWhileExtractionWasOff()
         .withExtractionStats(
             new ExtractionStats().withChunksTotal(1).withChunksProcessed(1).withPillsCreated(0));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLinkChangeDropsTheCachedListingTotals(boolean linksChanged) {
+    ContextFile original = storedFile();
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(0.1);
+    if (linksChanged) {
+      EntityUtil.fieldAdded(
+          change, ContextFileRepository.FIELD_RELATED_ENTITIES, List.of(asset(Entity.TABLE)));
+    } else {
+      EntityUtil.fieldUpdated(change, "description", "old", "new");
+    }
+    ContextFile updated =
+        JsonUtils.deepCopy(original, ContextFile.class).withIncrementalChangeDescription(change);
+    try (var counts = mockStatic(ListCountCache.class)) {
+      repository.postUpdate(original, updated);
+
+      counts.verify(
+          () -> ListCountCache.invalidate(ContextFileRepository.CONTEXT_FILE_ENTITY),
+          times(linksChanged ? 1 : 0));
+    }
   }
 
   private ContextFile storedFile() {
