@@ -220,11 +220,12 @@ const ContractSLA: React.FC<{
       return status === 'unchanged' ? (
         parts
       ) : (
-        <span
+        <Typography
+          as="span"
           className={DIFF_TEXT_CLASS[status]}
           data-testid={`diff-${status}`}>
           {parts}
-        </span>
+        </Typography>
       );
     },
     [t]
