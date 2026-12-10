@@ -27,6 +27,18 @@ const getScrollParent = (element: HTMLElement): HTMLElement | null => {
   return parent;
 };
 
+// The bottom of what the page holds, which falls short of its scroll height
+// while the content is too short to fill it.
+const getContentBottom = (scrollParent: HTMLElement) =>
+  Math.max(
+    ...Array.from(
+      scrollParent.children,
+      (child) =>
+        child.getBoundingClientRect().bottom +
+        (parseFloat(getComputedStyle(child).marginBottom) || 0)
+    )
+  ) + (parseFloat(getComputedStyle(scrollParent).paddingBottom) || 0);
+
 // How far the page can still scroll down.
 const getRemainingScroll = (scrollParent: HTMLElement) =>
   scrollParent.scrollHeight -
@@ -84,11 +96,15 @@ export const usePageScrollPane = (
       if (barTop !== undefined && barTop > parentTop) {
         barSpace = top - barTop;
       }
-      // Padding or a footer the page holds below the element.
-      const below =
+      // Padding or a footer the page holds below the element, not the empty
+      // space under content too short to fill the page, which would hold the
+      // element at the height it mounted with.
+      const below = Math.min(
         scrollParent.scrollHeight -
-        (top - parentTop + scrollParent.scrollTop) -
-        element.offsetHeight;
+          (top - parentTop + scrollParent.scrollTop) -
+          element.offsetHeight,
+        getContentBottom(scrollParent) - element.getBoundingClientRect().bottom
+      );
       element.style.height = `${Math.max(
         minHeight,
         scrollParent.clientHeight - barSpace - below

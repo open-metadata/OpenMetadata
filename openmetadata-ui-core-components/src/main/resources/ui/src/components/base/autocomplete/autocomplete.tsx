@@ -207,6 +207,21 @@ const InnerAutocomplete = ({
   const canCreateItem =
     context.allowsCreation &&
     (context.hideDropdown || context.visibleItemCount === 0);
+  // A field with no dropdown has nothing to open. An open combobox still
+  // aria-hides the rest of the page, and an open that lands after focus has
+  // moved on is never closed, hiding the next field.
+  const canOpen =
+    !context.hideDropdown &&
+    comboBoxStateContext !== null &&
+    !comboBoxStateContext.isOpen;
+  const isOpenWithoutDropdown =
+    context.hideDropdown && Boolean(comboBoxStateContext?.isOpen);
+
+  useEffect(() => {
+    if (isOpenWithoutDropdown) {
+      comboBoxStateContext?.close();
+    }
+  }, [isOpenWithoutDropdown, comboBoxStateContext]);
 
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const inputValue = event.currentTarget.value;
@@ -236,7 +251,7 @@ const InnerAutocomplete = ({
 
         break;
       case 'ArrowDown':
-        if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+        if (canOpen) {
           comboBoxStateContext.open();
         }
 
@@ -245,7 +260,7 @@ const InnerAutocomplete = ({
   };
 
   const handleInputMouseDown = (_event: React.MouseEvent<HTMLInputElement>) => {
-    if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+    if (canOpen) {
       comboBoxStateContext.open();
     }
   };
@@ -844,7 +859,7 @@ export const AutocompleteBase = ({
             allowsEmptyCollection
             inputValue={filterText}
             items={visibleItems}
-            menuTrigger="focus"
+            menuTrigger={hideDropdown ? 'manual' : 'focus'}
             selectedKey={null}
             onInputChange={onInputChange}
             onOpenChange={handleOpenChange}
@@ -919,6 +934,12 @@ export const AutocompleteBase = ({
   );
 };
 
+/**
+ * **What it is:** a type-ahead input that adds the picked items as chips.
+ *
+ * **Use for** picking several entities (users, teams, assets) by searching. **Don't use** for a short
+ * fixed list (`Select`, `MultiSelect`).
+ */
 const Autocomplete = AutocompleteBase as typeof AutocompleteBase & {
   Item: typeof AutocompleteItem;
 };

@@ -4,16 +4,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Auth/SSOSelfSignup.spec.ts": {
-    "om-playwright/no-blanket-test-slow": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Auth/SSOSessionLimit.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Features/ActivityAPI.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
@@ -97,16 +87,6 @@
       "count": 2
     }
   },
-  "playwright/e2e/Features/CustomizeDetailPage.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/CustomizeNavigationNewItems.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/DataAssetRulesDisabled.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -172,11 +152,6 @@
       "count": 5
     }
   },
-  "playwright/e2e/Features/Glossary/GlossaryStatusFilterNestedTerms.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/Glossary/GlossaryTermDetails.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -217,16 +192,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Features/Permissions/DataProductPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
-  "playwright/e2e/Features/Permissions/DomainPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
   "playwright/e2e/Features/Permissions/GlossaryPermissions.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
@@ -264,7 +229,7 @@
   },
   "playwright/e2e/Features/SettingsNavigationPage.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 3
+      "count": 1
     }
   },
   "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts": {
@@ -298,11 +263,6 @@
   "playwright/e2e/Features/Tasks/TaskCreation.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
     }
   },
   "playwright/e2e/Features/Tasks/TaskDashboardEntity.spec.ts": {
@@ -400,14 +360,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 2
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 7
-    }
-  },
   "playwright/e2e/Pages/DataProductAndSubdomains.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -437,16 +389,8 @@
     }
   },
   "playwright/e2e/Pages/Entity.spec.ts": {
-    "om-playwright/justified-rule-disable": {
+    "om-playwright/no-positional-locator": {
       "count": 2
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 12
-    }
-  },
-  "playwright/e2e/Pages/ExplorePageRightPanel.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
     }
   },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
@@ -455,16 +399,13 @@
     }
   },
   "playwright/e2e/Pages/Glossary.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    },
     "om-playwright/no-positional-locator": {
-      "count": 4
+      "count": 3
     }
   },
   "playwright/e2e/Pages/GlossaryImportExport.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 3
+      "count": 2
     }
   },
   "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts": {
@@ -490,11 +431,6 @@
   "playwright/e2e/Pages/Policies.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 8
-    }
-  },
-  "playwright/e2e/Pages/Roles.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
     }
   },
   "playwright/e2e/Pages/SearchSettings.spec.ts": {
@@ -535,12 +471,7 @@
   },
   "playwright/e2e/Pages/UserDetails.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Pages/Users.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 15
+      "count": 1
     }
   },
   "playwright/e2e/Search/SearchRelevance.spec.ts": {
@@ -617,11 +548,6 @@
       "count": 5
     }
   },
-  "playwright/utils/bot.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/utils/common.ts": {
     "om-playwright/no-positional-locator": {
       "count": 6
@@ -632,17 +558,7 @@
       "count": 1
     }
   },
-  "playwright/utils/customPropertyAdvancedSearchUtils.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/utils/customizeLandingPage.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/utils/customizeNavigation.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
     }
@@ -655,11 +571,6 @@
   "playwright/utils/dataQuality.ts": {
     "om-playwright/no-positional-locator": {
       "count": 5
-    }
-  },
-  "playwright/utils/domain.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
     }
   },
   "playwright/utils/entity.ts": {
@@ -684,7 +595,7 @@
   },
   "playwright/utils/glossary.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 8
+      "count": 7
     },
     "playwright/no-wait-for-selector": {
       "count": 1
@@ -737,7 +648,7 @@
   },
   "playwright/utils/taskWorkflow.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     },
     "playwright/no-wait-for-selector": {
       "count": 1
@@ -804,11 +715,6 @@
     }
   },
   "src/components/DataQuality/TestSuite/TestSuiteList/TestSuites.component.tsx": {
-    "openmetadata-ui-patterns/no-new-om-tokens": {
-      "count": 1
-    }
-  },
-  "src/components/Database/RetentionPeriod/RetentionPeriod.component.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
     }

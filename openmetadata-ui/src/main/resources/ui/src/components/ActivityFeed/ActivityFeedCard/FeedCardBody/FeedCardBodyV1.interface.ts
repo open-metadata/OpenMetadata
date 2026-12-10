@@ -17,15 +17,11 @@ export interface FeedCardBodyV1Props {
   feed?: Conversation;
   activity?: ActivityEvent;
   isEditPost: boolean;
-  className?: string;
   message: string;
-  isPost?: boolean;
-  isOpenInDrawer?: boolean;
   onUpdate?: (message: string) => void;
   onEditCancel?: () => void;
   showThread?: boolean;
   isForFeedTab?: boolean;
-  isFeedWidget?: boolean;
   /** In the activity thread panel, a message is edited in the comment edit form. */
   isThreadPanel?: boolean;
 }

@@ -5,16 +5,39 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.entity.applications.configuration.internal.DataAssetsConfig;
+import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
+import org.openmetadata.service.apps.bundles.insights.search.DataInsightsSearchInterface;
+import org.openmetadata.service.apps.bundles.insights.search.elasticsearch.ElasticSearchDataInsightsClient;
+import org.openmetadata.service.apps.bundles.insights.search.opensearch.OpenSearchDataInsightsClient;
+import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
+import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataAssetsWorkflow;
+import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchRepository;
 
 /**
  * Integration tests for DataInsight System Charts APIs.
@@ -31,6 +54,7 @@ import org.openmetadata.it.util.SdkClients;
  * </ul>
  */
 @Execution(ExecutionMode.CONCURRENT)
+@ExtendWith(TestNamespaceExtension.class)
 public class DataInsightSystemChartResourceIT {
 
   private static final String BASE_URL = SdkClients.getServerUrl();
@@ -196,6 +220,95 @@ public class DataInsightSystemChartResourceIT {
     assertFalse(
         response.body().equals("null"),
         "Single chart data should not return literal 'null'. Response: " + response.body());
+  }
+
+  /**
+   * The Data assets tab lists metrics in the description chart once a snapshot captures them. The
+   * snapshot runs in-process, as in DataInsightAiAssetCoverageIT, for metrics only, and the chart
+   * is filtered to this test's metrics: one with a description and one without.
+   */
+  @Test
+  void test_dataAssetsWithDescription_groupsMetricEntities(TestNamespace ns) throws Exception {
+    List<Metric> metrics =
+        List.of(
+            SdkClients.adminClient()
+                .metrics()
+                .create(
+                    new CreateMetric()
+                        .withName(ns.prefix("described"))
+                        .withDescription("Orders per day")),
+            SdkClients.adminClient()
+                .metrics()
+                .create(new CreateMetric().withName(ns.prefix("undescribed"))));
+    long day = TimestampUtils.getStartOfDayTimestamp(System.currentTimeMillis());
+    snapshotMetrics(day);
+
+    HttpResponse<String> response =
+        sendGetRequest(
+            "/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data"
+                + "?start="
+                + day
+                + "&end="
+                + TimestampUtils.getEndOfDayTimestamp(day)
+                + "&filter="
+                + URLEncoder.encode(idsFilter(metrics), StandardCharsets.UTF_8));
+
+    assertEquals(200, response.statusCode(), response.body());
+    JsonNode results = JsonUtils.readTree(response.body()).path("results");
+    assertFalse(results.isEmpty(), "Expected the snapshot's metrics in " + response.body());
+    results.forEach(
+        result -> assertEquals("metric", result.path("group").asText(), result.toString()));
+  }
+
+  private static void snapshotMetrics(long day) throws Exception {
+    SearchRepository repository = Entity.getSearchRepository();
+    DataInsightsSearchInterface insights = searchInterface(repository);
+    String stream = DataInsightsApp.getDataStreamName(repository.getClusterAlias(), Entity.METRIC);
+    if (!insights.dataAssetDataStreamExists(stream)) {
+      insights.createDataAssetsDataStream(
+          stream, Entity.METRIC, repository.getIndexMapping(Entity.METRIC), "en", 90);
+    }
+    DataAssetsWorkflow workflow =
+        new DataAssetsWorkflow(
+            new DataAssetsConfig().withEntities(Set.of(Entity.METRIC)),
+            day + 1000,
+            100,
+            Optional.empty(),
+            Set.of(Entity.METRIC),
+            Entity.getCollectionDAO(),
+            repository,
+            insights);
+    workflow.process();
+    assertFalse(
+        workflow.getWorkflowStats().hasFailed(), JsonUtils.pojoToJson(workflow.getWorkflowStats()));
+    repository.getSearchClient().rawSearchRequest("POST", "/" + stream + "/_refresh", null);
+  }
+
+  private static DataInsightsSearchInterface searchInterface(SearchRepository repository) {
+    SearchClient search = repository.getSearchClient();
+    return repository.getSearchType() == ElasticSearchConfiguration.SearchType.ELASTICSEARCH
+        ? new ElasticSearchDataInsightsClient(
+            (Rest5Client) search.getLowLevelClient(), repository.getClusterAlias())
+        : new OpenSearchDataInsightsClient(
+            search.getHighLevelClient(), repository.getClusterAlias());
+  }
+
+  private static String idsFilter(List<Metric> metrics) {
+    return JsonUtils.pojoToJson(
+        Map.of(
+            "query",
+            Map.of(
+                "bool",
+                Map.of(
+                    "filter",
+                    List.of(
+                        Map.of(
+                            "terms",
+                            Map.of(
+                                "id.keyword",
+                                metrics.stream()
+                                    .map(metric -> metric.getId().toString())
+                                    .toList())))))));
   }
 
   @Test

@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.json.Json;
+import jakarta.json.JsonException;
 import jakarta.json.JsonReader;
 import java.io.StringReader;
 import java.util.Arrays;
@@ -42,7 +43,7 @@ import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.fluent.wrappers.FluentMlModel;
 import org.openmetadata.sdk.fluent.wrappers.FluentPipeline;
 import org.openmetadata.sdk.fluent.wrappers.FluentSearchIndex;
@@ -162,7 +163,7 @@ class FluentAddTagPatchRegressionTest {
     fetched.getTags().removeFirst();
     stored.withArray("tags").remove(0);
 
-    assertThrows(OpenMetadataException.class, () -> client.tables().update(id, fetched));
+    assertThrows(InvalidRequestException.class, () -> client.tables().update(id, fetched));
     assertTags(MAPPER.convertValue(stored, Table.class), TIER_TAG);
   }
 
@@ -325,6 +326,9 @@ class FluentAddTagPatchRegressionTest {
                     Json.createPatch(operations.readArray()).apply(entity.readObject()).toString();
                 stored.removeAll().setAll(MAPPER.readValue(patched, ObjectNode.class));
                 return MAPPER.treeToValue(stored, type);
+              } catch (JsonException e) {
+                // The server answers a patch it cannot apply with a 400.
+                throw new InvalidRequestException(e.getMessage());
               }
             });
     return stored;

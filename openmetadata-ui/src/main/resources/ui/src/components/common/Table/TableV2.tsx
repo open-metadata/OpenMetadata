@@ -1704,6 +1704,9 @@ const TableV2 = <T extends object>(
    * child is resolved like any other row rather than being missed inside its
    * parent record, and two rows sharing a `rowKey` stay distinct — resolving by
    * key handed the call site both when only one was selected.
+   *
+   * Like AntD, a disabled row is reported only if the caller already had it
+   * selected: `'all'` would otherwise include every disabled row.
    */
   const handleSelectionChange = useCallback(
     (keys: AriaSelection) => {
@@ -1719,8 +1722,16 @@ const TableV2 = <T extends object>(
                 Boolean(entry)
               );
 
-      let selectedKeys: React.Key[] = selected.map(({ key }) => key);
-      const selectedRecords = selected.map(({ record }) => record);
+      const previouslySelected = new Set(
+        (rest.rowSelection.selectedRowKeys ?? []).map(String)
+      );
+      const selectedFiltered = selected.filter(
+        ({ id, key }) =>
+          !disabledRowKeys?.has(id) || previouslySelected.has(String(key))
+      );
+
+      let selectedKeys: React.Key[] = selectedFiltered.map(({ key }) => key);
+      const selectedRecords = selectedFiltered.map(({ record }) => record);
 
       // AntD's `preserveSelectedRowKeys` keeps rows selected on other pages.
       // React Aria's collection is only the current page, so onSelectionChange
@@ -1743,7 +1754,13 @@ const TableV2 = <T extends object>(
         type: selectionMode === 'single' ? 'single' : 'multiple',
       });
     },
-    [rest.rowSelection, rowEntries, rowEntryById, selectionMode]
+    [
+      rest.rowSelection,
+      rowEntries,
+      rowEntryById,
+      selectionMode,
+      disabledRowKeys,
+    ]
   );
 
   // ─── Render ───────────────────────────────────────────────────────────────

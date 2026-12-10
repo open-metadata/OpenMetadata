@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +68,7 @@ import org.openmetadata.schema.type.Votes;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -209,6 +211,33 @@ public class DomainResourceIT extends BaseEntityIT<Domain, CreateDomain> {
       Domain domain = createEntity(create);
       assertEquals(type, domain.getDomainType());
     }
+  }
+
+  @Test
+  void test_createDomain_acceptsTheMarketplaceDrawerPayload(TestNamespace ns) throws Exception {
+    // The exact body the marketplace's add-domain drawer posts, empty collections included.
+    String name = ns.prefix("marketplace_domain");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace domain</p>",
+            "extension", Map.of(),
+            "domainType", "Aggregate",
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of());
+
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/domains", "application/json", JsonUtils.pojoToJson(drawerPayload));
+    assertEquals(201, response.statusCode());
+    Domain created = JsonUtils.readValue(response.body(), Domain.class);
+
+    assertEquals(name, created.getFullyQualifiedName());
+    assertEquals(DomainType.AGGREGATE, created.getDomainType());
+    assertEquals("<p>Marketplace domain</p>", created.getDescription());
   }
 
   @Test
@@ -2132,5 +2161,29 @@ public class DomainResourceIT extends BaseEntityIT<Domain, CreateDomain> {
                   explDomains.get(0).getId(),
                   "explicit-domain child keeps its own domain C");
             });
+  }
+
+  @Test
+  void post_aDuplicateDomainName_409(TestNamespace ns) {
+    CreateDomain create = createMinimalRequest(ns);
+    createEntity(create);
+
+    OpenMetadataException conflict =
+        assertThrows(OpenMetadataException.class, () -> createEntity(create));
+    assertEquals(409, conflict.getStatusCode());
+  }
+
+  /** The server refuses a rename onto a taken name with 400 (a create of one gets 409). */
+  @Test
+  void patch_renameToAnExistingDomainName_400(TestNamespace ns) {
+    Domain taken = createEntity(createRequest(ns.prefix("taken"), ns));
+    Domain renamed = createEntity(createRequest(ns.prefix("renamed"), ns));
+    renamed.setName(taken.getName());
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class, () -> patchEntity(renamed.getId().toString(), renamed));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(refused.getMessage().contains("already exists"), refused.getMessage());
   }
 }

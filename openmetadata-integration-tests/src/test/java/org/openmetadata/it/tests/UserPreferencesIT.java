@@ -161,6 +161,55 @@ public class UserPreferencesIT {
     }
   }
 
+  @Test
+  void deletePreference_nonAdminOtherUser_returns403() throws Exception {
+    User userA = createUser("prefs-del-a");
+    User userB = createUser("prefs-del-b");
+    try {
+      putAppMode(clientFor(userB), userB.getId(), "ai");
+      OpenMetadataClient clientA = clientFor(userA);
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> deletePreference(clientA, userB.getId(), APP_MODE),
+          "A non-admin user must not be able to delete another user's preference");
+      assertEquals("ai", appModeValue(getPreferences(clientFor(userB), userB.getId())));
+    } finally {
+      deleteUser(userA);
+      deleteUser(userB);
+    }
+  }
+
+  @Test
+  void getPreferences_nonAdminOtherUser_returns403() throws Exception {
+    User userA = createUser("prefs-get-a");
+    User userB = createUser("prefs-get-b");
+    try {
+      OpenMetadataClient clientA = clientFor(userA);
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> getPreferences(clientA, userB.getId()),
+          "A non-admin user must not be able to read another user's preferences");
+    } finally {
+      deleteUser(userA);
+      deleteUser(userB);
+    }
+  }
+
+  @Test
+  void putPreference_adminOtherUser_persists() throws Exception {
+    User user = createUser("prefs-admin-put");
+    try {
+      UserPreferences putResponse = putAppMode(SdkClients.adminClient(), user.getId(), "classic");
+      assertEquals("classic", appModeValue(putResponse));
+
+      assertEquals("classic", appModeValue(getPreferences(clientFor(user), user.getId())));
+    } finally {
+      deleteUser(user);
+    }
+  }
+
   private static User createUser(String label) {
     String shortId = UUID.randomUUID().toString().substring(0, 8);
     String userName = "userprefs_" + label + "_" + shortId;

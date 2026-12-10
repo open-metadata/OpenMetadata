@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -81,6 +83,7 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
 /**
@@ -318,6 +321,149 @@ public class DatabaseServiceResourceIT
   }
 
   @Test
+  void serviceAcceptsAnEncryptedPasswordOnlyAsItsOwnStoredValue(TestNamespace ns) {
+    DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_source"), "source-pw"));
+    String sourceToken = storedPassword(source.getId());
+    assertTrue(sourceToken.startsWith("fernet:"), "The test server must encrypt secrets at rest");
+
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> createEntity(mysqlService(ns.prefix("cipher_copy"), sourceToken)))
+            .getStatusCode());
+
+    putService(mysqlService(source.getName(), sourceToken));
+    assertEquals("source-pw", Fernet.getInstance().decrypt(storedPassword(source.getId())));
+    putService(mysqlService(source.getName(), PASSWORD_MASK));
+    assertEquals("source-pw", Fernet.getInstance().decrypt(storedPassword(source.getId())));
+
+    DatabaseService target = createEntity(mysqlService(ns.prefix("cipher_target"), "target-pw"));
+    String targetToken = storedPassword(target.getId());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> putService(mysqlService(target.getName(), sourceToken)))
+            .getStatusCode());
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/authType/password")
+        .put("value", sourceToken);
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .databaseServices()
+                        .patch(target.getId().toString(), patch))
+            .getStatusCode());
+    assertEquals(targetToken, storedPassword(target.getId()));
+  }
+
+  /**
+   * The edit-connection form shows a stored password as the mask the server returns, and clearing
+   * it sends a JSON-patch remove: the stored secret must go, not be kept or saved as "".
+   */
+  @Test
+  void mysqlPassword_isMaskedOnRead_andRemovedByPatch(TestNamespace ns) {
+    DatabaseService service = createEntity(mysqlService(ns.prefix("mask_remove"), "stored-pw"));
+    String passwordPath = "/connection/config/authType/password";
+
+    assertEquals(
+        PASSWORD_MASK,
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(passwordPath)
+            .asText());
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "remove").put("path", passwordPath);
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertTrue(
+        storedJson(service.getId()).at(passwordPath).isMissingNode(),
+        "The stored password must be gone, not saved as \"\"");
+    assertTrue(
+        JsonUtils.valueToTree(getEntity(service.getId().toString()))
+            .at(passwordPath)
+            .isMissingNode(),
+        "Admin GET after remove must not show a mask");
+  }
+
+  @Test
+  void serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped(TestNamespace ns) {
+    DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_origin"), "origin-pw"));
+    String sourceToken = storedPassword(source.getId());
+
+    DatabaseService bare =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("cipher_bare"))
+                .withServiceType(DatabaseServiceType.Mysql));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> patchConnection(bare, mysqlService(bare.getName(), sourceToken)))
+            .getStatusCode());
+    assertEquals("", storedPassword(bare.getId()));
+    patchConnection(bare, mysqlService(bare.getName(), "typed-pw"));
+    assertEquals("typed-pw", Fernet.getInstance().decrypt(storedPassword(bare.getId())));
+  }
+
+  private static void patchConnection(DatabaseService service, CreateDatabaseService request) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/connection")
+        .set("value", JsonUtils.valueToTree(request.getConnection()));
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+  }
+
+  private static CreateDatabaseService mysqlService(String name, String password) {
+    return new CreateDatabaseService()
+        .withName(name)
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withConnection(
+            new DatabaseConnection()
+                .withConfig(
+                    new MysqlConnection()
+                        .withHostPort("localhost:3306")
+                        .withUsername("test_user")
+                        .withAuthType(new basicAuth().withPassword(password))));
+  }
+
+  private static void putService(CreateDatabaseService request) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/services/databaseServices", request, DatabaseService.class);
+  }
+
+  private static String storedPassword(UUID id) {
+    return storedJson(id).at("/connection/config/authType/password").asText();
+  }
+
+  private static JsonNode storedJson(UUID id) {
+    String json =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery("SELECT json FROM dbservice_entity WHERE id = :id")
+                        .bind("id", id.toString())
+                        .mapTo(String.class)
+                        .one());
+    return JsonUtils.readTree(json);
+  }
+
+  @Test
   void post_databaseServiceWithMysqlConnection_200_OK(TestNamespace ns) {
     MysqlConnection conn =
         new MysqlConnection()
@@ -353,7 +499,7 @@ public class DatabaseServiceResourceIT
     OpenMetadataException e =
         assertThrows(OpenMetadataException.class, () -> createEntity(request));
     assertEquals(400, e.getStatusCode());
-    assertTrue(e.getMessage().contains("unrecognized field 'sslMode'"), e.getMessage());
+    assertTrue(e.getMessage().contains("[sslMode]"), e.getMessage());
   }
 
   @Test

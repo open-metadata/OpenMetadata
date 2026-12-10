@@ -54,6 +54,15 @@ on:
         required: false
         type: boolean
         default: true
+      selection_mode:
+        description: >-
+          `shadow` runs the complete suite on merge_group and records the
+          computed plan beside it; `enforce` runs the plan. push always runs
+          the complete suite and records the plan; other events are
+          unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+        required: false
+        type: string
+        default: shadow
       protocol:
         description: Application protocol used by Playwright (http | h2).
         required: false
@@ -535,6 +544,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        if: ${{ env.SKIP_UI_BUILD != 'true' }}
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Restore Maven Dependencies
         if: ${{ env.SKIP_UI_BUILD != 'true' }}
         uses: actions/cache/restore@v6
@@ -582,33 +595,56 @@ jobs:
 
       - name: Get all changed files
         id: all-changes
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          # merge_group plans from the candidate diff, base_sha..head.
+          base_sha: ${{ github.event.merge_group.base_sha }}
 
-      - name: Select PR coverage
+      - name: Select Playwright coverage
         id: select
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
+          SELECTION_MODE: ${{ inputs.selection_mode }}
+          # push plans before..HEAD (the selector falls back to HEAD~1..HEAD) and
+          # always runs the full suite: `enforce` is not wired to push until the
+          # shadow record from push runs supports it.
+          PUSH_BEFORE: ${{ github.event.before }}
+          FULL_SUITE: ${{ github.event_name == 'push' || inputs.full_suite }}
         run: |
-          mkdir -p "$RUNNER_TEMP/playwright-selection"
+          out="$RUNNER_TEMP/playwright-selection"
+          mkdir -p "$out"
           # shellcheck disable=SC2086
-          printf '%s\n' $ALL_FILES > "$RUNNER_TEMP/playwright-selection/changed-files.txt"
+          printf '%s\n' $ALL_FILES > "$out/changed-files.txt"
+          python3 .github/scripts/generate_playwright_impact_map.py \
+            --output "$out/impact-map.generated.json"
           python3 .github/scripts/select_playwright_tests.py \
             --event-name "${{ github.event_name }}" \
-            --changed-files "$RUNNER_TEMP/playwright-selection/changed-files.txt" \
+            --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
-            --full-suite "${{ inputs.full_suite }}" \
-            --output "$RUNNER_TEMP/playwright-selection/selection.json" \
+            --generated-impact-map "$out/impact-map.generated.json" \
+            --full-suite "$FULL_SUITE" \
+            --push-before "$PUSH_BEFORE" \
+            --selection-mode "$SELECTION_MODE" \
+            --output "$out/selection.json" \
+            --plan-output "$out/plan.json" \
+            --summary-output "$out/plan.md" \
             --github-output "$GITHUB_OUTPUT"
-          jq '{mode, reason, selected: (.selectors | length)}' \
-            "$RUNNER_TEMP/playwright-selection/selection.json"
+          cat "$out/plan.md" >> "$GITHUB_STEP_SUMMARY"
+          jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
+      # selection.json is what runs; plan.json is the computed plan (they differ
+      # for push, and for merge_group in shadow mode); the generated map is kept
+      # for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
           name: playwright-selection
-          path: ${{ runner.temp }}/playwright-selection/selection.json
-          retention-days: 1
+          path: |
+            ${{ runner.temp }}/playwright-selection/selection.json
+            ${{ runner.temp }}/playwright-selection/plan.json
+            ${{ runner.temp }}/playwright-selection/impact-map.generated.json
+          retention-days: 7
 
   plan-playwright:
     # Planning reads no build output, so it runs alongside `build` instead of
@@ -633,7 +669,7 @@ jobs:
           path: ${{ runner.temp }}/playwright-selection
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -1095,7 +1131,7 @@ jobs:
 
       - name: Setup Node.js for fixture state
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 
@@ -1153,7 +1189,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -1662,7 +1698,7 @@ jobs:
 
       - name: Setup Node.js
         id: setup-node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
 
@@ -1722,7 +1758,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ matrix.lane != 'visual' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -2299,7 +2335,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: openmetadata-ui/src/main/resources/ui/.nvmrc
 

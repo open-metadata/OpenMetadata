@@ -31,6 +31,10 @@ final class CurrentKeySessionStore implements SessionStore {
     this.delegate = delegate;
   }
 
+  SessionStore delegate() {
+    return delegate;
+  }
+
   @Override
   public Optional<UserSession> findById(String sessionId) {
     return delegate.findById(sessionId);

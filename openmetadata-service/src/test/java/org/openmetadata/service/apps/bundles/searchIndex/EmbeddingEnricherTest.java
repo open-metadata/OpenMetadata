@@ -21,6 +21,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +44,8 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StatsResult;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -161,6 +164,61 @@ class EmbeddingEnricherTest {
     assertEquals(0, embeddings.calls.get(), "a reused embedding costs no provider call");
     assertVectorStats(1, 0);
     verify(tracker).recordVector(StatsResult.SUCCESS);
+  }
+
+  @Test
+  void recreateEmbedsChangedJapaneseChunksAndSplicesUnchangedEnglish() throws Exception {
+    Table japanese =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders_jp")
+            .withFullyQualifiedName("svc.db.schema.orders_jp")
+            .withDescription("受注データを毎朝集計し、前日の配送状況を担当者が確認します。".repeat(23));
+    entities.when(() -> Entity.isVectorEmbeddable(japanese)).thenReturn(true);
+    String japaneseId = japanese.getId().toString();
+    Map<String, JsonNode> original =
+        Map.of(
+            tableId, legacyEmbedding(tableId, "12c022bd7a37c32de01e75aa6710ae49"),
+            japaneseId, legacyEmbedding(japaneseId, "a4c2a081bb19df5b0a5a6119ef9479f4"));
+    when(vectorService.getExistingEmbeddingsBatch(eq(ORIGINAL_INDEX), any()))
+        .thenAnswer(call -> matchingStoredEmbeddings(original, call.getArgument(1)));
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      EmbeddingTargets targets = recreateRun();
+      Map<String, JsonNode> reusable =
+          enricher.reusableEmbeddings(List.of(table, japanese), INDEX, recreateOf(Entity.TABLE));
+      JsonNode englishDoc =
+          JsonUtils.readTree(enricher.enrich(table, ENTITY_JSON, reusable, tracker, targets));
+      JsonNode japaneseDoc =
+          JsonUtils.readTree(enricher.enrich(japanese, ENTITY_JSON, reusable, tracker, targets));
+
+      assertEquals(original.get(tableId).path("embedding"), englishDoc.path("embedding"));
+      assertEquals("[0.1,0.2,0.3]", japaneseDoc.path("embedding").toString());
+      assertEquals(2, japaneseDoc.path("chunkCount").asInt());
+      assertEquals(2, embeddings.calls.get());
+      assertVectorStats(2, 0);
+    }
+  }
+
+  private static JsonNode legacyEmbedding(String id, String fingerprint) {
+    var doc = JsonUtils.getObjectNode();
+    doc.put("fingerprint", fingerprint)
+        .put("parentId", id)
+        .put("chunkIndex", 0)
+        .put("chunkCount", 1);
+    doc.putArray("embedding").add(0.5).add(0.6).add(0.7);
+    return doc;
+  }
+
+  private static Map<String, JsonNode> matchingStoredEmbeddings(
+      Map<String, JsonNode> original, Map<String, Supplier<String>> fingerprints) {
+    Map<String, JsonNode> matches = new HashMap<>();
+    original.forEach(
+        (id, stored) -> {
+          if (stored.path("fingerprint").asText().equals(fingerprints.get(id).get())) {
+            matches.put(id, stored);
+          }
+        });
+    return matches;
   }
 
   @Test
@@ -309,6 +367,24 @@ class EmbeddingEnricherTest {
   }
 
   @Test
+  void theSummaryNamesTheMissesOfAPartitionThatStoppedBeforeItsRetry() {
+    ListAppender<ILoggingEvent> log = captureLogsOf(EmbeddingEnricher.class, MissedChunks.class);
+    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false);
+
+    enricher.enrich(
+        table,
+        ENTITY_JSON,
+        Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+        tracker,
+        recreateRun());
+    enricher.logMissedChunksSummary();
+
+    String summary = atLeast(log, Level.WARN).getFirst().getFormattedMessage();
+    assertTrue(summary.contains("the retry recovered 0. 0 count as vector failures"), summary);
+    assertTrue(summary.contains("1 were not retried"), summary);
+  }
+
+  @Test
   void aMissedChunkWriteIsRetriedOnceAndCountsOneSuccessWhenItRecovers() {
     when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false, true);
     theRetryReadsTheTable();
@@ -380,6 +456,66 @@ class EmbeddingEnricherTest {
     enricher.retryMissedChunks(tracker);
 
     entityEmbeddingWrittenTo(STAGED_INDEX);
+    assertVectorStats(1, 0);
+  }
+
+  /**
+   * The reindex reads soft-deleted entities too, but a soft-deleted entity has no chunks: the
+   * promotion check would delete them from the generation anyway. So none is embedded, its stored
+   * embedding is not even looked up, and the provider is not called for it.
+   */
+  @Test
+  void aSoftDeletedEntityIsIndexedWithoutAnEmbeddingOrChunksAndCostsNoProviderCall() {
+    table.withDeleted(true);
+
+    Map<String, JsonNode> reusable =
+        enricher.reusableEmbeddings(List.of(table), INDEX, recreateOf(Entity.TABLE));
+    String enriched = enricher.enrich(table, ENTITY_JSON, reusable, tracker, recreateRun());
+    enricher.retryMissedChunks(tracker);
+
+    assertSame(ENTITY_JSON, enriched);
+    assertEquals(0, embeddings.calls.get(), "no provider call for a soft-deleted entity");
+    verify(vectorService, never()).getExistingEmbeddingsBatch(any(), any());
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    verify(vectorService, never()).writeEntityChunks(any(), any(), any());
+    assertVectorStats(0, 0);
+    verifyNoInteractions(tracker);
+  }
+
+  @Test
+  void aSoftDeletedEntityWithAStoredEmbeddingGetsNoChunkBackfill() {
+    table.withDeleted(true);
+
+    String enriched =
+        enricher.enrich(
+            table,
+            ENTITY_JSON,
+            Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+            tracker,
+            recreateRun());
+
+    assertSame(ENTITY_JSON, enriched);
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    assertVectorStats(0, 0);
+  }
+
+  /** An entity soft-deleted between its miss and the retry needs no chunks either. */
+  @Test
+  void aMissOfAnEntitySoftDeletedBeforeTheRetryIsNotEmbeddedAgain() {
+    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false);
+    entities
+        .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.NON_DELETED)))
+        .thenThrow(EntityNotFoundException.byId(tableId));
+
+    enricher.enrich(
+        table,
+        ENTITY_JSON,
+        Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+        tracker,
+        recreateRun());
+    enricher.retryMissedChunks(tracker);
+
+    verify(vectorService, times(1)).backfillEntityChunks(any(), any());
     assertVectorStats(1, 0);
   }
 

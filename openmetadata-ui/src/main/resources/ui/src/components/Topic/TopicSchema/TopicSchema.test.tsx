@@ -18,19 +18,24 @@ import {
   findByText,
   fireEvent,
   queryByTestId,
-  render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { Column } from '../../../generated/entity/data/container';
 import { Topic } from '../../../generated/entity/data/topic';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { getTopicSchemaFieldsByFQN } from '../../../rest/topicsAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { MESSAGE_SCHEMA } from '../TopicDetails/TopicDetails.mock';
 import TopicSchema from './TopicSchema';
 import { TopicSchemaFieldsProps } from './TopicSchema.interface';
+import { nestedField } from './TopicSchema.mock';
 
 const mockProps: TopicSchemaFieldsProps = {};
 
@@ -148,10 +153,40 @@ jest.mock('../../../rest/topicsAPI', () => ({
   getTopicSchemaFieldsByFQN: jest.fn(),
 }));
 
+jest.mock('../../../rest/metadataTypeAPI', () => ({
+  getTypeByFQN: jest.fn(),
+}));
+
+jest.mock('../../Database/SchemaTable/ColumnCustomPropertyCell', () => ({
+  ColumnCustomPropertyCell: jest
+    .fn()
+    .mockImplementation(
+      ({ property, record, hasEditPermissions, onExtensionUpdate }) => (
+        <div data-testid={`property-value-${property.name}`}>
+          <span>{String(record.extension?.[property.name] ?? '')}</span>
+          {hasEditPermissions && (
+            <button
+              data-testid={`property-cell-save-${property.name}`}
+              onClick={() =>
+                onExtensionUpdate(record, {
+                  ...record.extension,
+                  [property.name]: 'updated',
+                })
+              }>
+              save
+            </button>
+          )}
+        </div>
+      )
+    ),
+}));
+
 const mockGetTopicSchemaFields = getTopicSchemaFieldsByFQN as jest.Mock;
+const mockGetTypeByFQN = getTypeByFQN as jest.Mock;
 const SCHEMA_FIELDS = MESSAGE_SCHEMA.schemaFields;
 
 const mockOnUpdate = jest.fn();
+const mockOnColumnFieldUpdate = jest.fn();
 const mockTopicDetails = {
   fullyQualifiedName: 'sample_kafka.customer_events',
   columns: [],
@@ -178,6 +213,7 @@ const defaultGenericContext = () => ({
     EditAll: true,
   },
   onUpdate: mockOnUpdate,
+  onColumnFieldUpdate: mockOnColumnFieldUpdate,
   type: 'topic',
   currentVersionData: undefined,
   openColumnDetailPanel: jest.fn(),
@@ -219,7 +255,7 @@ describe('Topic Schema', () => {
   });
 
   it('fetches the first page of schema fields from the server', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -228,7 +264,11 @@ describe('Topic Schema', () => {
     expect(await screen.findByText('first_name')).toBeInTheDocument();
     expect(mockGetTopicSchemaFields).toHaveBeenCalledWith(
       'sample_kafka.customer_events',
-      expect.objectContaining({ offset: 0, fields: 'tags', q: undefined })
+      expect.objectContaining({
+        offset: 0,
+        fields: 'tags',
+        q: undefined,
+      })
     );
   });
 
@@ -238,7 +278,7 @@ describe('Topic Schema', () => {
       paging: { total: SCHEMA_FIELDS.length },
     });
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -249,7 +289,7 @@ describe('Topic Schema', () => {
   });
 
   it('saves a field description through the topic update', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -279,7 +319,7 @@ describe('Topic Schema', () => {
   });
 
   it('reloads the page after a saved update that keeps the same version', async () => {
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -311,7 +351,7 @@ describe('Topic Schema', () => {
   });
 
   it('restores the name sort from the URL on reload', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter initialEntries={['/topic/test-fqn?fieldSort=desc']}>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -326,7 +366,7 @@ describe('Topic Schema', () => {
   });
 
   it('sorts by name on the server before paging', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -349,7 +389,7 @@ describe('Topic Schema', () => {
     const error = new Error('fetch failed');
     mockGetTopicSchemaFields.mockRejectedValue(error);
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -366,7 +406,7 @@ describe('Topic Schema', () => {
       isVersionView: true,
     });
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -383,7 +423,7 @@ describe('Topic Schema', () => {
   });
 
   it('Should render a large skeleton while the schema editor loads', async () => {
-    const { container } = render(
+    const { container } = renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -396,7 +436,7 @@ describe('Topic Schema', () => {
   });
 
   it('Should render the schema component', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -425,7 +465,7 @@ describe('Topic Schema', () => {
   });
 
   it('Should render the children on click of expand icon', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -455,7 +495,7 @@ describe('Topic Schema', () => {
   });
 
   it('On edit description button click modal editor should render', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -479,7 +519,7 @@ describe('Topic Schema', () => {
 
   it('Should not render the edit action if isReadOnly', async () => {
     mockTopicDetails.deleted = true;
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -497,7 +537,7 @@ describe('Topic Schema', () => {
 
   it('Should render copy field link button for each field', async () => {
     mockTopicDetails.deleted = false;
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -521,7 +561,7 @@ describe('Topic Schema', () => {
       writable: true,
     });
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -556,7 +596,7 @@ describe('Topic Schema', () => {
       setDisplayedColumns: jest.fn(),
     });
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <TopicSchema {...mockProps} />
       </MemoryRouter>
@@ -567,5 +607,172 @@ describe('Topic Schema', () => {
     const row1 = rows[1];
 
     expect(queryByTestId(row1, 'edit-button')).toBeNull();
+  });
+
+  describe('schema field custom property columns', () => {
+    const ownerProperty = {
+      name: 'owner',
+      displayName: 'Field Owner',
+      propertyType: { id: 'string-type-id', type: 'type', name: 'string' },
+    };
+    const fieldsWithExtension = SCHEMA_FIELDS.map((field, index) => ({
+      ...field,
+      extension: { owner: `owner-${index}` },
+    }));
+    const idField = fieldsWithExtension[1];
+
+    const renderWithPermissions = (
+      permissions: Record<string, boolean>,
+      isVersionView = false
+    ) => {
+      mockUseGenericContext.mockReturnValue({
+        ...defaultGenericContext(),
+        permissions,
+        isVersionView,
+      });
+
+      renderWithQueryClient(
+        <MemoryRouter>
+          <TopicSchema {...mockProps} />
+        </MemoryRouter>
+      );
+    };
+
+    const rowOf = (fieldName: string) =>
+      screen
+        .getAllByRole('row')
+        .find((row) => within(row).queryByText(fieldName) !== null);
+
+    beforeEach(() => {
+      mockGetTopicSchemaFields.mockResolvedValue({
+        data: fieldsWithExtension,
+        paging: { total: fieldsWithExtension.length },
+      });
+      mockGetTypeByFQN.mockResolvedValue({
+        name: 'topicField',
+        customProperties: [ownerProperty],
+      });
+      useApplicationStore.setState({
+        currentUser: { id: 'test-user-id', name: 'test-user' },
+      } as never);
+      usePersistentStorage.setState({
+        preferences: {
+          'test-user': {
+            selectedEntityTableColumns: {
+              topic: ['description', 'columnCustomProperty.owner'],
+            },
+          },
+        },
+      } as never);
+    });
+
+    afterEach(() => {
+      useApplicationStore.setState({ currentUser: undefined } as never);
+      usePersistentStorage.setState({ preferences: {} } as never);
+    });
+
+    it('does not fetch the field type when the user cannot view custom fields', async () => {
+      renderWithPermissions({ EditAll: true });
+
+      await screen.findByText('first_name');
+
+      expect(mockGetTypeByFQN).not.toHaveBeenCalled();
+      expect(mockGetTopicSchemaFields).toHaveBeenCalledWith(
+        mockTopicDetails.fullyQualifiedName,
+        expect.objectContaining({ fields: 'tags' })
+      );
+      expect(screen.queryByText('Field Owner')).not.toBeInTheDocument();
+    });
+
+    it('shows one column per property with each field value, read-only without EditCustomFields', async () => {
+      renderWithPermissions({ ViewCustomFields: true });
+
+      expect(await screen.findByText('Field Owner')).toBeInTheDocument();
+      expect(mockGetTypeByFQN).toHaveBeenCalledWith('topicField');
+      expect(mockGetTopicSchemaFields).toHaveBeenCalledWith(
+        mockTopicDetails.fullyQualifiedName,
+        expect.objectContaining({ fields: 'tags,extension' })
+      );
+      expect(await screen.findByText('owner-1')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('property-cell-save-owner')
+      ).not.toBeInTheDocument();
+    });
+
+    it('saves a value through the page column-field update', async () => {
+      renderWithPermissions({ ViewCustomFields: true, EditCustomFields: true });
+
+      await screen.findByText('owner-1');
+      const idRow = rowOf('owner-1');
+
+      await act(async () => {
+        fireEvent.click(
+          within(idRow as HTMLElement).getByTestId('property-cell-save-owner')
+        );
+      });
+
+      expect(mockOnColumnFieldUpdate).toHaveBeenCalledWith(
+        idField.fullyQualifiedName,
+        { extension: { owner: 'updated' } },
+        true
+      );
+    });
+
+    it('saves a value on a nested field under that child field FQN', async () => {
+      const [firstChild, ...otherChildren] = nestedField.children ?? [];
+      const child = {
+        ...firstChild,
+        fullyQualifiedName: `${nestedField.fullyQualifiedName}.${firstChild.name}`,
+        extension: { owner: 'owner-child' },
+      };
+      mockGetTopicSchemaFields.mockResolvedValue({
+        data: [{ ...nestedField, children: [child, ...otherChildren] }],
+        paging: { total: 1 },
+      });
+      renderWithPermissions({ ViewCustomFields: true, EditCustomFields: true });
+
+      await screen.findByText('owner-child');
+
+      await act(async () => {
+        fireEvent.click(
+          within(rowOf('owner-child') as HTMLElement).getByTestId(
+            'property-cell-save-owner'
+          )
+        );
+      });
+
+      expect(mockOnColumnFieldUpdate).toHaveBeenCalledWith(
+        child.fullyQualifiedName,
+        { extension: { owner: 'updated' } },
+        true
+      );
+    });
+
+    it('shows an error toast and no property columns when the field type cannot be fetched', async () => {
+      const error = new Error('type fetch failed');
+      mockGetTypeByFQN.mockRejectedValueOnce(error);
+      renderWithPermissions({ ViewCustomFields: true });
+
+      expect(await screen.findByText('first_name')).toBeInTheDocument();
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+
+      expect(mockGetTypeByFQN).toHaveBeenCalledWith('topicField');
+      expect(screen.queryByText('Field Owner')).not.toBeInTheDocument();
+    });
+
+    it('shows no property columns in the version view', async () => {
+      renderWithPermissions({ ViewCustomFields: true }, true);
+
+      expect(
+        await screen.findByTestId('topic-schema-fields-table')
+      ).toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(mockGetTypeByFQN).toHaveBeenCalledWith('topicField')
+      );
+
+      await expect(screen.findByText('Field Owner')).rejects.toThrow();
+    });
   });
 });

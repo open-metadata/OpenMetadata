@@ -290,7 +290,8 @@ describe('TestCaseResultTab', () => {
     render(<TestCaseResultTab />);
 
     expect(await screen.findByTestId('test-case-result-tab-graph')).toHaveClass(
-      'test-case-result-tab-graph'
+      'tw:border',
+      'tw:bg-surface'
     );
   });
 
@@ -303,7 +304,7 @@ describe('TestCaseResultTab', () => {
 
     expect(
       await screen.findByTestId('test-case-result-tab-graph')
-    ).not.toHaveClass('test-case-result-tab-graph');
+    ).not.toHaveClass('tw:border');
 
     mockUseIsAiMode.mockReturnValue(false);
   });

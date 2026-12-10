@@ -234,9 +234,7 @@ public class LineageUtil {
     }
   }
 
-  // The synchronous form of doDeleteLineageFromSearch, on the index the add writes to: that one
-  // starts a background task over every index, which a later add on the same document could
-  // precede.
+  // Reconcile the stored edge on the same index that receives its writes.
   private static void removeLineageFromSearchNow(EntityReference from, EntityReference to) {
     String uniqueValue = getDocumentUniqueId(from, to);
     SearchRepository searchRepository = Entity.getSearchRepository();
@@ -369,14 +367,23 @@ public class LineageUtil {
 
   private static void doDeleteLineageFromSearch(
       EntityReference fromEntity, EntityReference toEntity) {
-    String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
-    Entity.getSearchRepository()
-        .getSearchClient()
-        .updateChildren(
-            GLOBAL_SEARCH_ALIAS,
-            new ImmutablePair<>("upstreamLineage.docUniqueId", uniqueValue),
-            new ImmutablePair<>(
-                REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+    final String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
+    try {
+      Entity.getSearchRepository()
+          .getSearchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+    } catch (IOException | RuntimeException e) {
+      SearchIndexRetryQueue.enqueue(
+          toEntity.getId() != null ? toEntity.getId().toString() : null,
+          toEntity.getFullyQualifiedName(),
+          SearchIndexRetryQueue.failureReason("deleteDerivedLineageFromSearch", e));
+      LOG.error("Failed to remove derived lineage edge {}: {}", uniqueValue, e.getMessage());
+    }
   }
 
   private static void insertDomainLineage(EntityReference fromDomain, EntityReference toDomain) {

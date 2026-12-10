@@ -40,9 +40,14 @@ const TIME_CP = 'time-cp';
 const toPickerDate = ({ year, month, day }: DateParts) =>
   new CalendarDate(year, month, day) as unknown as PickerDate;
 
-const DatePropertyView = ({ property, value }: PropertyViewProps) => (
+const DatePropertyView = ({
+  property,
+  value,
+  isCompact,
+}: PropertyViewProps) => (
   <PropertyValueChip
-    icon={getPropertyTypeMeta(property.propertyType.name).icon}>
+    icon={getPropertyTypeMeta(property.propertyType.name).icon}
+    isTruncated={isCompact}>
     {String(value)}
   </PropertyValueChip>
 );

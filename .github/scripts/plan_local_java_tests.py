@@ -103,9 +103,9 @@ SKIP_UNIT_TESTS = [
 ]
 # Unit steps default to `package`, not `test` (`maven.unitPhase`): in OpenMetadata the relocated
 # es.*/os.* search clients only exist once openmetadata-shaded-deps is packaged, so `test -am`
-# cannot compile the service. Repackaging the k8s operator's boot jar is the one slow packaging
+# cannot compile the service. Building the k8s operator's boot jar is the one slow packaging
 # step tests never need.
-SKIP_REPACKAGE = "-Dspring-boot.repackage.skip=true"
+SKIP_BOOT_JAR = "-DskipBootJar=true"
 INLINE_CLASS_LIMIT = 30
 # GitHub rejects a PR description or comment over 65,536 characters. The class lists go in the
 # details comment, next to the selection reasons and the commands. A <details> block only hides
@@ -1398,7 +1398,7 @@ class Planner:
                         "-pl",
                         ",".join(modules),
                         "-am",
-                        SKIP_REPACKAGE,
+                        SKIP_BOOT_JAR,
                         f"-Dtest={','.join(selectors + classes)}",
                         "-Dsurefire.failIfNoSpecifiedTests=false",
                     ],
@@ -1449,7 +1449,7 @@ class Planner:
                         "-pl",
                         f":{module}",
                         "-am",
-                        SKIP_REPACKAGE,
+                        SKIP_BOOT_JAR,
                         *profile_args,
                         *lane_args,
                         f"-Dit.test={','.join(classes)}",

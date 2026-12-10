@@ -27,11 +27,14 @@ import {
   TooltipTrigger,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { DotsVertical, Edit01 } from '@openmetadata/ui-core-components/icons';
+import {
+  DotsVertical,
+  Edit01,
+  Workflow,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as WorkflowIcon } from '../../../assets/svg/workflow.svg';
 import { useWorkflowModeContext } from '../../../contexts/WorkflowModeContext';
 import { WorkflowHeaderProps } from '../../../interface/workflow-builder-components.interface';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -264,7 +267,7 @@ export const WorkflowHeader: React.FC<WorkflowHeaderProps> = ({
   );
 
   const workflowIcon = (
-    <FeaturedIcon color="brand" icon={WorkflowIcon} size="sm" theme="dark" />
+    <FeaturedIcon color="brand" icon={Workflow} size="sm" theme="dark" />
   );
 
   // The host page shows the title, so only the controls that act on the workflow remain.

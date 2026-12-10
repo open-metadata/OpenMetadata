@@ -258,6 +258,7 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
   downloadContractAsODCSYaml: jest.fn(),
   downloadContractYamlFile: jest.fn(),
   getConstraintStatus: jest.fn(),
+  getDataContractStatusIcon: jest.fn().mockReturnValue(null),
 }));
 
 jest.mock('../../../utils/BlockEditorUtils', () => ({
@@ -331,11 +332,13 @@ jest.mock('../ContractViewSwitchTab/ContractViewSwitchTab.component', () => {
 
 jest.mock('../ODCSImportModal', () => {
   return function MockContractImportModal({
+    existingContract,
     format,
     visible,
     onSuccess,
     onClose,
   }: {
+    existingContract?: { id?: string } | null;
     format: string;
     visible: boolean;
     onSuccess: () => void;
@@ -343,6 +346,9 @@ jest.mock('../ODCSImportModal', () => {
   }) {
     return (
       <div data-testid="contract-import-modal">
+        <span data-testid="import-modal-existing-contract">
+          {existingContract?.id ?? 'none'}
+        </span>
         <span data-testid="import-modal-format">{format}</span>
         <span data-testid="import-modal-visible">
           {visible ? 'true' : 'false'}
@@ -691,6 +697,39 @@ describe('ContractDetail', () => {
       expect(deleteButton.closest('[class*="disabled"]')).toBeTruthy();
     });
 
+    it('should import over an own contract, but create a new one over an inherited contract', () => {
+      const { rerender } = render(
+        <ContractDetail
+          hasEditPermission
+          contract={{ ...mockContract, inherited: false }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(
+        screen.getByTestId('import-modal-existing-contract')
+      ).toHaveTextContent(mockContract.id ?? '');
+
+      rerender(
+        <ContractDetail
+          hasEditPermission
+          contract={{ ...mockContract, inherited: true }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />
+      );
+
+      expect(
+        screen.getByTestId('import-modal-existing-contract')
+      ).toHaveTextContent('none');
+    });
+
     it('should not disable delete button for non-inherited contracts', () => {
       const nonInheritedContract: DataContract = {
         ...mockContract,
@@ -1018,6 +1057,43 @@ describe('ContractDetail', () => {
       );
 
       expect(getContractResultByResultId).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Latest run status', () => {
+    const renderWithStatus = (status: ContractExecutionStatus) =>
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            latestResult: { ...mockContract.latestResult, status },
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+    it('shows a Running badge while the latest run is running', async () => {
+      renderWithStatus(ContractExecutionStatus.Running);
+
+      expect(
+        await screen.findByTestId('contract-running-badge')
+      ).toHaveTextContent('label.entity-running');
+    });
+
+    it('shows no Running badge once the latest run has finished', async () => {
+      renderWithStatus(ContractExecutionStatus.Success);
+
+      await waitFor(() => {
+        expect(getContractResultByResultId).toHaveBeenCalled();
+      });
+
+      expect(
+        screen.queryByTestId('contract-running-badge')
+      ).not.toBeInTheDocument();
     });
   });
 

@@ -12,7 +12,7 @@
  */
 
 import { FieldProps } from '@rjsf/utils';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getRoles } from '../../../rest/rolesAPIV1';
 import SsoConfigurationFormArrayFieldTemplate from './SsoConfigurationFormArrayFieldTemplate';
 
@@ -22,6 +22,12 @@ jest.mock('../../../rest/rolesAPIV1', () => ({
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const mockReadClipboard = jest.fn();
+
+jest.mock('../../../hooks/useClipBoard', () => ({
+  useClipboard: () => ({ onPasteFromClipBoard: mockReadClipboard }),
 }));
 
 const mockGetRoles = getRoles as jest.Mock;
@@ -97,12 +103,50 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     expect(mockGetRoles).not.toHaveBeenCalled();
   });
 
-  it('renders the field label using startCase of the field name', async () => {
+  it('falls back to startCase of the field name when no title is set', async () => {
     render(<SsoConfigurationFormArrayFieldTemplate {...baseFieldProps} />);
 
     await waitFor(() => {
       expect(screen.getByText('Admin Principals')).toBeInTheDocument();
     });
+  });
+
+  it('labels the field with its ui:title, the name the docs panel uses', async () => {
+    render(
+      <SsoConfigurationFormArrayFieldTemplate
+        {...baseFieldProps}
+        idSchema={{
+          $id: 'root/authenticationConfiguration/oidcConfiguration/scope',
+        }}
+        name="scope"
+        schema={{ type: 'string', title: 'Scope' }}
+        uiSchema={{ 'ui:title': 'OIDC Request Scopes' }}
+      />
+    );
+
+    expect(await screen.findByText('OIDC Request Scopes')).toBeInTheDocument();
+    expect(screen.queryByText('Scope')).not.toBeInTheDocument();
+  });
+
+  it('labels the field with its schema title when the ui schema has none', async () => {
+    render(
+      <SsoConfigurationFormArrayFieldTemplate
+        {...baseFieldProps}
+        idSchema={{
+          $id: 'root/authenticationConfiguration/additionalTrustedRedirectUris',
+        }}
+        name="additionalTrustedRedirectUris"
+        schema={{
+          type: 'array',
+          items: { type: 'string' },
+          title: 'Additional Trusted Redirect URIs',
+        }}
+      />
+    );
+
+    expect(
+      await screen.findByText('Additional Trusted Redirect URIs')
+    ).toBeInTheDocument();
   });
 
   it('renders error state when rawErrors are present', async () => {
@@ -163,5 +207,156 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     });
 
     expect(mockGetRoles).not.toHaveBeenCalled();
+  });
+
+  describe('committing typed entries', () => {
+    const renderField = (props: Partial<FieldProps> = {}) =>
+      render(
+        <SsoConfigurationFormArrayFieldTemplate
+          {...baseFieldProps}
+          {...props}
+        />
+      );
+
+    const typeIn = (value: string) => {
+      const input = screen.getByRole('combobox');
+      fireEvent.change(input, { target: { value } });
+
+      return input;
+    };
+
+    it('adds one entry per comma-separated value on Enter', () => {
+      renderField();
+
+      fireEvent.keyDown(typeIn('jane.doe, john.smith'), { key: 'Enter' });
+
+      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith']);
+    });
+
+    // Typing a list and clicking away must not save it as one entry: an Admin Principals
+    // entry holding two emails matches no username.
+    it('adds one entry per comma-separated value when the field loses focus', () => {
+      renderField();
+
+      fireEvent.blur(typeIn('jane.doe, john.smith'));
+
+      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith']);
+    });
+
+    it('keeps a URL that contains a comma as one entry', () => {
+      renderField({
+        idSchema: { $id: 'root/authenticationConfiguration/publicKeyUrls' },
+        name: 'publicKeyUrls',
+      });
+
+      fireEvent.keyDown(typeIn('https://idp.example.com/keys?kid=a,b'), {
+        key: 'Enter',
+      });
+
+      expect(mockOnChange).toHaveBeenLastCalledWith([
+        'https://idp.example.com/keys?kid=a,b',
+      ]);
+    });
+
+    it('saves OIDC scopes as one space-separated string', () => {
+      renderField({
+        idSchema: {
+          $id: 'root/authenticationConfiguration/oidcConfiguration/scope',
+        },
+        name: 'scope',
+        formData: 'openid',
+        schema: { type: 'string' },
+      });
+
+      fireEvent.keyDown(typeIn('email, profile'), { key: 'Enter' });
+
+      expect(mockOnChange).toHaveBeenLastCalledWith('openid email profile');
+    });
+
+    it('removes an entry when its tag is cleared', () => {
+      renderField({ formData: ['jane.doe', 'john.smith'] });
+      const removeJane = screen
+        .getAllByRole('button', { name: 'label.remove-entity' })
+        .find((button) =>
+          button.parentElement?.textContent?.includes('jane.doe')
+        );
+
+      expect(removeJane).toBeDefined();
+
+      fireEvent.click(removeJane as HTMLElement);
+
+      expect(mockOnChange).toHaveBeenLastCalledWith(['john.smith']);
+    });
+
+    it('clears the field error once the value changes', () => {
+      const clearFieldError = jest.fn();
+      renderField({
+        formData: ['jane.doe@company.com, john.smith@company.com'],
+        formContext: { clearFieldError },
+      });
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'label.remove-entity' })
+      );
+
+      expect(mockOnChange).toHaveBeenLastCalledWith([]);
+      expect(clearFieldError).toHaveBeenCalledWith(
+        'root/authorizerConfiguration/adminPrincipals'
+      );
+    });
+
+    it('tells the docs panel which field has focus', () => {
+      const handleFocus = jest.fn();
+      renderField({ formContext: { handleFocus } });
+
+      fireEvent.focus(screen.getByRole('combobox'));
+
+      expect(handleFocus).toHaveBeenCalledWith(
+        'root/authorizerConfiguration/adminPrincipals'
+      );
+    });
+  });
+
+  describe('pasting entries', () => {
+    const pasteInto = (formData: string[]) => {
+      render(
+        <SsoConfigurationFormArrayFieldTemplate
+          {...baseFieldProps}
+          formData={formData}
+        />
+      );
+      fireEvent.keyDown(screen.getByRole('combobox'), {
+        key: 'v',
+        ctrlKey: true,
+      });
+    };
+
+    it('adds each item of a pasted JSON array', async () => {
+      mockReadClipboard.mockResolvedValue('["jane.doe", "john.smith"]');
+
+      pasteInto(['admin']);
+
+      await waitFor(() =>
+        expect(mockOnChange).toHaveBeenCalledWith([
+          'admin',
+          'jane.doe',
+          'john.smith',
+        ])
+      );
+    });
+
+    it('adds one entry per value of a pasted comma-separated list', async () => {
+      mockReadClipboard.mockResolvedValue('jane.doe, john.smith, admin');
+
+      pasteInto(['admin']);
+
+      await waitFor(() =>
+        expect(mockOnChange).toHaveBeenCalledWith([
+          'admin',
+          'jane.doe',
+          'john.smith',
+        ])
+      );
+    });
   });
 });

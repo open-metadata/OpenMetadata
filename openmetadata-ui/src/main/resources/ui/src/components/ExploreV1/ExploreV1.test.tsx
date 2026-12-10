@@ -193,6 +193,10 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
   const actual = jest.requireActual('@openmetadata/ui-core-components');
 
+  Card.Content = ({ children }: { children?: import('react').ReactNode }) => (
+    <div>{children}</div>
+  );
+
   return {
     Alert,
     Badge,

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { initCoreI18n } from '@openmetadata/ui-core-components';
+import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
@@ -19,6 +19,8 @@ import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useSearchStore } from '../../hooks/useSearchStore';
+import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
+import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
 import { recordImpact } from './impact';
@@ -45,25 +47,32 @@ const resetStores = () => {
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
 };
 
+// msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles
+// this file against its own msw, so both names stay until both repos are on 3.
+const startOptions = {
+  quiet: true,
+  onUnhandledRequest: 'bypass',
+  onUnhandledFrame: 'bypass',
+} as const;
+
+const recordUnhandledApiCall = ({ request }: { request: Request }) => {
+  const { pathname, searchParams } = new URL(request.url);
+  // Only API traffic must be mocked; Vite module/asset requests pass through.
+  if (pathname.startsWith('/api/')) {
+    // index/q identify which picker a stray search came from.
+    const hint = ['index', 'q']
+      .filter((key) => searchParams.has(key))
+      .map((key) => `${key}=${searchParams.get(key)}`)
+      .join('&');
+    unhandledApiCalls.push(
+      `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
+    );
+  }
+};
+
 beforeAll(async () => {
-  await worker.start({
-    quiet: true,
-    onUnhandledRequest(request, print) {
-      const { pathname, searchParams } = new URL(request.url);
-      // Only API traffic must be mocked; Vite module/asset requests pass through.
-      if (pathname.startsWith('/api/')) {
-        // index/q identify which picker a stray search came from.
-        const hint = ['index', 'q']
-          .filter((key) => searchParams.has(key))
-          .map((key) => `${key}=${searchParams.get(key)}`)
-          .join('&');
-        unhandledApiCalls.push(
-          `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
-        );
-        print.error();
-      }
-    },
-  });
+  worker.events.on('request:unhandled', recordUnhandledApiCall);
+  await worker.start(startOptions);
 });
 
 afterEach(async () => {
@@ -83,11 +92,19 @@ afterEach(async () => {
     const unhandled = [...new Set(unhandledApiCalls.splice(0))];
     worker.resetHandlers();
     globalThis.history.replaceState(null, '', runnerUrl);
+    // The settings modal's hash lives in module state, which the URL reset above does not reach.
+    resetSettingsHashForTests();
     localStorage.clear();
     resetStores();
     // Explore keeps search results for 30 s across mounts (as across a user's
     // tab switches); a later test would render this test's results first.
     useExploreCache.getState().clearCache();
+    // The app's singleton query client caches permissions under
+    // permissionQueryKeys; a test signed in as another persona would read them.
+    queryClient.clear();
+    // Toasts queue as module state whether or not a ToastProvider is mounted;
+    // left over, they show in the next test that mounts one, over its rows.
+    toastQueue.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }

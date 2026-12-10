@@ -24,6 +24,9 @@
     }
   ],
   "name": "HL7 FHIR R5",
+  "namespaces": [
+    "http://hl7.org/fhir/"
+  ],
   "publisher": "HL7 International",
   "sourceUrl": "https://hl7.org/fhir/R5/rdf.html",
   "standard": "HL7 FHIR Release 5 RDF ontology",

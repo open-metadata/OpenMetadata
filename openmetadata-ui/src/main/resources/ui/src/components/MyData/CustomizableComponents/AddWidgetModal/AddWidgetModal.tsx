@@ -18,7 +18,7 @@ import {
   ModalOverlay,
   Tabs,
 } from '@openmetadata/ui-core-components';
-import { Check, Database01 } from '@openmetadata/ui-core-components/icons';
+import { Check, Database } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isEmpty, toString } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -143,7 +143,7 @@ function AddWidgetModal({
         <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
-            icon={<Database01 />}
+            icon={<Database />}
             title={t('message.no-widgets-to-add')}
           />
         </div>

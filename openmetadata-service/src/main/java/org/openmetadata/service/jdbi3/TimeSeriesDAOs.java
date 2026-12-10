@@ -665,6 +665,46 @@ public interface TimeSeriesDAOs {
         @Define("pageOrder") String pageOrder,
         @Bind("offset") int offset);
 
+    /** Re-pointed at the active sort key for the same reason as {@link #getCursorAtOffset}. */
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      SortSql sort = resolveSortSql(filter);
+
+      return getCursorAfterBySortKey(
+          getTableName(),
+          filter.getQueryParams(),
+          filter.getCondition(),
+          sort.sortKey(),
+          keysetCondition(sort.sortKey(), sort.afterCmp(), Cursor.after(afterId)),
+          sort.pageOrder(),
+          afterName,
+          afterId,
+          offset);
+    }
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = POSTGRES)
+    @RegisterRowMapper(EntityDAO.CursorRowMapper.class)
+    CursorRow getCursorAfterBySortKey(
+        @Define("table") String table,
+        @BindMap Map<String, ?> params,
+        @Define("cond") String cond,
+        @Define("sortKey") String sortKey,
+        @Define("keysetCond") String keysetCond,
+        @Define("pageOrder") String pageOrder,
+        @Bind("afterName") String afterName,
+        @Bind("afterId") String afterId,
+        @Bind("offset") int offset);
+
     @ConnectionAwareSqlQuery(
         value = "SELECT count(<nameHashColumn>) FROM <table> <mysqlCond>",
         connectionType = MYSQL)
@@ -842,6 +882,17 @@ public interface TimeSeriesDAOs {
     List<String> findIdsByEntityFQN(
         @Bind("entityFQN") String entityFQN, @Bind("entityFQNPrefix") String entityFQNPrefix);
 
+    /**
+     * The ids of the test cases that a shape generated, deleted ones included. Reads the index on
+     * {@code generatedByClassId}, the class that generated the test, which no other test case has.
+     */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId IS NOT NULL")
+    List<String> findGeneratedIds();
+
+    /** The ids of the test cases that a shape generated for one class, deleted ones included. */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId = :classId")
+    List<String> findGeneratedIdsOfClass(@Bind("classId") String classId);
+
     class TestCaseRecord {
       @Getter String json;
       @Getter Integer rank;
@@ -917,6 +968,7 @@ public interface TimeSeriesDAOs {
         Long endTs,
         String statusesJson,
         String taskNamePattern,
+        String taskStatusesJson,
         Long minDuration,
         Long maxDuration,
         Long beforeTs,
@@ -926,6 +978,7 @@ public interface TimeSeriesDAOs {
           Long endTs,
           String statuses,
           String search,
+          String taskStatuses,
           Long minDuration,
           Long maxDuration,
           Long beforeTs,
@@ -935,10 +988,41 @@ public interface TimeSeriesDAOs {
             endTs,
             buildStatusesJson(statuses),
             buildTaskNamePattern(search),
+            buildStatusesJson(taskStatuses),
             minDuration,
             maxDuration,
             beforeTs,
             afterTs);
+      }
+
+      /** A {@code before} page is scanned oldest first, so it holds the rows nearest the cursor. */
+      boolean pagesBackward() {
+        return beforeTs != null;
+      }
+
+      String scanOrder() {
+        return pagesBackward() ? "ASC" : "DESC";
+      }
+
+      PipelineStatusFilter newerThan(long timestamp) {
+        return withCursors(timestamp, null);
+      }
+
+      PipelineStatusFilter olderThan(long timestamp) {
+        return withCursors(null, timestamp);
+      }
+
+      private PipelineStatusFilter withCursors(Long before, Long after) {
+        return new PipelineStatusFilter(
+            startTs,
+            endTs,
+            statusesJson,
+            taskNamePattern,
+            taskStatusesJson,
+            minDuration,
+            maxDuration,
+            before,
+            after);
       }
 
       private static String buildStatusesJson(String statuses) {
@@ -960,9 +1044,26 @@ public interface TimeSeriesDAOs {
       }
     }
 
-    String PIPELINE_DURATION_FILTER =
+    String NO_TASK_FILTER = " :taskNamePattern IS NULL AND :taskStatusesJson IS NULL ";
+    String MYSQL_TASK_MATCH =
         """
-        AND (:taskNamePattern IS NULL OR task_timings.matched > 0)
+        (:taskNamePattern IS NULL
+          OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR JSON_CONTAINS(CAST(:taskStatusesJson AS JSON), JSON_QUOTE(task.executionStatus)))
+        """;
+    String POSTGRES_TASK_MATCH =
+        """
+        (:taskNamePattern IS NULL
+          OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR CAST(:taskStatusesJson AS jsonb) @> jsonb_build_array(task.value->>'executionStatus'))
+        """;
+    String PIPELINE_DURATION_FILTER =
+        "AND (("
+            + NO_TASK_FILTER
+            + ") OR task_timings.matched > 0)\n"
+            + """
         AND ((:minDuration IS NULL AND :maxDuration IS NULL) OR (
           task_timings.maxEnd >= task_timings.minStart
           AND (:minDuration IS NULL OR task_timings.maxEnd - task_timings.minStart >= :minDuration)
@@ -976,12 +1077,16 @@ public interface TimeSeriesDAOs {
           SELECT COUNT(*) matched, MIN(task.startTime) minStart, MAX(task.endTime) maxEnd
           FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
             name TEXT PATH '$.name',
+            executionStatus TEXT PATH '$.executionStatus',
             startTime BIGINT PATH '$.startTime',
             endTime BIGINT PATH '$.endTime'
           )) task
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + MYSQL_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -1000,9 +1105,12 @@ public interface TimeSeriesDAOs {
           FROM jsonb_array_elements(
             COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
           ) task(value)
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + POSTGRES_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -1012,31 +1120,38 @@ public interface TimeSeriesDAOs {
         """
             + PIPELINE_DURATION_FILTER;
     String MYSQL_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT JSON_ARRAYAGG(task.taskIndex)
-          FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
-            taskIndex FOR ORDINALITY, name TEXT PATH '$.name'
-          )) task
-          WHERE LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT JSON_ARRAYAGG(task.taskIndex)
+              FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
+                taskIndex FOR ORDINALITY,
+                name TEXT PATH '$.name',
+                executionStatus TEXT PATH '$.executionStatus'
+              )) task
+              WHERE """
+            + MYSQL_TASK_MATCH
+            + ") END taskIndexes\n";
     String POSTGRES_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT jsonb_agg(task.taskIndex)
-          FROM jsonb_array_elements(
-            COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-          ) WITH ORDINALITY task(value, taskIndex)
-          WHERE LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
-    String PIPELINE_STATUS_PAGE =
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT jsonb_agg(task.taskIndex)
+              FROM jsonb_array_elements(
+                COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
+              ) WITH ORDINALITY task(value, taskIndex)
+              WHERE """
+            + POSTGRES_TASK_MATCH
+            + ") END taskIndexes\n";
+    String PIPELINE_STATUS_CURSORS =
         """
         AND (:beforeTs IS NULL OR history.timestamp > :beforeTs)
         AND (:afterTs IS NULL OR history.timestamp < :afterTs)
-        ORDER BY history.timestamp DESC LIMIT :limit
         """;
+    String PIPELINE_STATUS_PAGE =
+        PIPELINE_STATUS_CURSORS + "ORDER BY history.timestamp <scanOrder> LIMIT :limit\n";
 
     /**
      * The runtime of the run in row {@code eets}, null unless positive. The observability average and
@@ -1096,6 +1211,23 @@ public interface TimeSeriesDAOs {
 
     @ConnectionAwareSqlQuery(
         value =
+            "SELECT EXISTS (SELECT 1 "
+                + MYSQL_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS (SELECT 1 "
+                + POSTGRES_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = POSTGRES)
+    boolean hasPipelineStatuses(
+        @BindFQN("entityFQNHash") String fqn, @BindMethods PipelineStatusFilter filter);
+
+    @ConnectionAwareSqlQuery(
+        value =
             MYSQL_PIPELINE_STATUS_SELECT + MYSQL_FILTERED_PIPELINE_STATUSES + PIPELINE_STATUS_PAGE,
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
@@ -1108,7 +1240,8 @@ public interface TimeSeriesDAOs {
     List<PipelineStatus> listPipelineStatuses(
         @BindFQN("entityFQNHash") String fqn,
         @BindMethods PipelineStatusFilter filter,
-        @Bind("limit") int limit);
+        @Bind("limit") int limit,
+        @Define("scanOrder") String scanOrder);
 
     class PipelineStatusPageMapper implements RowMapper<PipelineStatus> {
       @Override

@@ -48,23 +48,19 @@ export const getActivityEvents = async (params?: ListActivityParams) => {
   return response.data;
 };
 
-export const getEntityActivityById = async (
-  entityType: string,
-  entityId: string,
-  params?: { days?: number; limit?: number; domain?: string }
-) => {
-  const response = await APIClient.get<PagingResponse<ActivityEvent[]>>(
-    `${BASE_URL}/entity/${entityType}/${entityId}`,
-    { params }
-  );
-
-  return response.data;
-};
+/** One entity's or user's activity window; `endTs` (exclusive) reads the page before it. */
+export interface ActivityWindowParams {
+  days?: number;
+  limit?: number;
+  domain?: string;
+  startTs?: number;
+  endTs?: number;
+}
 
 export const getEntityActivityByFqn = async (
   entityType: string,
   fqn: string,
-  params?: { days?: number; limit?: number; domain?: string }
+  params?: ActivityWindowParams
 ) => {
   const response = await APIClient.get<PagingResponse<ActivityEvent[]>>(
     `${BASE_URL}/entity/${entityType}/name/${encodeURIComponent(fqn)}`,
@@ -76,7 +72,7 @@ export const getEntityActivityByFqn = async (
 
 export const getUserActivity = async (
   userId: string,
-  params?: { days?: number; limit?: number; domain?: string }
+  params?: ActivityWindowParams
 ) => {
   const response = await APIClient.get<PagingResponse<ActivityEvent[]>>(
     `${BASE_URL}/user/${userId}`,
@@ -131,15 +127,6 @@ export const getActivityByEntityLink = async (
     `${BASE_URL}/about`,
     { params: { entityLink, ...params } }
   );
-
-  return response.data;
-};
-
-export const getActivityCount = async (params?: {
-  days?: number;
-  domain?: string;
-}) => {
-  const response = await APIClient.get<number>(`${BASE_URL}/count`, { params });
 
   return response.data;
 };

@@ -277,6 +277,10 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Typography: ({ children }: { children: React.ReactNode }) => (
       <span>{children}</span>
     ),
+    // The lazy Test connection button's placeholder.
+    Skeleton: ({ children }: { children?: React.ReactNode }) => (
+      <span aria-hidden="true">{children}</span>
+    ),
     FeaturedIcon: ({ icon }: { icon?: React.ReactNode }) => <div>{icon}</div>,
     Tabs,
     PageLayout: Object.assign(
@@ -373,7 +377,7 @@ const mockUseActiveAnnouncements = jest.fn((..._args: unknown[]) => ({
   announcements: mockAnnouncements,
   refetch: mockRefetchAnnouncements,
 }));
-jest.mock('./useActiveAnnouncements', () => ({
+jest.mock('../../../hooks/useActiveAnnouncements', () => ({
   useActiveAnnouncements: (...args: unknown[]) =>
     mockUseActiveAnnouncements(...args),
 }));

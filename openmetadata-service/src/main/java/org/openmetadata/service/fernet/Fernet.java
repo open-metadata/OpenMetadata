@@ -21,6 +21,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.macasaet.fernet.Key;
 import com.macasaet.fernet.Token;
 import java.util.List;
+import java.util.Optional;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.fernet.FernetConfiguration;
@@ -29,6 +30,16 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 @Slf4j
 public class Fernet {
   private static final Fernet instance = new Fernet();
+  private static final String DEFAULT_KEY_WARNING =
+      "The first Fernet key is the default shipped with OpenMetadata. Move to a key of your own"
+          + " as docs/fernet-key-rotation.md describes.";
+  private static final String RETIRING_DEFAULT_KEY_WARNING =
+      "The Fernet keys still include the default shipped with OpenMetadata. Finish the rotation"
+          + " in docs/fernet-key-rotation.md: run 'rotate-fernet-key --apply', then remove the"
+          + " default key.";
+  private static final String NO_KEY_WARNING =
+      "No Fernet key is configured, so secrets stored in the database are not encrypted. Set"
+          + " FERNET_KEY to a key of your own.";
   private volatile KeyRing keyRing = KeyRing.NONE;
   public static final String FERNET_PREFIX = "fernet:";
   public static final String FERNET_NO_ENCRYPTION = "no_encryption_at_rest";
@@ -47,6 +58,7 @@ public class Fernet {
         && !FERNET_NO_ENCRYPTION.equals(fernetConfiguration.getFernetKey())) {
       setFernetKey(fernetConfiguration.getFernetKey());
     }
+    getKeyWarning().ifPresent(LOG::error);
   }
 
   @VisibleForTesting
@@ -72,6 +84,19 @@ public class Fernet {
 
   public boolean isKeyDefined() {
     return keyRing.size() > 0;
+  }
+
+  /** Why the configured keys do not protect stored secrets, when they do not. */
+  public Optional<String> getKeyWarning() {
+    KeyRing ring = keyRing;
+    String warning = ring.size() == 0 ? NO_KEY_WARNING : null;
+    if (ring.holdsTheShippedDefault()) {
+      warning = RETIRING_DEFAULT_KEY_WARNING;
+    }
+    if (ring.isPrimaryTheShippedDefault()) {
+      warning = DEFAULT_KEY_WARNING;
+    }
+    return Optional.ofNullable(warning);
   }
 
   public String encrypt(@NonNull String secret) {

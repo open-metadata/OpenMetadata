@@ -22,6 +22,7 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +45,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -56,6 +58,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -70,6 +73,8 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestKeys;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 
 // Each test deploys its own Enforce workflow, which receives the signals of every event on its
 // entity type, so the class runs alone instead of beside the shared-lane tests.
@@ -504,6 +509,37 @@ class ChangeRequestResourceIT {
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
   }
 
+  // A request admitted while its workflow was active can be delivered after a suspend: a delayed
+  // first attempt or a retry. The trigger stays active while suspended, so delivery must still find
+  // no workflow to take it and fail, which keeps the request queued for the resume to redeliver.
+  @Test
+  void aChangeRequestSignalFindsNoListenerWhileItsWorkflowIsSuspended(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns);
+    WorkflowDefinition workflow =
+        deployWorkflow(
+            ns,
+            Entity.GLOSSARY,
+            "\"description\"",
+            "",
+            filterScopedTo(glossary.getFullyQualifiedName()));
+    String signal = ChangeRequestKeys.submittedSignalId(workflow.getName(), Entity.GLOSSARY);
+    assertTrue(
+        WorkflowHandler.getInstance()
+                .getRuntimeService()
+                .createEventSubscriptionQuery()
+                .eventType("signal")
+                .eventName(signal)
+                .count()
+            > 0,
+        "the workflow listens for " + signal);
+
+    suspendWorkflow(workflow);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> WorkflowHandler.getInstance().triggerWithRequiredSignal(signal, Map.of()));
+  }
+
   @Test
   void aNewRevisionSupersedesTheEarlierRun(TestNamespace ns) {
     Glossary glossary = gated(ns);
@@ -542,6 +578,169 @@ class ChangeRequestResourceIT {
             SdkClients.adminClient()
                 .getHttpClient()
                 .executeForString(HttpMethod.GET, "/v1/changeRequests", null));
+  }
+
+  @Test
+  void statusGroupOpenReturnsOnlyOpenRequests(TestNamespace ns) {
+    Glossary glossary = gated(ns);
+    stageAsUser2(glossary);
+    UUID entityId = glossary.getId();
+
+    // The staged edit is Pending; the open group returns it.
+    assertEquals(1, visibleCount(SdkClients.adminClient(), entityId, "open"));
+    // No status group returns the same pending request (legacy all-statuses listing).
+    assertEquals(1, visibleCount(SdkClients.adminClient(), entityId));
+  }
+
+  @Test
+  void unknownStatusGroupReturnsBadRequest() {
+    // An unknown group -> 400 (no silent empty page).
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/changeRequests?entityId=%s&statusGroup=Nope".formatted(UUID.randomUUID()),
+                    null));
+  }
+
+  @Test
+  void openGroupCombinedWithRequestedByIsRejected() {
+    // The open group is the per-asset listing; combining it with requestedBy is a 400 so a caller
+    // learns the filter was not silently ignored.
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET, "/v1/changeRequests?requestedBy=foo&statusGroup=open", null));
+  }
+
+  // Regression for the reported bug, and end-to-end coverage of the visibility check the reported
+  // bug hid open requests behind. An asset with 50+ closed change requests and one open request
+  // must still surface the open one when the client asks for the open group (as the asset-page
+  // indicator does), even though the unfiltered page is full of closed rows. Run as the non-admin
+  // author (user2) and a non-privileged viewer (user3) so the per-caller visibility filter, not
+  // only the admin path, is exercised.
+  @Test
+  void openRequestRemainsVisibleBesideFiftyClosed(TestNamespace ns) {
+    Glossary glossary = gated(ns);
+    stageAsUser2(glossary);
+    UUID entityId = glossary.getId();
+
+    // Plant 50 closed rows newer than the pending one, as update() does on every decision.
+    long base = System.currentTimeMillis();
+    for (int i = 0; i < 50; i++) {
+      ChangeRequest closed =
+          new ChangeRequest()
+              .withId(UUID.randomUUID())
+              .withEntityType(Entity.GLOSSARY)
+              .withEntityId(entityId)
+              .withEntityFullyQualifiedName(glossary.getFullyQualifiedName())
+              .withRequestedBy("closer" + i)
+              .withOrigin(
+                  org.openmetadata.schema.governance.changeRequest.ChangeRequestOrigin.INTERCEPTED)
+              .withWorkflowDefinitionId(UUID.randomUUID())
+              .withStatus(ChangeRequestStatus.APPLIED)
+              .withActiveRevisionId(UUID.randomUUID())
+              .withActiveRevisionNumber(1)
+              .withCreatedAt(base + 10_000L + i)
+              .withUpdatedAt(base + 10_000L + i);
+      Entity.getCollectionDAO().changeRequestDAO().insert(closed);
+    }
+
+    // The open-group list still returns the one open request, beside the wall of closed rows.
+    assertEquals(
+        1,
+        visibleCount(SdkClients.adminClient(), entityId, "open"),
+        "the open request must surface beside 50 closed rows");
+    // The author (user2, also the owner here) sees their own open request over the open group.
+    assertEquals(
+        1,
+        visibleCount(SdkClients.user2Client(), entityId, "open"),
+        "the author sees their own open request");
+    // A non-privileged viewer (user3, no request of its own, not owner or reviewer) sees nothing
+    // over the open group: the visibility filter, applied over the whole open set, keeps other
+    // users' requests hidden.
+    assertEquals(
+        0,
+        visibleCount(SdkClients.user3Client(), entityId, "open"),
+        "a non-privileged viewer sees no open requests");
+    // The legacy unfiltered page is full of closed rows, so the open request is hidden without the
+    // open group — the pre-fix behavior the indicator suffered from.
+    assertEquals(
+        50,
+        visibleCount(SdkClients.adminClient(), entityId),
+        "the unfiltered page is the 50 newest (all closed)");
+  }
+
+  // A plain author (a data steward, not owner, reviewer or task assignee) sees only their own open
+  // request, even when another user's open request on the asset is newer and the requested page
+  // holds one row: the open group is read whole before the visibility check.
+  @Test
+  void plainAuthorSeesOwnOpenRequestBesideNewerOthers(TestNamespace ns) {
+    Glossary glossary = gated(ns);
+    UUID entityId = glossary.getId();
+    OpenMetadataClient author = steward(ns, "author");
+    patchAs(author, entityId, describe("from author"));
+    UUID authorRequest = onlyPendingRequest(entityId).getId();
+    patchAs(steward(ns, "other"), entityId, describe("from other"));
+
+    assertEquals(
+        List.of(authorRequest),
+        openIds(author, entityId, 1),
+        "the author sees exactly their own open request");
+    assertEquals(2, openIds(SdkClients.user2Client(), entityId, 1).size(), "the owner sees both");
+  }
+
+  private static OpenMetadataClient steward(TestNamespace ns, String base) {
+    String userName = ns.shortPrefix(base);
+    String email = "%s@test.om.org".formatted(userName);
+    Role dataSteward = SdkClients.adminClient().roles().getByName("DataSteward");
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(email)
+                .withRoles(List.of(dataSteward.getId())));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  private static String describe(String description) {
+    return "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]"
+        .formatted(description);
+  }
+
+  private static List<UUID> openIds(OpenMetadataClient client, UUID entityId, int limit) {
+    String body =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/changeRequests?entityId=%s&statusGroup=open&limit=%d"
+                    .formatted(entityId, limit),
+                null);
+    List<UUID> ids = new ArrayList<>();
+    JsonUtils.readTree(body)
+        .path("data")
+        .forEach(request -> ids.add(UUID.fromString(request.path("id").asText())));
+    return ids;
+  }
+
+  private static int visibleCount(OpenMetadataClient client, UUID entityId, String statusGroup) {
+    String body =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/changeRequests?entityId=%s&statusGroup=%s".formatted(entityId, statusGroup),
+                null);
+    JsonNode data = JsonUtils.readTree(body).path("data");
+    return data.size();
   }
 
   @Test

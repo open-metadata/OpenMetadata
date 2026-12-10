@@ -27,7 +27,6 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Slf4j
@@ -72,10 +71,14 @@ public final class TaskAssigneeCleanup {
   }
 
   /**
-   * Reads, changes and writes the task under its row lock. The task is built from the locked row,
-   * not from an earlier read, so a concurrent edit that committed in between is kept instead of
-   * overwritten. A soft delete that commits first leaves no live row to lock, and one that comes
-   * later waits for this write, so the task never goes back from deleted to live.
+   * Reads, changes and writes the task under its row lock. The task is built from the locked row, and
+   * the {@code ASSIGNED_TO} edges that drive the handover decision (and the {@code update} diff) are
+   * read with a locking current read, so a concurrent assignee edit that committed in between is kept
+   * instead of overwritten. Under MySQL REPEATABLE READ a {@code FOR UPDATE} row lock neither creates
+   * nor refreshes the transaction's consistent-read snapshot, so the edges must also be locking
+   * reads &mdash; the locked row read alone would still hydrate assignees from the stale snapshot. A
+   * soft delete that commits first leaves no live row to lock, and one that comes later waits for
+   * this write, so the task never goes back from deleted to live.
    */
   private static boolean removeFromLockedTask(
       final TaskRepository repository,
@@ -88,18 +91,23 @@ public final class TaskAssigneeCleanup {
     if (lockedJson == null) {
       return false;
     }
-    final Task original = repository.getDao().jsonToEntity(lockedJson, taskId);
-    repository.setFieldsInternal(original, fields);
-    final List<EntityReference> remaining =
-        withoutAssignee(original.getAssignees(), entityId, entityType);
-    if (remaining.size() != listOrEmpty(original.getAssignees()).size()) {
-      final Task updated = JsonUtils.deepCopy(original, Task.class);
-      updated.setAssignees(remaining);
-      handOverToOwnersIfUnassigned(repository, updated, entityId, entityType);
-      repository.update(
-          null, original, updated, Entity.ADMIN_USER_NAME, null, ASSIGNEE_PATCH_FIELDS);
-    }
-    return true;
+    // Hold LOCKING_ASSIGNEE_READ across both the decision hydration and repository.update, whose
+    // own setFieldsInternal re-hydration of the baseline must read the same committed edges.
+    return repository.runWithLockingAssigneeRead(
+        () -> {
+          final Task original = repository.getDao().jsonToEntity(lockedJson, taskId);
+          repository.setFieldsInternal(original, fields);
+          final List<EntityReference> remaining =
+              withoutAssignee(original.getAssignees(), entityId, entityType);
+          if (remaining.size() != listOrEmpty(original.getAssignees()).size()) {
+            final Task updated = JsonUtils.deepCopy(original, Task.class);
+            updated.setAssignees(remaining);
+            handOverToOwnersIfUnassigned(repository, updated, entityId, entityType);
+            repository.update(
+                null, original, updated, Entity.ADMIN_USER_NAME, null, ASSIGNEE_PATCH_FIELDS);
+          }
+          return true;
+        });
   }
 
   /**
@@ -122,7 +130,7 @@ public final class TaskAssigneeCleanup {
       final List<EntityReference> assignees, final UUID entityId, final String entityType) {
     final List<EntityReference> remaining = new ArrayList<>(listOrEmpty(assignees));
     remaining.removeIf(ref -> entityId.equals(ref.getId()) && entityType.equals(ref.getType()));
-    remaining.sort(EntityUtil.compareEntityReference);
+    remaining.sort(TaskRepository.ASSIGNEE_ORDER);
     return remaining;
   }
 }

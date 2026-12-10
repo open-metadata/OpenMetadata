@@ -64,6 +64,7 @@ class ODPSConverterTest {
     assertEquals(dp.getDisplayName(), details.getName());
     assertEquals(dp.getFullyQualifiedName(), details.getProductID());
     assertEquals(dp.getDescription(), details.getDescription());
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, details.getType());
   }
 
   @Test
@@ -108,6 +109,28 @@ class ODPSConverterTest {
         odps.getProduct().getSla().getDeclarative().stream()
             .anyMatch(d -> "uptime".equals(d.getDimension()) && d.getObjective() == 99.9);
     assertTrue(hasUptime);
+  }
+
+  @Test
+  void toODPS_defaultsMissingTypeToDataset() {
+    DataProduct dp = basicDataProduct();
+    dp.setDataProductType(null);
+
+    ODPSProductDetails details =
+        ODPSConverter.toODPS(dp).getProduct().getDetails().getAdditionalProperties().get("en");
+
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, details.getType());
+  }
+
+  @Test
+  void toODPS_keepsExplicitType() {
+    DataProduct dp = basicDataProduct();
+    dp.setDataProductType(CreateDataProduct.DataProductType.REPORTS);
+
+    ODPSProductDetails details =
+        ODPSConverter.toODPS(dp).getProduct().getDetails().getAdditionalProperties().get("en");
+
+    assertEquals(ODPSProductDetails.OdpsType.REPORTS, details.getType());
   }
 
   @Test

@@ -185,7 +185,12 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
        - Correlation: WHERE inner.dimension = outer.dimension
        - dimension_col_name should be a string column name
     """
-    col = compiler.process(elements.clauses.clauses[0])
+    # Render the column without its table: the profiler's column is bound to the
+    # schema-qualified table, and `s.t.col` inside the derived table below does not
+    # name that table, so MySQL resolved it to the outer query's current row and every
+    # percentile came back as the first row's value. Unqualified, it binds to the
+    # innermost FROM; the outer select then reads the value through `temp`.
+    col = compiler.process(elements.clauses.clauses[0], **{**kwargs, "include_table": False})
     table = elements.clauses.clauses[1].value
     percentile = elements.clauses.clauses[2].value
 
@@ -199,10 +204,10 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         # Filter subquery by dimension: WHERE inner.dim = outer.dim
         return """
         (SELECT
-            {col}
+            temp.percentile_value
         FROM (
             SELECT
-                {col},
+                {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
             FROM `{table}` AS median_inner
@@ -218,10 +223,10 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         # evaluated relative to the outer WHERE).
         return """
         (SELECT
-            {col}
+            temp.percentile_value
         FROM (
             SELECT
-                {col},
+                {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
             FROM `{table}`
@@ -327,6 +332,10 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     For string columns, fn() wraps the column with LenFn before calling
     _compute_sqa_fn, so compiler.process() already produces LENGTH("col")
     here — no special-casing needed.
+
+    The value is computed one level below the window: ordering the window by an
+    expression over a view column that is itself an expression fails with
+    "768: Internal error in routine find_replace_column: unexpected cd_expr".
     """
     col_clause = elements.clauses.clauses[0]
     col = compiler.process(col_clause)
@@ -348,8 +357,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     return (  # noqa: UP032
         "(SELECT AVG(CASE WHEN rn = {pos1} OR rn = {pos2} "
         "THEN CAST(_col_val_ AS DECIMAL(32,4)) END) "
-        "FROM (SELECT {col} AS _col_val_, "
-        "ROW_NUMBER() OVER (ORDER BY {col}) AS rn, "
+        "FROM (SELECT _col_val_, "
+        "ROW_NUMBER() OVER (ORDER BY _col_val_) AS rn, "
         "COUNT(*) OVER () AS cnt "
-        "FROM {table} WHERE {col} IS NOT NULL) sub)"
+        "FROM (SELECT {col} AS _col_val_ FROM {table} WHERE {col} IS NOT NULL) vals) sub)"
     ).format(pos1=pos1, pos2=pos2, col=col, table=table)

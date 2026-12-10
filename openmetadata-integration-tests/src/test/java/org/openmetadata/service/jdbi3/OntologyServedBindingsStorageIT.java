@@ -36,6 +36,7 @@ import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BoundAsset;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.rdf.RdfLiveWrite;
@@ -275,6 +276,14 @@ class OntologyServedBindingsStorageIT {
     Entity.getCollectionDAO()
         .ontologyConceptBindingDAO()
         .upsert(
-            concept.getId(), asset, type.value(), "hash" + asset, JsonUtils.pojoToJson(columns));
+            new StoredBinding(
+                concept.getId().toString(),
+                asset.toString(),
+                type.value(),
+                "hash" + asset,
+                JsonUtils.pojoToJson(columns),
+                null,
+                null,
+                null));
   }
 }

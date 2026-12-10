@@ -1,0 +1,23 @@
+{
+  "$id": "https://open-metadata.org/schema/auth/sessionLocation.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SessionLocation",
+  "description": "Approximate location of a sign-in, taken from the geo headers a proxy or CDN adds. The client IP is never stored.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.auth.SessionLocation",
+  "properties": {
+    "city": {
+      "description": "City of the sign-in.",
+      "type": "string"
+    },
+    "region": {
+      "description": "Region or state of the sign-in.",
+      "type": "string"
+    },
+    "country": {
+      "description": "Country of the sign-in, usually an ISO 3166-1 alpha-2 code.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

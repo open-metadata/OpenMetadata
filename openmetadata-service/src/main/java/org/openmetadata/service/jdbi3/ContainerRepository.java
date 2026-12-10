@@ -11,7 +11,6 @@ import static org.openmetadata.service.Entity.getEntityReferenceById;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.batchFetchDerivedTags;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getFlattenedEntityField;
@@ -670,7 +669,10 @@ public class ContainerRepository extends EntityRepository<Container> {
     String nameLike = buildNameLikeBind(search);
     boolean hasSearch = !"%".equals(nameLike);
 
-    ChildrenPageCache pageCache = hasSearch ? null : CacheBundle.getChildrenPageCache();
+    ChildrenPageCache pageCache =
+        (!hasSearch && isCacheableEntityType(CONTAINER))
+            ? CacheBundle.getChildrenPageCache()
+            : null;
     if (pageCache != null) {
       ResultList<Container> cached;
       try (var ignored = RequestLatencyContext.phase("listChildrenCacheGet")) {
@@ -780,7 +782,8 @@ public class ContainerRepository extends EntityRepository<Container> {
    * need to issue one parent fetch per breadcrumb level.
    */
   public List<EntityReference> getAncestors(String fqn) {
-    AncestorsCache ancestorsCache = CacheBundle.getAncestorsCache();
+    AncestorsCache ancestorsCache =
+        isCacheableEntityType(CONTAINER) ? CacheBundle.getAncestorsCache() : null;
     if (ancestorsCache != null) {
       List<String> cachedFqns = ancestorsCache.getFqns(CONTAINER, fqn);
       if (cachedFqns != null) {
@@ -841,7 +844,7 @@ public class ContainerRepository extends EntityRepository<Container> {
       return Collections.emptyList();
     }
 
-    var entityCache = CacheBundle.getCachedEntityDao();
+    var entityCache = isCacheableEntityType(CONTAINER) ? CacheBundle.getCachedEntityDao() : null;
     Map<String, EntityReference> byFqn = new HashMap<>();
     List<String> misses = new ArrayList<>();
 
@@ -1009,16 +1012,21 @@ public class ContainerRepository extends EntityRepository<Container> {
   }
 
   /**
-   * Rewrite the search-index documents whose {@code fullyQualifiedName} starts with {@code
-   * oldFqn} so they reflect {@code newFqn}. Covers the moved container and every descendant in
-   * one indexed update-by-query.
+   * Rewrite the container documents whose {@code fullyQualifiedName} is {@code oldFqn} or under it
+   * so they reflect {@code newFqn}: the moved container and every descendant, in one indexed
+   * update-by-query. Only the container index is touched, because services of different types may
+   * share a name, so another entity type can hold the very same FQN.
    */
   private void updateAssetIndexes(String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
         () ->
             searchRepository
                 .getSearchClient()
-                .updateByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, "fullyQualifiedName"),
+                .updateByFqnPrefix(
+                    searchRepository.getWriteIndexName(searchRepository.getIndexMapping(CONTAINER)),
+                    oldFqn,
+                    newFqn,
+                    "fullyQualifiedName"),
         "containerUpdateAssetIndexes",
         null,
         newFqn,

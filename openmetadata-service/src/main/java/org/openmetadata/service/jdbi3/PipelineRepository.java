@@ -45,8 +45,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Triple;
@@ -93,6 +95,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.JsonStorageUtils;
+import org.openmetadata.service.util.PipelineStatusUtils;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -640,6 +643,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       String after,
       String status,
       String search,
+      String taskStatus,
       Long minDuration,
       Long maxDuration) {
     var filter =
@@ -648,6 +652,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
             endTs,
             status,
             search,
+            taskStatus,
             minDuration,
             maxDuration,
             before == null ? null : Long.valueOf(RestUtil.decodeCursor(before)),
@@ -659,12 +664,32 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       String fqn, PipelineStatusFilter filter, int limit) {
     var timeSeriesDAO = daoCollection.entityExtensionTimeSeriesDao();
     int total = timeSeriesDAO.countPipelineStatuses(fqn, filter);
-    List<PipelineStatus> page = timeSeriesDAO.listPipelineStatuses(fqn, filter, limit);
-    return new ResultList<>(
-        page,
-        page.isEmpty() ? null : page.getFirst().getTimestamp().toString(),
-        page.isEmpty() ? null : page.getLast().getTimestamp().toString(),
-        total);
+    List<PipelineStatus> scanned =
+        timeSeriesDAO.listPipelineStatuses(fqn, filter, limit, filter.scanOrder());
+    List<PipelineStatus> page = filter.pagesBackward() ? scanned.reversed() : scanned;
+    boolean reachedScanEnd = page.size() < limit;
+    boolean noNewer = filter.pagesBackward() ? reachedScanEnd : filter.afterTs() == null;
+    boolean noOlder = !filter.pagesBackward() && reachedScanEnd;
+    String before =
+        page.isEmpty() ? null : cursorWhenBeyond(fqn, page.getFirst(), noNewer, filter::newerThan);
+    String after =
+        page.isEmpty() ? null : cursorWhenBeyond(fqn, page.getLast(), noOlder, filter::olderThan);
+    return new ResultList<>(page, before, after, total);
+  }
+
+  /** The cursor at {@code edge} only when a status lies past it, so a list ends where its rows do. */
+  private String cursorWhenBeyond(
+      String fqn,
+      PipelineStatus edge,
+      boolean knownEmpty,
+      LongFunction<PipelineStatusFilter> beyond) {
+    long timestamp = edge.getTimestamp();
+    boolean hasMore =
+        !knownEmpty
+            && daoCollection
+                .entityExtensionTimeSeriesDao()
+                .hasPipelineStatuses(fqn, beyond.apply(timestamp));
+    return hasMore ? Long.toString(timestamp) : null;
   }
 
   @Override
@@ -1831,7 +1856,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     }
 
     if (pipeline.getPipelineStatus() != null) {
-      summary.setLastRunTime(pipeline.getPipelineStatus().getTimestamp());
+      summary.setLastRunTime(lastRunTime(pipeline.getPipelineStatus()));
       if (pipeline.getPipelineStatus().getExecutionStatus() != null) {
         String statusString = pipeline.getPipelineStatus().getExecutionStatus().toString();
         summary.setLastRunStatus(PipelineSummary.LastRunStatus.fromValue(statusString));
@@ -1845,6 +1870,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     summary.setImpactedAssets(impactedAssetsFqns);
 
     return summary;
+  }
+
+  static Long lastRunTime(PipelineStatus status) {
+    final OptionalLong executionTime = PipelineStatusUtils.effectiveExecutionTime(status);
+    return executionTime.isPresent() ? executionTime.getAsLong() : status.getTimestamp();
   }
 
   private PipelineSummary buildFallbackSummary(Pipeline pipeline) {

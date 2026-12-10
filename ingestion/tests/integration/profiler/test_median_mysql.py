@@ -25,7 +25,7 @@ expected values across the two dialects.
 """
 
 import pytest
-from sqlalchemy import Column, Float, Integer, String, column, create_engine, text
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, column, create_engine, select, text
 from sqlalchemy.orm import DeclarativeBase, Session
 
 from _openmetadata_testutils.helpers.database_images import mysql_source_image
@@ -198,3 +198,24 @@ class TestMySQLMedianFn:
             session.execute(text(f"SELECT {compiled} AS median_val FROM test_data LIMIT 1")).scalar() for _ in range(10)
         }
         assert len(results) == 1, f"non-deterministic: got {results}"
+
+    @pytest.mark.parametrize(("percentile", "expected"), [(0.25, 30.0), (0.50, 50.0), (0.75, 300.0)])
+    def test_percentile_of_a_column_bound_to_a_schema_qualified_table(self, session, percentile, expected):
+        """The profiler's column is bound to the schema-qualified table, so it rendered as
+        `test_db.test_data.value` inside the derived table. That name is not in the derived
+        table's FROM, so MySQL resolved it to the outer row and returned its value instead."""
+        table = Table("test_data", MetaData(schema="test_db"), Column("value", Float), Column("category", String(50)))
+        query = select(MedianFn(table.c.value, "test_data", percentile)).select_from(table).limit(1)
+        assert session.execute(query).scalar() == pytest.approx(expected)
+
+    def test_dimension_percentile_of_a_column_bound_to_a_schema_qualified_table(self, session):
+        """In the correlated branch the qualified column pointed at the outer table instead of
+        `median_inner`, so each group got its own row's value rather than its median."""
+        table = Table("test_data", MetaData(schema="test_db"), Column("value", Float), Column("category", String(50)))
+        query = (
+            select(table.c.category, MedianFn(table.c.value, "test_data", 0.50, "category"))
+            .select_from(table)
+            .distinct()
+            .order_by(table.c.category)
+        )
+        assert dict(session.execute(query).fetchall()) == {"a": pytest.approx(30.0), "b": pytest.approx(300.0)}

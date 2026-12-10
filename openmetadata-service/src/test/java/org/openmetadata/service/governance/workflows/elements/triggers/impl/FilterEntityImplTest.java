@@ -46,6 +46,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -132,6 +133,17 @@ class FilterEntityImplTest {
     delegate.execute(execution);
 
     assertTrue(passesFilter(), "A change to a non-excluded field must fire");
+  }
+
+  @Test
+  void eventPath_runThatStartedWhileItsWorkflowWasSuspended_doesNotFireAfterAResume() {
+    givenEntity(glossary().withChangeDescription(changeOf("tags")));
+    exclude("description");
+    when(execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE)).thenReturn(true);
+
+    delegate.execute(execution);
+
+    assertFalse(passesFilter(), "A suspended start stays stopped even if the workflow resumed");
   }
 
   @Test

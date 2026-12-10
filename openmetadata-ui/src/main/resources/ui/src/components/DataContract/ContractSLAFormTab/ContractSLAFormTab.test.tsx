@@ -69,6 +69,17 @@ const getNumberInput = (label: string) =>
 const getRefreshIntervalInput = () =>
   screen.getByRole('textbox', { name: 'label.interval' });
 
+const selectRefreshUnit = async (optionName: string) => {
+  const unitTrigger = within(
+    screen.getByTestId('refresh-frequency-unit-select')
+  ).getByRole('button');
+  fireEvent.pointerDown(unitTrigger);
+  fireEvent.click(unitTrigger);
+  const option = await screen.findByRole('option', { name: optionName });
+  fireEvent.pointerDown(option);
+  fireEvent.click(option);
+};
+
 describe('ContractSLAFormTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -287,6 +298,137 @@ describe('ContractSLAFormTab', () => {
         refreshFrequency: legacyZeroRefresh,
         retention: { period: 45, unit: RetentionUnit.Day },
       },
+    });
+  });
+
+  describe('legacy unit-only refreshFrequency (no interval)', () => {
+    // The backend deliberately keeps stored refreshFrequency values that carry a
+    // `unit` but no `interval` readable/round-trippable (see
+    // `RefreshFrequencyDeserializer`). The form cannot represent an
+    // interval-less frequency, so a draft that matches the stored legacy shape
+    // is the stored value itself and must stay savable — even after the refresh
+    // group has been touched by a stray unit change. The generated
+    // `RefreshFrequency` type requires `interval`, so cast the runtime-only
+    // legacy shape to satisfy TypeScript.
+    const unitOnlyRefresh = { unit: RefreshFrequencyUnit.Hour } as unknown as {
+      unit: RefreshFrequencyUnit;
+      interval: number;
+    };
+
+    it('preserves an untouched stored unit-only frequency when editing another SLA field', () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      fireEvent.change(getNumberInput('label.period'), {
+        target: { value: '45' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+          retention: { period: 45, unit: RetentionUnit.Day },
+        },
+      });
+    });
+
+    it('still flags a non-stored unit selected without an interval as invalid', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      // Selecting a *different* unit (day) with no interval is not a legacy
+      // stored shape, so it must remain invalid.
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText('message.field-text-is-required')
+      ).toBeInTheDocument();
+    });
+
+    it('restores validity and preserves the stored value when the refresh unit is reverted', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      // Stray change to a different unit bricks validity (no matching stored
+      // legacy shape).
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+
+      // Reverting to the stored unit must recover validity (previously this
+      // stayed invalid for the whole session, locking out Save).
+      await selectRefreshUnit('label.hour');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+        },
+      });
+    });
+
+    it('keeps emitting SLA changes for other fields after the refresh unit is reverted', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      await selectRefreshUnit('label.day');
+      await selectRefreshUnit('label.hour');
+
+      // After recovery, editing an unrelated SLA field must still propagate —
+      // the form is no longer suppressing onChange for every field.
+      fireEvent.change(getNumberInput('label.period'), {
+        target: { value: '50' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+          retention: { period: 50, unit: RetentionUnit.Day },
+        },
+      });
+    });
+
+    it('restores validity after reverting the unit when the stored interval is null', async () => {
+      // The backend tolerates a missing OR null interval for non-minute units;
+      // null must behave exactly like a missing interval. The generated
+      // `RefreshFrequency.interval` type is `number`, so cast the runtime null.
+      const nullIntervalRefresh = {
+        ...unitOnlyRefresh,
+        interval: null as unknown as number,
+      };
+
+      renderForm({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: nullIntervalRefresh,
+        },
+      });
+
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+
+      await selectRefreshUnit('label.hour');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: nullIntervalRefresh,
+        },
+      });
     });
   });
 

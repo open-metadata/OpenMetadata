@@ -22,6 +22,7 @@
 // on-disk JSON. We satisfy them by lazily building a loader from
 // `src/jsons/applicationSchemas/<name>.json` via `require()` on demand.
 
+const fs = require('fs');
 const path = require('path');
 
 const APPLICATION_SCHEMA_DIR = path.resolve(
@@ -43,12 +44,14 @@ const applicationSchemaLoaders = new Proxy(
       }
       const jsonPath = path.resolve(APPLICATION_SCHEMA_DIR, match[1]);
       try {
-        const data = require(jsonPath);
-
-        return () => Promise.resolve({ default: data });
+        require.resolve(jsonPath);
       } catch (error) {
         return undefined;
       }
+
+      // Required on call, like the real dynamic import, so a test's
+      // jest.doMock of the JSON still applies after this loader was read.
+      return () => Promise.resolve({ default: require(jsonPath) });
     },
     has(_target, prop) {
       if (typeof prop !== 'string') {
@@ -66,12 +69,31 @@ const applicationSchemaLoaders = new Proxy(
         return false;
       }
     },
+    // `Object.entries` (ApplicationsClassBase builds a Map from this glob)
+    // reads keys from `ownKeys` and values through `getOwnPropertyDescriptor`.
+    ownKeys() {
+      return fs
+        .readdirSync(APPLICATION_SCHEMA_DIR)
+        .filter((file) => file.endsWith('.json'))
+        .map((file) => `../../../../jsons/applicationSchemas/${file}`);
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (!this.has(target, prop)) {
+        return undefined;
+      }
+
+      return {
+        configurable: true,
+        enumerable: true,
+        value: this.get(target, prop),
+        writable: false,
+      };
+    },
   }
 );
 
 const knownExports = {
   applicationSchemaLoaders,
-  appLogoLoaders: {},
   appScreenshotUrls: {},
   emojiUrls: {},
 };
