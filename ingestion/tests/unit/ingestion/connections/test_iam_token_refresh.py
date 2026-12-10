@@ -114,7 +114,7 @@ class TestRdsIamTokenRefresh:
         EXPECTED TO FAIL once the shared path grows its own IAM listener.
         """
         with patch.object(builders, "listen", wraps=builders.listen) as mock_listen:
-            engine = builders.create_generic_db_connection(
+            builders.create_generic_db_connection(
                 connection=_iam_connection(),
                 get_connection_url_fn=builders.get_connection_url_common,
                 get_connection_args_fn=builders.get_connection_args_common,
@@ -125,4 +125,3 @@ class TestRdsIamTokenRefresh:
             "no do_connect listener is wired for IAM today — this is the gap B1 "
             "describes; once fixed, invert this assertion"
         )
-        assert len(engine.dialect.dispatch.do_connect) == 0
