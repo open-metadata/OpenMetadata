@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../../generated/entity/activity/activityEvent';
 import { ReactionType } from '../../../../generated/type/reaction';
-import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../../ActivityFeedProvider/ActivityFeedProvider';
 import { useFeedActions } from '../../ActivityFeedProvider/useFeedActions';
 import Reactions from '../../Reactions/Reactions';
 
@@ -37,7 +37,7 @@ function ActivityEventFooter({
   onActivityClick,
 }: Readonly<ActivityEventFooterProps>) {
   const { t } = useTranslation();
-  const { showActivityDrawer } = useActivityFeedProvider();
+  const { showActivityDrawer } = useActivityFeedActions();
   const { updateActivityReaction } = useFeedActions();
 
   const onReactionUpdate = useCallback(

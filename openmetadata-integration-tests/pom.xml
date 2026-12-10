@@ -2229,6 +2229,7 @@
                     <include>**/tests/search/scale/*IT.java</include>
                     <include>**/tests/security/scale/*IT.java</include>
                     <include>**/tests/dataquality/scale/*IT.java</include>
+                    <include>**/tests/csv/scale/*IT.java</include>
                   </includes>
                   <includedGroups>scale</includedGroups>
                   <systemPropertyVariables>

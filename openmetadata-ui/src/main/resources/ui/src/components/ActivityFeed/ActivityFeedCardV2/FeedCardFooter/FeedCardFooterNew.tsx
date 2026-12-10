@@ -28,7 +28,7 @@ import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ReactionType } from '../../../../generated/type/reaction';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
-import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../../ActivityFeedProvider/ActivityFeedProvider';
 import { useFeedActions } from '../../ActivityFeedProvider/useFeedActions';
 import Reactions from '../../Reactions/Reactions';
 import FeedCardReplyButton from '../FeedCardReplyButton/FeedCardReplyButton';
@@ -45,7 +45,7 @@ function FeedCardFooterNew({
   showReplyCount = false,
 }: Readonly<FeedCardFooterProps>) {
   const { t } = useTranslation();
-  const { showDrawer } = useActivityFeedProvider();
+  const { showDrawer } = useActivityFeedActions();
   const { updateReactions } = useFeedActions();
 
   const postLength = useMemo(

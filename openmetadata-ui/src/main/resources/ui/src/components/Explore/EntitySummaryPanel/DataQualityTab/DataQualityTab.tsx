@@ -268,15 +268,17 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, incident }) => {
           </Link>
         }
       />
-      <Card.Content className="tw:flex tw:flex-col tw:gap-2 tw:text-xs">
-        {detailItems.map((item) => (
-          <DetailItem
-            key={item.label}
-            label={item.label}
-            showDottedBorder={item.showDottedBorder}
-            value={item.value}
-          />
-        ))}
+      <Card.Content className="tw:text-xs">
+        <Box direction="col" gap={2}>
+          {detailItems.map((item) => (
+            <DetailItem
+              key={item.label}
+              label={item.label}
+              showDottedBorder={item.showDottedBorder}
+              value={item.value}
+            />
+          ))}
+        </Box>
       </Card.Content>
     </Card>
   );
