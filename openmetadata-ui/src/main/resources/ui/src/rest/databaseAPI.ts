@@ -26,13 +26,14 @@ import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 export const getDatabases = async (
   service: string,
   fields: string,
-  paging?: PagingWithoutTotal,
+  paging?: PagingWithoutTotal & NameSortParams,
   include: Include = Include.NonDeleted
 ) => {
   const response = await APIClient.get<{
@@ -126,9 +127,12 @@ export const getDatabaseSchemas = async ({
   before,
   limit,
   fields,
+  sortBy,
+  sortOrder,
 }: {
   databaseName: string;
-} & ListParams) => {
+} & ListParams &
+  NameSortParams) => {
   const response = await APIClient.get<{
     data: DatabaseSchema[];
     paging: Paging;
@@ -140,6 +144,8 @@ export const getDatabaseSchemas = async ({
       after,
       before,
       limit,
+      sortBy,
+      sortOrder,
     },
   });
 

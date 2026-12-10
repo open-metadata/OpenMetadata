@@ -11,9 +11,12 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DatabaseSchema } from '../../generated/entity/data/databaseSchema';
+import { useTableFilters } from '../../hooks/useTableFilters';
+import { searchQuery } from '../../rest/searchAPI';
+import { getTableList } from '../../rest/tableAPI';
 import SchemaTablesTab from './SchemaTablesTab';
 
 // Regression coverage for the getDerivedPermissionFlags conversion (Task 8 Batch 10): the
@@ -146,5 +149,35 @@ describe('SchemaTablesTab — permissions', () => {
       await screen.findByTestId('schema-tables-table')
     ).toBeInTheDocument();
     expect(screen.queryByTestId('bulk-edit-table')).not.toBeInTheDocument();
+  });
+});
+
+describe('SchemaTablesTab — Name sort', () => {
+  afterEach(() => {
+    (useTableFilters as jest.Mock).mockReturnValue({
+      filters: { showDeletedTables: false },
+      setFilters: jest.fn(),
+    });
+  });
+
+  it('pages the tables from REST in Name order while the Name sort is set', async () => {
+    (useTableFilters as jest.Mock).mockReturnValue({
+      filters: { showDeletedTables: false, nameSort: 'desc' },
+      setFilters: jest.fn(),
+    });
+
+    renderTab();
+
+    await waitFor(() =>
+      expect(getTableList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          databaseSchema: 'test-service.test-schema',
+          sortBy: 'displayName',
+          sortOrder: 'desc',
+        })
+      )
+    );
+
+    expect(searchQuery).not.toHaveBeenCalled();
   });
 });

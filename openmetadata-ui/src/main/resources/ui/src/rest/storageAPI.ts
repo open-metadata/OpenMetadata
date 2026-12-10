@@ -22,6 +22,7 @@ import { Paging } from '../generated/type/paging';
 import { ListParams, ListParamsWithOffset } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -30,7 +31,7 @@ const BASE_URL = '/containers';
 export const getContainers = async (args: {
   service: string;
   fields: string;
-  paging?: PagingWithoutTotal;
+  paging?: PagingWithoutTotal & NameSortParams;
   root?: boolean;
   include: Include;
 }) => {

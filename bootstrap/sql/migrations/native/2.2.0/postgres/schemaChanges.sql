@@ -90,3 +90,71 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+-- Entity lists sorted by their Name column page on the label shown: the display name, or the
+-- name when it is blank, lower-cased and cut to 256 characters. An expression index backs the
+-- keyset without rewriting the table; EntityDAO repeats the expression verbatim so it is used.
+-- ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
+CREATE INDEX IF NOT EXISTS idx_database_entity_display_name_sort ON database_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_database_schema_entity_display_name_sort ON database_schema_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_table_entity_display_name_sort ON table_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_stored_procedure_entity_display_name_sort ON stored_procedure_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_topic_entity_display_name_sort ON topic_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_entity_display_name_sort ON dashboard_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_data_model_entity_display_name_sort ON dashboard_data_model_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_pipeline_entity_display_name_sort ON pipeline_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_ml_model_entity_display_name_sort ON ml_model_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_storage_container_entity_display_name_sort ON storage_container_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_index_entity_display_name_sort ON search_index_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_collection_entity_display_name_sort ON api_collection_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_endpoint_entity_display_name_sort ON api_endpoint_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_directory_entity_display_name_sort ON directory_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_file_entity_display_name_sort ON file_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);
+
+CREATE INDEX IF NOT EXISTS idx_spreadsheet_entity_display_name_sort ON spreadsheet_entity (
+  (LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id
+);

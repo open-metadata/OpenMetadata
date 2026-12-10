@@ -46,6 +46,7 @@ import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useFqn } from '../../hooks/useFqn';
+import { useNameSort } from '../../hooks/useNameSort';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import { searchQuery } from '../../rest/searchAPI';
 import {
@@ -61,7 +62,11 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../utils/EntitySortUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  getNameSortParams,
+  toPageableTotal,
+} from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import {
@@ -138,6 +143,17 @@ function SchemaTablesTab({
     return searchData.schema as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
   const { viewDatabaseSchemaPermission } = useMemo(
     () => ({
       viewDatabaseSchemaPermission: getDerivedPermissionFlags(
@@ -163,9 +179,11 @@ function SchemaTablesTab({
           searchIndex: SearchIndex.TABLE,
           includeDeleted: showDeletedSchemas,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((schema) => schema._source);
-        const total = response.hits.total.value;
+        const total = toPageableTotal(response.hits.total.value);
         setTableData(data);
         handlePagingChange({ total });
       } catch (error) {
@@ -174,7 +192,7 @@ function SchemaTablesTab({
         setTableDataLoading(false);
       }
     },
-    [decodedDatabaseSchemaFQN, showDeletedSchemas, handlePagingChange]
+    [decodedDatabaseSchemaFQN, showDeletedSchemas, handlePagingChange, nameSort]
   );
 
   const handleDisplayNameUpdate = useCallback(
@@ -219,6 +237,7 @@ function SchemaTablesTab({
           databaseSchema: decodedDatabaseSchemaFQN,
           limit: pageSize,
           include: showDeletedSchemas ? Include.Deleted : Include.NonDeleted,
+          ...getNameSortParams(nameSort),
         });
         setTableData(res.data);
         handlePagingChange(res.paging);
@@ -228,7 +247,7 @@ function SchemaTablesTab({
         setTableDataLoading(false);
       }
     },
-    [decodedDatabaseSchemaFQN, showDeletedSchemas, pageSize]
+    [decodedDatabaseSchemaFQN, showDeletedSchemas, pageSize, nameSort]
   );
 
   const onSchemaSearch = useCallback(
@@ -267,7 +286,8 @@ function SchemaTablesTab({
         dataIndex: 'name',
         key: 'name',
         width: 300,
-        sorter: getColumnSorter<Table, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: Table) => {
           return (
             <DisplayName
@@ -299,7 +319,11 @@ function SchemaTablesTab({
       ...tierTableObject<Table>(),
       ...certificationTableObject<Table>(),
     ],
-    [handleDisplayNameUpdate, allowEditDisplayNamePermission]
+    [
+      handleDisplayNameUpdate,
+      allowEditDisplayNamePermission,
+      nameColumnSortOrder,
+    ]
   );
 
   const handleEditTable = () => {
@@ -315,7 +339,7 @@ function SchemaTablesTab({
     if (searchValue) {
       searchSchema(searchValue, currentPage);
     }
-  }, [searchValue, currentPage, showDeletedSchemas]);
+  }, [searchValue, nameSort, currentPage, showDeletedSchemas]);
 
   useEffect(() => {
     if (searchValue) {
@@ -344,6 +368,7 @@ function SchemaTablesTab({
     isCustomizationPage,
     pagingCursor,
     searchValue,
+    nameSort,
   ]);
 
   useEffect(() => {
@@ -423,6 +448,7 @@ function SchemaTablesTab({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 }

@@ -3253,7 +3253,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * with a single fixed order.
    */
   public String getCursorValue(T entity, ListFilter filter) {
-    return getCursorValue(entity);
+    return filter != null && filter.isDisplayNameSort()
+        ? getDisplayNameCursorValue(entity)
+        : getCursorValue(entity);
+  }
+
+  /**
+   * The raw label shown - the display name, or the name when blank. The database lower-cases and
+   * truncates it the same way it builds the sort key, so the cursor never mirrors that in Java.
+   * Escaped because the cursor name is read back through {@link FullyQualifiedName#unquoteName}.
+   */
+  private String getDisplayNameCursorValue(T entity) {
+    String label =
+        nullOrEmpty(entity.getDisplayName()) ? entity.getName() : entity.getDisplayName();
+    return getCursorValue(
+        FullyQualifiedName.escapeForUnquote(label), String.valueOf(entity.getId()));
   }
 
   protected String getCursorValue(String name, String id) {

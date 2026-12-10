@@ -31,6 +31,7 @@ import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -44,7 +45,7 @@ export type TableListParams = {
   includeRelations?: string;
   limit?: number;
   includeEmptyTestSuite?: boolean;
-};
+} & NameSortParams;
 
 const BASE_URL = '/tables';
 
@@ -285,7 +286,7 @@ export type GetTableColumnsParams = {
   offset?: number;
   fields?: string;
   include?: Include;
-  sortBy?: 'name' | 'ordinalPosition';
+  sortBy?: 'name' | 'displayName' | 'ordinalPosition';
   sortOrder?: 'asc' | 'desc';
 };
 

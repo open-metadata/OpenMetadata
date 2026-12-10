@@ -40,6 +40,7 @@ import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../hooks/useFqn';
+import { useNameSort } from '../../hooks/useNameSort';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import {
   getApiEndPoints,
@@ -52,7 +53,11 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../utils/EntitySortUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  getNameSortParams,
+  toPageableTotal,
+} from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { descriptionTableObject } from '../../utils/TableColumn.util';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -96,6 +101,17 @@ function APIEndpointsTab({
     return searchData.endpoint as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
   const searchAPIEndpoints = useCallback(
     async (searchValue: string, pageNumber = INITIAL_PAGING_VALUE) => {
       setAPIEndpointsLoading(true);
@@ -112,9 +128,11 @@ function APIEndpointsTab({
           searchIndex: SearchIndex.API_ENDPOINT,
           includeDeleted: filters.showDeletedEndpoints,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((endpoint) => endpoint._source);
-        const total = response.hits.total.value;
+        const total = toPageableTotal(response.hits.total.value);
         setAPIEndpoints(data);
         handlePagingChange({ total });
       } catch (error) {
@@ -123,7 +141,12 @@ function APIEndpointsTab({
         setAPIEndpointsLoading(false);
       }
     },
-    [decodedAPICollectionFQN, filters.showDeletedEndpoints, handlePagingChange]
+    [
+      decodedAPICollectionFQN,
+      filters.showDeletedEndpoints,
+      handlePagingChange,
+      nameSort,
+    ]
   );
 
   const getAPICollectionEndpoints = useCallback(
@@ -139,7 +162,7 @@ function APIEndpointsTab({
       setAPIEndpointsLoading(true);
       try {
         const res = await getApiEndPoints({
-          ...params,
+          paging: { ...params?.paging, ...getNameSortParams(nameSort) },
           fields: TabSpecificField.OWNERS,
           apiCollection: decodedAPICollectionFQN,
           service: apiCollection?.service?.fullyQualifiedName ?? '',
@@ -155,7 +178,12 @@ function APIEndpointsTab({
         setAPIEndpointsLoading(false);
       }
     },
-    [decodedAPICollectionFQN, filters.showDeletedEndpoints, apiCollection]
+    [
+      decodedAPICollectionFQN,
+      filters.showDeletedEndpoints,
+      apiCollection,
+      nameSort,
+    ]
   );
 
   const tableColumn: ColumnsType<APIEndpoint> = useMemo(
@@ -165,7 +193,8 @@ function APIEndpointsTab({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 400,
-        sorter: getColumnSorter<APIEndpoint, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: APIEndpoint) => {
           return (
             <div className="d-inline-flex w-max-90">
@@ -199,7 +228,7 @@ function APIEndpointsTab({
       },
       ...descriptionTableObject<APIEndpoint>(),
     ],
-    [searchValue, t]
+    [searchValue, t, nameColumnSortOrder]
   );
 
   const handleEndpointsPagination = useCallback(
@@ -243,7 +272,7 @@ function APIEndpointsTab({
     if (searchValue) {
       searchAPIEndpoints(searchValue, currentPage);
     }
-  }, [searchValue, currentPage, filters.showDeletedEndpoints]);
+  }, [searchValue, nameSort, currentPage, filters.showDeletedEndpoints]);
 
   useEffect(() => {
     if (searchValue) {
@@ -263,6 +292,7 @@ function APIEndpointsTab({
     pageSize,
     pagingCursor,
     searchValue,
+    nameSort,
     filters.showDeletedEndpoints,
   ]);
 
@@ -332,6 +362,7 @@ function APIEndpointsTab({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 }

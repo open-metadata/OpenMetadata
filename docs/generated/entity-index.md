@@ -14,7 +14,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 - **REST resource** is joined from `extends EntityResource<Entity, …>`; `—` means no dedicated
   `EntityResource` was found (the entity may be exposed via a shared or non-`EntityResource` route).
 
-**91 entities** · 66 with a dedicated `EntityResource`.
+**92 entities** · 67 with a dedicated `EntityResource`.
 
 ## entity/(root)
 
@@ -100,6 +100,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 | OntologyConcept | `openmetadata-spec/src/main/resources/json/schema/entity/data/ontologyConcept.json` | `org.openmetadata.schema.entity.data.OntologyConcept` | `metadata.generated.schema.entity.data.ontologyConcept` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/ontologyConcept.ts` | `org.openmetadata.service.resources.ontology.OntologyConceptResource` |
 | OntologyProperty | `openmetadata-spec/src/main/resources/json/schema/entity/data/ontologyProperty.json` | `org.openmetadata.schema.entity.data.OntologyProperty` | `metadata.generated.schema.entity.data.ontologyProperty` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/ontologyProperty.ts` | `org.openmetadata.service.resources.ontology.OntologyPropertyResource` |
 | OntologyRelease | `openmetadata-spec/src/main/resources/json/schema/entity/data/ontologyRelease.json` | `org.openmetadata.schema.entity.data.OntologyRelease` | `metadata.generated.schema.entity.data.ontologyRelease` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/ontologyRelease.ts` | `org.openmetadata.service.resources.ontology.OntologyReleaseResource` |
+| OntologyShape | `openmetadata-spec/src/main/resources/json/schema/entity/data/ontologyShape.json` | `org.openmetadata.schema.entity.data.OntologyShape` | `metadata.generated.schema.entity.data.ontologyShape` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/ontologyShape.ts` | `org.openmetadata.service.resources.ontology.OntologyShapeResource` |
 | Page | `openmetadata-spec/src/main/resources/json/schema/entity/data/page.json` | `org.openmetadata.schema.entity.data.Page` | `metadata.generated.schema.entity.data.page` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/page.ts` | `org.openmetadata.service.resources.knowledge.KnowledgePageResource` |
 | PageHierarchy | `openmetadata-spec/src/main/resources/json/schema/entity/data/pageHierarchy.json` | `org.openmetadata.schema.entity.data.PageHierarchy` | `metadata.generated.schema.entity.data.pageHierarchy` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/pageHierarchy.ts` | — |
 | Pipeline | `openmetadata-spec/src/main/resources/json/schema/entity/data/pipeline.json` | `org.openmetadata.schema.entity.data.Pipeline` | `metadata.generated.schema.entity.data.pipeline` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/pipeline.ts` | `org.openmetadata.service.resources.pipelines.PipelineResource` |

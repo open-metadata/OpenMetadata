@@ -1281,6 +1281,33 @@ describe('ServiceDetailsPage', () => {
       });
     });
 
+    it('pages the databases from REST in Name order while the Name sort is set', async () => {
+      (getDatabases as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+      // The page reads the list's sort from the browser URL.
+      window.history.pushState({}, '', '/service?nameSort=desc');
+
+      try {
+        await renderComponent();
+
+        await waitFor(() =>
+          expect(getDatabases).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({
+              sortBy: 'displayName',
+              sortOrder: 'desc',
+            }),
+            expect.anything()
+          )
+        );
+      } finally {
+        window.history.pushState({}, '', '/');
+      }
+    });
+
     it('should include usageSummary in database fields when ViewUsage is allowed', async () => {
       (getPrioritizedViewPermission as jest.Mock).mockReturnValue(true);
       (getDatabases as jest.Mock).mockResolvedValue({

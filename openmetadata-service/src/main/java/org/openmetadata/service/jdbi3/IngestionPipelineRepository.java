@@ -171,15 +171,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   private static final String SORT_ORDER_DESC = "desc";
 
-  /** SQL tokens for one scan direction, so the keyset queries never assemble them ad hoc. */
-  private record SortDirection(String order, String reverseOrder, String forward, String backward) {
-    static SortDirection of(boolean ascending) {
-      return ascending
-          ? new SortDirection("ASC", "DESC", ">", "<")
-          : new SortDirection("DESC", "ASC", "<", ">");
-    }
-  }
-
   /**
    * When the filter carries {@code sortField=displayName}, list forward ordered by the value the
    * UI's Name column renders ({@code displayName ?? name}) instead of the raw {@code name}, keeping
@@ -225,7 +216,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     String beforeCursor = null;
     String afterCursor = null;
     if (limitParam > 0) {
-      SortDirection direction = SortDirection.of(isAscending(filter));
+      EntityDAO.KeysetDirection direction = EntityDAO.KeysetDirection.of(isAscending(filter));
       entities =
           hydrateByDisplayName(
               forwardJsons(filter, direction, limitParam, after), fields, uriInfo, filter);
@@ -239,7 +230,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private List<String> forwardJsons(
-      ListFilter filter, SortDirection direction, int limitParam, String after) {
+      ListFilter filter, EntityDAO.KeysetDirection direction, int limitParam, String after) {
     // getCondition registers derived bind params on the filter and the serviceType variant is a
     // join the plain ListFilter condition cannot express, so resolve the scope once.
     String condition = ingestionPipelineDAO().displayNameSortCondition(filter);
@@ -279,7 +270,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     String beforeCursor = null;
     String afterCursor = null;
     if (limitParam > 0) {
-      SortDirection direction = SortDirection.of(isAscending(filter));
+      EntityDAO.KeysetDirection direction = EntityDAO.KeysetDirection.of(isAscending(filter));
       entities =
           hydrateByDisplayName(
               beforeJsons(filter, direction, limitParam, before), fields, uriInfo, filter);
@@ -298,7 +289,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private List<String> beforeJsons(
-      ListFilter filter, SortDirection direction, int limitParam, String before) {
+      ListFilter filter, EntityDAO.KeysetDirection direction, int limitParam, String before) {
     String condition = ingestionPipelineDAO().displayNameSortCondition(filter);
     String displayExpr = ingestionPipelineDAO().displayNameSortExpression();
     DisplayNameCursor cursor = parseDisplayNameCursor(before);

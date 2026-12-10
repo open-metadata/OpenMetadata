@@ -14,6 +14,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { NextPreviousProps } from '../../components/common/NextPrevious/NextPrevious.interface';
 import { CursorType } from '../../enums/pagination.enum';
+import { searchQuery } from '../../rest/searchAPI';
 import { getStoredProceduresList } from '../../rest/storedProceduresAPI';
 import StoredProcedureTab from './StoredProcedureTab';
 
@@ -45,6 +46,10 @@ jest.mock(
   () => jest.fn().mockImplementation(() => <p>testRichTextEditorPreviewer</p>)
 );
 
+jest.mock('../../rest/searchAPI', () => ({
+  searchQuery: jest.fn(),
+}));
+
 jest.mock('../../rest/storedProceduresAPI', () => ({
   getStoredProceduresList: jest.fn().mockResolvedValue({
     data: [],
@@ -70,5 +75,37 @@ describe('StoredProcedureTab with a real router', () => {
     expect(getStoredProceduresList).toHaveBeenLastCalledWith(
       expect.objectContaining({ after: 'page-2-cursor' })
     );
+  });
+
+  it('pages a Name-sorted list from REST with the sort-aware cursor', async () => {
+    // A page change merges its URL update into the browser URL, so the sort must live there too.
+    window.history.pushState({}, '', '/schema?nameSort=asc');
+
+    await act(async () => {
+      render(
+        <MemoryRouter initialEntries={['/schema?nameSort=asc']}>
+          <StoredProcedureTab />
+        </MemoryRouter>
+      );
+    });
+
+    expect(getStoredProceduresList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sortBy: 'displayName', sortOrder: 'asc' })
+    );
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('next-page'));
+    });
+
+    expect(getStoredProceduresList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        after: 'page-2-cursor',
+        sortBy: 'displayName',
+        sortOrder: 'asc',
+      })
+    );
+    expect(searchQuery).not.toHaveBeenCalled();
+
+    window.history.pushState({}, '', '/');
   });
 });
