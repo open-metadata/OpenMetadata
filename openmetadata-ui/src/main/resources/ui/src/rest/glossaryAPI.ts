@@ -20,6 +20,7 @@ import { SearchIndex } from '../enums/search.enum';
 import { AddGlossaryToAssetsRequest } from '../generated/api/addGlossaryToAssetsRequest';
 import { CreateGlossary } from '../generated/api/data/createGlossary';
 import { CreateGlossaryTerm } from '../generated/api/data/createGlossaryTerm';
+import { GlossaryTermMoveCheck } from '../generated/api/data/glossaryTermMoveCheck';
 import { GlossaryTermPropertyImpact } from '../generated/api/data/glossaryTermPropertyImpact';
 import { GlossaryTermRelationGraph } from '../generated/api/data/glossaryTermRelationGraph';
 import { OntologyDataGraph } from '../generated/api/data/ontologyDataGraph';
@@ -221,6 +222,20 @@ export const moveGlossaryTerm = async (id: string, parent: EntityReference) => {
     MoveGlossaryTermRequest,
     AxiosResponse<MoveGlossaryTermResponse>
   >(`/glossaryTerms/${id}/moveAsync`, {
+    parent,
+  });
+
+  return response.data;
+};
+
+export const checkGlossaryTermMove = async (
+  id: string,
+  parent: EntityReference
+) => {
+  const response = await APIClient.post<
+    MoveGlossaryTermRequest,
+    AxiosResponse<GlossaryTermMoveCheck>
+  >(`/glossaryTerms/${id}/moveCheck`, {
     parent,
   });
 

@@ -28,9 +28,14 @@ import { SOCKET_EVENTS } from '../../../constants/constants';
 import { useWebSocketConnector } from '../../../context/WebSocketProvider/WebSocketProvider';
 import { EntityType } from '../../../enums/entity.enum';
 import {
+  EntityReference,
   EntityStatus,
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
+import {
+  isGlossaryTermMoveBlocked,
+  useGlossaryTermMoveCheck,
+} from '../../../hooks/governance/useGlossaryTermMoveCheck';
 import { MoveGlossaryTermWebsocketResponse } from '../../../interface/governance/glossary.interface';
 import {
   getGlossaryTermsById,
@@ -44,6 +49,7 @@ import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import { GlossaryPickerValue } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
+import GlossaryTermMoveCheckAlert from '../../governance/glossary/GlossaryTermMoveCheck/GlossaryTermMoveCheckAlert';
 import { ChangeParentHierarchyProps } from './ChangeParentHierarchy.interface';
 
 const MAX_BUFFERED_EVENTS = 100;
@@ -67,6 +73,15 @@ const MoveJobStatus = ({
     </Alert>
   );
 };
+
+const toParentReference = (parent: GlossaryPickerValue['entity']) =>
+  parent && {
+    id: parent.id,
+    type: (parent as GlossaryTerm).glossary
+      ? EntityType.GLOSSARY_TERM
+      : EntityType.GLOSSARY,
+    fullyQualifiedName: parent.fullyQualifiedName,
+  };
 
 const ChangeParentHierarchy = ({
   selectedData,
@@ -100,6 +115,11 @@ const ChangeParentHierarchy = ({
 
   const hasReviewers = Boolean(
     selectedData.reviewers && selectedData.reviewers.length > 0
+  );
+
+  const moveCheck = useGlossaryTermMoveCheck(
+    selectedData.id,
+    toParentReference(selectedParent?.entity)
   );
 
   const handleParentSelection = (options: GlossaryPickerValue[]) => {
@@ -179,13 +199,10 @@ const ChangeParentHierarchy = ({
       setLoadingState((prev) => ({ ...prev, isSaving: true }));
       awaitingResponse.current = true;
       const parent = selectedParent.entity;
-      const response = await moveGlossaryTerm(selectedData.id, {
-        id: parent.id,
-        type: (parent as GlossaryTerm).glossary
-          ? EntityType.GLOSSARY_TERM
-          : EntityType.GLOSSARY,
-        fullyQualifiedName: parent.fullyQualifiedName,
-      });
+      const response = await moveGlossaryTerm(
+        selectedData.id,
+        toParentReference(parent) as EntityReference
+      );
 
       awaitingResponse.current = false;
       // An approval workflow holds the move: no job runs, and the pending-change
@@ -252,7 +269,9 @@ const ChangeParentHierarchy = ({
   // Save stays disabled until a parent is picked, standing in for the old
   // required-field rule.
   const isSaveDisabled =
-    !selectedParent || (hasReviewers && !confirmCheckboxChecked);
+    !selectedParent ||
+    isGlossaryTermMoveBlocked(moveCheck) ||
+    (hasReviewers && !confirmCheckboxChecked);
 
   return (
     <ModalOverlay
@@ -291,6 +310,7 @@ const ChangeParentHierarchy = ({
               value={selectedParent ? [selectedParent] : []}
               onChange={(_terms, nodes) => handleParentSelection(nodes)}
             />
+            <GlossaryTermMoveCheckAlert state={moveCheck} />
 
             {hasReviewers && (
               <Checkbox

@@ -92,6 +92,10 @@ import {
   useTermApprovalTasks,
   useTermDerivations,
 } from '../../../hooks/governance/glossary/useGlossaryProposals';
+import {
+  isGlossaryTermMoveBlocked,
+  useGlossaryTermMoveCheck,
+} from '../../../hooks/governance/useGlossaryTermMoveCheck';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import {
@@ -150,6 +154,7 @@ import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import ProposalSourceMark from '../../governance/glossary/GlossaryReview/ProposalSourceMark';
 import ProposalStatusBadge from '../../governance/glossary/GlossaryReview/ProposalStatusBadge';
+import GlossaryTermMoveCheckAlert from '../../governance/glossary/GlossaryTermMoveCheck/GlossaryTermMoveCheckAlert';
 import GlossaryTermPropertyCounts from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyCounts';
 import { SynonymBadge } from '../GlossaryTermBadges/GlossaryTermBadges';
 import { ModifiedGlossary, useGlossaryStore } from '../useGlossary.store';
@@ -209,6 +214,15 @@ const GlossaryTermMoveConfirmationModal = ({
   onChangeGlossaryTerm,
   t,
 }: GlossaryTermMoveConfirmationModalProps) => {
+  const destination = movedGlossaryTerm?.to ?? activeGlossary;
+  const moveCheck = useGlossaryTermMoveCheck(
+    isModalOpen ? movedGlossaryTerm?.from.id : undefined,
+    destination && {
+      id: destination.id,
+      type: movedGlossaryTerm?.to ? 'glossaryTerm' : 'glossary',
+    }
+  );
+
   return (
     <ModalOverlay
       isDismissable={false}
@@ -250,6 +264,7 @@ const GlossaryTermMoveConfirmationModal = ({
                 }}
               />
             </Typography>
+            <GlossaryTermMoveCheckAlert state={moveCheck} />
             {hasReviewers && (
               // StatusBadge renders a <div>, which the core Checkbox label's <p> cannot
               // hold, so the row is composed from the aria Checkbox and CheckboxBase.
@@ -296,7 +311,10 @@ const GlossaryTermMoveConfirmationModal = ({
             </Button>
             <Button
               color="primary"
-              isDisabled={hasReviewers && !confirmCheckboxChecked}
+              isDisabled={
+                isGlossaryTermMoveBlocked(moveCheck) ||
+                (hasReviewers && !confirmCheckboxChecked)
+              }
               isLoading={isTableLoading}
               onPress={onChangeGlossaryTerm}>
               {t('label.move')}

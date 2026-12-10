@@ -422,6 +422,75 @@ describe('Glossary terms table', suiteTimeout(150_000), () => {
       expect(shownTerms()).toEqual(['PW_Drag_Me', 'PW_Other']);
     });
 
+    test('onto a term that cannot hold it lists the problems and keeps Move disabled', async () => {
+      const requests = await openGlossary([
+        { name: 'PW_Drag_Me' },
+        { name: 'PW_Drop_Here' },
+      ]);
+      const checks: unknown[] = [];
+      worker.use(
+        http.post(
+          '/api/v1/glossaryTerms/:id/moveCheck',
+          async ({ request }) => {
+            checks.push(await request.json());
+
+            return HttpResponse.json({
+              problems: [
+                {
+                  term: `${GLOSSARY.fullyQualifiedName}.PW_Drag_Me`,
+                  property: 'cost_center',
+                  kind: 'nameClash',
+                },
+              ],
+              total: 1,
+            });
+          }
+        )
+      );
+
+      await drag('PW_Drag_Me', 'PW_Drop_Here');
+      const modal = page.getByTestId('confirmation-modal');
+
+      await expect
+        .element(modal.getByTestId('glossary-term-move-problems'))
+        .toHaveTextContent(
+          `${GLOSSARY.fullyQualifiedName}.PW_Drag_Me declares cost_center, and the new parent or glossary already declares a property with that name. Rename one of them first.`
+        );
+      await expect
+        .element(modal.getByRole('button', { name: 'Move' }))
+        .toBeDisabled();
+
+      expect(checks).toEqual([
+        { parent: expect.objectContaining({ type: 'glossaryTerm' }) },
+      ]);
+
+      await networkIdle();
+
+      expect(sent(requests, 'patch')).toEqual([]);
+    });
+
+    test('a refused check is shown and keeps Move disabled', async () => {
+      await openGlossary([{ name: 'PW_Drag_Me' }, { name: 'PW_Drop_Here' }]);
+      worker.use(
+        http.post('/api/v1/glossaryTerms/:id/moveCheck', () =>
+          HttpResponse.json(
+            { code: 400, message: 'Cannot move a term under itself' },
+            { status: 400 }
+          )
+        )
+      );
+
+      await drag('PW_Drag_Me', 'PW_Drop_Here');
+      const modal = page.getByTestId('confirmation-modal');
+
+      await expect
+        .element(modal.getByTestId('glossary-term-move-check-error'))
+        .toHaveTextContent('Cannot move a term under itself');
+      await expect
+        .element(modal.getByRole('button', { name: 'Move' }))
+        .toBeDisabled();
+    });
+
     test('cancelling the move confirmation sends nothing', async () => {
       const requests = await openGlossary([
         { name: 'PW_Drag_Me' },
