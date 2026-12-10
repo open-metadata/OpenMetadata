@@ -47,6 +47,7 @@ import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
@@ -80,6 +81,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -109,6 +111,7 @@ import org.openmetadata.schema.type.PartitionIntervalTypes;
 import org.openmetadata.schema.type.ProfileSampleConfig;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.StaticSamplingConfig;
+import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.SystemProfile;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableData;
@@ -4393,6 +4396,65 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                 return upstreamLineage.contains(renamedColFqn)
                     && !upstreamLineage.contains(sourceColFqn);
               });
+    }
+  }
+
+  // A new pipeline run must reach the downstream table's upstreamLineage[].pipeline copy, which
+  // the lineage edge colour reads; a stale per-thread read on the background rebuild keeps the old
+  // run.
+  @Test
+  void test_pipelineStatusPropagatesToDownstreamLineageInSearch(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table sourceTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_src"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    Table targetTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_tgt"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    Pipeline pipeline =
+        client
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("pipe_status"))
+                    .withService(
+                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+    addLineage(
+        client,
+        sourceTable,
+        targetTable,
+        new LineageDetails().withPipeline(pipeline.getEntityReference()));
+
+    long now = System.currentTimeMillis();
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      for (StatusType status : List.of(StatusType.Successful, StatusType.Failed)) {
+        client
+            .pipelines()
+            .addPipelineStatus(
+                pipeline.getFullyQualifiedName(),
+                new PipelineStatus().withExecutionStatus(status).withTimestamp(now++));
+        String expected = "\"executionStatus\":\"" + status.value() + "\"";
+        Awaitility.await("downstream upstreamLineage shows pipeline status " + status)
+            .atMost(Duration.ofSeconds(30))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () ->
+                    getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                        .contains(expected));
+      }
     }
   }
 
