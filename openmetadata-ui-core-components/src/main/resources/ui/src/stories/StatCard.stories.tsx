@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { StatCard } from '../components/application/stat-card/stat-card';
 import { Box } from '../components/base/box/box';
+import { ProgressBarBase } from '../components/base/progress-indicators/progress-indicators';
 import { Activity, AlertCircle, CheckCircle } from '../icons';
 
 const meta = {
@@ -42,6 +43,22 @@ export const WithIconAndTrend: Story = {
     icon: Activity,
     trend: { direction: 'up', label: '+12%' },
     description: 'vs. previous period',
+  },
+};
+
+export const WithChildren: Story = {
+  args: {
+    label: 'Context readiness',
+    value: '64 → 78',
+    description: 'with plan',
+    trend: { direction: 'up', label: '+5 since last month' },
+    children: (
+      <ProgressBarBase
+        aria-valuetext="64 today, 78 with plan"
+        projectedValue={78}
+        value={64}
+      />
+    ),
   },
 };
 

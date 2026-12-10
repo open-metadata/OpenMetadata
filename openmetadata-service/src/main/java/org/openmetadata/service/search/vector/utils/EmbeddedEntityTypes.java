@@ -50,6 +50,7 @@ public final class EmbeddedEntityTypes {
           "searchIndex",
           "topic",
           "contextMemory",
+          "contextFile",
           "container",
           "testSuite",
           "testCase",

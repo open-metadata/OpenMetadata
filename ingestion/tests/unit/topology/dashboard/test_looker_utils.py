@@ -86,7 +86,7 @@ class LookerUtilsTest(TestCase):
 
         github_creds = GitHubCredentials(repositoryOwner="owner", repositoryName="repo", token="test_token")
 
-        _clone_repo("owner/repo", "/test/path", github_creds)
+        assert _clone_repo("owner/repo", "/test/path", github_creds) is True
 
         expected_url = "https://x-oauth-basic:test_token@github.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -334,7 +334,8 @@ class LookerUtilsTest(TestCase):
         )
 
         with patch("metadata.ingestion.source.dashboard.looker.utils.logger") as mock_logger:
-            _clone_repo("org/project/repo", "/test/path", azure_creds)
+            # A failed clone is reported to the caller, which then deletes no data model
+            assert _clone_repo("org/project/repo", "/test/path", azure_creds) is False
             error_call_args = mock_logger.error.call_args[0][0]
             assert "my_secret_pat" not in error_call_args
             assert "****" in error_call_args

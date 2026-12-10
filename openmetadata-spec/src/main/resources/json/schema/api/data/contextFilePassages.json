@@ -1,0 +1,47 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/contextFilePassages.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "contextFilePassages",
+  "description": "Passages from a Context Center file.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.ContextFilePassages",
+  "properties": {
+    "fileId": {
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "fileName": {
+      "type": "string"
+    },
+    "passageCount": {
+      "description": "Number of passages in the current extracted text.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "passages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/passage"
+      }
+    }
+  },
+  "definitions": {
+    "passage": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.ContextFilePassage",
+      "properties": {
+        "index": {
+          "description": "Zero-based index in the current extracted text's passages.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": ["index", "text"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["fileId", "fileName", "passageCount", "passages"],
+  "additionalProperties": false
+}

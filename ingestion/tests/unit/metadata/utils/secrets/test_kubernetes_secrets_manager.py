@@ -122,7 +122,7 @@ class TestKubernetesSecretsManager(TestCase):
         with patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}):
             secrets_manager = KubernetesSecretsManager(loader=SecretsManagerClientLoader.env)
 
-            with self.assertRaisesRegex(ValueError, r"\[non-existent-secret\]"):
+            with self.assertRaisesRegex(ValueError, r"\[\[hidden\]\] not found"):
                 secrets_manager.get_string_value("non-existent-secret")
 
     @patch("metadata.utils.secrets.kubernetes_secrets_manager.config")
@@ -161,7 +161,7 @@ class TestKubernetesSecretsManager(TestCase):
         with patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}):
             secrets_manager = KubernetesSecretsManager(loader=SecretsManagerClientLoader.env)
 
-            with self.assertRaisesRegex(ValueError, r"\[test-secret\]"):
+            with self.assertRaisesRegex(ValueError, r"\[\[hidden\]\]"):
                 secrets_manager.get_string_value("test-secret")
 
     @patch("metadata.utils.secrets.kubernetes_secrets_manager.config")
@@ -178,7 +178,7 @@ class TestKubernetesSecretsManager(TestCase):
         with patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}):
             secrets_manager = KubernetesSecretsManager(loader=SecretsManagerClientLoader.env)
 
-            with self.assertRaisesRegex(ValueError, r"\[test-secret\]"):
+            with self.assertRaisesRegex(ValueError, r"\[\[hidden\]\]"):
                 secrets_manager.get_string_value("test-secret")
 
     @patch("metadata.utils.secrets.kubernetes_secrets_manager.config")

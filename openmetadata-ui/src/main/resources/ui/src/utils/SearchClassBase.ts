@@ -61,7 +61,6 @@ import {
 } from '../interface/search.interface';
 import { TabsInfoData } from '../pages/ExplorePage/ExplorePage.interface';
 import { getEntityIconWithBg } from './Assets/AssetsUtils';
-import contextCenterClassBase from './ContextCenterClassBase';
 import { getEntityBreadcrumbItems } from './EntityBreadcrumbIconUtils';
 import { getEntityBreadcrumbs } from './EntityBreadcrumbPureUtils';
 import {
@@ -118,10 +117,6 @@ const getKnowledgePageEntityLink = (entity: SearchSourceAlias): EntityLink => {
   return link ?? '';
 };
 
-// A document has no page of its own; it opens previewed in the documents list.
-const getContextFileEntityLink = (entity: SearchSourceAlias): EntityLink =>
-  entity.id ? contextCenterClassBase.getDocumentPath(entity.id) : '';
-
 // Entity types whose link cannot be derived from the generic
 // getEntityLinkFromType(fullyQualifiedName, entityType) path.
 const ENTITY_LINK_HANDLERS: Partial<
@@ -131,7 +126,12 @@ const ENTITY_LINK_HANDLERS: Partial<
   [EntityType.CHART]: getChartEntityLink,
   [EntityType.TABLE_COLUMN]: getColumnEntityLink,
   [EntityType.KNOWLEDGE_PAGE]: getKnowledgePageEntityLink,
-  [EntityType.CONTEXT_FILE]: getContextFileEntityLink,
+  [EntityType.CONTEXT_FILE]: (entity) =>
+    getEntityLinkFromType(
+      entity.fullyQualifiedName ?? '',
+      EntityType.CONTEXT_FILE,
+      entity
+    ),
 };
 
 class SearchClassBase {

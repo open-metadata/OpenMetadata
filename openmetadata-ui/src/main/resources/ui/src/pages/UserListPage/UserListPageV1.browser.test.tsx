@@ -78,6 +78,7 @@ describe('Settings › Users › Deleted toggle', () => {
 
     expect(sent?.get('isBot')).toBe('false');
     expect(sent?.get('isAdmin')).toBe('false');
+    expect(sent?.get('fields')).toBe('profile,teams,roles');
 
     await userEvent.click(page.getByTestId('next'));
 

@@ -10,45 +10,41 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
-import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
+import { Dispatch, SetStateAction } from 'react';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { TestCaseResolutionStatus } from '../../../generated/tests/testCaseResolutionStatus';
-import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
-import { Task, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { Task } from '../../../rest/tasksAPI';
 
+/** The classic feed's selection and drawer; replies and lists live in React Query. */
 export interface ActivityFeedProviderContextType {
-  loading: boolean;
-  // The last task/conversation list fetch failed, so an empty list is not an
-  // empty result.
-  listError?: AxiosError;
-  isActivityLoading?: boolean;
-  isPostsLoading?: boolean;
-  isTestCaseResolutionLoading?: boolean;
-  // For activity events (entity changes)
-  activityEvents: ActivityEvent[];
   selectedActivity: ActivityEvent | undefined;
-  activityReplies: ConversationReply[];
-  entityThread: Conversation[];
   selectedThread: Conversation | undefined;
-  // For tasks - using Task type directly
-  tasks: Task[];
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
-  entityPaging: Paging;
+  // Bumped each time a conversation or activity is opened, so its replies are read afresh.
+  threadVersion: number;
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
-  updateTask: (task: Task) => void;
+  // Replace the selection without reading its replies again; for write actions.
+  updateSelectedThread: Dispatch<SetStateAction<Conversation | undefined>>;
+  updateSelectedTask: Dispatch<SetStateAction<Task | undefined>>;
+  updateSelectedActivity: Dispatch<SetStateAction<ActivityEvent | undefined>>;
   userId: string;
+  showDrawer: (thread: Conversation) => void;
+  showTaskDrawer: (task: Task) => void;
+  showActivityDrawer: (activity: ActivityEvent) => void;
+  hideDrawer: () => void;
+}
+
+export interface FeedActions {
+  updateTask: (task: Task) => void;
   deleteFeed: (
     threadId: string,
     postId: string,
@@ -59,53 +55,19 @@ export interface ActivityFeedProviderContextType {
     message: string,
     activity: ActivityEvent
   ) => Promise<void>;
-  fetchUpdatedThread: (id: string, isTask?: boolean) => Promise<void>;
+  fetchUpdatedTask: (id: string) => Promise<void>;
   updateFeed: (
     threadId: string,
     postId: string,
     isThread: boolean,
     data: Operation[]
-  ) => void;
-  refreshActivityFeed: (threads: Conversation[]) => void;
-  getFeedData: (
-    filterType?: FeedFilter,
-    after?: string,
-    entityType?: EntityType,
-    fqn?: string,
-    limit?: number
   ) => Promise<void>;
-  getTaskData: (
-    filterType?: FeedFilter,
-    after?: string,
-    entityType?: EntityType,
-    fqn?: string,
-    taskStatusGroup?: TaskStatusGroup,
-    limit?: number
-  ) => Promise<void>;
-  showDrawer: (thread: Conversation) => void;
-  showTaskDrawer: (task: Task) => void;
-  showActivityDrawer: (activity: ActivityEvent) => void;
-  hideDrawer: () => void;
   updateReactions: (
     post: Conversation | ConversationReply,
     feedId: string,
     isThread: boolean,
     reactionType: ReactionType,
     reactionOperation: ReactionOperation
-  ) => Promise<void>;
-  testCaseResolutionStatus: TestCaseResolutionStatus[];
-  incidentAfter?: string;
-  loadMoreIncidentHistory: () => Promise<void>;
-  updateTestCaseIncidentStatus: (status: TestCaseResolutionStatus[]) => void;
-  // Activity events methods
-  fetchEntityActivity: (
-    entityType: string,
-    fqn: string,
-    params?: { days?: number; limit?: number }
-  ) => Promise<void>;
-  fetchUserActivity: (
-    userId: string,
-    params?: { days?: number; limit?: number }
   ) => Promise<void>;
   updateActivityReaction: (
     activityId: string,

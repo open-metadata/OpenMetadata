@@ -14,7 +14,7 @@
 import {
   BookClosed,
   Code01,
-  Database01,
+  Database,
   Grid01,
   LayersThree01,
   PlatformLineage,
@@ -45,6 +45,10 @@ export const ALL_AGENT_PERMISSIONS: AgentActionPermissions = {
   delete: true,
 };
 
+/** A running or queued agent has a run in flight. */
+export const isAgentActive = (status?: AgentStatus): boolean =>
+  status === 'running' || status === 'queued';
+
 // Single source of truth for every run entry point. An agent that is already
 // running or queued must not be triggerable again — a second trigger would
 // queue a duplicate run behind the one still waiting. A paused agent is not
@@ -56,8 +60,7 @@ export const canRunAgent = (
 ): boolean =>
   permissions.trigger &&
   agent.enabled !== false &&
-  agent.status !== 'running' &&
-  agent.status !== 'queued';
+  !isAgentActive(agent.status);
 
 export const fmtNum = (n: number): string => n.toLocaleString();
 
@@ -151,7 +154,7 @@ export const formatEtaShort = (info: EtaInfo, t: TFunction): string => {
 };
 
 export const AGENT_TYPE_ICON: Record<string, SvgComponent> = {
-  Metadata: Database01,
+  Metadata: Database,
   Usage: Zap,
   Profiler: Grid01,
   Lineage: PlatformLineage,

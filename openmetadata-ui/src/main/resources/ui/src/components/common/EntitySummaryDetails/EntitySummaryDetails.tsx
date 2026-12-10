@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Tooltip } from '@openmetadata/ui-core-components';
+import { ClassificationTag, Tooltip } from '@openmetadata/ui-core-components';
 import {
   Globe01,
   InfoCircle,
@@ -299,21 +299,19 @@ const EntitySummaryDetails = ({ data }: GetInfoElementsProps) => {
 
     if (isTier) {
       return (
-        <Tooltip
-          excludeTriggerFromTabOrder
-          title={displayVal as string}
-          triggerClassName="tw:inline-flex tw:min-w-0">
-          <div
-            className={classNames(
-              'd-inline-block truncate link-text align-middle',
-              {
-                'w-52': (displayVal as string).length > 32,
-              }
+        <span data-testid="tier-name">
+          <span data-testid="Tier">
+            {isString(displayVal) ? (
+              <ClassificationTag
+                label={displayVal}
+                size="sm"
+                tooltip={displayVal}
+              />
+            ) : (
+              displayVal
             )}
-            data-testid="tier-name">
-            <span data-testid="Tier">{displayVal}</span>
-          </div>
-        </Tooltip>
+          </span>
+        </span>
       );
     }
 

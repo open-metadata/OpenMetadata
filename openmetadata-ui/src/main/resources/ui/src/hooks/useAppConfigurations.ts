@@ -1,0 +1,66 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { useEffect } from 'react';
+import { useLimitStore } from '../context/LimitsProvider/useLimitsStore';
+import { LineageSettings } from '../generated/configuration/lineageSettings';
+import { SettingType } from '../generated/settings/settings';
+import { getLimitConfig } from '../rest/limitsAPI';
+import { getSettingsByType } from '../rest/settingConfigAPI';
+import { useApplicationStore } from './useApplicationStore';
+import { useLineageStore } from './useLineageStore';
+
+/**
+ * Loads the app-wide configuration (limits and lineage settings) once the
+ * user is known. Both the classic `AppContainer` and the app-mode `AppShell`
+ * call it, because app-mode routes render outside `AppContainer`.
+ */
+export const useAppConfigurations = () => {
+  const currentUserId = useApplicationStore((state) => state.currentUser?.id);
+  const setAppPreferences = useApplicationStore(
+    (state) => state.setAppPreferences
+  );
+  const { setConfig } = useLimitStore();
+  const { setSavedLineageConfig } = useLineageStore();
+
+  useEffect(() => {
+    if (!currentUserId) {
+      return;
+    }
+
+    const fetchAppConfigurations = async () => {
+      try {
+        const [response, lineageConfig] = await Promise.all([
+          getLimitConfig(),
+          getSettingsByType(SettingType.LineageSettings),
+        ]);
+
+        const defaultLineageConfig = lineageConfig as LineageSettings;
+
+        setSavedLineageConfig({
+          upstreamDepth: defaultLineageConfig.upstreamDepth,
+          downstreamDepth: defaultLineageConfig.downstreamDepth,
+          pipelineViewMode: defaultLineageConfig.pipelineViewMode,
+          nodesPerLayer: 50,
+        });
+
+        setConfig(response);
+        setAppPreferences({ lineageConfig: defaultLineageConfig });
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error('Error fetching app configurations:', error);
+      }
+    };
+
+    fetchAppConfigurations();
+  }, [currentUserId, setAppPreferences, setConfig, setSavedLineageConfig]);
+};
