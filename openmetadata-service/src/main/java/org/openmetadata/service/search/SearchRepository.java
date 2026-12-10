@@ -3337,7 +3337,7 @@ public class SearchRepository {
       if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
         Pair<String, Map<String, Object>> updates =
             getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
-        if (!nullOrEmpty(updates.getKey())) {
+        if (hasScript(updates)) {
           propagateToDomainChildren(entityId, indexMapping, updates);
         }
       } else {
@@ -3367,7 +3367,7 @@ public class SearchRepository {
               entity,
               entityType,
               descriptor -> !view.skippedFields().contains(descriptor.fieldName()));
-      if (!nullOrEmpty(updates.getKey())) {
+      if (hasScript(updates)) {
         String taskId =
             searchClient.updateChildrenInBackground(
                 withClusterAlias(group.getValue()), parentMatch, updates);
@@ -3376,9 +3376,16 @@ public class SearchRepository {
     }
     Pair<String, Map<String, Object>> updates =
         getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
-    if (!nullOrEmpty(updates.getKey())) {
+    if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
+  }
+
+  // Each propagated field adds a separator, so a change whose fields produced no statement leaves a
+  // blank script. The engine rejects it at compile time, and failed compiles are not cached: every
+  // one spends the engine's per-5-minute compile budget the other propagation scripts need.
+  private static boolean hasScript(Pair<String, Map<String, Object>> updates) {
+    return !nullOrEmpty(updates.getKey()) && !updates.getKey().isBlank();
   }
 
   /** How one child index takes a change: the fields it skips, and the tag lists it narrows. */
@@ -4167,6 +4174,13 @@ public class SearchRepository {
       }
       case SIMPLE_VALUE -> {
         script.append(String.format(REMOVE_PROPAGATED_FIELD_SCRIPT, field.getName()));
+      }
+      case NESTED_FIELD -> {
+        // displayName is the only nested field, and a reference to an entity without one carries
+        // its name, which is what a reindex writes into the child.
+        data.put(field.getName(), entity.getName());
+        script.append(
+            String.format(PROPAGATE_NESTED_FIELD_SCRIPT, desc.nestPath(), field.getName()));
       }
       case RAW_REPLACE -> {
         data.put(field.getName(), field.getOldValue());
