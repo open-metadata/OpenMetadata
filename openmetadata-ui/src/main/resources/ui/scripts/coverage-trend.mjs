@@ -52,12 +52,16 @@ const totals = (layers) => {
   };
 };
 
-/** Line totals for each available layer, and their union. */
+/**
+ * Line totals for each layer that wrote coverage, and their union. A layer
+ * whose run died before writing a report is left out, not counted as zero.
+ */
 export const coverageTrend = ({ jest, browser }) => {
-  const layers = { jest: lineHits(jest) };
-  if (browser) {
-    layers.browser = lineHits(browser);
-  }
+  const layers = Object.fromEntries(
+    Object.entries({ jest, browser })
+      .filter(([, coverage]) => coverage)
+      .map(([name, coverage]) => [name, lineHits(coverage)])
+  );
 
   return {
     lines: {
@@ -79,6 +83,9 @@ const delta = (now, before) => {
 };
 
 const LABELS = { jest: 'Jest', browser: 'Browser', combined: 'Combined' };
+
+const NO_JEST =
+  'Jest wrote no coverage report, so Combined covers the browser layer only.';
 
 export const renderSummary = (trend, previous) =>
   [
@@ -102,6 +109,7 @@ export const renderSummary = (trend, previous) =>
           trend.browserSource ?? 'an unknown date'
         }.`
       : '\n_No browser coverage from a full run on main was available._',
+    trend.lines.jest ? '' : `\n_${NO_JEST}_`,
     '',
   ].join('\n');
 
@@ -115,6 +123,7 @@ export const renderSlack = (trend, previous, runUrl) =>
     previous
       ? `Compared with ${previous.date}.`
       : 'No figure from a week ago to compare with.',
+    trend.lines.jest ? '' : NO_JEST,
     runUrl,
   ]
     .filter(Boolean)

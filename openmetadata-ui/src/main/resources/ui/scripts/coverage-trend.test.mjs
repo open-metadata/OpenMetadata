@@ -76,3 +76,12 @@ test('summary and Slack show the change against the previous figure', () => {
   );
   assert.match(renderSlack(trend), /No figure from a week ago/);
 });
+
+test('a layer that wrote no coverage is left out and the summary says so', () => {
+  const trend = coverageTrend({ browser });
+
+  assert.deepEqual(Object.keys(trend.lines), ['browser', 'combined']);
+  assert.deepEqual(trend.lines.combined, { covered: 1, total: 3, pct: 33.33 });
+  assert.match(renderSummary(trend), /Jest wrote no coverage report/);
+  assert.match(renderSlack(trend), /Jest wrote no coverage report/);
+});
