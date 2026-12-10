@@ -33,6 +33,7 @@ import {
   openFeedTab,
   openTable,
   pickReaction,
+  reactionChip,
   settled,
 } from './feedTab';
 
@@ -122,7 +123,7 @@ describe('A table’s activity items', suiteTimeout(150_000), () => {
   test('a reaction is added and then removed', async () => {
     const feed = await openFeed();
     const card = cardOf(FIRST.summary ?? '');
-    const thumbsUp = card.getByRole('button', { name: /👍/ });
+    const thumbsUp = reactionChip(card, '+1');
     const react = async () => {
       await userEvent.click(
         card.getByTestId('feed-reaction-container').getByTestId('add-reactions')

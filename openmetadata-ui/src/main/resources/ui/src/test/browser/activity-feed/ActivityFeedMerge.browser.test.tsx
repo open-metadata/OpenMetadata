@@ -38,6 +38,7 @@ import {
   openFeedTab,
   openTable,
   pickReaction,
+  reactionChip,
   settled,
 } from './feedTab';
 
@@ -179,8 +180,8 @@ describe('A table’s merged activity feed', suiteTimeout(150_000), () => {
     await pickReaction('hooray');
 
     await expect
-      .element(activityPanel().getByTestId('feed-reaction-container'))
-      .toHaveTextContent('🎉');
+      .element(reactionChip(activityPanel(), 'tada'))
+      .toHaveTextContent('1');
 
     expect(feed.writes).toEqual([
       `PUT /activity/${ACTIVITY.id}/reaction/hooray`,

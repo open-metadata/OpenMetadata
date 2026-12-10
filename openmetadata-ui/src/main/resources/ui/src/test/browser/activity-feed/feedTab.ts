@@ -12,7 +12,7 @@
  */
 import { ReactNode } from 'react';
 import { expect } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { Task } from '../../../generated/entity/tasks/task';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { queryClient } from '../../../queryClient';
@@ -108,6 +108,15 @@ export const settled = () =>
   expect.poll(() => document.querySelector('[data-entering]')).toBeNull();
 
 /** Picks `reaction` (e.g. `thumbsUp`) from the open reactions popover. */
+/**
+ * The reaction chip for a g-emoji `alias`. On Linux g-emoji swaps the emoji
+ * character for an <img>, so the chip's text and name hold no emoji there.
+ */
+export const reactionChip = (scope: Locator, alias: string) =>
+  scope
+    .getByTestId('emoji-button')
+    .filter({ has: page.getByCSS(`g-emoji[alias="${alias}"]`) });
+
 export const pickReaction = async (reaction: string) => {
   const popover = page.getByTestId('feed-reactions-popover');
 
