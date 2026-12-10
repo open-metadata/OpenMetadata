@@ -56,8 +56,8 @@ import {
   GlobalSearchSourceContribution,
 } from './GlobalSearch.types';
 import {
-  getTabQueryFilter,
   getPageSize,
+  getTabQueryFilter,
   hasFacetSelection,
 } from './GlobalSearch.utils';
 
