@@ -75,6 +75,7 @@ jest.mock('../../../rest/glossaryAPI', () => ({
 
 let mockApprovalTasks: Record<string, unknown>[] = [];
 let mockApprovalTasksError: Error | null = null;
+let mockIsFetchingApprovalTasks = false;
 const mockUseTermApprovalTasks = jest.fn();
 const mockSetQueriesData = jest.fn();
 
@@ -96,6 +97,7 @@ jest.mock('../../../hooks/governance/glossary/useGlossaryProposals', () => ({
       tasks: mockApprovalTasks,
       error: mockApprovalTasksError,
       isPlaceholderData: false,
+      isFetching: mockIsFetchingApprovalTasks,
     };
   }),
 }));
@@ -436,6 +438,7 @@ describe('Test GlossaryTermTab component', () => {
     });
     mockApprovalTasks = [];
     mockApprovalTasksError = null;
+    mockIsFetchingApprovalTasks = false;
     mockGetGlossaryTermsByIds.mockResolvedValue([]);
     mockResolveTask.mockResolvedValue({});
     mockPermissionForApproveOrReject.mockReturnValue({
@@ -1192,10 +1195,15 @@ describe('Test GlossaryTermTab component', () => {
       });
       await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
 
-      mockApprovalTasksError = new Error('Tasks error');
-      rerender(<GlossaryTermTab isGlossary={false} />);
-      mockApprovalTasksError = new Error('Tasks error');
-      rerender(<GlossaryTermTab isGlossary={false} />);
+      // A refocus refetch of a query that never had data clears its error while it runs.
+      for (let refocus = 0; refocus < 2; refocus += 1) {
+        mockApprovalTasksError = null;
+        mockIsFetchingApprovalTasks = true;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+        mockApprovalTasksError = new Error('Tasks error');
+        mockIsFetchingApprovalTasks = false;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+      }
 
       expect(showErrorToast).toHaveBeenCalledTimes(1);
 

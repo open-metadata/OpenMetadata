@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import {
-  keepPreviousData,
+  QueryClient,
   QueryKey,
   useQueries,
   useQuery,
@@ -224,8 +224,9 @@ export const withTaskReadSlot = async <T>(read: () => Promise<T>) => {
 export interface TermApprovalTasks {
   tasks: Task[];
   error: Error | null;
-  /** True while a page still shows the requests of the rows it held before. */
+  /** True while a page still shows requests read before, its own or its rows' from other pages. */
   isPlaceholderData: boolean;
+  isFetching: boolean;
 }
 
 const combineApprovalTaskReads = (
@@ -237,7 +238,22 @@ const combineApprovalTaskReads = (
   ),
   error: results.find((result) => result.error)?.error ?? null,
   isPlaceholderData: results.some((result) => result.isPlaceholderData),
+  isFetching: results.some((result) => result.isFetching),
 });
+
+// A re-keyed page is a new query with no data of its own, so `keepPreviousData` has nothing to give;
+// the requests its rows had on their old pages stand in until its read lands.
+const getCachedTasksAbout = (client: QueryClient, ids: string[]) => {
+  const idSet = new Set(ids);
+
+  return uniqBy(
+    client
+      .getQueriesData<Task[]>({ queryKey: APPROVAL_TASKS_QUERY_KEY })
+      .flatMap(([, tasks]) => tasks ?? NO_TASKS)
+      .filter((task) => idSet.has(task.about?.id ?? '')),
+    'id'
+  );
+};
 
 /**
  * The open approval requests of the rows a table shows, one query per page of ids, so rows added by
@@ -245,8 +261,12 @@ const combineApprovalTaskReads = (
  * proposals key, so a new or edited term anywhere refetches them; refetched on focus so a request
  * the workflow or another reviewer settled meanwhile drops out.
  */
-export const useTermApprovalTasks = (idPages: string[][]): TermApprovalTasks =>
-  useQueries({
+export const useTermApprovalTasks = (
+  idPages: string[][]
+): TermApprovalTasks => {
+  const client = useQueryClient();
+
+  return useQueries({
     queries: idPages.map((ids) => ({
       queryKey: [...APPROVAL_TASKS_QUERY_KEY, ids],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
@@ -256,9 +276,11 @@ export const useTermApprovalTasks = (idPages: string[][]): TermApprovalTasks =>
             signal
           )
         ),
-      // A page whose rows changed keeps its actions on screen until its new read lands.
-      placeholderData: keepPreviousData,
+      // Always set, so a page waiting for its read (or a free slot) counts as placeholder data.
+      placeholderData: (previous?: Task[]) =>
+        previous ?? getCachedTasksAbout(client, ids),
       refetchOnWindowFocus: true,
     })),
     combine: combineApprovalTaskReads,
   });
+};

@@ -1833,10 +1833,12 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         SdkClients.user1Client()
             .tasks()
             .create(createTaskRequestAboutTable(ns, "shared-people-2", table).withAssignees(user1));
+    // Owners become the default assignees, so only a task about an unowned table has none.
+    Table unownedTable = createTableWithDomainAndOwners(ns, null, List.of());
     Task unassigned =
         SdkClients.adminClient()
             .tasks()
-            .create(createTaskRequestAboutTable(ns, "no-assignees", table));
+            .create(createTaskRequestAboutTable(ns, "no-assignees", unownedTable));
     String allFields = "about,assignees,createdBy";
 
     ListResponse<Task> listed =
@@ -1847,14 +1849,26 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
     for (Task created : List.of(first, second)) {
       Task listedTask = taskIn(listed, created);
+      Task byId = SdkClients.adminClient().tasks().get(created.getId().toString(), allFields);
       assertEquals(
           List.of(shared.USER1.getId()),
           listedTask.getAssignees().stream().map(EntityReference::getId).toList());
-      assertEquals(shared.USER1.getId(), listedTask.getCreatedBy().getId());
+      assertEquals(referencesOf(byId.getAssignees()), referencesOf(listedTask.getAssignees()));
+      assertEquals(
+          referencesOf(List.of(byId.getCreatedBy())),
+          referencesOf(List.of(listedTask.getCreatedBy())));
     }
+    ListResponse<Task> listedUnowned =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", unownedTable.getFullyQualifiedName(), "fields", allFields));
     Task unassignedById =
         SdkClients.adminClient().tasks().get(unassigned.getId().toString(), allFields);
-    assertEquals(unassignedById.getAssignees(), taskIn(listed, unassigned).getAssignees());
+    assertTrue(listOrEmpty(unassignedById.getAssignees()).isEmpty());
+    assertEquals(
+        listOrEmpty(unassignedById.getAssignees()),
+        listOrEmpty(taskIn(listedUnowned, unassigned).getAssignees()));
 
     ListResponse<Task> assigneesOnly =
         SdkClients.adminClient()
@@ -5795,6 +5809,19 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(
         lastNameField.getTags().stream().anyMatch(t -> "PII.None".equals(t.getTagFQN())),
         "Request schema field should include the approved tag");
+  }
+
+  private static List<List<Object>> referencesOf(List<EntityReference> references) {
+    return listOrEmpty(references).stream()
+        .map(
+            reference ->
+                Arrays.<Object>asList(
+                    reference.getId(),
+                    reference.getType(),
+                    reference.getName(),
+                    reference.getFullyQualifiedName(),
+                    reference.getDisplayName()))
+        .toList();
   }
 
   private Table createTableWithDomainAndOwners(

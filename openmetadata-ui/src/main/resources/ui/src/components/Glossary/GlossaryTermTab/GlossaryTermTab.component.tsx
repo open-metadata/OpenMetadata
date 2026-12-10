@@ -637,6 +637,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     tasks: approvalTasks,
     error: approvalTasksError,
     isPlaceholderData: isApprovalTasksPlaceholder,
+    isFetching: isFetchingApprovalTasks,
   } = useTermApprovalTasks(pendingReviewIdPages);
   const termTaskThreads = useMemo(
     () => groupApprovalTasksByTerm(approvalTasks),
@@ -648,17 +649,24 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       (tasks) => tasks && update(tasks)
     );
 
-  // Once per glossary until the reads recover: a failing refetch on every refocus must not repeat it.
+  // Once per glossary until a read succeeds. A refetch of a query that never had data clears its
+  // error while it runs, so only a settled read without an error counts as recovered.
   const approvalErrorToastedForRef = useRef<string>();
   useEffect(() => {
     const glossaryFqn = activeGlossary?.fullyQualifiedName ?? '';
-    if (!approvalTasksError) {
+    if (approvalTasksError) {
+      if (approvalErrorToastedForRef.current !== glossaryFqn) {
+        approvalErrorToastedForRef.current = glossaryFqn;
+        showErrorToast(approvalTasksError as AxiosError);
+      }
+    } else if (!isFetchingApprovalTasks) {
       approvalErrorToastedForRef.current = undefined;
-    } else if (approvalErrorToastedForRef.current !== glossaryFqn) {
-      approvalErrorToastedForRef.current = glossaryFqn;
-      showErrorToast(approvalTasksError as AxiosError);
     }
-  }, [approvalTasksError, activeGlossary?.fullyQualifiedName]);
+  }, [
+    approvalTasksError,
+    isFetchingApprovalTasks,
+    activeGlossary?.fullyQualifiedName,
+  ]);
 
   // Precompute each term's loaded-descendant count once per data change (the
   // API's childrenCount is the whole subtree size, so this must be recursive).
@@ -1119,7 +1127,9 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         const isPendingFurtherApproval =
           isTaskPendingFurtherApproval(updatedTask);
         // The table's own task pages are left out: the decided row leaves its page, which re-reads
-        // only that page, and a vote that keeps the request open was applied to the cache above.
+        // that page (and, when the row leaves the table, the later pages of its sibling list, which
+        // show their cached requests meanwhile); a vote that keeps the request open was applied to
+        // the cache above.
         void queryClient.invalidateQueries({
           queryKey: GLOSSARY_PROPOSALS_QUERY_KEY,
           predicate: (query) => !isApprovalTasksQuery(query.queryKey),

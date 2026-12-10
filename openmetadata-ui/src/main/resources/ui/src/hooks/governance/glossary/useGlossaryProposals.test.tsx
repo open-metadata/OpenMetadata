@@ -400,6 +400,40 @@ describe('useGlossaryProposals', () => {
       expect(peak).toBe(4);
     });
 
+    it('shows a re-keyed page the requests its rows had until its own read lands', async () => {
+      (listTasks as jest.Mock).mockImplementation(
+        async ({ aboutEntityIds }: { aboutEntityIds: string }) => ({
+          data: aboutEntityIds
+            .split(',')
+            .map((id) => ({ id: `task-${id}`, about: { id } })),
+        })
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const { result, rerender } = renderHook(
+        ({ pages }: { pages: string[][] }) => useTermApprovalTasks(pages),
+        {
+          initialProps: { pages: [['a', 'b', 'c']] },
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={client}>
+              {children}
+            </QueryClientProvider>
+          ),
+        }
+      );
+      await waitFor(() => expect(result.current.tasks).toHaveLength(3));
+
+      (listTasks as jest.Mock).mockImplementation(() => new Promise(() => {}));
+      rerender({ pages: [['b', 'c']] });
+
+      expect(result.current.isPlaceholderData).toBe(true);
+      expect(result.current.tasks.map((task) => task.id)).toEqual([
+        'task-b',
+        'task-c',
+      ]);
+    });
+
     it('asks for nothing while no row awaits review', () => {
       const { result } = renderHook(() => useTermApprovalTasks([]), {
         wrapper,
