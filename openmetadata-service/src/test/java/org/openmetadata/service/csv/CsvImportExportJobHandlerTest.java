@@ -260,12 +260,16 @@ class CsvImportExportJobHandlerTest {
     try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
       entities.when(Entity::getCollectionDAO).thenReturn(dao);
       CsvImportProgressCallback callback = handler.importProgressCallback(job);
+      callback.onProgress(0, 0, 0, "Comparing the file with the catalog.");
+      callback.onProgress(0, 1000, 0, "Not imported: Notes");
       for (int batch = 1; batch <= 10; batch++) {
         callback.onProgress(batch * 100, 1000, batch, "batch " + batch);
       }
     }
-    // 10 rapid 100-row batches throttle down to 3 writes: batch 1 (100), batch 6 (600), final
-    // (1000).
+    // The runner's two phase reports are always written; 10 rapid 100-row batches throttle down to
+    // 2 more writes: batch 5 (500 rows past the last report) and the last (1000).
+    verify(jobs).updateProgress("42", 0, 0, "Comparing the file with the catalog.");
+    verify(jobs).updateProgress("42", 0, 1000, "Not imported: Notes");
     verify(jobs, times(3)).updateProgress(eq("42"), anyInt(), eq(1000), anyString());
   }
 

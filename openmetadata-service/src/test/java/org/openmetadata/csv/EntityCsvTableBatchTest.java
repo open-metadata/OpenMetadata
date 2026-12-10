@@ -255,9 +255,9 @@ class EntityCsvTableBatchTest {
 
   /**
    * Its first row stands for an early dependency flush: an entity written mid-batch, whose search
-   * document and change event wait for the batch's end.
+   * document and change event wait for the batch's end. Its second loses the database, which stops
+   * the import.
    */
-  // Its first row writes an entity; its second loses the database, which stops the import.
   private static final class WrittenThenStoppedCsv extends EntityCsv<EntityInterface<?>> {
     private final Table written;
 

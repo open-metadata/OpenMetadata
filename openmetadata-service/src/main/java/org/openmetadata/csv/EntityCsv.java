@@ -258,6 +258,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     Table originalTable;
     Table updatedTable;
     List<CSVRecord> csvRecords = new ArrayList<>();
+    // The PATCH the rows were authorized as before this batch wrote their table's own row, if it
+    // did
+    JsonPatch authorizedPatch;
+    boolean refused;
 
     TableUpdateContext(Table original, Table updated) {
       this.originalTable = original;
@@ -2129,6 +2133,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     if (pendingEntityOperations.isEmpty()) {
       return;
     }
+    authorizeColumnPatchesOfUpdatedTables();
 
     // The importer is the writer (updatedBy); impersonatedBy names only a bot importing for them.
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
@@ -2576,9 +2581,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         .withUpdatedBy(importedBy);
     if (processRecord) {
       final boolean unchanged = before != null && before.matches(table);
-      if (!unchanged) {
-        batchPreloadedTables.remove(tableFqn);
-      }
       createEntity(printer, csvRecord, table, TABLE, unchanged);
     }
   }
@@ -2826,6 +2828,35 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return table;
   }
 
+  /**
+   * Authorizes the queued column rows of the tables this flush is about to update, while those
+   * tables are still as stored: a column row is checked against its table as the import found it,
+   * as its dry run checks it, not as its own file's table row left it
+   * (ADR:2026-12-10-a-csv-column-row-is-its-tables-patch-unless-its-batch-creates-the-table).
+   */
+  private void authorizeColumnPatchesOfUpdatedTables() {
+    Set<String> updatedTables = new HashSet<>();
+    for (PendingEntityOperation op : pendingEntityOperations) {
+      if (!op.isCreate && TABLE.equals(op.entityType)) {
+        updatedTables.add(op.entity.getFullyQualifiedName());
+      }
+    }
+    for (TableUpdateContext context : pendingTableUpdates.values()) {
+      if (!context.csvRecords.isEmpty()
+          && !context.refused
+          && updatedTables.contains(context.updatedTable.getFullyQualifiedName())) {
+        JsonPatch patch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
+        try {
+          authorizeColumnPatch(context, () -> patch);
+          context.authorizedPatch = patch;
+        } catch (Exception ex) {
+          failTableRows(context, failureMessage(ex));
+          context.refused = true;
+        }
+      }
+    }
+  }
+
   /** Flush all pending table updates - applies batched column changes with a single patch per table */
   protected void flushPendingTableUpdates(CSVPrinter printer) {
     if (pendingTableUpdates.isEmpty()) {
@@ -2847,7 +2878,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       for (Map.Entry<String, TableUpdateContext> entry : pendingTableUpdates.entrySet()) {
         final TableUpdateContext context = entry.getValue();
         final String tableFQN = entry.getKey();
-        if (!context.csvRecords.isEmpty()) {
+        if (!context.csvRecords.isEmpty() && !context.refused) {
           applyTablePatch(tableRepo, searchBatch, tableFQN, context);
         }
       }
@@ -2865,7 +2896,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       final JsonPatch jsonPatch =
           JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
       // Column rows equal to the stored columns send no PATCH, but are authorized all the same.
-      authorizeColumnPatch(context, () -> jsonPatch);
+      if (!isAuthorized(context, jsonPatch)) {
+        authorizeColumnPatch(context, () -> jsonPatch);
+      }
       if (!jsonPatch.toJsonArray().isEmpty()) {
         final PatchResponse<Table> response =
             searchBatch.execute(
@@ -2884,6 +2917,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       LOG.error("Failed to batch patch table {}", tableFQN, ex);
       failTableRows(context, failureMessage(ex));
     }
+  }
+
+  private static boolean isAuthorized(TableUpdateContext context, JsonPatch patch) {
+    return context.authorizedPatch != null
+        && context.authorizedPatch.toJsonArray().equals(patch.toJsonArray());
   }
 
   private void flushTableUpdatesDryRun(final TableRepository tableRepo) {

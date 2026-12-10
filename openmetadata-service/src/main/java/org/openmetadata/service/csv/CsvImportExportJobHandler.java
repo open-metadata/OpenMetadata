@@ -172,11 +172,13 @@ public class CsvImportExportJobHandler implements JobHandler {
       private long lastReportedAt;
 
       // Each report is a database write and a websocket message: one per 500 rows or two seconds,
-      // whichever comes first, and always the first and the last.
+      // whichever comes first, and always the first and the last. A phase report (batch 0: reading
+      // the catalog, the plan) is always written: the plan's names the columns not imported.
       @Override
       public void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message) {
         long now = nanoTime.getAsLong();
-        if (!reported
+        if (batchNumber == 0
+            || !reported
             || rowsProcessed >= totalRows
             || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
             || now - lastReportedAt >= IMPORT_PROGRESS_MIN_INTERVAL.toNanos()) {

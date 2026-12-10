@@ -6,7 +6,8 @@
 - **Guard:** `EntityCsvTest#test_createColumnEntityDoesNotFoldIntoAQueuedTableUpdate`,
   `EntityCsvTableBatchTest#columnRowsEqualToTheStoredColumnsSendNoPatch`,
   `CsvImportFlexibleFilesIT#partialSpreadsheetFileChangesOnlyItsColumnsAndKeepsConstraints`,
-  `DatabaseServiceResourceIT#test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions`
+  `DatabaseServiceResourceIT#test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions`,
+  `DatabaseServiceResourceIT#test_recursiveImportChecksColumnRowsAgainstTheTableAsItWasFound`
 - **Related:** ADR:2026-12-07-a-recursive-csv-import-groups-each-table-and-stores-large-results-compressed,
   ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
@@ -29,8 +30,12 @@ event either, since the REST layer records one from its response and an import h
    change event a REST PATCH records (`EntityCsv.recordPatchEvent`).
 3. A PATCH that changes nothing is not sent, but its rows are still authorized: as that PATCH when
    it changes something, and with `EDIT_ALL` on the table when none of them does, as any row that
-   changes nothing (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write). A non-admin,
-   whose unchanged rows are not skipped, cannot test guesses against a column they may not edit.
+   changes nothing (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write). An importer
+   who may not edit the table is refused for unchanged rows as for changed ones.
+4. Column rows are checked against their table as the import found it. When the batch also updates
+   the table, they are checked before that update is written, so the dry run, which writes
+   nothing, reaches the same decision: a file that hands a table to another owner can still edit
+   its columns, as its owner could.
 
 ## Consequences
 
