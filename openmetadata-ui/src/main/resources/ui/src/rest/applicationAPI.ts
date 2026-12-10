@@ -28,6 +28,7 @@ import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './index';
 
 const BASE_URL = '/apps';
+const ALL_AI_AUTOMATIONS_PAGE_SIZE = 100;
 
 type AppListParams = ListParams & {
   agentType?: AgentType[];
@@ -210,19 +211,31 @@ export const getApplicationLogs = (
 
 /** Lists the AI Automations AutoPilot runs for a service, in template order. */
 export const getAiAutomationsByService = async (serviceFqn: string) => {
-  const response = await APIClient.get<
-    PagingResponse<CollateAgentAutomation[]>
-  >('/ai/automations', {
-    // The list endpoint defaults to provider=user when omitted, which filters
-    // out AutoPilot's provider=automation entries; request them explicitly.
-    params: {
-      service: serviceFqn,
-      isTemplate: false,
-      provider: ProviderType.Automation,
-    },
-  });
+  const automations: CollateAgentAutomation[] = [];
+  let after: string | undefined;
 
-  return response.data;
+  // The endpoint pages at 10 by default and the Collate AI tab lists the whole set, so follow the
+  // cursor rather than rely on the template count staying under one page
+  // (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
+  do {
+    const response = await APIClient.get<
+      PagingResponse<CollateAgentAutomation[]>
+    >('/ai/automations', {
+      // The list endpoint defaults to provider=user when omitted, which filters
+      // out AutoPilot's provider=automation entries; request them explicitly.
+      params: {
+        service: serviceFqn,
+        isTemplate: false,
+        provider: ProviderType.Automation,
+        limit: ALL_AI_AUTOMATIONS_PAGE_SIZE,
+        after,
+      },
+    });
+    automations.push(...(response.data.data ?? []));
+    after = response.data.paging?.after;
+  } while (after);
+
+  return { data: automations };
 };
 
 export const getAiAutomationRuns = async (
