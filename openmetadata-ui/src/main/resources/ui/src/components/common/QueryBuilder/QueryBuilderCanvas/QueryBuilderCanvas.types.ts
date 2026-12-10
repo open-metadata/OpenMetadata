@@ -27,6 +27,8 @@ export interface QueryBuilderButtonPreset {
   testIds: Record<QueryBuilderButtonKind, string>;
   // The rule's remove button; `secondary` matches a form whose other rows remove with a plain button.
   delRuleColor?: 'link-destructive' | 'secondary';
+  // The AND/OR tabs; defaults to `sm`.
+  conjunctionSize?: 'xs' | 'sm';
 }
 
 export interface QueryBuilderNode {

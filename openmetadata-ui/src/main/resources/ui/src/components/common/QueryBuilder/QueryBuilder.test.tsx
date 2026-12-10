@@ -28,6 +28,7 @@ import { buildQueryBuilderConfig } from '../../../utils/queryBuilder/config';
 import { formatQuery } from '../../../utils/queryBuilder/formatters';
 import { SearchOutputType } from '../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import QueryBuilder from './QueryBuilder';
+import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from './QueryBuilderCanvas/QueryBuilderCanvas.constants';
 
 // setupTests.js globally stubs `advancedSearchClassBase.getQbConfigs` to `{}`.
 // This suite renders a real builder, so it needs the real config.
@@ -998,20 +999,30 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
   });
 
   describe('bare surface', () => {
-    it('draws no card and a compact AND/OR control', () => {
+    it('draws no card', () => {
       renderBuilder({ groupMode: 'flat', surface: 'bare' });
 
       expect(screen.getByTestId('query-builder-group-card')).not.toHaveClass(
         'tw:border',
         'tw:bg-secondary'
       );
+    });
+  });
+
+  describe('AND/OR size', () => {
+    it('uses the size the button preset passes', () => {
+      renderBuilder({
+        groupMode: 'flat',
+        buttonPreset: CUSTOM_PROPERTY_FILTER_BUTTON_PRESET,
+      });
+
       expect(screen.getByTestId('advanced-search-conjunction-and')).toHaveClass(
         'tw:text-xs'
       );
     });
 
-    it('keeps the regular AND/OR size on a card surface', () => {
-      renderBuilder({ groupMode: 'flat' });
+    it('keeps the regular size when the preset passes none, on any surface', () => {
+      renderBuilder({ groupMode: 'flat', surface: 'bare' });
 
       expect(
         screen.getByTestId('advanced-search-conjunction-and')

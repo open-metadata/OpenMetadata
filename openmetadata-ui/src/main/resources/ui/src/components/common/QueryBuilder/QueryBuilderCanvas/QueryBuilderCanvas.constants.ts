@@ -60,6 +60,12 @@ export const CONDITION_BUTTON_PRESET: QueryBuilderButtonPreset = {
   },
 };
 
+// The Custom Properties popover is a compact surface, so its AND/OR tabs are a size down.
+export const CUSTOM_PROPERTY_FILTER_BUTTON_PRESET: QueryBuilderButtonPreset = {
+  ...CONDITION_BUTTON_PRESET,
+  conjunctionSize: 'xs',
+};
+
 // Persona AI Context differs only in the add-rule testid Playwright uses.
 export const PERSONA_BUTTON_PRESET: QueryBuilderButtonPreset = {
   ...CONDITION_BUTTON_PRESET,
