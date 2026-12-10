@@ -2581,6 +2581,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
     assertEquals(2, countByAbout.getTotal(), "Should have 2 tasks about the table");
     assertEquals(1, countByAbout.getOpen(), "One task should still be open");
+    assertEquals(1, countByAbout.getCompleted(), "The resolved task should be completed");
   }
 
   /**

@@ -36,7 +36,7 @@ import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderAiApp } from '../renderWithApp';
 import { serveTasks, taskOf, userRef } from '../tasks/taskServer';
-import { ABOUT } from '../tasks/tasksTab';
+import { ABOUT, taskPanel } from '../tasks/tasksTab';
 import { scaled, suiteTimeout } from '../timeouts';
 import { activityOf, conversationOf, serveFeed } from './feedServer';
 import {
@@ -65,6 +65,9 @@ const headerCount = () =>
     .getByTestId('count');
 const centerList = () => page.getByCSS('#center-container');
 const rightPanel = () => page.getByCSS('#feed-panel, #activity-panel');
+const rightContainer = () => page.getByCSS('.right-container');
+const leftTab = (key: 'all' | 'tasks') =>
+  page.getByTestId(`activity-feed-left-panel-${key}`);
 
 const filterTasks = async (option: 'open-tasks' | 'closed-tasks') => {
   await userEvent.click(page.getByTestId('user-profile-page-task-filter-icon'));
@@ -208,6 +211,51 @@ describe(
         )
         .toBeVisible();
       await expect.element(rightPanel()).not.toBeInTheDocument();
+    });
+
+    test('Tasks shows its open task instead of the All selection, also on a second visit', async () => {
+      const message = 'Selected on All';
+      serveFeed([], [conversationOf(1, ABOUT, ME, { message })], ME);
+      await openTable({ tasks: [OPEN_TASK] });
+      await openFeedTab();
+
+      await expect.element(rightPanel()).toHaveTextContent(message);
+
+      // The second visit meets the cached list, whose auto-select must stick.
+      for (let visit = 1; visit <= 2; visit++) {
+        await userEvent.click(leftTab('tasks'));
+
+        await expect.element(taskPanel()).toBeVisible();
+        await expect.element(rightPanel()).not.toBeInTheDocument();
+
+        await userEvent.click(leftTab('all'));
+
+        await expect.element(rightPanel()).toHaveTextContent(message);
+      }
+    });
+
+    test('an empty Mentions list hides the right panel, also on a second visit', async () => {
+      serveFeed([], [], ME);
+      await openTable({ tasks: [OPEN_TASK] });
+      await openFeedTab();
+      await openTasksPanel();
+
+      // The second visit meets the cached empty list, whose resize must stick.
+      for (let visit = 1; visit <= 2; visit++) {
+        await expect.element(taskPanel()).toBeVisible();
+        await expect.element(rightContainer()).not.toHaveClass('hide-panel');
+
+        await userEvent.click(page.getByTestId('mentions-toggle'));
+
+        await expect
+          .element(
+            centerList().getByText(/no mentions in any activities just yet/)
+          )
+          .toBeVisible();
+        await expect.element(rightContainer()).toHaveClass('hide-panel');
+
+        await userEvent.click(page.getByTestId('my-tasks-toggle'));
+      }
     });
 
     test('All lists the asset’s change events, read from its activity', async () => {

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import {
   ActivityEvent,
@@ -106,6 +107,12 @@ const toggle = (
     : others;
 };
 
+/** A user a Mentions read can name, and the teams whose mentions reach them. */
+export interface FeedPerson {
+  user: EntityReference;
+  teams?: string[];
+}
+
 const page = <T>(all: T[], limit: string | null) =>
   HttpResponse.json({
     data: limit === null ? all : all.slice(0, Number(limit)),
@@ -118,12 +125,14 @@ const page = <T>(all: T[], limit: string | null) =>
  * entity's activity by FQN, its conversations by entity link (with its
  * fields' when asked), the MENTIONS filter, replies (an activity's live in a
  * container that shares the event's id), reactions per user, and reply edit
- * and delete. `actor` is the signed-in user.
+ * and delete. `actor` is the signed-in user; `people` are the users a
+ * Mentions read may ask for by id, with the names of their teams.
  */
 export const serveFeed = (
   events: ActivityEvent[],
   conversations: Conversation[],
-  actor: EntityReference
+  actor: EntityReference,
+  people: FeedPerson[] = []
 ): FeedServer => {
   const eventStore = new Map(events.map((e) => [e.id, deepClone(e)]));
   const threads = new Map<string, Conversation>(
@@ -205,15 +214,33 @@ export const serveFeed = (
 
     return HttpResponse.json(after ?? before);
   };
-  const mentions = (c: Conversation, user: string | null) =>
-    [c.message, ...(c.replies ?? []).map((r) => r.message)].some((m) =>
-      m?.includes(`<#E::user::${user}`)
+  const directory = new Map(
+    [{ user: actor }, ...people].map((p) => [p.user.id, p])
+  );
+  // ConversationFilter: MENTIONS for a user lists the conversations whose
+  // message or replies mention that user or one of their teams. An unknown
+  // id resolves to nobody, so it matches nothing.
+  const mentionPattern = (userId: string) => {
+    const person = directory.get(userId);
+    const links = person
+      ? [
+          `user::${person.user.name}`,
+          ...(person.teams ?? []).map((team) => `team::${team}`),
+        ]
+      : [];
+
+    return new RegExp(
+      `<#E::(${links.map(escapeRegExp).join('|') || '(?!)'})[|>]`
+    );
+  };
+  const mentions = (c: Conversation, pattern: RegExp) =>
+    [c.message, ...(c.replies ?? []).map((r) => r.message)].some(
+      (m) => m !== undefined && pattern.test(m)
     );
   const isAbout = (c: Conversation, link: string | null, fields: boolean) =>
     !link ||
     c.about === link ||
     (fields && c.about.startsWith(link.replace(/>$/, '::')));
-  const userName = (id: string | null) => (id === actor.id ? actor.name : id);
 
   worker.use(
     http.get(
@@ -276,9 +303,11 @@ export const serveFeed = (
       server.conversationReads.push(query);
       const link = query.get('entityLink');
       const fields = query.get('includeFields') === 'true';
+      // Without a userId the server applies no user predicate at all.
+      const userId = query.get('userId');
       const mentioned =
-        query.get('filterType') === 'MENTIONS'
-          ? userName(query.get('userId')) ?? actor.name ?? null
+        query.get('filterType') === 'MENTIONS' && userId
+          ? mentionPattern(userId)
           : undefined;
 
       return page(

@@ -22,8 +22,6 @@ import {
   EntityPage,
   mountEntityPage,
 } from '../entity-matrix/entityMatrix';
-// Registers the `getByCSS` locator.
-import '../entity-matrix/entityMatrix';
 import { ADMIN, Persona } from '../fixtures/personas';
 import { networkIdle } from '../network';
 import { serveTasks, TaskServer, userRef } from '../tasks/taskServer';
@@ -107,7 +105,6 @@ export const openTasksPanel = async () => {
 export const settled = () =>
   expect.poll(() => document.querySelector('[data-entering]')).toBeNull();
 
-/** Picks `reaction` (e.g. `thumbsUp`) from the open reactions popover. */
 /**
  * The reaction chip for a g-emoji `alias`. On Linux g-emoji swaps the emoji
  * character for an <img>, so the chip's text and name hold no emoji there.
@@ -117,12 +114,12 @@ export const reactionChip = (scope: Locator, alias: string) =>
     .getByTestId('emoji-button')
     .filter({ has: page.getByCSS(`g-emoji[alias="${alias}"]`) });
 
+/** Picks `reaction` (e.g. `thumbsUp`) from the open reactions popover. */
 export const pickReaction = async (reaction: string) => {
   const popover = page.getByTestId('feed-reactions-popover');
 
   await expect.element(popover).toBeVisible();
-  // react-aria drops a click made while the popover is still animating in.
-  await expect.poll(() => document.querySelector('[data-entering]')).toBeNull();
+  await settled();
 
   await userEvent.click(
     popover.getByCSS(

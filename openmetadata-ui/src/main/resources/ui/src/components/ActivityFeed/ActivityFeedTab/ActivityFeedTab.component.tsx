@@ -36,6 +36,7 @@ import {
   RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -549,9 +550,6 @@ const ClassicActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -586,8 +584,10 @@ const ClassicActivityFeedTab = ({
   // Cleared once the new sub-tab has rendered, not in the click: the router
   // applies the navigation in a transition, so a selection cleared before it
   // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
   const shownTab = useRef(activeTab);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shownTab.current === activeTab) {
       return;
     }

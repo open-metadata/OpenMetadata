@@ -489,7 +489,11 @@ class ConversationResourceIT {
         createConversation(entityLink(table), "A conversation nobody is mentioned in");
     Conversation other = createConversation(entityLink(table), "Another conversation");
 
-    addReply(conversation.getId(), "Hey <#E::user::" + mentioned.getName() + ">, take a look");
+    // The form the UI's mention picker sends: the entity link, piped to its markdown link.
+    String name = mentioned.getName();
+    addReply(
+        conversation.getId(),
+        "Hey <#E::user::" + name + "|[@" + name + "](/users/" + name + ")>, take a look");
 
     ConversationList mentions =
         listConversations(
