@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -53,8 +54,29 @@ class DefaultBotSampleClearMigrationTest {
     assertEquals(expected, policy);
   }
 
+  @Test
+  void upgradesHistoricalIngestionDefaultWithoutAddingBulkOperations() throws IOException {
+    ObjectNode policy = frozen("PreBulkIngestionBotPolicy");
+    ObjectNode expected = policy.deepCopy();
+    ((ArrayNode) expected.path("rules")).add(grant());
+    assertTrue(DefaultBotSampleClearMigration.addSampleClearGrant(policy));
+    assertEquals(expected, policy);
+    assertFalse(DefaultBotSampleClearMigration.addSampleClearGrant(policy));
+    assertEquals(expected, policy);
+  }
+
   @ParameterizedTest
-  @ValueSource(strings = {"IngestionBotPolicy", "QualityBotPolicy"})
+  @ValueSource(strings = {"BulkCreate", "BulkUpdate"})
+  void preservesPartiallyChangedBulkOperations(String operation) throws IOException {
+    ObjectNode policy = frozen("PreBulkIngestionBotPolicy");
+    ((ArrayNode) policy.path("rules").get(0).path("operations")).add(operation);
+    ObjectNode before = policy.deepCopy();
+    assertFalse(DefaultBotSampleClearMigration.addSampleClearGrant(policy));
+    assertEquals(before, policy);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"IngestionBotPolicy", "QualityBotPolicy", "PreBulkIngestionBotPolicy"})
   void acceptsRepositorySortedSerializedDefaults(String name) throws IOException {
     Policy policy = JsonUtils.readValue(frozen(name).toString(), Policy.class);
     for (Rule rule : policy.getRules()) {
@@ -69,7 +91,7 @@ class DefaultBotSampleClearMigrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"IngestionBotPolicy", "QualityBotPolicy"})
+  @ValueSource(strings = {"IngestionBotPolicy", "QualityBotPolicy", "PreBulkIngestionBotPolicy"})
   void preservesCustomDisabledDeletedAndNonSystemPolicies(String name) throws IOException {
     List<Consumer<ObjectNode>> changes =
         List.of(

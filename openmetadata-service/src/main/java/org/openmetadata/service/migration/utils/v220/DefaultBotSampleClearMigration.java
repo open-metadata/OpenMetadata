@@ -128,7 +128,19 @@ public final class DefaultBotSampleClearMigration {
 }
           """));
 
+  private static final ObjectNode PRE_BULK_INGESTION_DEFAULT = preBulkIngestionDefault();
+
   private DefaultBotSampleClearMigration() {}
+
+  private static ObjectNode preBulkIngestionDefault() {
+    final ObjectNode policy = ((ObjectNode) ORIGINAL_DEFAULTS.getFirst()).deepCopy();
+    final ObjectNode rule = (ObjectNode) policy.path(RULES).get(0);
+    // Bulk operations were added only to the 1.11 seed; later upgrades added Trigger.
+    rule.set(
+        "operations",
+        JsonUtils.readTree("[\"Create\",\"EditAll\",\"ViewAll\",\"Delete\",\"Trigger\"]"));
+    return policy;
+  }
 
   public static void migrate(final Handle handle, final ConnectionType connectionType) {
     handle.useTransaction(
@@ -190,7 +202,8 @@ public final class DefaultBotSampleClearMigration {
     final ObjectNode candidate = normalized(policy);
     final boolean stock =
         ORIGINAL_DEFAULTS.stream()
-            .anyMatch(original -> candidate.equals(normalized((ObjectNode) original)));
+                .anyMatch(original -> candidate.equals(normalized((ObjectNode) original)))
+            || candidate.equals(normalized(PRE_BULK_INGESTION_DEFAULT));
     if (stock) {
       ((ArrayNode) policy.path(RULES)).add(GRANT.deepCopy());
     }

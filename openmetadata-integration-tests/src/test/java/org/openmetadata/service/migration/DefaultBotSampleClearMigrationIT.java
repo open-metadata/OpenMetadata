@@ -57,6 +57,21 @@ class DefaultBotSampleClearMigrationIT {
 
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
+  void upgradesHistoricalIngestionDefaultAndIsIdempotent(String dialect) throws IOException {
+    try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
+      createTable(handle, dialect);
+      ObjectNode before = frozen("PreBulkIngestionBotPolicy");
+      insert(handle, dialect, before);
+      DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
+      ObjectNode expected = upgraded(before);
+      assertEquals(expected, stored(handle, before.path("name").asText()));
+      DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
+      assertEquals(expected, stored(handle, before.path("name").asText()));
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
   void leavesCustomizedAndDisabledDefaultsUntouched(String dialect) throws IOException {
     List<Consumer<ObjectNode>> changes =
         List.of(
@@ -76,14 +91,15 @@ class DefaultBotSampleClearMigrationIT {
             """)));
     try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
       createTable(handle, dialect);
-      for (String name : List.of("IngestionBotPolicy", "QualityBotPolicy")) {
+      for (String name :
+          List.of("IngestionBotPolicy", "QualityBotPolicy", "PreBulkIngestionBotPolicy")) {
         for (Consumer<ObjectNode> change : changes) {
           handle.execute("DELETE FROM policy_entity");
           ObjectNode before = frozen(name);
           change.accept(before);
           insert(handle, dialect, before);
           DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
-          assertEquals(before, stored(handle, name));
+          assertEquals(before, stored(handle, before.path("name").asText()));
           assertEquals(
               1,
               handle.createQuery("SELECT COUNT(*) FROM policy_entity").mapTo(Integer.class).one());
@@ -98,7 +114,8 @@ class DefaultBotSampleClearMigrationIT {
       throws IOException {
     try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
       createTable(handle, dialect);
-      for (String name : List.of("IngestionBotPolicy", "QualityBotPolicy")) {
+      for (String name :
+          List.of("IngestionBotPolicy", "QualityBotPolicy", "PreBulkIngestionBotPolicy")) {
         for (String fromEntity : List.of("user", "domain", "role", "team")) {
           handle.execute("DELETE FROM entity_relationship");
           handle.execute("DELETE FROM policy_entity");
@@ -108,7 +125,10 @@ class DefaultBotSampleClearMigrationIT {
           insertRelationship(handle, before.path("id").asText(), fromEntity, relation);
           DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
           boolean customized = "user".equals(fromEntity) || "domain".equals(fromEntity);
-          assertEquals(customized ? before : upgraded(before), stored(handle, name), fromEntity);
+          assertEquals(
+              customized ? before : upgraded(before),
+              stored(handle, before.path("name").asText()),
+              fromEntity);
           assertEquals(
               1,
               handle

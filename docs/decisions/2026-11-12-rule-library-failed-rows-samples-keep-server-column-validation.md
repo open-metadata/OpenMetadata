@@ -1,7 +1,7 @@
 # Rule-library failed rows samples preserve source column identity
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial); v2 2026-11-19 (source identity and deliberate sample invalidation); v3 2026-12-03 (default bot sample-clear grants)
+- **Revisions:** v1 2026-11-12 (initial); v2 2026-11-19 (source identity and deliberate sample invalidation); v3 2026-12-03 (default bot sample-clear grants); v4 2026-12-10 (historical ingestion policy defaults)
 - **Deciders:** Data Quality maintainers
 - **Guard:** `test_rule_library_failed_rows_sample.py`, `postgres/test_table_rule_library_sql_expression.py::test_aggregate_rule_output_is_not_stored_as_a_sample`, `mysql/test_table_rule_library_sql_expression.py::test_mysql_aggregate_rule_output_is_not_stored_as_a_sample`
 - **Related:** #37594, ADR:2026-10-09-failed-rows-sample-follows-failed-rows-not-status
@@ -43,8 +43,10 @@ on `testCase`, including principals assigned `DataQualityBotRole`, which shares 
 This dedicated grant permits both workflow-initiated clearing and direct calls to the existing
 DELETE endpoint. Generic `EditAll`, `EditTests`, and `Delete` do not imply this operation; explicit
 denies still win. The 2.2.0 migration adds the grant only to enabled, nondeleted, unchanged system
-defaults, comparing frozen policy semantics while holding a row lock. Customized or disabled
-policies remain unchanged; their administrator must explicitly grant the operation if desired.
+defaults, comparing frozen policy semantics while holding a row lock. The comparison also accepts
+the pre-1.11 ingestion default with `Trigger` added by the intervening migrations, preserving its
+original operations without adding `BulkCreate` or `BulkUpdate`. Customized or disabled policies
+remain unchanged; their administrator must explicitly grant the operation if desired.
 
 ## Consequences
 Samples cost no extra query and show the rows that were counted. Rules that aggregate or rename
