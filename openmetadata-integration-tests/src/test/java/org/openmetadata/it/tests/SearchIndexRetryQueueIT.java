@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -31,12 +32,16 @@ import org.openmetadata.it.factories.TeamHierarchyTestFactory;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
@@ -48,6 +53,9 @@ import org.openmetadata.service.util.LineageUtil;
 @Isolated("Owns the global retry queue and application worker lifecycle")
 @Execution(ExecutionMode.SAME_THREAD)
 class SearchIndexRetryQueueIT {
+
+  private static final String TABLE_INDEX = "table_search_index";
+  private static final String SCHEMA_INDEX = "database_schema_search_index";
 
   private static CollectionDAO collectionDAO;
   private static SearchIndexRetryQueueDAO retryQueueDAO;
@@ -1082,6 +1090,100 @@ class SearchIndexRetryQueueIT {
    * it is still PENDING with retryCount 0 and no claimedAt — so this still fails if no worker ever
    * processes the row.
    */
+  @Test
+  void testRestoreClaimIsNotClaimableAndIsReleasedOnlyByItsToken(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    String tableId = table.getId().toString();
+
+    String claimToken = SearchIndexRetryQueue.claimForRestore(table);
+
+    SearchIndexRetryRecord claimed = findQueuedRecord(tableId, "");
+    assertEquals(SearchIndexRetryQueue.STATUS_IN_PROGRESS, claimed.getStatus());
+    assertEquals(claimToken, claimed.getClaimToken());
+    assertNotNull(claimed.getClaimedAt());
+    assertTrue(SearchIndexRetryQueue.isRestoreReplay(claimed.getFailureReason()));
+    assertTrue(
+        retryQueueDAO.claimPending(50).stream().noneMatch(r -> r.getEntityId().equals(tableId)),
+        "A restore's own claim must not be handed to the worker while the restore runs");
+
+    SearchIndexRetryQueue.releaseRestoreClaim(table, UUID.randomUUID().toString());
+    assertNotNull(findQueuedRecord(tableId, ""), "Another token must not release the claim");
+
+    SearchIndexRetryQueue.releaseRestoreClaim(table, claimToken);
+    assertNull(findQueuedRecord(tableId, ""));
+  }
+
+  @Test
+  void testRestoreClaimKeepsItsOwnRowApartFromOtherRetryRows(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    String tableId = table.getId().toString();
+    retryQueueDAO.upsert(
+        tableId,
+        table.getFullyQualifiedName(),
+        "earlier failure",
+        SearchIndexRetryQueue.STATUS_PENDING,
+        Entity.TABLE);
+
+    String firstToken = SearchIndexRetryQueue.claimForRestore(table);
+    String secondToken = SearchIndexRetryQueue.claimForRestore(table);
+    SearchIndexRetryQueue.releaseRestoreClaim(table, secondToken);
+    assertEquals(firstToken, findQueuedRecord(tableId, "").getClaimToken());
+    SearchIndexRetryQueue.releaseRestoreClaim(table, firstToken);
+
+    assertNull(findQueuedRecord(tableId, ""));
+    SearchIndexRetryRecord kept = findQueuedRecord(tableId, table.getFullyQualifiedName());
+    assertEquals(SearchIndexRetryQueue.STATUS_PENDING, kept.getStatus());
+    assertEquals("earlier failure", kept.getFailureReason());
+  }
+
+  @Test
+  void testStaleRestoreClaimRestoresTheSubtreeInSearch(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns);
+    UUID schemaId = table.getDatabaseSchema().getId();
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(schemaId.toString(), Map.of("recursive", "true"));
+    @SuppressWarnings("unchecked")
+    EntityRepository<DatabaseSchema> schemaRepository =
+        (EntityRepository<DatabaseSchema>) Entity.getEntityRepository(Entity.DATABASE_SCHEMA);
+    schemaRepository.restoreEntity("admin", schemaId);
+    assertNull(findQueuedRecord(schemaId.toString(), ""), "A finished restore releases its claim");
+
+    // Leave the state a server killed between the restore's commit and its search update leaves:
+    // the database has the subtree restored, search still has it deleted, and the claim is stale.
+    DatabaseSchema schema = Entity.getEntity(Entity.DATABASE_SCHEMA, schemaId, "", Include.ALL);
+    schemaRepository.deleteFromSearch(schema, false);
+    SearchDocs.awaitDoc(TABLE_INDEX, table.getId(), doc -> doc.path("deleted").asBoolean());
+    SearchIndexRetryQueue.claimForRestore(schema);
+    Timestamp claimedAt = findQueuedRecord(schemaId.toString(), "").getClaimedAt();
+    retryQueueDAO.recoverStaleInProgress(new Timestamp(claimedAt.getTime() + 1_000));
+
+    SearchIndexRetryWorker worker = new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    worker.start();
+    try {
+      SearchDocs.awaitDoc(TABLE_INDEX, table.getId(), doc -> !doc.path("deleted").asBoolean());
+      SearchDocs.awaitDoc(SCHEMA_INDEX, schemaId, doc -> !doc.path("deleted").asBoolean());
+    } finally {
+      worker.stop();
+    }
+  }
+
+  private SearchIndexRetryRecord findQueuedRecord(String entityId, String entityFqn) {
+    return retryQueueDAO
+        .findByStatuses(
+            List.of(
+                SearchIndexRetryQueue.STATUS_PENDING,
+                SearchIndexRetryQueue.STATUS_PENDING_RETRY_1,
+                SearchIndexRetryQueue.STATUS_PENDING_RETRY_2,
+                SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+                SearchIndexRetryQueue.STATUS_FAILED),
+            5000)
+        .stream()
+        .filter(r -> r.getEntityId().equals(entityId) && r.getEntityFqn().equals(entityFqn))
+        .findFirst()
+        .orElse(null);
+  }
+
   private boolean isHandledByAnyWorker(String entityId) {
     SearchIndexRetryRecord record =
         retryQueueDAO

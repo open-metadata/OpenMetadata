@@ -451,6 +451,29 @@ class MetricGroupRepositoryTest {
   }
 
   @Test
+  void restoredGroupLoadedWithoutMembersLoadsThemForTheRefresh() {
+    MetricGroup group = group("replayed_group").withDeleted(false);
+    when(relationshipDAO.findTo(
+            group.getId(), Entity.METRIC_GROUP, Relationship.HAS.ordinal(), Entity.METRIC))
+        .thenReturn(List.of());
+    EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
+
+    try (MockedStatic<EntityLifecycleEventDispatcher> lifecycle =
+            mockStatic(EntityLifecycleEventDispatcher.class);
+        MockedStatic<EntityRepository> cache = mockStatic(EntityRepository.class);
+        MockedStatic<RequestEntityCache> requestCache = mockStatic(RequestEntityCache.class);
+        MockedStatic<RdfUpdater> rdf = mockStatic(RdfUpdater.class)) {
+      lifecycle.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
+
+      repository.restoreFromSearch(group);
+
+      verify(relationshipDAO)
+          .findTo(group.getId(), Entity.METRIC_GROUP, Relationship.HAS.ordinal(), Entity.METRIC);
+      assertNull(group.getMetrics());
+    }
+  }
+
+  @Test
   void replacingMembersRefreshesTheEditedGroupSearchDocument() {
     EntityReference originalMember =
         metric("original_member").getEntityReference().withType(Entity.METRIC);

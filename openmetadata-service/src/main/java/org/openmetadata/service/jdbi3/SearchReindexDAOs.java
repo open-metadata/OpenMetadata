@@ -1142,6 +1142,28 @@ public interface SearchReindexDAOs {
         @Bind("status") String status,
         @Bind("entityType") String entityType);
 
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO search_index_retry_queue "
+                + "(entityId, entityFqn, failureReason, status, entityType, claimedAt, claimToken) "
+                + "VALUES (:entityId, :entityFqn, :failureReason, 'IN_PROGRESS', :entityType, NOW(), "
+                + ":claimToken) ON DUPLICATE KEY UPDATE entityId = entityId",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO search_index_retry_queue "
+                + "(entityId, entityFqn, failureReason, status, entityType, claimedAt, claimToken) "
+                + "VALUES (:entityId, :entityFqn, :failureReason, 'IN_PROGRESS', :entityType, "
+                + "CAST(clock_timestamp() AS TIMESTAMP), :claimToken) "
+                + "ON CONFLICT (entityId, entityFqn) DO NOTHING",
+        connectionType = POSTGRES)
+    void insertClaimedIfAbsent(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("failureReason") String failureReason,
+        @Bind("entityType") String entityType,
+        @Bind("claimToken") String claimToken);
+
     @SqlQuery(
         "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
             + "FROM search_index_retry_queue WHERE status = :status LIMIT :limit")

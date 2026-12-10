@@ -47,10 +47,12 @@ import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.AsyncJobResponse;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.search.SearchIndexRetryQueue;
 
 /**
  * End-to-end tests for the bulk + async restore + bulk hard-delete paths introduced for
@@ -91,6 +93,7 @@ public class RestoreHierarchyIT {
     assertFalse(Boolean.TRUE.equals(restored.getDeleted()));
 
     assertHierarchyRestored(h);
+    assertFalse(hasRestoreClaim(h.database), "A finished restore releases its search claim");
   }
 
   @Test
@@ -143,6 +146,10 @@ public class RestoreHierarchyIT {
             });
 
     assertHierarchyRestored(h);
+    Awaitility.await("search claim of " + h.database.getFullyQualifiedName() + " released")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !hasRestoreClaim(h.database));
   }
 
   /**
@@ -280,6 +287,45 @@ public class RestoreHierarchyIT {
             parent.getId().toString(),
             child.getId().toString(),
             grandchild.getId().toString()));
+  }
+
+  @Test
+  void restoreOfAnEntityWhoseNameIsLongerThanTheRetryQueueColumn(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.create(ns, "Postgres");
+    Database database =
+        DatabaseTestFactory.createWithName(service.getFullyQualifiedName(), longName(ns, "db"));
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.create(database.getFullyQualifiedName(), longName(ns, "schema"));
+    Table table =
+        TableTestFactory.createSimpleWithName(
+            longName(ns, "table"), ns, schema.getFullyQualifiedName());
+    assertTrue(table.getFullyQualifiedName().length() > 768);
+    SdkClients.adminClient().tables().delete(table.getId().toString(), new HashMap<>());
+
+    Table restored = Tables.find(table.getId().toString()).restore().execute();
+
+    assertFalse(Boolean.TRUE.equals(restored.getDeleted()));
+    assertFalse(hasRestoreClaim(table.getId().toString()));
+  }
+
+  private static String longName(TestNamespace ns, String base) {
+    String prefix = ns.shortPrefix(base) + "_";
+    return prefix + "x".repeat(250 - prefix.length());
+  }
+
+  private static boolean hasRestoreClaim(Database database) {
+    return hasRestoreClaim(database.getId().toString());
+  }
+
+  private static boolean hasRestoreClaim(String entityId) {
+    return Entity.getCollectionDAO()
+        .searchIndexRetryQueueDAO()
+        .findByStatus(SearchIndexRetryQueue.STATUS_IN_PROGRESS, 5000)
+        .stream()
+        .anyMatch(
+            r ->
+                r.getEntityId().equals(entityId)
+                    && SearchIndexRetryQueue.isRestoreReplay(r.getFailureReason()));
   }
 
   private void assertNoOrphanRelationships(List<String> deletedIds) {

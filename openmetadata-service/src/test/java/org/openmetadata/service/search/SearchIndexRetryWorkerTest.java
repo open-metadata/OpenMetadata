@@ -56,6 +56,7 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.search.vector.VectorIndexService;
@@ -429,6 +430,72 @@ class SearchIndexRetryWorkerTest {
         "Old Service", changeCaptor.getValue().getFieldsUpdated().getFirst().getOldValue());
     assertEquals(
         "New Service", changeCaptor.getValue().getFieldsUpdated().getFirst().getNewValue());
+  }
+
+  @Test
+  void aRestoreRowReplaysTheRestoreOnlyWhileTheEntityIsLive() {
+    SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(mock(CollectionDAO.class), mock(SearchRepository.class));
+    EntityReference root =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE);
+    EntityInterface<?> live = mock(EntityInterface.class);
+    when(live.getDeleted()).thenReturn(false);
+    EntityInterface<?> deletedAgain = mock(EntityInterface.class);
+    when(deletedAgain.getDeleted()).thenReturn(true);
+    EntityRepository<?> repository = mock(EntityRepository.class);
+    String restoreRow =
+        SearchIndexRetryQueue.failureReason(
+            SearchIndexRetryQueue.RESTORE_REASON, new RuntimeException("server stopped"));
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.DATABASE)).thenReturn(repository);
+      entityMock
+          .when(() -> Entity.getEntityOrNull(eq(root), anyString(), eq(Include.ALL)))
+          .thenReturn(live, deletedAgain);
+
+      retryWorker.replayRestoreCascade(root, restoreRow);
+      retryWorker.replayRestoreCascade(root, restoreRow);
+      retryWorker.replayRestoreCascade(root, "bulk flush timed out");
+
+      verify((EntityRepository) repository, times(1)).restoreFromSearch(any());
+      verify((EntityRepository) repository).restoreFromSearch(live);
+      entityMock.verify(
+          () -> Entity.getEntityOrNull(eq(root), anyString(), eq(Include.ALL)), times(2));
+    }
+  }
+
+  @Test
+  void aFailedRetryOfARestoreRowKeepsItARestoreRow() {
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    SearchIndexRetryQueueDAO retryQueueDAO = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueueDAO);
+    when(retryQueueDAO.updateFailureAndRetryCount(
+            anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(1);
+    SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, mock(SearchRepository.class));
+    SearchIndexRetryRecord restoreRow =
+        new SearchIndexRetryRecord(
+            UUID.randomUUID().toString(),
+            "",
+            SearchIndexRetryQueue.RESTORE_REASON,
+            STATUS_IN_PROGRESS,
+            Entity.DATABASE,
+            0,
+            null,
+            "claim-token");
+
+    retryWorker.recordRetryFailure(restoreRow, "retryFailed: search down", STATUS_PENDING_RETRY_1);
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(retryQueueDAO)
+        .updateFailureAndRetryCount(
+            eq(restoreRow.getEntityId()),
+            eq(""),
+            reason.capture(),
+            eq(STATUS_PENDING_RETRY_1),
+            eq("claim-token"));
+    assertTrue(SearchIndexRetryQueue.isRestoreReplay(reason.getValue()));
   }
 
   private SearchIndexRetryRecord retryRecordWithClaimToken(String claimToken) {

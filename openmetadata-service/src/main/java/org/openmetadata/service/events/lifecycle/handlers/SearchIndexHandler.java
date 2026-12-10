@@ -33,7 +33,6 @@ public class SearchIndexHandler implements EntityLifecycleEventHandler {
   private static final String OP_UPDATE_INDEX = "updateEntityIndex";
   private static final String OP_DELETE_INDEX = "deleteEntityIndex";
   private static final String OP_SOFT_DELETE_INDEX = "softDeleteEntityIndex";
-  private static final String OP_RESTORE_INDEX = "restoreEntityIndex";
 
   private final SearchRepository searchRepository;
 
@@ -136,7 +135,8 @@ public class SearchIndexHandler implements EntityLifecycleEventHandler {
           entity.getEntityReference().getType(),
           entity.getId(),
           e);
-      SearchIndexRetryQueue.enqueue(entity, isDeleted ? OP_SOFT_DELETE_INDEX : OP_RESTORE_INDEX, e);
+      SearchIndexRetryQueue.enqueue(
+          entity, isDeleted ? OP_SOFT_DELETE_INDEX : SearchIndexRetryQueue.RESTORE_REASON, e);
     }
   }
 
