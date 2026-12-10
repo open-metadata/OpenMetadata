@@ -119,14 +119,21 @@ def _get_schema_cached(entity_id: Uuid, metadata: OpenMetadata) -> DatabaseSchem
     )
 
 
-@database_entities_cache.wrap(lambda id_, metadata: f"Database(id={id_.root!r})")
 def _get_database_cached(entity_id: Uuid, metadata: OpenMetadata) -> Database | None:
     """Cache database lookups by id"""
-    return metadata.get_by_id(
-        entity=Database,
-        entity_id=entity_id,
-        fields=["databaseProfilerConfig"],
-    )
+    try:
+        database = metadata.database_cache.get(entity_id.root)
+    except KeyError:
+        database = None
+    if not isinstance(database, Database) or database.id != entity_id:
+        database = metadata.get_by_id(
+            entity=Database,
+            entity_id=entity_id,
+            fields=["databaseProfilerConfig"],
+        )
+        if database is not None:
+            metadata.database_cache.put(entity_id.root, database)
+    return database
 
 
 @database_entities_cache.wrap(lambda id_, metadata: f"DatabaseService(id={id_.root!r})")

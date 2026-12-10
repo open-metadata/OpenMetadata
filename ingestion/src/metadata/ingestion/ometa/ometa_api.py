@@ -21,6 +21,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable
 from itertools import chain
 from typing import (
+    TYPE_CHECKING,
     Any,
     Generic,
     TypeVar,
@@ -105,8 +106,12 @@ from metadata.ingestion.ometa.utils import (
 )
 from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import ometa_logger
+from metadata.utils.lru_cache import LRUCache
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.ssl_registry import get_verify_ssl_fn
+
+if TYPE_CHECKING:
+    from metadata.generated.schema.entity.data.database import Database
 
 logger = ometa_logger()
 
@@ -322,6 +327,7 @@ class OpenMetadata(
         additional_client_config_arguments: dict[str, Any] | None = None,
     ):
         self.config = config
+        self.database_cache: LRUCache[Database] = LRUCache(capacity=4096)
 
         # Load the secrets' manager client
         self.secrets_manager_client = SecretsManagerFactory(
@@ -1107,4 +1113,5 @@ class OpenMetadata(
         Returns
             None
         """
+        self.database_cache.clear()
         self.client.close()
