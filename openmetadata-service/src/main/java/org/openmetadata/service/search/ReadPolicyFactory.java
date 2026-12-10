@@ -61,8 +61,14 @@ public final class ReadPolicyFactory {
 
   /** Builds the policy {@code operation} reads under for {@code scope}. */
   public ReadPolicy forRead(AccessScope scope, ReadOperation<?> operation) {
+    SearchAccessDecision decision =
+        operation instanceof ReadOperation.Search search ? search.searchAccessDecision() : null;
     return forRead(
-        scope, operation.index(), operation.memoryStatuses(), operation.pinnedMemoryAnchors());
+        scope,
+        operation.index(),
+        operation.memoryStatuses(),
+        operation.pinnedMemoryAnchors(),
+        decision);
   }
 
   /** Builds a {@link ReadPolicy} for {@code scope} reading {@code index}. */
@@ -76,11 +82,20 @@ public final class ReadPolicyFactory {
       String index,
       List<ContextMemoryStatus> memoryStatuses,
       List<String> pinnedAnchors) {
+    return forRead(scope, index, memoryStatuses, pinnedAnchors, null);
+  }
+
+  private ReadPolicy forRead(
+      AccessScope scope,
+      String index,
+      List<ContextMemoryStatus> memoryStatuses,
+      List<String> pinnedAnchors,
+      SearchAccessDecision decision) {
     Objects.requireNonNull(scope, "scope");
     return switch (scope) {
       case AccessScope.System ignored -> ReadPolicy.UNRESTRICTED;
       case AccessScope.User user -> buildUserPolicy(
-          user.subject(), index, memoryStatuses, pinnedAnchors);
+          user.subject(), index, memoryStatuses, pinnedAnchors, decision);
     };
   }
 
@@ -88,12 +103,16 @@ public final class ReadPolicyFactory {
       SubjectContext subject,
       String index,
       List<ContextMemoryStatus> memoryStatuses,
-      List<String> pinnedAnchors) {
+      List<String> pinnedAnchors,
+      SearchAccessDecision decision) {
     Set<String> hiddenFields = fieldVisibility.hiddenFields(AccessScope.forUser(subject), index);
     List<RowPredicate> clauses = new ArrayList<>();
     boolean exact = true;
 
-    if (!subject.isAdmin() && accessControlEnabled.getAsBoolean()) {
+    if (!subject.isAdmin()
+        && (decision == null
+            ? accessControlEnabled.getAsBoolean()
+            : decision == SearchAccessDecision.ENFORCED)) {
       CompiledPredicate rbac = evaluateRbac(subject);
       clauses.add(rbac.predicate());
       exact = rbac.exact();
