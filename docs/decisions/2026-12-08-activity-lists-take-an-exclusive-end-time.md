@@ -1,11 +1,15 @@
 # Entity and user activity lists take an exclusive end time
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-09 (adds `startTs`)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-09 (adds `startTs`); v3 2026-12-10 (the page names
+  the next `endTs` in `paging.after`)
 - **Deciders:** Harsh Vador
 - **Guard:** `ActivityResourceIT` ("test_getEntityActivityByFqn_endTsPagesToOlderEvents",
-  "test_getUserActivity_endTsReturnsOnlyOlderEvents"), `ActivityStreamRepositoryTest`
+  "test_getUserActivity_endTsReturnsOnlyOlderEvents",
+  "test_getUserActivity_pagesPastEventsTheCallerCannotView"), `ActivityStreamRepositoryTest`
   ("userActivityStopsBeforeEndTs", "userActivityHasNoUpperBoundWithoutEndTs",
+  "userActivityFullPageNamesTheNextPagesEndTs", "userActivityShortPageIsTheLast",
+  "userActivityFullPageWithinOneMillisecondMovesPastIt",
   "entityActivityCountStopsBeforeEndTs", "entityActivityCountStartsAtStartTs",
   "userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor", "userActivityFloorsStartTsAtItsNinetyDayCap")
 - **Related:** ADR:2026-11-16-a-capped-inbox-feed-is-cut-at-its-oldest-item
@@ -19,9 +23,15 @@ a capped feed at its oldest item.
 ## Decision
 Those three endpoints take an optional `endTs`, in epoch milliseconds, and return only events whose
 timestamp is strictly less than it, still bounded below by `days` and ordered newest first. Without
-`endTs` they behave as before. The count-only response (`limit=0`) applies the same bound. A client
-loads the next older page with `endTs` set to the oldest event it shows plus one, and drops the ids
-it already has: events that share the oldest timestamp come back again rather than being skipped.
+`endTs` they behave as before. The count-only response (`limit=0`) applies the same bound.
+
+A full page carries the next older page's `endTs` in `paging.after`, as plain epoch milliseconds
+rather than an encoded cursor; a short page carries none and is the last. It is the page's oldest
+event plus one, so events that share the oldest timestamp come back again rather than being
+skipped, and the client drops the ids it already has. When a whole page shares one millisecond,
+`paging.after` is that millisecond, so paging moves past it. The server computes it from the page it
+read, before `/user/{userId}` drops the events the caller cannot view, so the client never infers
+the next page from what it was shown.
 The repository represents an absent `endTs` as `Long.MAX_VALUE`, so one query serves both cases.
 
 The same three endpoints also take an optional `startTs`, an inclusive lower bound in epoch
@@ -34,7 +44,7 @@ reaches up to a day earlier.
 ## Consequences
 Older activity on an entity or user page can be loaded on demand, and the Inbox cut can give way to
 paging for these lists. A page can repeat events that share its oldest timestamp; if more than
-`limit` events share one millisecond, paging by `endTs` cannot get past them. `/user/{userId}`
-filters out events the caller cannot view after reading the page, so a short or empty page does not
-mean no older events exist. The other activity lists (`/v1/activity`, `/my-feed`, `/following`,
+`limit` events share one millisecond, paging skips the rest of them. On `/user/{userId}` a page can
+be short or empty while `paging.after` still names an older page, because the caller may not view
+every event the server read. The other activity lists (`/v1/activity`, `/my-feed`, `/following`,
 `/mentions`, `/about`) take no end time yet.

@@ -125,7 +125,7 @@ public class ActivityStreamRepository {
     List<EntityReference> sources = activitySourcesOf(entityType, entityId);
     return page.limit() == 0
         ? new ResultList<>(List.of(), null, null, countAcross(sources, domainIds, range))
-        : result(listAcross(sources, domainIds, range, page.limit()));
+        : pageResult(listAcross(sources, domainIds, range, page.limit()), range, page.limit());
   }
 
   private int countAcross(List<EntityReference> sources, List<UUID> domainIds, TimeRange range) {
@@ -235,12 +235,12 @@ public class ActivityStreamRepository {
 
   public ResultList<ActivityEvent> getUserActivity(
       SecurityContext securityContext, UUID userId, ActivityPage page) {
-    return result(
+    TimeRange range = rangeOf(page);
+    return pageResult(
         listByActor(
-            userId,
-            getEffectiveDomainsByFqn(securityContext, page.domain()),
-            rangeOf(page),
-            page.limit()));
+            userId, getEffectiveDomainsByFqn(securityContext, page.domain()), range, page.limit()),
+        range,
+        page.limit());
   }
 
   public int getActivityCount(SecurityContext securityContext, String domain, int days) {
@@ -825,6 +825,21 @@ public class ActivityStreamRepository {
 
   private ResultList<ActivityEvent> result(List<ActivityEvent> events) {
     return new ResultList<>(events, null, null, events.size());
+  }
+
+  /** A page whose {@code paging.after} is the next older page's {@code endTs}, none on the last. */
+  private ResultList<ActivityEvent> pageResult(
+      List<ActivityEvent> events, TimeRange range, int limit) {
+    ResultList<ActivityEvent> page = result(events);
+    page.getPaging()
+        .setAfter(events.size() < limit ? null : String.valueOf(nextEndTs(events, range.before())));
+    return page;
+  }
+
+  /** Repeats the oldest millisecond, unless a full page shares it: then it moves past it. */
+  private static long nextEndTs(List<ActivityEvent> events, long endTs) {
+    long oldest = events.stream().mapToLong(ActivityEvent::getTimestamp).min().orElseThrow();
+    return oldest + 1 < endTs ? oldest + 1 : oldest;
   }
 
   private List<String> teamIds(User user) {

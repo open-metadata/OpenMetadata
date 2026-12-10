@@ -18,7 +18,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { minBy, orderBy, uniqBy } from 'lodash';
+import { orderBy, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -61,7 +61,7 @@ const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
 
 type FeedListItem = { id?: string };
 type FeedListPage<T> = PagingResponse<T[]>;
-type FeedListData<T> = InfiniteData<FeedListPage<T>, unknown>;
+type FeedListData<T> = InfiniteData<FeedListPage<T>, string | undefined>;
 
 type TaskListUser = { fullyQualifiedName?: string; name?: string } | undefined;
 
@@ -163,27 +163,19 @@ export interface FeedList<T> {
   prepend: (item: T) => void;
 }
 
-interface FeedListOptions<T, P, Page extends FeedListPage<T>> {
+interface FeedListOptions<T> {
   queryKey: QueryKey;
-  fetchPage: (pageParam?: P) => Promise<Page>;
-  getNextPageParam: (page: Page, pageParam?: P) => P | undefined;
+  fetchPage: (after?: string) => Promise<FeedListPage<T>>;
   enabled: boolean;
   errorMessage: string;
 }
 
-const getAfterCursor = <T>(page: FeedListPage<T>) => page.paging?.after;
-
-const useFeedList = <
-  T extends FeedListItem,
-  P,
-  Page extends FeedListPage<T> = FeedListPage<T>
->({
+const useFeedList = <T extends FeedListItem>({
   queryKey,
   fetchPage,
-  getNextPageParam,
   enabled,
   errorMessage,
-}: FeedListOptions<T, P, Page>): FeedList<T> => {
+}: FeedListOptions<T>): FeedList<T> => {
   const queryClient = useQueryClient();
   const {
     data,
@@ -197,16 +189,15 @@ const useFeedList = <
     queryKey,
     queryFn: async ({ pageParam }) => {
       try {
-        return await fetchPage(pageParam as P | undefined);
+        return await fetchPage(pageParam);
       } catch (fetchError) {
         showErrorToast(fetchError as AxiosError, errorMessage);
 
         throw fetchError;
       }
     },
-    initialPageParam: undefined as P | undefined,
-    getNextPageParam: (page, _pages, pageParam) =>
-      getNextPageParam(page, pageParam as P | undefined),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.paging?.after,
     enabled,
     retry: false,
   });
@@ -304,10 +295,9 @@ export const useFeedTasks = ({
     [filterType, entityType, fqn, currentUser, taskStatusGroup]
   );
 
-  return useFeedList<Task, string>({
+  return useFeedList<Task>({
     queryKey,
     fetchPage,
-    getNextPageParam: getAfterCursor,
     // A list about one entity waits for its fqn.
     enabled: enabled && (!entityType || Boolean(fqn)),
     errorMessage: t('server.entity-fetch-error', {
@@ -370,38 +360,12 @@ export const useFeedConversations = (
     [params]
   );
 
-  return useFeedList<Conversation, string>({
+  return useFeedList<Conversation>({
     queryKey,
     fetchPage,
-    getNextPageParam: getAfterCursor,
     enabled,
     errorMessage: t('server.entity-fetch-error', { entity: entityLabel }),
   });
-};
-
-export type ActivityListPage = FeedListPage<ActivityEvent> & {
-  // Nothing older is left in the window.
-  isLast: boolean;
-};
-
-/**
- * The page before the oldest event read. `endTs` is exclusive, so the next page
- * starts one millisecond above it and repeats the events sharing that
- * millisecond; the list drops them by id.
- */
-export const getNextActivityEndTs = (
-  page: ActivityListPage,
-  lastEndTs?: number
-): number | undefined => {
-  const oldest = minBy(page.data, 'timestamp')?.timestamp;
-  if (page.isLast || oldest === undefined) {
-    return undefined;
-  }
-  const next = oldest + 1;
-
-  // ponytail: a full page within one millisecond cannot move past it, so the
-  // rest of that millisecond is skipped; a cursor would keep it.
-  return lastEndTs === undefined || next < lastEndTs ? next : oldest;
 };
 
 export interface FeedActivityScope {
@@ -441,28 +405,23 @@ export const useFeedActivity = ({
   );
 
   const fetchPage = useCallback(
-    async (endTs?: number) => {
-      const params = { startTs, limit: ACTIVITY_PAGE_SIZE, endTs };
-      const page = isUser
-        ? await getUserActivity(userId ?? '', { ...params, domain })
-        : await getEntityActivityByFqn(entityType ?? '', fqn ?? '', params);
-
-      return {
-        ...page,
-        // A user's activity drops the events the viewer cannot see after the
-        // page is read, so only an empty page shows it has ended.
-        isLast: isUser
-          ? page.data.length === 0
-          : page.data.length < ACTIVITY_PAGE_SIZE,
+    (after?: string) => {
+      const params = {
+        startTs,
+        limit: ACTIVITY_PAGE_SIZE,
+        endTs: after === undefined ? undefined : Number(after),
       };
+
+      return isUser
+        ? getUserActivity(userId ?? '', { ...params, domain })
+        : getEntityActivityByFqn(entityType ?? '', fqn ?? '', params);
     },
     [isUser, userId, domain, entityType, fqn, startTs]
   );
 
-  return useFeedList<ActivityEvent, number, ActivityListPage>({
+  return useFeedList<ActivityEvent>({
     queryKey,
     fetchPage,
-    getNextPageParam: getNextActivityEndTs,
     enabled: enabled && Boolean(isUser ? userId : entityType && fqn),
     errorMessage: t('server.entity-fetch-error', {
       entity: t('label.activity'),
