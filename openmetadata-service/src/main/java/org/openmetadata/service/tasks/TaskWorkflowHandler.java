@@ -175,9 +175,35 @@ public class TaskWorkflowHandler {
   /**
    * Resolve a task, first recording the resolver's decision in the catalog when the task reviews a
    * change request. {@code review} names the revision the resolver reviewed and, when they decided
-   * change by change, their decision on each.
+   * change by change, their decision on each. The entity change the resolution causes cannot cancel
+   * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    Task resolved;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      resolved =
+          resolveInScope(
+              task,
+              transitionId,
+              requestedResolutionType,
+              newValue,
+              resolvedPayload,
+              comment,
+              user,
+              review);
+    }
+    return resolved;
+  }
+
+  private Task resolveInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,
