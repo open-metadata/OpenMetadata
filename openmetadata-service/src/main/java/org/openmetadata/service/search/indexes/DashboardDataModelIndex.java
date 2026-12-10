@@ -29,15 +29,8 @@ public record DashboardDataModelIndex(DashboardDataModel dashboardDataModel)
   @Override
   public Set<String> getRequiredReindexFields() {
     Set<String> fields = new HashSet<>(DataAssetIndex.super.getRequiredReindexFields());
-    // "columns" is fields-gated in DashboardDataModelRepository.setFieldsInBulk; without it
-    // column-level tags are not hydrated (fetchAndSetColumnTags skips
-    // bulkPopulateEntityFieldTags / inheritEntityTermsOnFields, breaking the tag merge in
-    // buildSearchIndexDocInternal) and reference-typed column custom properties are never
-    // merged back from custom_property_reference via applyColumnReferences. A reindex-built
-    // dashboard_data_model_search_index doc would then lose columns.customPropertiesTyped
-    // reference values and serve stale/missing column tags in the Explore tag facet, until
-    // each data model is edited again. Mirrors TableIndex / WorksheetIndex / FileIndex /
-    // ContainerIndex.
+    // Columns gate column tags and column reference custom properties in setFieldsInBulk.
+    // The column tree is already in the stored JSON and the doc, so this adds no size or depth.
     fields.add("columns");
     return Set.copyOf(fields);
   }

@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,6 +24,7 @@ import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
+import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -29,10 +32,8 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateDashboardDataModel;
-import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
-import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DashboardDataModel;
@@ -45,12 +46,10 @@ import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
-import org.openmetadata.schema.type.CustomPropertyConfig;
 import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
-import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
@@ -97,6 +96,7 @@ class ReindexDocSurvivalIT {
   private static String tierTestCaseId;
   private static String ddmDataModelId;
   private static String ddmColumnTagFqn;
+  private static String ddmOldColumnTagFqn;
   private static String ddmColumnRefPropName;
   private static String ddmRefTeamId;
 
@@ -127,6 +127,10 @@ class ReindexDocSurvivalIT {
   static void cleanup() {
     if (ns != null) {
       NamespaceCleanup.deleteRoots(ns.trackedRoots());
+    }
+    if (ddmColumnRefPropName != null) {
+      CustomPropertyTestSupport.removeProperty(
+          SdkClients.adminClient(), Entity.DASHBOARD_DATA_MODEL_COLUMN, ddmColumnRefPropName);
     }
   }
 
@@ -175,61 +179,32 @@ class ReindexDocSurvivalIT {
   }
 
   /**
-   * Regression for DashboardDataModelIndex.getRequiredReindexFields() omitting "columns": after a
-   * recreate reindex, column-level tags merged into doc-level {@code tags[]} via {@code
-   * mergeChildTags} must still be present. {@code DashboardDataModelRepository.fetchAndSetColumnTags}
-   * only re-reads {@code tag_usage} / recomputes derived tags / applies glossary-term inheritance
-   * when "columns" is in the field set; without it the reindex-built doc serves stale or empty
-   * column tags in the Explore tag facet.
+   * A tag rename rewrites tag_usage but not the data model's stored column JSON, so only a reindex
+   * that re-reads column tags (the "columns" field) indexes the new FQN instead of the old one.
    */
   @Test
-  void dashboardDataModelColumnTagSurvivesRecreateReindex() {
+  void dashboardDataModelColumnTagRenameSurvivesRecreateReindex() {
     awaitIndexedPredicate(
         dashboardDataModelIndex,
         ddmDataModelId,
         "tags",
-        src -> {
-          for (JsonNode tag : src.path("tags")) {
-            if (ddmColumnTagFqn.equals(tag.path("tagFQN").asText())) {
-              return true;
-            }
-          }
-          return false;
-        },
-        "recreate reindex must keep the dashboardDataModel column classification tag '"
+        src -> hasTagFqn(src, ddmColumnTagFqn) && !hasTagFqn(src, ddmOldColumnTagFqn),
+        "recreate reindex must index the renamed column tag '"
             + ddmColumnTagFqn
+            + "' and not the old '"
+            + ddmOldColumnTagFqn
             + "' in _source.tags[].tagFQN");
   }
 
-  /**
-   * Regression for DashboardDataModelIndex.getRequiredReindexFields() omitting "columns": after a
-   * recreate reindex, a reference-typed (entityReferenceList) column custom property must still be
-   * present in {@code columns[].customPropertiesTyped[]} with its {@code refId} populated.
-   * Reference values live only in {@code custom_property_reference} and are merged back into {@code
-   * columns[].extension} only by {@code DashboardDataModelRepository.applyColumnReferences}, which
-   * is "columns"-gated; {@code SearchIndexUtils.transformColumnExtensions} then builds {@code
-   * customPropertiesTyped} from that extension. Without "columns" in the reindex field set the
-   * reference custom property is dropped from the doc entirely.
-   */
+  /** Reference custom property values live only in custom_property_reference, not the JSON. */
   @Test
   void dashboardDataModelColumnReferenceCustomPropertySurvivesRecreateReindex() {
     awaitIndexedPredicate(
         dashboardDataModelIndex,
         ddmDataModelId,
         "columns",
-        src -> {
-          for (JsonNode column : src.path("columns")) {
-            for (JsonNode cp : column.path("customPropertiesTyped")) {
-              if (ddmColumnRefPropName.equals(cp.path("name").asText())
-                  && ddmRefTeamId.equals(cp.path("refId").asText())
-                  && "team".equals(cp.path("refType").asText())) {
-                return true;
-              }
-            }
-          }
-          return false;
-        },
-        "recreate reindex must keep the dashboardDataModel column reference custom property '"
+        ReindexDocSurvivalIT::hasColumnTeamReference,
+        "recreate reindex must keep the column reference custom property '"
             + ddmColumnRefPropName
             + "' (refId="
             + ddmRefTeamId
@@ -306,50 +281,70 @@ class ReindexDocSurvivalIT {
   }
 
   /**
-   * Seeds a DashboardDataModel whose single column carries both a classification tag and a
-   * reference-list custom property, then awaits the live-indexed doc (pre-reindex baseline) so the
-   * post-reindex assertions are a clean before/after comparison of the recreate path. The custom
-   * property is added to the {@code dashboardDataModelColumn} type restricted to {@code team}; the
-   * column's extension holds a single {@code team} reference (its value lives only in {@code
-   * custom_property_reference}, which is what makes the reindex regression meaningful).
+   * Seeds a data model column with a classification tag and a team reference custom property, then
+   * renames the tag. Both are checked live first, so a later failure is the reindex, not the seed.
    */
   private static void seedDashboardDataModelColumns() throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final String propName = ns.prefix("ddmTeamRefs");
     final Team team =
-        client
-            .teams()
-            .create(
-                new CreateTeam()
-                    .withName(ns.prefix("refTeam"))
-                    .withTeamType(CreateTeam.TeamType.GROUP));
+        ns.trackRoot(
+            Entity.TEAM,
+            client
+                .teams()
+                .create(
+                    new CreateTeam()
+                        .withName(ns.prefix("refTeam"))
+                        .withTeamType(CreateTeam.TeamType.GROUP)));
     ddmRefTeamId = team.getId().toString();
+    ddmColumnRefPropName = ns.prefix("ddmTeamRefs");
+    CustomPropertyTestSupport.registerProperty(
+        client,
+        Entity.DASHBOARD_DATA_MODEL_COLUMN,
+        ddmColumnRefPropName,
+        "entityReferenceList",
+        List.of(Entity.TEAM));
 
-    // Add an entityReferenceList custom property restricted to "team" on the
-    // dashboardDataModelColumn type, so the column extension below validates.
-    final Type entityReferenceListType = getTypeByName(client, "entityReferenceList");
-    addColumnCustomProperty(
-        client, "dashboardDataModelColumn", propName, entityReferenceListType, "team");
-    ddmColumnRefPropName = propName;
-
-    // Classification + tag applied to the column.
-    final Classification classification = createClassification(client, ns, "DdmReindexCol");
-    final Tag tag = createTag(client, classification, "ColumnTag");
-    ddmColumnTagFqn = tag.getFullyQualifiedName();
+    final Classification classification =
+        ns.trackRoot(
+            Entity.CLASSIFICATION,
+            client
+                .classifications()
+                .create(
+                    new CreateClassification()
+                        .withName(ns.prefix("DdmReindexCol"))
+                        .withDescription("data model column tag reindex guard")));
+    final Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("ColumnTag")
+                    .withDescription("data model column tag reindex guard")
+                    .withClassification(classification.getFullyQualifiedName()));
+    ddmOldColumnTagFqn = tag.getFullyQualifiedName();
 
     final DashboardService service =
         ns.trackRoot(Entity.DASHBOARD_SERVICE, DashboardServiceTestFactory.createLooker(ns));
-    final java.util.Map<String, Object> teamRef =
-        java.util.Map.of(
-            "id", team.getId().toString(),
-            "type", "team",
-            "name", team.getName(),
-            "fullyQualifiedName", team.getFullyQualifiedName());
+    final Map<String, Object> teamRef =
+        Map.of(
+            "id",
+            ddmRefTeamId,
+            "type",
+            Entity.TEAM,
+            "name",
+            team.getName(),
+            "fullyQualifiedName",
+            team.getFullyQualifiedName());
     final Column metric =
         new Column()
             .withName("metric1")
             .withDataType(ColumnDataType.BIGINT)
-            .withExtension(java.util.Map.of(propName, List.of(teamRef)));
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN(ddmOldColumnTagFqn)
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)))
+            .withExtension(Map.of(ddmColumnRefPropName, List.of(teamRef)));
     final DashboardDataModel dataModel =
         client
             .dashboardDataModels()
@@ -360,52 +355,21 @@ class ReindexDocSurvivalIT {
                     .withDataModelType(DataModelType.LookMlView)
                     .withColumns(List.of(metric)));
     ddmDataModelId = dataModel.getId().toString();
-
-    // Apply the classification tag to the column via the column-update PUT.
-    final UpdateColumn tagUpdate = new UpdateColumn();
-    tagUpdate.setTags(
-        List.of(
-            new TagLabel()
-                .withTagFQN(tag.getFullyQualifiedName())
-                .withSource(TagLabel.TagSource.CLASSIFICATION)));
-    updateColumn(
-        client,
-        dataModel.getColumns().get(0).getFullyQualifiedName(),
-        "dashboardDataModel",
-        tagUpdate);
-
-    // Baseline: live indexing must already have the column tag and the reference custom property.
-    // If this fails, the seed shape is wrong (not a reindex regression).
-    awaitIndexedPredicate(
-        dashboardDataModelIndex,
-        ddmDataModelId,
-        "tags",
-        src -> {
-          for (JsonNode t : src.path("tags")) {
-            if (ddmColumnTagFqn.equals(t.path("tagFQN").asText())) {
-              return true;
-            }
-          }
-          return false;
-        },
-        "BEFORE reindex: dashboardDataModel column tag must be live-indexed into _source.tags[]");
     awaitIndexedPredicate(
         dashboardDataModelIndex,
         ddmDataModelId,
         "columns",
-        src -> {
-          for (JsonNode column : src.path("columns")) {
-            for (JsonNode cp : column.path("customPropertiesTyped")) {
-              if (propName.equals(cp.path("name").asText())
-                  && team.getId().toString().equals(cp.path("refId").asText())) {
-                return true;
-              }
-            }
-          }
-          return false;
-        },
-        "BEFORE reindex: dashboardDataModel column reference custom property must be live-indexed"
-            + " into _source.columns[].customPropertiesTyped[]");
+        ReindexDocSurvivalIT::hasColumnTeamReference,
+        "BEFORE reindex: column reference custom property is live-indexed");
+
+    tag.setName("ColumnTagRenamed");
+    ddmColumnTagFqn = client.tags().update(tag.getId().toString(), tag).getFullyQualifiedName();
+    awaitIndexedPredicate(
+        dashboardDataModelIndex,
+        ddmDataModelId,
+        "tags",
+        src -> hasTagFqn(src, ddmColumnTagFqn),
+        "BEFORE reindex: renamed column tag is live-indexed");
   }
 
   private static void awaitDisplayName(
@@ -456,7 +420,7 @@ class ReindexDocSurvivalIT {
       final String index,
       final String id,
       final String sourceField,
-      final java.util.function.Predicate<JsonNode> predicate,
+      final Predicate<JsonNode> predicate,
       final String description) {
     Awaitility.await(description)
         .atMost(PROPAGATION_TIMEOUT)
@@ -477,87 +441,25 @@ class ReindexDocSurvivalIT {
             });
   }
 
-  private static Type getTypeByName(final OpenMetadataClient client, final String name)
-      throws Exception {
-    final String response =
-        client
-            .getHttpClient()
-            .executeForString(HttpMethod.GET, "/v1/metadata/types/name/" + name, null);
-    return new com.fasterxml.jackson.databind.ObjectMapper().readValue(response, Type.class);
+  private static boolean hasTagFqn(final JsonNode src, final String tagFqn) {
+    for (JsonNode tag : src.path("tags")) {
+      if (tagFqn.equals(tag.path("tagFQN").asText())) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  private static void addColumnCustomProperty(
-      final OpenMetadataClient client,
-      final String columnTypeName,
-      final String propertyName,
-      final Type propertyType,
-      final String restrictedEntityType)
-      throws Exception {
-    final String response =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/metadata/types/name/" + columnTypeName + "?fields=customProperties",
-                null);
-    final Type columnType =
-        new com.fasterxml.jackson.databind.ObjectMapper().readValue(response, Type.class);
-    final org.openmetadata.schema.entity.type.CustomProperty customProperty =
-        new org.openmetadata.schema.entity.type.CustomProperty()
-            .withName(propertyName)
-            .withDescription(
-                "ReindexDocSurvivalIT reference column custom property: " + propertyName)
-            .withPropertyType(propertyType.getEntityReference());
-    final CustomPropertyConfig config = new CustomPropertyConfig();
-    config.setConfig(List.of(restrictedEntityType));
-    customProperty.withCustomPropertyConfig(config);
-    client
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT,
-            "/v1/metadata/types/" + columnType.getId().toString(),
-            customProperty,
-            Type.class);
-  }
-
-  private static Classification createClassification(
-      final OpenMetadataClient client, final TestNamespace ns, final String classificationName) {
-    return client
-        .classifications()
-        .create(
-            new CreateClassification()
-                .withName(ns.prefix(classificationName))
-                .withDescription("ReindexDocSurvivalIT classification for " + classificationName));
-  }
-
-  private static Tag createTag(
-      final OpenMetadataClient client, final Classification classification, final String tagName) {
-    return client
-        .tags()
-        .create(
-            new CreateTag()
-                .withName(tagName)
-                .withDescription("ReindexDocSurvivalIT tag: " + tagName)
-                .withClassification(classification.getFullyQualifiedName()));
-  }
-
-  private static Column updateColumn(
-      final OpenMetadataClient client,
-      final String columnFqn,
-      final String entityType,
-      final UpdateColumn update)
-      throws Exception {
-    final String response =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.PUT,
-                "/v1/columns/name/" + encodeURIComponent(columnFqn) + "?entityType=" + entityType,
-                update);
-    return new com.fasterxml.jackson.databind.ObjectMapper().readValue(response, Column.class);
-  }
-
-  private static String encodeURIComponent(final String value) throws Exception {
-    return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+  private static boolean hasColumnTeamReference(final JsonNode src) {
+    for (JsonNode column : src.path("columns")) {
+      for (JsonNode cp : column.path("customPropertiesTyped")) {
+        if (ddmColumnRefPropName.equals(cp.path("name").asText())
+            && ddmRefTeamId.equals(cp.path("refId").asText())
+            && Entity.TEAM.equals(cp.path("refType").asText())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 }
