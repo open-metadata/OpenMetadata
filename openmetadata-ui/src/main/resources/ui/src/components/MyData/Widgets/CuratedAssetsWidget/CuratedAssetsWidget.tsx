@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Grid, Typography } from '@openmetadata/ui-core-components';
+import { Box, Grid, Typography } from '@openmetadata/ui-core-components';
 
 import { CuratedAssets } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -64,7 +64,6 @@ import WidgetEmptyState from '../Common/WidgetEmptyState/WidgetEmptyState';
 import WidgetFooter from '../Common/WidgetFooter/WidgetFooter';
 import WidgetHeader from '../Common/WidgetHeader/WidgetHeader';
 import WidgetWrapper from '../Common/WidgetWrapper/WidgetWrapper';
-import './curated-assets-widget.less';
 import {
   CURATED_ASSETS_SORT_BY_KEYS,
   CURATED_ASSETS_SORT_BY_OPTIONS,
@@ -363,23 +362,25 @@ const CuratedAssetsWidgetContent = ({
 
       return (
         <Link
-          className="curated-assets-list-item-link"
+          className="curated-assets-list-item-link tw:max-w-70 tw:no-underline tw:hover:no-underline"
           to={getEntityLinkFromType(
             'fullyQualifiedName' in item ? item.fullyQualifiedName ?? '' : '',
             item.type as EntityType
           )}>
           <div
-            className="curated-assets-list-item flex items-center w-full gap-2"
+            className="curated-assets-list-item flex items-center w-full gap-2 tw:px-6 tw:py-3 tw:hover:bg-primary_hover"
             data-testid={`Curated Assets-${title}`}>
             {getEntityIcon(item as SearchSourceAlias, EntityIconSize.Size24)}
-            <div className="flex flex-col curated-assets-list-item-content">
+            <div className="flex flex-col curated-assets-list-item-content tw:min-w-0">
               <div className="flex items-center gap-1">
                 <Typography
                   className="entity-list-item-title"
                   ellipsis={{
                     tooltip: true,
                     excludeTriggerFromTabOrder: true,
-                  }}>
+                  }}
+                  size="text-sm"
+                  weight="medium">
                   {title}
                 </Typography>
                 {certification && (
@@ -395,7 +396,8 @@ const CuratedAssetsWidgetContent = ({
                   ellipsis={{
                     tooltip: true,
                     excludeTriggerFromTabOrder: true,
-                  }}>
+                  }}
+                  size="text-xs">
                   {getTextFromHtmlString(description)}
                 </Typography>
               )}
@@ -426,7 +428,7 @@ const CuratedAssetsWidgetContent = ({
 
   const entityList = useMemo(
     () => (
-      <div className="entity-list-body">
+      <div className="entity-list-body tw:min-h-0 tw:flex-1 tw:overflow-y-auto">
         {data.length > 0 ? entityListData : noDataState}
       </div>
     ),
@@ -485,21 +487,24 @@ const CuratedAssetsWidgetContent = ({
   );
 
   const widgetContent = (
-    <div className="curated-assets-widget-container">
-      <div className="widget-content flex-1">
+    <Box className="curated-assets-widget-container tw:h-full" direction="col">
+      <Box
+        className="widget-content flex-1 tw:min-h-0 tw:overflow-hidden"
+        direction="col">
         {isEditView && isEmpty(data) && isEmpty(selectedResource)
           ? emptyState
           : entityList}
-      </div>
+      </Box>
 
       <WidgetFooter
+        className="tw:mt-auto tw:shrink-0"
         moreButtonLink={queryFilter?.length > 0 ? queryURL : ROUTES.EXPLORE}
         moreButtonText={t('label.view-more-count', {
           countValue: viewMoreCount,
         })}
         showMoreButton={showWidgetFooterMoreButton}
       />
-    </div>
+    </Box>
   );
 
   return (
