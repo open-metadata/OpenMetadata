@@ -28,6 +28,10 @@ needed 2: once more when the replies arrived, and once more when a reply was pos
   read with every page by `listAllThreadReplies`. `threadVersion` is bumped each time a thread or
   activity is opened, so each opening reads its replies once, afresh. A conversation whose list row
   already holds `replyCount` replies, or at most `POST_FEED_PAGE_COUNT`, is not read again.
+- **A replies read is never retried and never goes stale** (`retry: false`, `staleTime: Infinity`).
+  A failed read keeps the row's replies, and `isComplete` stays false, until the thread is next
+  opened. Until `isComplete`, the open card's footer shows the server's `replyCount`, not the
+  number of replies it holds.
 - **Writes go through `useFeedActions`**, whose callbacks are stable. Each writes the cached lists
   (`updateCached*`) and the cached replies, and replaces the selection only when the change is about
   the selected item, through `updateSelectedThread`, `updateSelectedTask` and
