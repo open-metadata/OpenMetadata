@@ -13,13 +13,13 @@
 
 import type { EdgeData, Graph, NodeData } from '@antv/g6';
 import {
-    displayedNodeId,
-    focusNodeCard,
-    focusPendingNode,
-    getContextEdgeStyle,
-    isEdgeLabelVisible,
-    matchesSelection,
-    selectionSurvives
+  displayedNodeId,
+  focusNodeCard,
+  focusPendingNode,
+  getContextEdgeStyle,
+  isEdgeLabelVisible,
+  matchesSelection,
+  selectionSurvives,
 } from './KnowledgeGraphCanvas.utils';
 
 const node = (id: string, data: Record<string, unknown> = {}): NodeData => ({
