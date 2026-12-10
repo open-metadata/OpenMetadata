@@ -87,6 +87,31 @@ export const getIngestionPipelines = async (data: {
   return response.data;
 };
 
+export const ALL_INGESTION_PIPELINES_PAGE_SIZE = 100;
+
+/**
+ * Follows the `after` cursor to the end, for views that need every pipeline at once
+ * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
+ */
+export const getAllIngestionPipelines = async (
+  data: Omit<Parameters<typeof getIngestionPipelines>[0], 'paging' | 'limit'>
+) => {
+  const pipelines: IngestionPipeline[] = [];
+  let after: string | undefined;
+
+  do {
+    const response = await getIngestionPipelines({
+      ...data,
+      paging: after ? { after } : undefined,
+      limit: ALL_INGESTION_PIPELINES_PAGE_SIZE,
+    });
+    pipelines.push(...(response.data ?? []));
+    after = response.paging?.after;
+  } while (after);
+
+  return pipelines;
+};
+
 export const triggerIngestionPipelineById = async (id: string) => {
   const response = await APIClient.post<
     unknown,
