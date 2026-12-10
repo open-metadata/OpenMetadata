@@ -52,7 +52,7 @@
   "areas": [
     {
       "name": "discovery-search",
-      "smoke": "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
+      "smoke": "playwright/e2e/Pages/ExploreTree.spec.ts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/search/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/search/**",
@@ -79,7 +79,6 @@
         "playwright/e2e/Features/SearchIndexNestedColumns.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
-        "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/LiveIndexingTab.spec.ts",
@@ -1315,7 +1314,6 @@
         "playwright/e2e/Features/DataQuality/TestDefinitionFilters.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/ImpactAnalysis.spec.ts",
-        "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
         "playwright/e2e/Pages/AuditLogs.spec.ts",
         "playwright/e2e/Pages/DataProductCertificationFilter.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
