@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2039 endpoints** across 76 resource packages · 2029 carry a summary.
+**2045 endpoints** across 76 resource packages · 2035 carry a summary.
 
 ## (root)
 
@@ -853,6 +853,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/contextCenter/drive/files/{id}/move` | Move a drive file to a different folder |
 | `GET` | `/v1/contextCenter/drive/files/{id}/passages` | Search a file's extracted text |
 | `GET` | `/v1/contextCenter/drive/files/{id}/passages/{index}` | Read a file passage by index |
+| `DELETE` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Unlink data assets from a file |
+| `PUT` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Link data assets to a file |
 | `GET` | `/v1/contextCenter/drive/folders` | List folders |
 | `POST` | `/v1/contextCenter/drive/folders` | Create a folder |
 | `PUT` | `/v1/contextCenter/drive/folders` | Create or update a folder |
@@ -1247,9 +1249,11 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | Method | Path | Purpose |
 |---|---|---|
 | `PUT` | `/v1/lineage` | Add a lineage edge |
+| `POST` | `/v1/lineage/aggregate` | Aggregate a field over an entity's lineage |
 | `GET` | `/v1/lineage/export` | Export lineage |
 | `GET` | `/v1/lineage/exportAsync` | Export lineage |
 | `GET` | `/v1/lineage/exportByEntityCountAsync` | Export lineage by entity count |
+| `GET` | `/v1/lineage/exportColumnImpactAsync` | Export column mappings in one lineage direction |
 | `GET` | `/v1/lineage/getDataQualityLineage` | Search Data Quality lineage |
 | `GET` | `/v1/lineage/getLineage` | Search lineage |
 | `GET` | `/v1/lineage/getLineage/{direction}` | Search lineage with Direction |
@@ -1318,6 +1322,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metrics/name/{name}/exportAsync` | Export metrics in CSV format asynchronously |
 | `PUT` | `/v1/metrics/name/{name}/import` | Import metrics from CSV to create or update metrics |
 | `PUT` | `/v1/metrics/name/{name}/importAsync` | Import metrics from CSV asynchronously |
+| `GET` | `/v1/metrics/observability/summary` | Get health and score for several metrics |
 | `PUT` | `/v1/metrics/restore` | Restore a soft deleted Metric. |
 | `DELETE` | `/v1/metrics/{id}` | Delete a Metric by id |
 | `GET` | `/v1/metrics/{id}` | Get a metric by Id |
@@ -2359,6 +2364,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/test-support/search/cluster-alias` | The server's configured search cluster alias (index name prefix) |
 | `GET` | `/v1/test-support/search/count` | Document count for an index/alias |
 | `POST` | `/v1/test-support/search/count` | Document count for an index/alias matching a query |
+| `GET` | `/v1/test-support/search/doc` | A document by id, read in real time with its version metadata |
 | `GET` | `/v1/test-support/search/exists` | Whether an index or alias exists |
 | `GET` | `/v1/test-support/search/indices` | Index names matching a pattern (_cat/indices) |
 | `GET` | `/v1/test-support/search/mapping` | Mapping for an index/alias |
