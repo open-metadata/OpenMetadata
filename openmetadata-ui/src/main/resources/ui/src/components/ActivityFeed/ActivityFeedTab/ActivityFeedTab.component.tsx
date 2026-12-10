@@ -752,9 +752,6 @@ const ClassicActivityFeedTab = ({
   });
   const { isBusy: loading, error: listError } = activeList;
   const { refetch: refetchTasks } = taskList;
-  // Only a "load more" page keeps the current rows on screen, with its loader
-  // below them; a first page shows the loader in the list.
-  const isFirstLoad = !activeList.isFetchingMore;
 
   useEffect(() => {
     const refreshKey = (location.state as { tasksRefreshKey?: number } | null)
@@ -990,6 +987,9 @@ const ClassicActivityFeedTab = ({
       ? !isEmpty(activityEvents) || !isEmpty(entityThread)
       : !isEmpty(entityThread);
   }, [isTaskActiveTab, isAllTab, tasks, activityEvents, entityThread]);
+  // Only a "load more" page keeps rows on screen, with its loader below them; a
+  // first page, or a next page read while none are shown, loads in the list.
+  const isFirstLoad = !activeList.isFetchingMore || !hasListRows;
 
   const showListError = isListLoadFailed(listError, loading, hasListRows);
 
