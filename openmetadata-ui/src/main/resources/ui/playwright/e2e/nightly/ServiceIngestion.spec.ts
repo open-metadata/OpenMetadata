@@ -18,6 +18,7 @@ import {
   PipelineStatus,
 } from '../../../src/generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { MYSQL, POSTGRES, REDSHIFT } from '../../constant/service';
 import { GlobalSettingOptions } from '../../constant/settings';
 import AirflowIngestionClass from '../../support/entity/ingestion/AirflowIngestionClass';
@@ -190,18 +191,24 @@ test.describe('Service Ingestion Pagination', () => {
    * tab reads every agent and pages them 15 at a time on screen
    * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
    */
-  test('Ingestion pipelines are read 100 per request', async ({ page }) => {
-    const servicePageResponse = page.waitForResponse(
-      '/api/v1/services/databaseServices/name/*'
-    );
-    const validateIngestionPipelineLimitSize = page.waitForResponse(
-      '/api/v1/services/ingestionPipelines?fields=**&limit=100'
-    );
+  test(
+    'Ingestion pipelines are read 100 per request',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgents.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const servicePageResponse = page.waitForResponse(
+        '/api/v1/services/databaseServices/name/*'
+      );
+      const validateIngestionPipelineLimitSize = page.waitForResponse(
+        '/api/v1/services/ingestionPipelines?fields=**&limit=100'
+      );
 
-    await page.getByText(table.service.name).click();
-    await servicePageResponse;
-    await validateIngestionPipelineLimitSize;
-  });
+      await page.getByText(table.service.name).click();
+      await servicePageResponse;
+      await validateIngestionPipelineLimitSize;
+    }
+  );
 });
 
 const TOTAL_RUNS = 5;
