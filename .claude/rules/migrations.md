@@ -20,6 +20,9 @@ reference: `bootstrap/sql/migrations/native/1.1.0/mysql/schemaChanges.sql`.
   migrations go under `bootstrap/sql/migrations/extensions/{name}/`.
 - Write both dialects (MySQL `JSON`/`AUTO_INCREMENT` vs PostgreSQL `JSONB`/`SERIAL`) and make them
   **idempotent** where possible (`IF NOT EXISTS`, etc.).
+- **Every new table has a `PRIMARY KEY`.** Postgres rejects UPDATE and DELETE on a table in a
+  logical-replication publication unless it has a replica identity, and a table without a primary
+  key has none. ADR:2026-12-08-every-postgres-table-has-a-primary-key-or-a-replica-identity
 - **Migration queries on large, growing tables must not scan the whole table.** Back each such
   query's `WHERE` or `JOIN` with an index that already exists when the query runs; an index created
   in a later version, or present only on `main`, does not count. Check a backport on the target
