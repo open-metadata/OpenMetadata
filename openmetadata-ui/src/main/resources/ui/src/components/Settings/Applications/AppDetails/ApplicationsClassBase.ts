@@ -77,14 +77,12 @@ import type { AppPlugin } from '../plugins/AppPlugin';
 // that ts-jest cannot parse). Runtime behaviour is unchanged.
 import {
   applicationSchemaLoaders,
-  appLogoLoaders,
   appScreenshotUrls,
 } from './ApplicationsClassBase.assets';
 
 // The lookup keys are built from the app name in the URL. A Map lookup only
 // returns loaders the glob produced, never an inherited object property.
 const schemaLoaderByPath = new Map(Object.entries(applicationSchemaLoaders));
-const logoLoaderByPath = new Map(Object.entries(appLogoLoaders));
 
 const ApplicationConfiguration =
   withSuspenseFallback<ApplicationConfigurationProps>(
@@ -230,18 +228,14 @@ class ApplicationsClassBase {
       },
     };
   }
+  /**
+   * @deprecated Use `getAppColoredIcon` / `getAppIcon`. Kept so downstream
+   * overrides that call `super.importAppLogo` still compile.
+   */
   public async importAppLogo(appName: string) {
-    const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = logoLoaderByPath.get(key);
-    if (typeof loader !== 'function') {
-      return { ReactComponent: LayoutGrid01 };
-    }
-    try {
-      return await loader();
-    } catch {
-      return { ReactComponent: LayoutGrid01 };
-    }
+    return { ReactComponent: this.getAppIcon(appName) };
   }
+
   /**
    * Used to pass extra elements from installed Apps.
    *
@@ -299,7 +293,7 @@ class ApplicationsClassBase {
   }
 
   /**
-   * Settings-modal (core-ui) counterparts of `importAppLogo` and
+   * App icons from core-ui, and the settings-modal counterpart of
    * `getApplicationConfigurationComponent`, overridable the same way.
    */
   public getAppIcon(appName?: string): AppIcon {
