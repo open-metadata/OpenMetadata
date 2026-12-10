@@ -84,6 +84,20 @@ export const formatLogPart = (text: string): ReactNode => {
 export const SCROLL_BOTTOM_THRESHOLD_PX = 40;
 
 /**
+ * Lines that arrived above `previous` in `current`. Measured from where the old
+ * text now sits rather than from the total length, so lines a live tail appends
+ * at the bottom while an older page loads are not mistaken for the prepend.
+ */
+export const countPrependedLines = (
+  previous: string,
+  current: string
+): number => {
+  const at = previous ? current.indexOf(previous) : -1;
+
+  return at > 0 ? current.slice(0, at).split('\n').length - 1 : 0;
+};
+
+/**
  * Movement below this is jitter, not the user going anywhere. Used to tell a
  * scroll the user performed (the offset moves) from the tail moving away from a
  * standing offset — which is what an append or a wrap relayout does.

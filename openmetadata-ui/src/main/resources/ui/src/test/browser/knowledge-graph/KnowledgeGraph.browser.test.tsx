@@ -64,6 +64,13 @@ const open = async (graph?: GraphData) => {
 };
 
 const node = (label: string) => page.getByTestId(`node-${label}`);
+// Each node card mounts in its own React root that commits on its own
+// schedule, after the draw resolves and after its neighbours: assert on the
+// cards through expect.poll or expect.element, never a one-off read.
+const groups = () => document.querySelectorAll('.kg-node-group').length;
+const levelRings = () =>
+  page.getByTestId('graph-level-rings').element().querySelectorAll('rect')
+    .length;
 const focus = (testId: string) =>
   (
     page.getByTestId(testId).getByRole('button').element() as HTMLElement
@@ -90,12 +97,15 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     };
 
     await expect.poll(fullscreen).toMatchObject(viewport);
-    expect(
-      page
-        .getByTestId('knowledge-graph-container')
-        .element()
-        .getBoundingClientRect().y
-    ).toBeLessThan(32);
+    await expect
+      .poll(
+        () =>
+          page
+            .getByTestId('knowledge-graph-container')
+            .element()
+            .getBoundingClientRect().y
+      )
+      .toBeLessThan(32);
     await expect.element(page.getByTestId('graph-footer')).toBeInViewport();
 
     canvas()
@@ -118,7 +128,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
 
     await chooseView('All labels');
 
-    expect(fullscreen()).toBeDefined();
+    await expect.poll(fullscreen).toMatchObject(viewport);
     expect(replaced()).toBe(0);
   });
 
@@ -145,26 +155,22 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
       .toHaveTextContent('1 ·');
     // Level 1: the entity with its owners, containers and governance.
     await expect.poll(nodes).toBe(4);
-    expect(edges()).toBe(4);
+    await expect.poll(edges).toBe(4);
 
     for (const label of ['Orders', 'Steward', 'Finance']) {
       await expect.element(node(label)).toBeVisible();
     }
 
-    expect(node('Customers').elements()).toHaveLength(0);
-    expect(node('Revenue').elements()).toHaveLength(0);
-    expect(
-      page.getByTestId('graph-level-rings').element().querySelectorAll('rect')
-    ).toHaveLength(0);
+    await expect.element(node('Customers')).not.toBeInTheDocument();
+    await expect.element(node('Revenue')).not.toBeInTheDocument();
+    await expect.poll(levelRings).toBe(0);
     expect(requests).toHaveLength(before);
 
     await chooseLevel(2);
 
     await expect.element(node('Customers')).toBeVisible();
     await expect.element(node('Revenue')).toBeVisible();
-    expect(
-      page.getByTestId('graph-level-rings').element().querySelectorAll('rect')
-    ).toHaveLength(1);
+    await expect.poll(levelRings).toBe(1);
     expect(requests).toHaveLength(before);
 
     await chooseLevel(3);
@@ -237,7 +243,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .element(inspector.getByRole('link', { name: 'Orders', exact: true }))
       .toHaveAttribute('href', expect.stringMatching(/\/table\//));
-    expect(edges()).toBe(12);
+    await expect.poll(edges).toBe(12);
 
     await userEvent.click(
       inspector.getByRole('button', { name: 'Close', exact: true })
@@ -252,14 +258,16 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await userEvent.click(page.getByTestId('fit-screen'));
     await chooseView('No labels');
 
+    await expect.poll(nodes).toBe(fixture().nodes.length);
+
     // A blue-ish opaque pixel away from every node is on an edge.
     const container = canvas().element();
-    const nodeBounds = Array.from(
-      container.querySelectorAll('[data-node-id]'),
-      (element) => element.getBoundingClientRect()
-    );
-    const area = container.getBoundingClientRect();
-    const onEdge = (() => {
+    const findEdge = () => {
+      const nodeBounds = Array.from(
+        container.querySelectorAll('[data-node-id]'),
+        (element) => element.getBoundingClientRect()
+      );
+      const area = container.getBoundingClientRect();
       for (const element of container.querySelectorAll('canvas')) {
         const context = element.getContext('2d');
         if (!context) {
@@ -300,20 +308,20 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
         }
       }
 
-      throw new Error('No painted relationship found on the real canvas');
-    })();
+      return undefined;
+    };
 
-    await userEvent.hover(canvas(), { position: onEdge });
+    // The canvas paints after the draw settles; wait for an edge to be on it.
+    await expect.poll(findEdge).toBeDefined();
+
+    await userEvent.hover(canvas(), { position: findEdge() });
     const tooltip = page.getByTestId('edge-tooltip');
 
     await expect.element(tooltip).toBeVisible();
-
-    const label =
-      page.getByTestId('edge-tooltip-label').element().textContent ?? '';
-
-    expect(fixture().edges.map((edge) => edge.label)).toContain(label);
-
-    expect(edges()).toBe(12);
+    await expect
+      .poll(() => page.getByTestId('edge-tooltip-label').element().textContent)
+      .toBeOneOf(fixture().edges.map((edge) => edge.label));
+    await expect.poll(edges).toBe(12);
   });
 
   test('a stale response is ignored, and a failed refresh keeps the graph and can be retried', async () => {
@@ -350,7 +358,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .element(page.getByTestId('graph-status'))
       .toHaveTextContent('Updating');
-    expect(node('Orders').elements()).toHaveLength(1);
+    await expect.poll(() => node('Orders').elements()).toHaveLength(1);
 
     await chooseLevel(1);
 
@@ -368,7 +376,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .element(page.getByTestId('graph-status'))
       .toHaveTextContent('4 entities');
-    expect(nodes()).toBe(4);
+    await expect.poll(nodes).toBe(4);
 
     fail = true;
     await userEvent.click(page.getByTestId('refresh'));
@@ -376,7 +384,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('Could not load');
-    expect(node('Orders').elements()).toHaveLength(1);
+    await expect.poll(() => node('Orders').elements()).toHaveLength(1);
     await expect.element(page.getByTestId('level-chooser')).toBeVisible();
 
     fail = false;
@@ -393,7 +401,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await chooseView('Every entity');
 
     await expect.poll(nodes).toBe(200);
-    expect(edges()).toBe(396);
+    await expect.poll(edges).toBe(396);
     await expect
       .element(page.getByTestId('graph-partial'))
       .toHaveTextContent('Partial graph');
@@ -423,7 +431,7 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
             .querySelectorAll('ellipse').length
       )
       .toBe(0);
-    expect(nodes()).toBe(200);
+    await expect.poll(nodes).toBe(200);
   });
 
   test('a small graph fits around the subject, with the view controls and type scale of the design', async () => {
@@ -451,26 +459,33 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
 
     await expect.poll(inside).toBe(true);
 
-    const area = canvas().element().getBoundingClientRect();
-    const root = nodePosition('Orders');
+    // How far the subject sits from the centre of the canvas, on either axis.
+    const offCentre = () => {
+      const area = canvas().element().getBoundingClientRect();
+      const root = nodePosition('Orders');
 
-    expect(Math.abs(root.x - area.width / 2)).toBeLessThan(2);
-    expect(Math.abs(root.y - area.height / 2)).toBeLessThan(2);
+      return Math.max(
+        Math.abs(root.x - area.width / 2),
+        Math.abs(root.y - area.height / 2)
+      );
+    };
+
+    await expect.poll(offCentre).toBeLessThan(2);
     await expect
       .element(node('Revenue').getByTestId('type-tag'))
       .toHaveTextContent('Concept');
     await expect
       .element(node('Orders').getByTestId('label'))
       .toHaveStyle({ fontSize: '16px' });
-    expect(getComputedStyle(node('Orders').element()).fontFamily).toMatch(
-      /Inter/
-    );
+    await expect
+      .poll(() => getComputedStyle(node('Orders').element()).fontFamily)
+      .toMatch(/Inter/);
     await expect
       .element(page.getByTestId('graph-status'))
       .not.toHaveTextContent('Level 2');
-    expect(page.getByTestId('knowledge-graph-export').elements()).toHaveLength(
-      0
-    );
+    await expect
+      .element(page.getByTestId('knowledge-graph-export'))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByRole('tab', { name: 'Ontology', exact: true }))
       .toBeVisible();
@@ -490,7 +505,9 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .element(page.getByTestId('graph-label-chooser'))
       .toHaveTextContent('Auto labels');
-    expect(page.getByRole('menuitemcheckbox').elements()).toHaveLength(0);
+    await expect
+      .poll(() => page.getByRole('menuitemcheckbox').elements())
+      .toHaveLength(0);
     await expect
       .element(page.getByTestId('knowledge-graph-export'))
       .toBeVisible();
@@ -699,9 +716,9 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
 
     // Level 1 shows the mapped assets; neighbouring terms wait for level 2.
     await expect.poll(nodes).toBe(2);
-    expect(edges()).toBe(1);
+    await expect.poll(edges).toBe(1);
     await expect.element(node('Customers')).toBeVisible();
-    expect(node('Revenue').elements()).toHaveLength(0);
+    await expect.element(node('Revenue')).not.toBeInTheDocument();
 
     await userEvent.click(page.getByTestId('graph-view-menu'));
     await userEvent.click(page.getByTestId('knowledge-graph-export'));
@@ -795,14 +812,16 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await chooseLevel(3);
 
     await expect.poll(nodes).toBe(14);
-    expect(edges()).toBe(324);
+    await expect.poll(edges).toBe(324);
     await expect
       .element(page.getByTestId('graph-open-columns'))
       .toHaveTextContent('300');
-    expect(document.querySelectorAll('.kg-node-group')).toHaveLength(4);
-    expect(node('Tier 1').elements()).toHaveLength(1);
-    expect(node('Gold').elements()).toHaveLength(1);
-    expect(page.getByTestId('graph-entity-header').elements()).toHaveLength(0);
+    await expect.poll(groups).toBe(4);
+    await expect.poll(() => node('Tier 1').elements()).toHaveLength(1);
+    await expect.poll(() => node('Gold').elements()).toHaveLength(1);
+    await expect
+      .element(page.getByTestId('graph-entity-header'))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByText('column_002', { exact: true }))
       .toBeVisible();
@@ -961,8 +980,8 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
         inspector.getByRole('link', { name: 'Open asset page', exact: true })
       )
       .toHaveAttribute('href', expect.stringMatching(/\/table\//));
-    expect(nodes()).toBe(20);
-    expect(edges()).toBe(324);
+    await expect.poll(nodes).toBe(20);
+    await expect.poll(edges).toBe(324);
 
     await userEvent.click(page.getByTestId('graph-collapse-groups'));
 
@@ -1052,15 +1071,10 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     const bundle = (name: string) =>
       page.getByCSS('.kg-node-group').filter({ hasText: name });
 
-    await expect
-      .poll(() => document.querySelectorAll('.kg-node-group').length)
-      .toBe(4);
-    // G6 mounts each card into its own React root, so the four bundles can be
-    // in the DOM before the individual cards: wait for all of them.
-    await expect.poll(nodes).toBe(12);
+    await expect.poll(groups).toBe(4);
 
     for (const name of ['Glossary Terms', 'Tags', 'People', 'Data Assets']) {
-      expect(bundle(name).elements()).toHaveLength(1);
+      await expect.poll(() => bundle(name).elements()).toHaveLength(1);
     }
 
     await expect.element(bundle('People')).toHaveTextContent('Finance team');
@@ -1068,8 +1082,9 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
       .element(bundle('People'))
       .toHaveTextContent('Pere Miquel Brull');
     // Tier is a distinguished tag and keeps its own card.
-    expect(node('Tier 4').elements()).toHaveLength(1);
-    expect(edges()).toBe(33);
+    await expect.poll(() => node('Tier 4').elements()).toHaveLength(1);
+    await expect.poll(nodes).toBe(12);
+    await expect.poll(edges).toBe(33);
     await expect
       .element(page.getByTestId('graph-footer'))
       .toHaveTextContent('8 individual · 14 bundled into 4 groups');
