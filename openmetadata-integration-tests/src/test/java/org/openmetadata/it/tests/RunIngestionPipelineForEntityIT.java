@@ -50,6 +50,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceProfilerPipeline;
 import org.openmetadata.schema.metadataIngestion.FilterPattern;
@@ -118,6 +119,26 @@ public class RunIngestionPipelineForEntityIT {
             () -> runTestCase(SdkClients.dataConsumerClient(), testCase));
 
     assertEquals(403, error.getStatusCode());
+  }
+
+  /**
+   * The seeded OrganizationPolicy lets an owner act on what they own, so a data consumer who owns
+   * the suite pipeline may run it; one who does not is refused (see the test above).
+   */
+  @Test
+  void aDataConsumerWhoOwnsTheSuitePipelineCanRunItsTestCase(TestNamespace ns) {
+    TestCase testCase = createFixture(ns).testCase();
+    IngestionPipeline pipeline = createTestSuitePipeline(ns, testCase.getTestSuite());
+    User consumer = UserTestFactory.getDataConsumer(ns);
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/owners")
+        .set("value", JsonUtils.valueToTree(List.of(consumer.getEntityReference())));
+    adminClient().ingestionPipelines().patch(pipeline.getId(), patch);
+
+    assertEquals(200, runTestCase(SdkClients.dataConsumerClient(), testCase).getCode());
   }
 
   @Test

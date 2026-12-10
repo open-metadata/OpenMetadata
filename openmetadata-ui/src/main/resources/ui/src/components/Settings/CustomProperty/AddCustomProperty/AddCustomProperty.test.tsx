@@ -23,6 +23,7 @@ import { createInstance } from 'i18next';
 import { HelmetProvider } from 'react-helmet-async';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
 import { Category, Type } from '../../../../generated/entity/type';
 import english from '../../../../locale/languages/en-us.json';
 import {
@@ -252,6 +253,21 @@ describe('AddCustomProperty form validation', () => {
       await screen.findByText('Custom Property with this name already exists.')
     ).toBeVisible();
     expect(addPropertyToEntity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [EntityType.TABLE_COLUMN, 'Table Column'],
+    [EntityType.TOPIC_FIELD, 'Schema Field'],
+  ])('shows which child a %s property applies to', (entityType, appliesTo) => {
+    renderForm(<AddCustomProperty open entityType={entityType} />);
+
+    expect(screen.getByTestId('applies-to')).toHaveTextContent(appliesTo);
+  });
+
+  it('shows no applies-to badge for an entity-level property', () => {
+    renderForm(<AddCustomProperty open entityType={EntityType.TABLE} />);
+
+    expect(screen.queryByTestId('applies-to')).not.toBeInTheDocument();
   });
 
   it('uses the entity type the caller passes instead of fetching it', () => {

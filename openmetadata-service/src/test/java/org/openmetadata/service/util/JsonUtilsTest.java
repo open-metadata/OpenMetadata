@@ -60,6 +60,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.dashboard.TableauConnection;
 import org.openmetadata.schema.services.connections.database.AthenaConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.TagLabel;
@@ -68,6 +69,30 @@ import org.openmetadata.schema.utils.JsonUtils;
 /** This test provides examples of how to use applyPatch */
 @Slf4j
 class JsonUtilsTest {
+  @ParameterizedTest
+  @MethodSource("snowflakeTableUpdateHistoryCases")
+  void snowflakeTableUpdateHistoryDefaultsOffAndRoundTrips(
+      final String historyProperty, final boolean expected) {
+    final String json =
+        """
+        {"type":"Snowflake","username":"user","account":"account","warehouse":"warehouse"%s}
+        """
+            .formatted(historyProperty);
+    final SnowflakeConnection connection = JsonUtils.readValue(json, SnowflakeConnection.class);
+    final SnowflakeConnection roundTripped =
+        JsonUtils.readValue(JsonUtils.pojoToJson(connection), SnowflakeConnection.class);
+
+    assertEquals(expected, connection.getIncludeTableUpdateHistory());
+    assertEquals(expected, roundTripped.getIncludeTableUpdateHistory());
+  }
+
+  private static Stream<Arguments> snowflakeTableUpdateHistoryCases() {
+    return Stream.of(
+        Arguments.of("", false),
+        Arguments.of(",\"includeTableUpdateHistory\":false", false),
+        Arguments.of(",\"includeTableUpdateHistory\":true", true));
+  }
+
   @Test
   void typeNameExtractionMatchesSchemaAnnotations() {
     String fieldSchema =
