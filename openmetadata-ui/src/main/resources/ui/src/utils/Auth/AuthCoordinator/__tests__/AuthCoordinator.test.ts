@@ -803,7 +803,8 @@ describe('AuthCoordinator', () => {
         idToken: 'fresh',
       }));
       coordinator.registerRenewer(renewer);
-      mockedGetOidcToken.mockResolvedValueOnce('');
+      mockedGetOidcToken.mockReset();
+      mockedGetOidcToken.mockResolvedValue('');
       const { axios } = createMockAxios();
       coordinator.install(axios, () => true);
 
@@ -1647,6 +1648,45 @@ describe('AuthCoordinator', () => {
       ).rejects.toBeInstanceOf(RefreshFailedError);
       expect(renewer).not.toHaveBeenCalled();
       expect(events).toEqual([]);
+    });
+
+    it('does not refresh for a 401 that lands after the sign-out finished', async () => {
+      const renewer = jest.fn(async () => ({
+        expiresAt: Date.now() + 300_000,
+        idToken: 'revived',
+      }));
+      coordinator.registerRenewer(renewer);
+      const { axios, triggerError } = createMockAxios();
+      coordinator.install(axios, () => true);
+      localStorage.setItem('om-signed-out-at', String(Date.now()));
+      coordinator.pause();
+      coordinator.resume();
+      mockedGetOidcToken.mockResolvedValueOnce('');
+
+      await expect(
+        triggerError({
+          response: { status: 401, data: {} },
+          config: { url: '/api/v1/tables', headers: {} },
+        })
+      ).rejects.toBeInstanceOf(RefreshFailedError);
+      expect(renewer).not.toHaveBeenCalled();
+      expect(setOidcTokenStrict).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+    });
+
+    it('refreshes after a past sign-out once a new session stored a token', async () => {
+      localStorage.setItem('om-signed-out-at', String(Date.now() - 60_000));
+      mockedGetOidcToken.mockReset();
+      mockedGetOidcToken.mockResolvedValue('signed-back-in-token');
+      coordinator.registerRenewer(async () => ({
+        expiresAt: Date.now() + 300_000,
+        idToken: 'new-session',
+      }));
+
+      await expect(coordinator.ensureFreshToken({ force: true })).resolves.toBe(
+        'new-session'
+      );
+      expect(events).toEqual(['refreshed']);
     });
 
     it('refreshes normally for the next session', async () => {

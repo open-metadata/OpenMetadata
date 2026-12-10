@@ -124,6 +124,10 @@ export const hasSignedOutSince = (since: number): boolean => {
   }
 };
 
+// Any sign-out ever recorded in this browser. `hasSignedOutSince(0)` would
+// also be true with no marker, since Number(null) is 0.
+export const hasEverSignedOut = (): boolean => hasSignedOutSince(1);
+
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
