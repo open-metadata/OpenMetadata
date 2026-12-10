@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-30 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/test_connection_default_filters.py`
+- **Guard:** `ingestion/tests/unit/utils/test_connection_default_filters.py`
 - **Related:** —
 
 ## Context

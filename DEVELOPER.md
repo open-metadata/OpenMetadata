@@ -581,7 +581,7 @@ Always import from `generated/` for API response types. Never hand-write interfa
    - `connection.py` — connection handling
    - `metadata.py` — metadata extraction
    - `__init__.py` — ServiceSpec definition
-6. **Unit tests**: `ingestion/tests/unit/topology/{type}/test_{connector}.py`
+6. **Unit tests**: `ingestion/tests/unit/ingestion/source/{type}/{connector}/test_*.py` (integration tests in the same path under `tests/integration/`)
 7. **UI integration**: Update `{type}ServiceUtils.tsx`, add MDX doc file
 8. **Run**: `yarn parse-schema` for UI form generation
 

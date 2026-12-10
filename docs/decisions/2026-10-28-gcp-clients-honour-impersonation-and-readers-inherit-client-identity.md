@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-28 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/utils/test_gcs_client_impersonation.py`, `ingestion/tests/unit/readers/test_gcs_impersonation.py`, `ingestion/tests/unit/source/storage/gcs/test_connection.py`, `ingestion/tests/unit/source/database/bigtable/test_connection.py`
+- **Guard:** `ingestion/tests/unit/utils/test_gcs_client_impersonation.py`, `ingestion/tests/unit/readers/test_gcs_impersonation.py`, `ingestion/tests/unit/ingestion/source/storage/gcs/test_connection.py`, `ingestion/tests/unit/ingestion/source/database/bigtable/test_connection.py`
 - **Related:** #35907, #36297
 
 ## Context

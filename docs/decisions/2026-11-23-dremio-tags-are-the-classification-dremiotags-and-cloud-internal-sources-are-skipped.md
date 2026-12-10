@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** Charly Clairmont, ulixius9
-- **Guard:** `test_a_view_with_its_wiki_and_tags` and `test_cloud_internal_sources_are_skipped` in `ingestion/tests/unit/source/database/dremio/test_metadata.py`
+- **Guard:** `test_a_view_with_its_wiki_and_tags` and `test_cloud_internal_sources_are_skipped` in `ingestion/tests/unit/ingestion/source/database/dremio/test_metadata.py`
 - **Related:** [PR #36163](https://github.com/open-metadata/OpenMetadata/pull/36163), ADR:2026-11-23-dremio-connector-reads-the-rest-api-not-arrow-flight
 
 ## Context

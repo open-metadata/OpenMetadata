@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-23 (initial)
 - **Deciders:** ingestion
-- **Guard:** `ingestion/tests/unit/source/metadata/alationsink/test_client.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/metadata/alationsink/test_client.py`
 - **Related:** #25420
 
 ## Context

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `ingestion/tests/unit/source/database/duckdb/` (`test_connection.py`, `test_query_log.py`, `test_types.py`), `ingestion/tests/unit/topology/database/test_duckdb.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/duckdb/` (`test_connection.py`, `test_query_log.py`, `test_types.py`), `ingestion/tests/unit/ingestion/source/database/duckdb/test_duckdb.py`
 - **Related:** #13543, #14468 (first DuckDB connector), #14934 (its revert: data type translation and connection configuration needed work)
 
 ## Context
