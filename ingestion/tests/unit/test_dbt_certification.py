@@ -9,14 +9,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 """
-dbt meta.openmetadata.certification lands on exactly one table and is not overridden by
-Certification.* entries in the model's ordinary tags (#35322)
+dbt meta.openmetadata.certification lands on exactly one table and is not overridden by tags of
+the active certification classification in the model's ordinary tags (#35322)
 """
 
 from unittest.mock import patch
 
 import pytest
 
+from metadata.generated.schema.configuration.assetCertificationSettings import AssetCertificationSettings
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
+from metadata.generated.schema.settings.settings import Settings, SettingType
 from metadata.generated.schema.type.tagLabel import LabelType, State, TagLabel, TagSource
 from metadata.ingestion.ometa.utils import model_str
 
@@ -30,35 +33,45 @@ CATALOG_MAPPING = {"RAW_DB": "WH_DB"}
 MAPPED_MODEL_FQN = "trino_svc.WH_DB.RAW.stg_orders"
 OTHER_SERVICE_MODEL_FQN = "other_svc.WH_DB.RAW.stg_orders"
 THIRD_SERVICE_MODEL_FQN = "third_svc.WH_DB.RAW.stg_orders"
+OTHER_DATABASE_MODEL_FQN = "trino_svc.OTHER_DB.RAW.stg_orders"
+UNKNOWN_TAG = "Missing"
 DBT_METADATA = "metadata.ingestion.source.database.dbt.metadata"
 
 
-def _label(tag_fqn):
-    return TagLabel(
-        tagFQN=tag_fqn,
-        labelType=LabelType.Automated,
-        state=State.Suggested,
-        source=TagSource.Classification,
-    )
+def _label(tag_fqn, source=TagSource.Classification):
+    return TagLabel(tagFQN=tag_fqn, labelType=LabelType.Automated, state=State.Suggested, source=source)
 
 
-def _known_tag(*_args, tag_name, classification_name, **_kwargs):
-    return _label(f"{classification_name}.{tag_name}")
+def _known_tag(*_args, tag_name, classification_name=None, tag_type=None, **_kwargs):
+    if tag_type is GlossaryTerm:
+        return _label(tag_name, TagSource.Glossary)
+    return None if tag_name == UNKNOWN_TAG else _label(f"{classification_name}.{tag_name}")
 
 
-def _payload(certification="Certification.Gold", meta_tags=None, model_tags=None):
+def _payload(certification="Certification.Gold", meta_tags=None, model_tags=None, glossary=None, database="RAW_DB"):
     payload = dbt_cases.TestDbtSourceIdentifiers._payload()
     model = payload["nodes"][MODEL_KEY]
-    openmetadata = {"tags": meta_tags} if meta_tags else {}
+    openmetadata = {key: value for key, value in (("tags", meta_tags), ("glossary", glossary)) if value}
     if certification:
         openmetadata["certification"] = certification
     model["meta"] = {"openmetadata": openmetadata}
     model["tags"] = model_tags
+    model["database"] = database
     return payload
 
 
-def _run(*table_fqns, payload, catalog_mapping=None):
+def _run(*table_fqns, payload, catalog_mapping=None, certification_classification=None):
     source = dbt_cases.TestDbtSourceIdentifiers._source(*table_fqns, catalog_mapping=catalog_mapping)
+    source.metadata.get_settings_by_name.return_value = (
+        Settings(
+            config_type=SettingType.assetCertificationSettings,
+            config_value=AssetCertificationSettings(
+                allowedClassification=certification_classification, validityPeriod="P30D"
+            ),
+        )
+        if certification_classification
+        else None
+    )
     with (
         patch(f"{DBT_METADATA}.get_tag_label", side_effect=_known_tag),
         patch("metadata.utils.tag_utils.get_tag_label", side_effect=_known_tag),
@@ -77,6 +90,14 @@ def _certification_patches(source):
         for call in source.metadata.patch.call_args_list
         if call.kwargs["destination"].certification is not None
     ]
+
+
+def _model_tags(links, table_fqn=MODEL_FQN):
+    return [model_str(tag.tagFQN) for tag in links[table_fqn].datamodel.tags]
+
+
+def _certification_warnings(source):
+    return [str(warning) for warning in source.status.warnings if "certification" in str(warning).lower()]
 
 
 class TestDbtCertificationTarget:
@@ -106,7 +127,27 @@ class TestDbtCertificationTarget:
         )
 
         assert _certification_patches(source) == []
-        assert any("certification" in str(warning).lower() for warning in source.status.warnings)
+        assert len(_certification_warnings(source)) == 1
+
+    def test_certification_is_patched_when_a_reference_without_database_matches_once(self):
+        source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(database=None))
+
+        assert _certification_patches(source) == [(MODEL_FQN, "Certification.Gold")]
+
+    @pytest.mark.parametrize("tables", [(MODEL_FQN, OTHER_DATABASE_MODEL_FQN), (OTHER_DATABASE_MODEL_FQN, MODEL_FQN)])
+    def test_certification_is_skipped_when_a_reference_without_database_matches_twice(self, tables):
+        source, _ = _run(PHYSICAL_FQN, *tables, payload=_payload(database=None))
+
+        assert _certification_patches(source) == []
+        assert len(_certification_warnings(source)) == 1
+
+    def test_certification_is_skipped_when_the_uniqueness_search_fails(self):
+        source = dbt_cases.TestDbtSourceIdentifiers._source(PHYSICAL_FQN, MODEL_FQN)
+        table = next(iter(source.metadata.es_search_from_fqn(fqn_search_string=MODEL_FQN)))
+        source.metadata.es_search_from_fqn.side_effect = None
+        source.metadata.es_search_from_fqn.return_value = None
+
+        assert source._is_only_table_with_its_name(table, database_name=None, schema_name="RAW") is False
 
 
 class TestDbtCertificationWinsOverOrdinaryTags:
@@ -121,30 +162,60 @@ class TestDbtCertificationWinsOverOrdinaryTags:
     def test_certification_tags_are_dropped_from_the_data_model_when_certification_is_declared(self, meta_tags):
         source, links = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(meta_tags=meta_tags, model_tags=["pii"]))
 
-        assert [model_str(tag.tagFQN) for tag in links[MODEL_FQN].datamodel.tags] == ["dbtTags.pii"]
+        assert _model_tags(links) == ["dbtTags.pii"]
         assert _certification_patches(source) == [(MODEL_FQN, "Certification.Gold")]
+
+    def test_certification_tags_are_dropped_when_the_declared_certification_is_not_applied(self):
+        source, links = _run(
+            PHYSICAL_FQN,
+            MODEL_FQN,
+            payload=_payload(certification=f"Certification.{UNKNOWN_TAG}", meta_tags=["Certification.Bronze"]),
+        )
+
+        assert _model_tags(links) == []
+        assert _certification_patches(source) == []
 
     def test_certification_tags_are_kept_when_no_certification_is_declared(self):
         source, links = _run(
             PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=None, meta_tags=["Certification.Bronze"])
         )
 
-        assert [model_str(tag.tagFQN) for tag in links[MODEL_FQN].datamodel.tags] == ["Certification.Bronze"]
+        assert _model_tags(links) == ["Certification.Bronze"]
         assert _certification_patches(source) == []
+
+    def test_a_glossary_term_named_like_the_classification_is_kept(self):
+        _, links = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(glossary=["Certification.Customer"]))
+
+        assert _model_tags(links) == ["Certification.Customer"]
+
+    def test_only_tags_of_the_configured_certification_classification_are_dropped(self):
+        source, links = _run(
+            PHYSICAL_FQN,
+            MODEL_FQN,
+            payload=_payload(certification="Tier.Tier1", meta_tags=["Certification.Bronze", "Tier.Tier2"]),
+            certification_classification="Tier",
+        )
+
+        assert _model_tags(links) == ["Certification.Bronze"]
+        assert _certification_patches(source) == [(MODEL_FQN, "Tier.Tier1")]
 
 
 class TestDbtCertificationValue:
-    @pytest.mark.parametrize("declared", ["Gold", "Certification.Gold"])
-    def test_a_name_with_or_without_the_classification_is_accepted(self, declared):
+    @pytest.mark.parametrize("declared", ["Certification.Gold", "Quality.Gold", "Tier.Tier1"])
+    def test_the_full_tag_name_is_looked_up_as_written(self, declared):
         source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=declared))
 
-        assert _certification_patches(source) == [(MODEL_FQN, "Certification.Gold")]
+        assert _certification_patches(source) == [(MODEL_FQN, declared)]
 
-    @pytest.mark.parametrize("declared", ["Tier.Gold", "Tier.Tier1", "PII.Gold"])
-    def test_a_tag_of_another_classification_is_not_applied(self, declared):
+    @pytest.mark.parametrize("declared", ["Gold", f"Certification.{UNKNOWN_TAG}"])
+    def test_a_tag_that_is_not_found_is_skipped_with_one_warning_naming_tag_and_table(self, declared):
         source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=declared))
 
         assert _certification_patches(source) == []
+        warnings = _certification_warnings(source)
+        assert len(warnings) == 1
+        assert declared in warnings[0]
+        assert MODEL_FQN in warnings[0]
 
     def test_a_removed_certification_does_not_clear_the_stored_one(self):
         source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=None))
