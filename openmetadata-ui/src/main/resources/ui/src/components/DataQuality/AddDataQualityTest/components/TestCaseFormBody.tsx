@@ -905,22 +905,21 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
     } else {
       setSelectedTableData(table);
     }
-    // Edit mode prefills selectedColumn/dimensionColumns/topDimensions via
-    // form.reset(buildEditDefaults(...)); the table field is disabled there,
-    // so this effect only fires from that prefill and must not wipe it.
+  }, [selectedTableFqn, table, tablesCache, fetchSelectedTableData]);
+
+  // Reset on a table change only, not on tablesCache: picking a table clears
+  // the combobox filter, whose debounced search refreshes the cache after the
+  // column may already be picked. Edit mode prefills selectedColumn/
+  // dimensionColumns/topDimensions via form.reset(buildEditDefaults(...)) with
+  // the table field disabled, so this only fires from that prefill and must
+  // not wipe it.
+  useEffect(() => {
     if (!isEditMode) {
       form.setValue('selectedColumn', undefined as never);
       form.setValue('dimensionColumns', undefined);
       form.setValue('topDimensions', undefined);
     }
-  }, [
-    selectedTableFqn,
-    table,
-    tablesCache,
-    fetchSelectedTableData,
-    form,
-    isEditMode,
-  ]);
+  }, [selectedTableFqn, table, form, isEditMode]);
 
   useEffect(() => {
     // Edit mode prefills dimensionColumns/topDimensions via

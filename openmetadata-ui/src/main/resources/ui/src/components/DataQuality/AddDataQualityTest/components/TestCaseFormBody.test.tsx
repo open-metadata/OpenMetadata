@@ -353,6 +353,37 @@ describe('TestCaseFormBody', () => {
     expect(await screen.findByTestId('selectedColumn')).toBeInTheDocument();
   });
 
+  it('keeps a picked column when a table search lands after it', async () => {
+    await act(async () => {
+      renderBody({}, {
+        testLevel: TestLevel.COLUMN,
+        createPipeline: true,
+      } as FormValues);
+    });
+    await act(async () => {
+      formRef?.setValue('selectedTable', TABLE_FQN);
+    });
+    await act(async () => {
+      formRef?.setValue('selectedColumn', 'email' as never);
+    });
+    const searchCalls = mockSearchQuery.mock.calls.length;
+
+    // Picking a table clears the combobox filter, which runs a debounced search
+    // that refreshes the table cache after the user may already have picked a column.
+    await act(async () => {
+      fireEvent.change(
+        document.getElementById('root/table') as HTMLInputElement,
+        { target: { value: 'cust' } }
+      );
+    });
+    await waitFor(
+      () => expect(mockSearchQuery.mock.calls.length).toBe(searchCalls + 1),
+      { timeout: 2000 }
+    );
+
+    expect(formRef?.getValues('selectedColumn')).toBe('email');
+  });
+
   it('disables column select and dimension columns select when no table is selected', async () => {
     await act(async () => {
       renderBody();
