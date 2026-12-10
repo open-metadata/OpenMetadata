@@ -1,12 +1,11 @@
 # The Curated Assets and Following widgets sort A to Z by the visible title
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-12-09 (Curated Assets and Following widgets removed)
 - **Deciders:** shrabantipaul-collate
 - **Guard:** `Widgets.constant.test.ts` (the A to Z / Z to A sort field, and every
   `CURATED_ASSETS_LIST` index mapping `displayName.keyword` with `lowercase_normalizer` in every
   language; it runs on any UI change and in the nightly UI run, not on a mapping-only PR),
-  `CuratedAssetsWidget.test.tsx` ("sorts A to Z by the visible title"),
   `BuildSearchIndexDocTest.testEntityInterface_getsCommonFields` (`displayName` falls back to
   `name`)
 - **Related:** open-metadata/openmetadata-collate#2578, #37396
@@ -37,3 +36,11 @@ on the A to Z page. The page itself is re-sorted by title in the browser. Normal
 mappings needs a reindex. Numeric ordering would need ICU collation (`icu_collation_keyword`
 with `numeric: true`), which the default search stack does not ship; adopting it would revisit
 this record.
+
+## Amendment
+v2, 2026-12-09. The Curated Assets (`CuratedAssetsWidget`) and Following (`FollowingWidget`)
+widgets were deleted: the landing page had already replaced them with `CuratedAssetsSummaryWidget`
+and `YoursAndFollowedWidget`, and nothing rendered them. Their guard
+`CuratedAssetsWidget.test.tsx` went with them. `getSortField` and its `Widgets.constant.test.ts`
+guard remain but no shipped widget calls it now; a widget that sorts curated assets by title again
+follows this record, and removing the helper retires it.
