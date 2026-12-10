@@ -13,15 +13,15 @@
 
 import {
   Auth0 as Auth0Icon,
+  CustomOidc,
   Ldap as LdapIcon,
+  Saml,
 } from '@openmetadata/ui-core-components/icons';
 import type { FC } from 'react';
 import CognitoIcon from '../assets/img/icon-aws-cognito.png';
 import AzureIcon from '../assets/img/icon-azure.png';
 import GoogleIcon from '../assets/img/icon-google.png';
 import OktaIcon from '../assets/img/icon-okta.png';
-import CustomOIDCIcon from '../assets/svg/ic-custom-oidc.svg';
-import SamlIcon from '../assets/svg/ic-saml.svg';
 
 import { ErrorSchema } from '@rjsf/utils';
 import { AxiosError } from 'axios';
@@ -115,9 +115,9 @@ export const getProviderIcon = (provider: string): ProviderIcon | null => {
     case AuthProvider.LDAP:
       return LdapIcon;
     case AuthProvider.Saml:
-      return SamlIcon;
+      return Saml;
     case AuthProvider.CustomOidc:
-      return CustomOIDCIcon;
+      return CustomOidc;
     default:
       return null;
   }
@@ -145,7 +145,7 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
   {
     key: AuthProvider.Saml,
     label: 'SAML',
-    icon: SamlIcon,
+    icon: Saml,
   },
   {
     key: AuthProvider.AwsCognito,
@@ -155,7 +155,7 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
   {
     key: AuthProvider.CustomOidc,
     label: 'Custom-OIDC',
-    icon: CustomOIDCIcon,
+    icon: CustomOidc,
   },
   {
     key: AuthProvider.LDAP,

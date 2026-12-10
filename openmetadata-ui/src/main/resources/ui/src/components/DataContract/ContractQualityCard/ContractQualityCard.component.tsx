@@ -30,7 +30,6 @@ import { getTestCaseDetailPagePath } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import Loader from '../../common/Loader/Loader';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
-import './contract-quality-card.less';
 
 const ContractQualityCard: React.FC<{
   contract: DataContract;
@@ -127,60 +126,72 @@ const ContractQualityCard: React.FC<{
       <Grid.Item className="layout-column" span={12}>
         {showTestCaseSummaryChart && (
           <>
-            <Typography className="data-quality-total-test">
+            <Typography
+              className="data-quality-total-test"
+              color="secondary"
+              size="text-sm">
               {`${t('label.total-entity', {
                 entity: t('label.test'),
               })}:`}{' '}
-              <span className="data-quality-total-test-value">
+              <span className="data-quality-total-test-value tw:font-semibold tw:text-secondary">
                 {testCaseSummary?.total || 8000}
               </span>
             </Typography>
 
-            <div className="data-quality-line-chart-container">
+            <div className="data-quality-line-chart-container tw:my-3 tw:flex tw:h-3 tw:w-full tw:gap-0.5 tw:overflow-hidden tw:rounded-xs">
               <div
-                className="data-quality-line-chart-item success"
+                className="data-quality-line-chart-item success tw:h-full tw:bg-utility-success-500"
                 style={{
                   width: `${segmentWidths.successPercent}%`,
                 }}
               />
               <div
-                className="data-quality-line-chart-item failed"
+                className="data-quality-line-chart-item failed tw:h-full tw:bg-utility-error-500"
                 style={{
                   width: `${segmentWidths.failedPercent}%`,
                 }}
               />
               <div
-                className="data-quality-line-chart-item aborted"
+                className="data-quality-line-chart-item aborted tw:h-full tw:bg-utility-warning-500"
                 style={{
                   width: `${segmentWidths.abortedPercent}%`,
                 }}
               />
             </div>
 
-            <div className="data-quality-legends-container">
-              <div className="data-quality-legends-item">
-                <div className="data-quality-legends-dot success" />
-                <Typography className="data-quality-legends-label">
+            <div className="data-quality-legends-container tw:flex tw:items-center tw:gap-8">
+              <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
+                <div className="data-quality-legends-dot success tw:size-2 tw:rounded-full tw:bg-utility-success-500" />
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.success')}:`}{' '}
-                  <span className="data-quality-legends-value">
+                  <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.success}
                   </span>
                 </Typography>
               </div>
-              <div className="data-quality-legends-item">
-                <div className="data-quality-legends-dot failed" />
-                <Typography className="data-quality-legends-label">
+              <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
+                <div className="data-quality-legends-dot failed tw:size-2 tw:rounded-full tw:bg-utility-error-500" />
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.failed')}:`}{' '}
-                  <span className="data-quality-legends-value">
+                  <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.failed}
                   </span>
                 </Typography>
               </div>
-              <div className="data-quality-legends-item">
-                <div className="data-quality-legends-dot aborted" />
-                <Typography className="data-quality-legends-label">
+              <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
+                <div className="data-quality-legends-dot aborted tw:size-2 tw:rounded-full tw:bg-utility-warning-500" />
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.aborted')}:`}{' '}
-                  <span className="data-quality-legends-value">
+                  <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.aborted}
                   </span>
                 </Typography>
@@ -192,19 +203,19 @@ const ContractQualityCard: React.FC<{
         <Box
           inline
           align="stretch"
-          className="layout-space data-quality-test-item-container"
+          className="layout-space data-quality-test-item-container tw:mt-6.5"
           direction="col"
           itemClassName="layout-space-item"
           style={{ gap: 'var(--om-space-14)' }}>
           {testCaseResult.map((item) => {
             return (
               <div
-                className="data-quality-item d-flex items-center"
+                className="data-quality-item tw:gap-3 d-flex items-center"
                 key={item.id}>
                 {getTestCaseStatusIcon(item)}
-                <div className="data-quality-item-content">
+                <div className="data-quality-item-content tw:flex tw:flex-col">
                   <Link
-                    className="data-quality-item-name-link"
+                    className="data-quality-item-name-link tw:font-medium"
                     to={getTestCaseDetailPagePath(
                       item.fullyQualifiedName ?? ''
                     )}>
@@ -222,12 +233,12 @@ const ContractQualityCard: React.FC<{
             align="center"
             className="contract-status-container tw:self-start"
             gap={3}>
-            <Typography className="contract-status-label">{`${t(
-              'label.entity-status',
-              {
-                entity: t('label.quality'),
-              }
-            )} :`}</Typography>
+            <Typography
+              className="contract-status-label tw:text-secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.entity-status', {
+              entity: t('label.quality'),
+            })} :`}</Typography>
             <StatusBadgeV2
               dataTestId="contract-status-card-item-quality-status"
               label={contractStatus}

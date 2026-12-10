@@ -103,18 +103,28 @@ const DESCRIPTION_EVENTS = new Set([
 const getChangeValueName = (value: TagLabel | EntityReference): string =>
   'tagFQN' in value ? value.tagFQN : getEntityName(value);
 
-// The server stores each side as JSON truncated at 1000 characters, so a long
-// list may not parse; undefined lets the card fall back to the summary.
-const parseChangeValues = (value?: string): string[] | undefined => {
+/**
+ * One side of an activity's change (its oldValue or newValue) as a list: none
+ * when empty or null, the parsed value or values otherwise. The server stores each side
+ * as JSON truncated at 1000 characters, so a long list may not parse; that
+ * returns undefined.
+ */
+export const parseActivityValues = <T>(value?: string): T[] | undefined => {
   if (!value) {
     return [];
   }
   try {
-    return castArray(JSON.parse(value)).map(getChangeValueName);
+    return compact(castArray(JSON.parse(value) as T | T[] | null));
   } catch {
     return undefined;
   }
 };
+
+// Undefined lets the card fall back to the summary.
+const parseChangeValues = (value?: string): string[] | undefined =>
+  parseActivityValues<TagLabel | EntityReference>(value)?.map(
+    getChangeValueName
+  );
 
 export const getActivityChange = (
   activity: ActivityEvent

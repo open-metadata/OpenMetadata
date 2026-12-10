@@ -4,7 +4,7 @@ The go-forward styling system is **UntitledUI components
 (`@openmetadata/ui-core-components`) + Tailwind** with the `tw:` prefix, styled
 from the design tokens in
 [`globals.css`](../../../../../../../openmetadata-ui-core-components/src/main/resources/ui/src/styles/globals.css)
-(`@theme`). Ant Design + Less are deprecated — see [../README.md](../README.md).
+(`@theme`). Ant Design is removed and Less is deprecated — see [../README.md](../README.md).
 
 **Never hardcode a visual value in `.tsx`/`.ts`.** `yarn tw-audit` flags it;
 `yarn tw-audit:report` tells you which token a raw hex matches.

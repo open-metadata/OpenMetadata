@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -22,6 +23,11 @@ import {
   openClassificationTagPicker,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
+
+const MIGRATED = migratedTo.split(
+  'src/test/browser/tags/MutuallyExclusiveColumnTags.browser.test.tsx',
+  'ColumnResourceIT#test_updateTableColumn_mutuallyExclusiveTags_rejectedAndKeepsTheFirst'
+);
 
 const table = new TableClass();
 
@@ -41,7 +47,10 @@ test.afterAll(async ({ browser }) => {
 
 test(
   'Should show error toast when adding mutually exclusive tags to column',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  {
+    tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, ...MIGRATED.tag],
+    annotation: MIGRATED.annotation,
+  },
   async ({ page }) => {
     await redirectToHomePage(page);
     await table.visitEntityPage(page);

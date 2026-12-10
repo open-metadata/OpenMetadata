@@ -11,13 +11,18 @@
  *  limitations under the License.
  */
 
-import { Webhook } from '@openmetadata/ui-core-components/icons';
+import {
+  AppMicrosoftTeams,
+  Gchat as GChatIcon,
+  Slack as SlackIcon,
+  Webhook,
+} from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
 import { ExtraInfo } from 'Models';
-import { ReactComponent as GChatIcon } from '../assets/svg/gchat.svg';
-import { ReactComponent as MsTeamsIcon } from '../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../assets/svg/slack.svg';
-import { SUBSCRIPTION_WEBHOOK } from '../constants/Teams.constants';
+import {
+  MS_TEAMS_ICON_CLASS,
+  SUBSCRIPTION_WEBHOOK,
+} from '../constants/Teams.constants';
 import { TeamType } from '../generated/entity/teams/team';
 import { EntityReference, User } from '../generated/entity/teams/user';
 import { t } from './i18next/LocalUtil';
@@ -49,9 +54,12 @@ export const getWebhookIcon = (item: SUBSCRIPTION_WEBHOOK): SvgComponent => {
       return Webhook;
 
     default:
-      return MsTeamsIcon;
+      return AppMicrosoftTeams;
   }
 };
+
+export const getWebhookIconClassName = (item: SUBSCRIPTION_WEBHOOK) =>
+  getWebhookIcon(item) === AppMicrosoftTeams ? MS_TEAMS_ICON_CLASS : undefined;
 export const getTeamOptionsFromType = (parentType: TeamType) => {
   switch (parentType) {
     case TeamType.Organization:

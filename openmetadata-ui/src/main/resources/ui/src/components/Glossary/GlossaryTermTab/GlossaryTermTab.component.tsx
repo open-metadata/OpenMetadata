@@ -320,7 +320,7 @@ const renderGlossaryExpandIcon = (
           aria-label={t('label.move-the-entity', {
             entity: t('label.term-lowercase'),
           })}
-          className="glossary-term-drag-handle-hidden"
+          className="glossary-term-drag-handle-hidden tw:hidden"
           slot="drag">
           <span />
         </AriaButton>
@@ -336,7 +336,7 @@ const renderGlossaryExpandIcon = (
       aria-label={t('label.move-the-entity', {
         entity: t('label.term-lowercase'),
       })}
-      className="glossary-term-drag-handle m-r-xs"
+      className="glossary-term-drag-handle m-r-xs tw:inline-flex tw:items-center tw:border-0 tw:bg-transparent tw:p-0 tw:align-baseline tw:leading-none tw:text-inherit"
       slot="drag">
       <Reorder className="drag-icon" size={16} />
     </AriaButton>
@@ -1234,7 +1234,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         title: t('label.term-plural'),
         dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
         key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.NAME,
-        className: 'glossary-name-column',
+        className: 'glossary-name-column tw:min-w-75 tw:whitespace-nowrap',
         ellipsis: true,
         width: tableColumnsWidth.name,
         render: (_, record) =>

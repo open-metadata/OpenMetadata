@@ -2459,6 +2459,11 @@ public class TableRepository extends EntityRepository<Table> {
         CustomMetric.class);
   }
 
+  /** Validates constraints that no stored row holds yet, so each must refer to an existing column. */
+  public void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+    validateTableConstraints(table, columnsBeingRemoved, Collections.emptyList());
+  }
+
   private void validateTableConstraints(
       Table table, Set<String> columnsBeingRemoved, List<TableConstraint> storedConstraints) {
     if (!nullOrEmpty(table.getTableConstraints())) {

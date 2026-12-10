@@ -24,17 +24,24 @@ import { startCase } from 'lodash';
 import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { translateWithNestedKeys } from '../../../../utils/i18next/LocalUtil';
 import { LearningIcon } from '../../../Learning/LearningIcon/LearningIcon.component';
 import ProfilePicture from '../../ProfilePicture/ProfilePicture';
 
 export type PageHeaderVariant = 'default' | 'greeting' | 'search' | 'beta';
 
+type TranslationParams = Record<string, string | number | boolean>;
+
 interface PageHeaderConfig {
   titleKey: string;
   descriptionMessageKey: string;
+  /** Values for the description's placeholders; a string value is itself a key. */
+  descriptionMessageParams?: TranslationParams;
   actions?: ReactNode;
   createPermission?: boolean;
   addButtonLabelKey?: string;
+  /** Values for the add button label's placeholders; a string value is itself a key. */
+  addButtonLabelParams?: TranslationParams;
   addButtonTestId?: string;
   onAddClick?: () => void;
   learningPageId?: string;
@@ -61,10 +68,17 @@ export const usePageHeader = (config: PageHeaderConfig) => {
   const { currentUser } = useApplicationStore();
 
   const variant = config.variant ?? 'default';
+  // Every key is translated here, once: a caller passes keys, never text.
   const displayTitle = t(config.titleKey);
-  const displayDescription = t(config.descriptionMessageKey);
+  const displayDescription = translateWithNestedKeys(
+    config.descriptionMessageKey,
+    config.descriptionMessageParams
+  );
   const displayButtonLabel = config.addButtonLabelKey
-    ? t(config.addButtonLabelKey)
+    ? translateWithNestedKeys(
+        config.addButtonLabelKey,
+        config.addButtonLabelParams
+      )
     : '';
 
   const addButton =

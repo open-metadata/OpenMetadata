@@ -54,6 +54,7 @@ import {
   AppTelemetryColored,
   AppWeeklyInsightsDigest,
   AppWeeklyInsightsDigestColored,
+  AutoTaggerApplication,
   LayoutGrid01,
   WeeklyEmails,
 } from '@openmetadata/ui-core-components/icons';
@@ -76,9 +77,12 @@ import type { AppPlugin } from '../plugins/AppPlugin';
 // that ts-jest cannot parse). Runtime behaviour is unchanged.
 import {
   applicationSchemaLoaders,
-  appLogoLoaders,
   appScreenshotUrls,
 } from './ApplicationsClassBase.assets';
+
+// The lookup keys are built from the app name in the URL. A Map lookup only
+// returns loaders the glob produced, never an inherited object property.
+const schemaLoaderByPath = new Map(Object.entries(applicationSchemaLoaders));
 
 const ApplicationConfiguration =
   withSuspenseFallback<ApplicationConfigurationProps>(
@@ -127,6 +131,7 @@ const APP_ICONS: Record<string, AppIcon> = {
 const APP_COLORED_ICONS: Record<string, AppIcon> = {
   AIChatApplication: AppCollateAiChatColored,
   AutoPilotApplication: AppAutopilotColored,
+  AutoTaggerApplication,
   CacheWarmupApplication: AppCacheWarmupColored,
   CollateSupport: AppSupportColored,
   DataContractValidationApplication: AppDataContractValidationColored,
@@ -192,8 +197,8 @@ const withSearchEntityTypes = async (
 class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
-    const loader = applicationSchemaLoaders[key];
-    if (!loader) {
+    const loader = schemaLoaderByPath.get(key);
+    if (typeof loader !== 'function') {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
       // silently returning an empty object.
@@ -223,18 +228,14 @@ class ApplicationsClassBase {
       },
     };
   }
+  /**
+   * @deprecated Use `getAppColoredIcon` / `getAppIcon`. Kept so downstream
+   * overrides that call `super.importAppLogo` still compile.
+   */
   public async importAppLogo(appName: string) {
-    const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = appLogoLoaders[key];
-    if (!loader) {
-      return { ReactComponent: LayoutGrid01 };
-    }
-    try {
-      return await loader();
-    } catch {
-      return { ReactComponent: LayoutGrid01 };
-    }
+    return { ReactComponent: this.getAppIcon(appName) };
   }
+
   /**
    * Used to pass extra elements from installed Apps.
    *
@@ -292,7 +293,7 @@ class ApplicationsClassBase {
   }
 
   /**
-   * Settings-modal (core-ui) counterparts of `importAppLogo` and
+   * App icons from core-ui, and the settings-modal counterpart of
    * `getApplicationConfigurationComponent`, overridable the same way.
    */
   public getAppIcon(appName?: string): AppIcon {

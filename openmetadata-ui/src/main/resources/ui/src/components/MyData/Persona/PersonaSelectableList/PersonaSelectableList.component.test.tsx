@@ -76,6 +76,40 @@ describe('PersonaSelectableList', () => {
     mockSearchPersonas.mockResolvedValue([PERSONAS[0]]);
   });
 
+  it('renders the popover title in the default type style without titleProps', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).not.toHaveClass('tw:text-sm');
+    expect(title).not.toHaveClass('tw:font-semibold');
+  });
+
+  it('applies titleProps size and weight to the popover title', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        titleProps={{ size: 'text-sm', weight: 'semibold' }}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).toHaveClass('tw:text-sm', 'tw:font-semibold');
+  });
+
   it('loads the initial persona page via getAllPersonas', async () => {
     render(
       <PersonaSelectableList

@@ -368,6 +368,10 @@
                   }
                 }
               },
+              "extension": {
+                "type": "object",
+                "enabled": false
+              },
               "children": {
                 "type": "object",
                 "enabled": false
@@ -422,6 +426,10 @@
                     "type": "keyword"
                   }
                 }
+              },
+              "extension": {
+                "type": "object",
+                "enabled": false
               },
               "children": {
                 "type": "object",
