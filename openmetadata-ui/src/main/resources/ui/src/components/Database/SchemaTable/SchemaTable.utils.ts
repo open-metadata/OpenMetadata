@@ -34,3 +34,7 @@ export const getColumnFilterParams = ({
   ...(isEmpty(glossaryTerms) ? {} : { glossaryTerms: glossaryTerms.join(',') }),
   ...(missingDescription ? { missingDescription } : {}),
 });
+
+/** The last page holding any of `total` rows; page 1 when there are none. */
+export const getLastPage = (total: number, pageSize: number) =>
+  Math.max(1, Math.ceil(total / pageSize));

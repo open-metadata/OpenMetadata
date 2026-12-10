@@ -129,7 +129,11 @@ import TableDescription from '../TableDescription/TableDescription.component';
 import TableTags from '../TableTags/TableTags.component';
 import { getCustomPropertyColumns } from './ColumnCustomPropertyCell.utils';
 import { TableCellRendered } from './SchemaTable.interface';
-import { getColumnFilterParams, SchemaColumnFilter } from './SchemaTable.utils';
+import {
+  getColumnFilterParams,
+  getLastPage,
+  SchemaColumnFilter,
+} from './SchemaTable.utils';
 const ModalWithMarkdownEditor = withSuspenseFallback(
   lazy(() =>
     import('../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor').then(
@@ -320,6 +324,11 @@ const SchemaTable = () => {
 
         setTableColumns(pruneEmptyChildren(response.data) || []);
         handlePagingChange(response.paging);
+        // A refetch after the matches shrank (e.g. the last ones were just
+        // described) can land past the end: show the new last page instead.
+        if (isEmpty(response.data) && page > 1) {
+          handlePageChange(getLastPage(response.paging.total, pageSize));
+        }
       } catch {
         if (!isLatest()) {
           return;
@@ -340,6 +349,7 @@ const SchemaTable = () => {
       tableFqn,
       pageSize,
       handlePagingChange,
+      handlePageChange,
       sortBy,
       sortOrder,
       columnFilterParams,
@@ -537,7 +547,8 @@ const SchemaTable = () => {
 
   // With the missing-description filter on, a saved description drops that column
   // from the server's matches. Refetch the page so later pages keep their offsets
-  // and the total stays right.
+  // and the total stays right. Accepted suggestions reach this page through the
+  // table columns sync below, so the suggestion handler does not refetch again.
   const refreshMissingDescriptionPage = useCallback(() => {
     if (activeColumnFilter.missingDescription) {
       void searchTableColumns(searchText, currentPage, sortBy, sortOrder);
@@ -549,25 +560,6 @@ const SchemaTable = () => {
     currentPage,
     sortBy,
     sortOrder,
-  ]);
-
-  // That refetch can leave a filtered page past the new last page: step back
-  // rather than show an empty page.
-  useEffect(() => {
-    const isPastLastFilteredPage =
-      hasColumnFilter &&
-      !columnsLoading &&
-      currentPage > 1 &&
-      isEmpty(tableColumns);
-    if (isPastLastFilteredPage) {
-      handlePageChange(currentPage - 1);
-    }
-  }, [
-    hasColumnFilter,
-    columnsLoading,
-    currentPage,
-    tableColumns,
-    handlePageChange,
   ]);
 
   // Propagates column edits made elsewhere (e.g. the column detail panel writes to the
@@ -638,11 +630,8 @@ const SchemaTable = () => {
     'updateDetails',
     (suggestion: Suggestion) => {
       updateDescriptionTagFromSuggestions(suggestion);
-      if (suggestion.type === SuggestionType.SuggestDescription) {
-        refreshMissingDescriptionPage();
-      }
     },
-    [updateDescriptionTagFromSuggestions, refreshMissingDescriptionPage]
+    []
   );
 
   const handleEditColumn = (column: Column): void => {

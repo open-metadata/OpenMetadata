@@ -20,6 +20,7 @@
  * search") checks after seeding 20+ entities through the API.
  */
 import { delay, http, HttpResponse } from 'msw';
+import { useState } from 'react';
 import { describe, expect, test } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
@@ -354,6 +355,50 @@ describe('Table page › Schema tab (UI integration)', () => {
       .element(page.getByTestId('page-indicator'))
       .toHaveTextContent('1');
     expect(columns.searches.at(-1)?.get('offset')).toBe('0');
+  });
+
+  test('a description saved elsewhere (table columns sync) also refetches the filtered page', async () => {
+    const columns = serveUndescribedColumns(60);
+    const tablePage: { setTable?: (table: Table) => void } = {};
+    // Stands in for the table page, whose query cache the column detail panel
+    // and accepted suggestions write to.
+    const TablePage = () => {
+      const [table, setTableState] = useState(makeTable());
+      tablePage.setTable = setTableState;
+
+      return (
+        <GenericProvider<Table>
+          data={table}
+          permissions={EDITOR_PERMISSIONS}
+          type={EntityType.TABLE}
+          onUpdate={async () => undefined}>
+          <SchemaTable />
+        </GenericProvider>
+      );
+    };
+    renderWithApp(<TablePage />, {
+      url: `/table/${TABLE_FQN}?pageSize=25`,
+      path: '/table/:fqn/*',
+    });
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+
+    await expect
+      .poll(() => columns.searches.at(-1)?.get('missingDescription'))
+      .toBe('true');
+
+    const searchesBefore = columns.searches.length;
+    columns.current()[0].description = 'Documented from the detail panel';
+    tablePage.setTable?.(makeTable({ columns: [...columns.current()] }));
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+    await expect
+      .element(page.getByText('order_col_001'))
+      .not.toBeInTheDocument();
+    expect(columns.searches.length).toBeGreaterThan(searchesBefore);
+    expect(columns.searches.at(-1)?.get('missingDescription')).toBe('true');
   });
 
   test('page size change re-requests with the new limit from page 1', async () => {
