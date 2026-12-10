@@ -223,6 +223,36 @@ def test_nested_directory_named_like_a_layer_does_not_claim_the_test(ingestion):
     assert row["owner"] == "profiler"
 
 
+def test_nested_directory_named_like_an_entrypoint_does_not_claim_the_test(ingestion):
+    write_test(
+        ingestion,
+        "unit/observability/cli/test_metric_cli.py",
+        """
+        from metadata.profiler.metrics.registry import Metrics
+
+        def test_metric():
+            assert Metrics.MEAN.name == "mean"
+        """,
+    )
+    assert rows_by_path(ingestion)["unit/observability/cli/test_metric_cli.py"]["owner"] == "profiler"
+
+
+def test_connector_directory_wins_over_a_root_source_module_and_a_workflow_import(ingestion):
+    write_test(
+        ingestion,
+        "integration/mysql/test_connection.py",
+        """
+        from metadata.ingestion.source.connections import get_connection
+        from metadata.workflow.metadata import MetadataWorkflow
+
+        def test_ingest():
+            assert MetadataWorkflow.create({"type": "mysql"}).run() == [get_connection]
+        """,
+    )
+    row = rows_by_path(ingestion)["integration/mysql/test_connection.py"]
+    assert row["owner"] == "ingestion.source.database.mysql"
+
+
 def test_layer_directory_under_the_legacy_metadata_directory_still_counts(ingestion):
     write_test(
         ingestion,
