@@ -517,20 +517,30 @@ public class S3LogStorageTest {
   }
 
   @Test
+  void publishesSmallBatchesBeforeTheUploadReturns() throws IOException {
+    AtomicReference<byte[]> stored = new AtomicReference<>(new byte[0]);
+    mockWindowObject("/partial.txt", stored);
+    mockWindowWrites(stored);
+    mockAsyncPutObject();
+
+    s3LogStorage.appendLogsAndFlush(testPipelineFQN, testRunId, "first line\n");
+    LogWindow tail =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.TAIL, null, 2);
+    assertEquals("first line\n", tail.logs());
+
+    s3LogStorage.appendLogsAndFlush(testPipelineFQN, testRunId, "next line\n");
+    LogWindow appended =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, tail.end(), 2);
+    assertEquals("next line\n", appended.logs());
+  }
+
+  @Test
   void resumesAcrossReplicasAsEachReplicaFlushesItsPendingLogs() throws Exception {
     S3LogStorage otherServer = createStorage();
     AtomicReference<byte[]> stored =
         new AtomicReference<>("flushed\n".getBytes(StandardCharsets.UTF_8));
     mockWindowObject("/partial.txt", stored);
-    when(mockS3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
-        .thenAnswer(
-            invocation -> {
-              RequestBody body = invocation.getArgument(1);
-              try (InputStream input = body.contentStreamProvider().newStream()) {
-                stored.set(input.readAllBytes());
-              }
-              return PutObjectResponse.builder().build();
-            });
+    mockWindowWrites(stored);
     mockAsyncPutObject();
     s3LogStorage.appendLogs(testPipelineFQN, testRunId, "保留中\n");
 
@@ -556,6 +566,18 @@ public class S3LogStorageTest {
         otherServer.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, next.end(), 5);
     assertEquals("from the other server\n保留中\n", last.logs());
     assertEquals(last.totalBytes(), last.end().offset());
+  }
+
+  private void mockWindowWrites(AtomicReference<byte[]> stored) {
+    when(mockS3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+        .thenAnswer(
+            invocation -> {
+              RequestBody body = invocation.getArgument(1);
+              try (InputStream input = body.contentStreamProvider().newStream()) {
+                stored.set(input.readAllBytes());
+              }
+              return PutObjectResponse.builder().build();
+            });
   }
 
   private void mockWindowObject(String keySuffix, AtomicReference<byte[]> stored) {

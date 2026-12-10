@@ -112,9 +112,19 @@ public final class IngestionLogTailer {
     return true;
   }
 
+  synchronized boolean attachFromReplay(
+      LogStreamSubscriber subscriber, String fromCursor, WindowStart window) {
+    return window.offset() >= firstAvailableOffset()
+        && window.offset() <= offset
+        && attach(subscriber, fromCursor, window);
+  }
+
+  private long firstAvailableOffset() {
+    return replay.isEmpty() ? offset : replay.getFirst().startOffset();
+  }
+
   private void replayWindow(Viewer viewer) {
-    long firstAvailable = replay.isEmpty() ? offset : replay.getFirst().startOffset();
-    if (viewer.startOffset() < firstAvailable) {
+    if (viewer.startOffset() < firstAvailableOffset()) {
       viewer.subscriber().send(truncationNotice());
     }
     replay.forEach(chunk -> deliverChunk(viewer, chunk, true));
@@ -251,6 +261,11 @@ public final class IngestionLogTailer {
     for (int read = 0; read < settings.maxReadsPerTick() && !terminated; read++) {
       final LogChunk chunk = readQuietly();
       if (chunk == null || (chunk.isEmpty() && Objects.equals(cursor, chunk.cursor()))) {
+        break;
+      }
+      if (offset >= 0 && (chunk.startOffset() < 0 || chunk.endOffset() < chunk.startOffset())) {
+        sourceError =
+            new LogSourceUnavailableException("A log window source must return byte offsets.");
         break;
       }
       cursor = chunk.cursor();

@@ -17,6 +17,8 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayDeque;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -37,17 +39,18 @@ import org.openmetadata.service.logstorage.stream.LogTailSource.LogChunk;
  */
 class IngestionLogStreamManagerTest {
 
-  private static final LogStreamSettings SETTINGS =
-      new LogStreamSettings(
-          1, 100, 10, 4096, 1_000_000L, 600, 600, 600, 600, 600, 65_536, 1_000_000, 1, 2);
-
   private IngestionLogStreamManager manager;
   private TestSse sse;
 
   @BeforeEach
   void setUp() {
-    manager = new IngestionLogStreamManager(SETTINGS);
+    manager = new IngestionLogStreamManager(settings(1));
     sse = new TestSse();
+  }
+
+  private static LogStreamSettings settings(int activeRuns) {
+    return new LogStreamSettings(
+        1, 100, 10, 4096, 1_000_000L, 600, 600, 600, 600, 600, 65_536, 1_000_000, activeRuns, 2);
   }
 
   @AfterEach
@@ -119,6 +122,43 @@ class IngestionLogStreamManagerTest {
     assertEquals(1, refused.events().size());
     assertEquals(LogStreamEventType.ERROR, refused.events().getFirst().getEventType());
     assertTrue(refused.isClosed());
+  }
+
+  @Test
+  void newestViewerReceivesLiveOutputWhileAnotherViewerResumesFarBack() {
+    manager.shutdown();
+    manager = new IngestionLogStreamManager(settings(2));
+    var history = new ArrayDeque<>(List.of(new LogChunk("old\n", "4", 0, 4)));
+    LogStreamRun oldRun =
+        new LogStreamRun("runner", history::pollFirst, () -> RunState.RUNNING, "0");
+    RecordingSseEventSink oldViewer = new RecordingSseEventSink();
+    manager.stream(
+        new LogStreamRequest("runner", oldRun, new WindowStart(0, null)), oldViewer, sse);
+
+    long latestOffset = 50_000_000;
+    var upcoming =
+        new ArrayDeque<>(List.of(new LogChunk("fresh\n", "fresh", latestOffset, latestOffset + 6)));
+    LogStreamRun liveRun =
+        new LogStreamRun("runner", upcoming::pollFirst, () -> RunState.RUNNING, "latest");
+    LogStreamEvent snapshot =
+        new LogStreamEvent()
+            .withRunId(liveRun.runId())
+            .withEventType(LogStreamEventType.LOGS)
+            .withAfter(liveRun.startCursor())
+            .withLogs("latest\n");
+    RecordingSseEventSink liveViewer = new RecordingSseEventSink();
+    manager.stream(
+        new LogStreamRequest("runner", liveRun, new WindowStart(latestOffset, snapshot)),
+        liveViewer,
+        sse);
+
+    await()
+        .atMost(2, SECONDS)
+        .until(
+            () -> liveViewer.events().stream().anyMatch(event -> "fresh".equals(event.getAfter())));
+    assertEquals("latest\n", liveViewer.events().getFirst().getLogs());
+    assertEquals("fresh\n", liveViewer.events().getLast().getLogs());
+    assertEquals(2, manager.activeRuns());
   }
 
   private LogStreamRequest requestFor(String key, LogTailSource source) {

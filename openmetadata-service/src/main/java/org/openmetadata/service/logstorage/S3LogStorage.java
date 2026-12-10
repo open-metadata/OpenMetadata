@@ -36,12 +36,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -114,6 +117,7 @@ public class S3LogStorage implements LogStorageInterface {
   private static final int DEFAULT_CLEANUP_INTERVAL_MINUTES = 60;
   private static final int DEFAULT_PARTIAL_FLUSH_INTERVAL_MINUTES = 2;
   private static final long DEFAULT_EARLY_FLUSH_WATERMARK_BYTES = 5L * 1024 * 1024;
+  private static final int IMMEDIATE_FLUSH_WAIT_SECONDS = 2;
   private static final int DEFAULT_PENDING_FLUSH_ALERT_AFTER_FAILURES = 10;
   private static final int DEFAULT_STREAM_TIMEOUT_MINUTES = 1440;
   private static final int DEFAULT_MAX_CONCURRENT_STREAMS = 100;
@@ -171,7 +175,8 @@ public class S3LogStorage implements LogStorageInterface {
   // Per-stream consecutive flush failure count for alerting. Incremented on each failed PUT and
   // reset on success. Entries are removed when the stream is finalized.
   private final Map<String, AtomicInteger> consecutiveFlushFailures = new ConcurrentHashMap<>();
-  private final Set<String> scheduledPartialFlushes = ConcurrentHashMap.newKeySet();
+  private final Map<String, CompletableFuture<Void>> scheduledPartialFlushes =
+      new ConcurrentHashMap<>();
   private Cache<String, Boolean> closedStreams;
 
   // Split so a stuck cleanup task cannot starve partial flush.
@@ -377,8 +382,34 @@ public class S3LogStorage implements LogStorageInterface {
 
   @Override
   public void appendLogs(String pipelineFQN, UUID runId, String logContent) throws IOException {
-    if (nullOrEmpty(logContent)) {
+    appendLogs(pipelineFQN, runId, logContent, false);
+  }
+
+  /**
+   * Accepts logs and queues a partial flush without waiting for the size or timer threshold.
+   * A short wait lets readers see a healthy write as soon as the upload returns. The server
+   * keeps ownership of the batch if storage is slow or the flush needs to be retried.
+   */
+  public void appendLogsAndFlush(String pipelineFQN, UUID runId, String logContent)
+      throws IOException {
+    CompletableFuture<Void> flush = appendLogs(pipelineFQN, runId, logContent, true);
+    if (flush == null) {
       return;
+    }
+    try {
+      flush.get(IMMEDIATE_FLUSH_WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (ExecutionException | TimeoutException e) {
+      LOG.debug("Log flush for {}/{} continues on the server", pipelineFQN, runId, e);
+    }
+  }
+
+  private CompletableFuture<Void> appendLogs(
+      String pipelineFQN, UUID runId, String logContent, boolean flushImmediately)
+      throws IOException {
+    if (nullOrEmpty(logContent)) {
+      return null;
     }
 
     Timer.Sample sample = null;
@@ -388,11 +419,12 @@ public class S3LogStorage implements LogStorageInterface {
     }
 
     String streamKey = pipelineFQN + "/" + runId;
+    CompletableFuture<Void> flush = null;
     Lock lock = acquireStreamLock(streamKey);
     try {
       if (isStreamClosed(streamKey)) {
         LOG.debug("Dropping late logs for already closed stream {}", streamKey);
-        return;
+        return null;
       }
 
       // Update memory cache for real-time log viewing
@@ -423,18 +455,8 @@ public class S3LogStorage implements LogStorageInterface {
         }
         bytes.addAndGet(addedBytes);
         counter.addAndGet(lineCount);
-        if (bytes.get() >= earlyFlushWatermarkBytes && scheduledPartialFlushes.add(streamKey)) {
-          final String key = streamKey;
-          partialFlushExecutor.execute(
-              safeScheduledTask(
-                  "writePartialLogsForStream",
-                  () -> {
-                    try {
-                      writePartialLogsForStream(key);
-                    } finally {
-                      scheduledPartialFlushes.remove(key);
-                    }
-                  }));
+        if (flushImmediately || bytes.get() >= earlyFlushWatermarkBytes) {
+          flush = schedulePartialFlush(streamKey, pipelineFQN, runId);
         }
       }
 
@@ -457,6 +479,35 @@ public class S3LogStorage implements LogStorageInterface {
     }
 
     markRunAsActive(pipelineFQN, runId);
+    return flush;
+  }
+
+  // Called with the stream lock held. Publish the completion before a queued worker can take it.
+  private CompletableFuture<Void> schedulePartialFlush(
+      String streamKey, String pipelineFQN, UUID runId) {
+    return scheduledPartialFlushes.computeIfAbsent(
+        streamKey,
+        key -> {
+          CompletableFuture<Void> flush = new CompletableFuture<>();
+          partialFlushExecutor.execute(() -> flushScheduledPartial(key, pipelineFQN, runId, flush));
+          return flush;
+        });
+  }
+
+  private void flushScheduledPartial(
+      String streamKey, String pipelineFQN, UUID runId, CompletableFuture<Void> flush) {
+    Lock lock = acquireStreamLock(streamKey);
+    try {
+      writePartialLogsForStreamLocked(streamKey, pipelineFQN, runId);
+    } catch (RuntimeException e) {
+      LOG.warn("Unexpected error flushing logs for {}", streamKey, e);
+      flush.completeExceptionally(e);
+    } finally {
+      // An append after this flush must be able to schedule the next one.
+      scheduledPartialFlushes.remove(streamKey, flush);
+      releaseStreamLock(streamKey, lock);
+      flush.complete(null);
+    }
   }
 
   @Override
