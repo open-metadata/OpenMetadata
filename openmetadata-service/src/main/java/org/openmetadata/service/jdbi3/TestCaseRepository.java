@@ -60,6 +60,7 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.jetbrains.annotations.NotNull;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
+import org.openmetadata.csv.CsvSearchBatch;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
@@ -100,6 +101,7 @@ import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityUpdateContext;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
 import org.openmetadata.service.rdf.RdfUpdater;
@@ -2693,131 +2695,155 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     @Override
     protected void createEntity(CSVPrinter printer, List<CSVRecord> csvRecords) throws IOException {
       // Process each test case record using getNextRecord to increment recordIndex
-      while (recordIndex < csvRecords.size()) {
-        CSVRecord csvRecord = getNextRecord(printer, csvRecords);
-        if (csvRecord == null) {
-          return; // Error has already been logged by getNextRecord
-        }
-
-        try {
-          // Parse CSV record
-          String name = csvRecord.get(0);
-          String displayName = nullOrEmpty(csvRecord.get(1)) ? null : csvRecord.get(1);
-          String description = nullOrEmpty(csvRecord.get(2)) ? null : csvRecord.get(2);
-          String testDefinitionFqn = csvRecord.get(3);
-          String entityFQN = csvRecord.get(4);
-          String testSuiteFqn = nullOrEmpty(csvRecord.get(5)) ? null : csvRecord.get(5);
-          String parameterValuesStr = nullOrEmpty(csvRecord.get(6)) ? null : csvRecord.get(6);
-          String computePassedFailedRowCountStr =
-              nullOrEmpty(csvRecord.get(7)) ? null : csvRecord.get(7);
-          String useDynamicAssertionStr = nullOrEmpty(csvRecord.get(8)) ? null : csvRecord.get(8);
-          String inspectionQuery = nullOrEmpty(csvRecord.get(9)) ? null : csvRecord.get(9);
-
-          // Rows may target any entity, not just the one the endpoint was authorized against, so
-          // the domain policy has to be enforced per row before anything is created or updated.
-          String entityLink = resolveAccessibleTargetLink(printer, csvRecord, entityFQN);
-          if (entityLink == null) {
-            continue;
+      CsvSearchBatch searchBatch =
+          Boolean.FALSE.equals(importResult.getDryRun()) ? CsvSearchBatch.open(TEST_CASE) : null;
+      int writesInBatch = 0;
+      try {
+        while (recordIndex < csvRecords.size()) {
+          CSVRecord csvRecord = getNextRecord(printer, csvRecords);
+          if (csvRecord == null) {
+            return; // Error has already been logged by getNextRecord
           }
 
-          // Get test definition
-          TestDefinition testDefinition =
-              Entity.getEntityByName(TEST_DEFINITION, testDefinitionFqn, "", Include.NON_DELETED);
+          try {
+            // Parse CSV record
+            String name = csvRecord.get(0);
+            String displayName = nullOrEmpty(csvRecord.get(1)) ? null : csvRecord.get(1);
+            String description = nullOrEmpty(csvRecord.get(2)) ? null : csvRecord.get(2);
+            String testDefinitionFqn = csvRecord.get(3);
+            String entityFQN = csvRecord.get(4);
+            String testSuiteFqn = nullOrEmpty(csvRecord.get(5)) ? null : csvRecord.get(5);
+            String parameterValuesStr = nullOrEmpty(csvRecord.get(6)) ? null : csvRecord.get(6);
+            String computePassedFailedRowCountStr =
+                nullOrEmpty(csvRecord.get(7)) ? null : csvRecord.get(7);
+            String useDynamicAssertionStr = nullOrEmpty(csvRecord.get(8)) ? null : csvRecord.get(8);
+            String inspectionQuery = nullOrEmpty(csvRecord.get(9)) ? null : csvRecord.get(9);
 
-          // Parse parameter values
-          List<TestCaseParameterValue> parameterValues = parseParameterValues(parameterValuesStr);
-
-          // Create test case
-          TestCase testCase = new TestCase();
-          testCase.withName(name);
-          testCase.withDisplayName(displayName);
-          testCase.withDescription(description);
-          testCase.withTestDefinition(testDefinition.getEntityReference());
-          testCase.withEntityLink(entityLink);
-          testCase.withParameterValues(parameterValues);
-
-          if (computePassedFailedRowCountStr != null) {
-            testCase.withComputePassedFailedRowCount(
-                Boolean.parseBoolean(computePassedFailedRowCountStr));
-          }
-          if (useDynamicAssertionStr != null) {
-            testCase.withUseDynamicAssertion(Boolean.parseBoolean(useDynamicAssertionStr));
-          }
-          if (inspectionQuery != null) {
-            testCase.withInspectionQuery(inspectionQuery);
-          }
-
-          // Parse and set tags and glossary terms
-          List<TagLabel> tagLabels =
-              getTagLabels(
-                  printer,
-                  csvRecord,
-                  List.of(
-                      Pair.of(10, TagLabel.TagSource.CLASSIFICATION),
-                      Pair.of(11, TagLabel.TagSource.GLOSSARY)));
-          testCase.withTags(tagLabels);
-
-          // Get repository instance first
-          TestCaseRepository repository =
-              (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
-
-          // Compute and set FQN manually (same logic as setFullyQualifiedName)
-          EntityLink parsedLink = EntityLink.parse(entityLink);
-          String testCaseFqn =
-              FullyQualifiedName.add(
-                  parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
-          testCase.setFullyQualifiedName(testCaseFqn);
-          testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-          TestCase stored = repository.findByNameOrNull(testCaseFqn, Include.ALL);
-          boolean isUpdate = stored != null;
-
-          // A row can name any table, so it is checked as the matching REST write, before anything
-          // is created for it (e.g. the table's test suite)
-          authorizeRowForAny(
-              () ->
-                  isUpdate
-                      ? TestCaseWriteAuthRequests.forUpdate(testCase)
-                      : TestCaseWriteAuthRequests.forCreate(testCase));
-
-          if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
-            TestSuite testSuite = resolveAccessibleTestSuite(printer, csvRecord, testSuiteFqn);
-            if (testSuite == null) {
+            // Rows may target any entity, not just the one the endpoint was authorized against, so
+            // the domain policy has to be enforced per row before anything is created or updated.
+            String entityLink = resolveAccessibleTargetLink(printer, csvRecord, entityFQN);
+            if (entityLink == null) {
               continue;
             }
-            validateRowTestSuite(testSuite, entityLink);
-          }
 
-          if (importResult.getDryRun()) {
-            repository.checkForImport(testCase, stored);
-            importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
-          } else {
-            repository.prepareInternal(testCase, stored);
-            importedTestSuiteIds.putIfAbsent(
-                testCase.getTestSuite().getFullyQualifiedName(), testCase.getTestSuite().getId());
-            if (testCase.getId() == null) {
-              testCase.setId(UUID.randomUUID());
+            // Get test definition (hits EntityCsv's bounded per-import lookup cache)
+            TestDefinition testDefinition =
+                (TestDefinition) getEntityByName(TEST_DEFINITION, testDefinitionFqn);
+            if (testDefinition == null) {
+              throw EntityNotFoundException.byMessage(
+                  CatalogExceptionMessage.entityNotFound(TEST_DEFINITION, testDefinitionFqn));
             }
-            if (testCase.getUpdatedAt() == null) {
-              testCase.setUpdatedAt(System.currentTimeMillis());
+
+            // Parse parameter values
+            List<TestCaseParameterValue> parameterValues = parseParameterValues(parameterValuesStr);
+
+            // Create test case
+            TestCase testCase = new TestCase();
+            testCase.withName(name);
+            testCase.withDisplayName(displayName);
+            testCase.withDescription(description);
+            testCase.withTestDefinition(testDefinition.getEntityReference());
+            testCase.withEntityLink(entityLink);
+            testCase.withParameterValues(parameterValues);
+
+            if (computePassedFailedRowCountStr != null) {
+              testCase.withComputePassedFailedRowCount(
+                  Boolean.parseBoolean(computePassedFailedRowCountStr));
             }
-            if (testCase.getUpdatedBy() == null) {
-              testCase.setUpdatedBy(importedBy);
+            if (useDynamicAssertionStr != null) {
+              testCase.withUseDynamicAssertion(Boolean.parseBoolean(useDynamicAssertionStr));
             }
-            RestUtil.PutResponse<TestCase> response =
-                repository.createOrUpdateForImport(null, testCase, importedBy);
-            if (targetBundleSuite != null) {
-              importedTestCaseIds.add(response.getEntity().getId());
+            if (inspectionQuery != null) {
+              testCase.withInspectionQuery(inspectionQuery);
             }
-            if (response.getStatus() == Response.Status.CREATED) {
-              importSuccess(printer, csvRecord, ENTITY_CREATED);
+
+            // Parse and set tags and glossary terms
+            List<TagLabel> tagLabels =
+                getTagLabels(
+                    printer,
+                    csvRecord,
+                    List.of(
+                        Pair.of(10, TagLabel.TagSource.CLASSIFICATION),
+                        Pair.of(11, TagLabel.TagSource.GLOSSARY)));
+            testCase.withTags(tagLabels);
+
+            // Get repository instance first
+            TestCaseRepository repository =
+                (TestCaseRepository) Entity.getEntityRepository(TEST_CASE);
+
+            // Compute and set FQN manually (same logic as setFullyQualifiedName)
+            EntityLink parsedLink = EntityLink.parse(entityLink);
+            String testCaseFqn =
+                FullyQualifiedName.add(
+                    parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
+            testCase.setFullyQualifiedName(testCaseFqn);
+            testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
+            TestCase stored = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+            boolean isUpdate = stored != null;
+
+            // A row can name any table, so it is checked as the matching REST write, before
+            // anything
+            // is created for it (e.g. the table's test suite)
+            authorizeRowForAny(
+                () ->
+                    isUpdate
+                        ? TestCaseWriteAuthRequests.forUpdate(testCase)
+                        : TestCaseWriteAuthRequests.forCreate(testCase));
+
+            if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
+              TestSuite testSuite = resolveAccessibleTestSuite(printer, csvRecord, testSuiteFqn);
+              if (testSuite == null) {
+                continue;
+              }
+              validateRowTestSuite(testSuite, entityLink);
+            }
+
+            if (importResult.getDryRun()) {
+              repository.checkForImport(testCase, stored);
+              importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
             } else {
-              importSuccess(printer, csvRecord, ENTITY_UPDATED);
+              repository.prepareInternal(testCase, stored);
+              importedTestSuiteIds.putIfAbsent(
+                  testCase.getTestSuite().getFullyQualifiedName(), testCase.getTestSuite().getId());
+              if (testCase.getId() == null) {
+                testCase.setId(UUID.randomUUID());
+              }
+              if (testCase.getUpdatedAt() == null) {
+                testCase.setUpdatedAt(System.currentTimeMillis());
+              }
+              if (testCase.getUpdatedBy() == null) {
+                testCase.setUpdatedBy(importedBy);
+              }
+              RestUtil.PutResponse<TestCase> response =
+                  searchBatch.execute(
+                      testCase,
+                      () -> repository.createOrUpdateForImport(null, testCase, importedBy),
+                      RestUtil.PutResponse::getEntity);
+              if (targetBundleSuite != null) {
+                importedTestCaseIds.add(response.getEntity().getId());
+              }
+              if (response.getStatus() == Response.Status.CREATED) {
+                importSuccess(printer, csvRecord, ENTITY_CREATED);
+              } else {
+                importSuccess(printer, csvRecord, ENTITY_UPDATED);
+              }
+              writesInBatch++;
+              if (writesInBatch >= DEFAULT_BATCH_SIZE) {
+                pendingSearchIndexUpdates.addAll(searchBatch.close());
+                flushPendingSearchIndexUpdates();
+                searchBatch = CsvSearchBatch.open(TEST_CASE);
+                writesInBatch = 0;
+              }
             }
-          }
 
-        } catch (Exception ex) {
-          importFailure(printer, ex.getMessage(), csvRecord);
-          importResult.withStatus(ApiStatus.FAILURE);
+          } catch (Exception ex) {
+            importFailure(printer, ex.getMessage(), csvRecord);
+            importResult.withStatus(ApiStatus.FAILURE);
+          }
+        }
+      } finally {
+        if (searchBatch != null) {
+          pendingSearchIndexUpdates.addAll(searchBatch.close());
         }
       }
 
