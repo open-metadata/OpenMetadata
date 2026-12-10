@@ -123,15 +123,16 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   );
 
   // Link and unlink by id, not by list index: the panel's list can be stale (e.g. another user
-  // linked an asset since it loaded). Run in turn so the last response carries both changes; no
-  // rethrow, as RelatedDataAssets would toast the error again.
+  // linked an asset since it loaded). Run in turn so the last response carries both changes, and
+  // hand up whichever call was saved even if the next one fails; no rethrow, as RelatedDataAssets
+  // would toast the error again.
   const handleRelatedEntitiesUpdate = useCallback(
     async (relatedEntities: EntityReference[] = []) => {
       const current = file.relatedEntities ?? [];
       const removed = differenceBy(current, relatedEntities, 'id');
       const added = differenceBy(relatedEntities, current, 'id');
+      let updated: ContextFile | undefined;
       try {
-        let updated: ContextFile | undefined;
         if (removed.length > 0) {
           updated = await removeContextFileRelatedEntities(file.id, removed);
         }
@@ -139,7 +140,6 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
           updated = await addContextFileRelatedEntities(file.id, added);
         }
         if (updated) {
-          onFileUpdated?.(updated);
           showSuccessToast(
             t('server.update-entity-success', {
               entity: t('label.data-asset-plural'),
@@ -148,6 +148,10 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
         }
       } catch (error) {
         showErrorToast(error as AxiosError);
+      } finally {
+        if (updated) {
+          onFileUpdated?.(updated);
+        }
       }
     },
     [file.id, file.relatedEntities, onFileUpdated, t]

@@ -948,6 +948,36 @@ describe('DocumentPreviewPanel — governance', () => {
     expect(showSuccessToast).toHaveBeenCalled();
   });
 
+  it('keeps a saved unlink on screen when the link after it fails', async () => {
+    mockPermissions(true);
+    const orders = { id: 'table-orders', type: 'table', name: 'orders' };
+    const invoices = { id: 'table-invoices', type: 'table', name: 'invoices' };
+    const unlinked = { ...governedFile, relatedEntities: [] };
+    mockNextRelatedAssets = [invoices];
+    (removeContextFileRelatedEntities as jest.Mock).mockResolvedValueOnce(
+      unlinked
+    );
+    (addContextFileRelatedEntities as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('denied')
+    );
+    const onFileUpdated = jest.fn();
+    renderWithQueryClient(
+      <DocumentPreviewPanel
+        file={{ ...governedFile, relatedEntities: [orders] }}
+        url="http://x"
+        onClose={jest.fn()}
+        onFileUpdated={onFileUpdated}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('related-data-assets'));
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+    expect(onFileUpdated).toHaveBeenCalledWith(unlinked);
+    expect(showSuccessToast).not.toHaveBeenCalled();
+  });
+
   it('keeps governance read-only and hides linked assets until the full document is read', () => {
     mockPermissions(true);
     renderWithQueryClient(
