@@ -43,6 +43,7 @@ public final class PerRequestContextCleaner {
     ActiveDomainContext.clear();
     ETagRequestFilter.clearIfMatchHeader();
     RequestEntityCache.clear();
+    EntityUtil.clearRequestDomainSubtrees();
     ServiceAttributeCache.clear();
     ReadBundleContext.clear();
     Entity.clearRepositoryThreadLocals();

@@ -36,10 +36,6 @@ jest.mock(
   })
 );
 
-jest.mock('../../../../../utils/FeedUtilsPure', () => ({
-  getFrontEndFormat: (message: string) => `front:${message}`,
-}));
-
 // The stack itself is the core component's; here, only what it is given.
 jest.mock('@openmetadata/ui-core-components', () => ({
   ...jest.requireActual('@openmetadata/ui-core-components'),
@@ -60,6 +56,13 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+import {
+  Task,
+  TaskEntityStatus,
+  TaskEntityType,
+  TaskResolutionType,
+} from '../../../../../rest/tasksAPI';
+import { getTaskDetailDescriptor } from '../taskDetail.utils';
 import TaskDetailSummary from './TaskDetailSummary';
 
 describe('TaskDetailSummary', () => {
@@ -145,7 +148,54 @@ describe('TaskDetailSummary', () => {
     );
 
     expect(screen.getByTestId('callout-markdown')).toHaveTextContent(
-      'front:**Need access** for Q3'
+      '**Need access** for Q3, [@dana](/users/dana)'
     );
+  });
+
+  it('renders the resolution note of a closed task through the rich text viewer', () => {
+    const comment =
+      '<p>Resolved with <#E::user::dana|[@dana](http://localhost:8585/users/dana)></p>';
+    const task = {
+      type: TaskEntityType.TestCaseResolution,
+      status: TaskEntityStatus.Completed,
+      resolution: { type: TaskResolutionType.Completed, comment },
+    } as Task;
+    const { rows } = getTaskDetailDescriptor(task, (key) => key);
+
+    render(<TaskDetailSummary rows={rows} />);
+
+    const preview = screen.getByTestId('callout-markdown');
+
+    expect(preview).toHaveTextContent('data-type="mention"');
+    expect(preview).toHaveTextContent('>@dana</a>');
+    expect(preview).not.toHaveTextContent('<#E::user::');
+  });
+
+  it("draws one change per field of an approval's proposed changes", () => {
+    render(
+      <TaskDetailSummary
+        proposedChanges={[
+          {
+            labelKey: 'label.field',
+            label: 'Description',
+            before: ['Old text'],
+            after: ['New text'],
+            isText: true,
+          },
+          {
+            labelKey: 'label.field',
+            label: 'Owners',
+            before: ['Data Team'],
+            after: ['Data Platform'],
+            isText: false,
+          },
+        ]}
+        rows={[]}
+      />
+    );
+
+    expect(screen.getAllByTestId('activity-change-panel')).toHaveLength(2);
+    expect(screen.getByText('Description')).toBeInTheDocument();
+    expect(screen.getByText('+ Data Platform')).toBeInTheDocument();
   });
 });

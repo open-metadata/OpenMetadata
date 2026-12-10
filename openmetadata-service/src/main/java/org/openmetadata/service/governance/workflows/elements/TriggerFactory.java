@@ -12,6 +12,7 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.EventBased
 import org.openmetadata.schema.governance.workflows.elements.triggers.NoOpTriggerDefinition;
 import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.SinkEntityTypeRule;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
@@ -20,6 +21,8 @@ import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicB
 
 @Slf4j
 public class TriggerFactory {
+  private static final String ENTITY_TRIGGER_SEPARATOR = "Trigger-";
+
   public static TriggerInterface createTrigger(WorkflowDefinition workflow) {
     String triggerWorkflowId = getTriggerWorkflowId(workflow.getFullyQualifiedName());
     Set<String> excludedEntityTypes = excludedEntityTypes(workflow);
@@ -111,5 +114,21 @@ public class TriggerFactory {
   public static String getMainWorkflowDefinitionNameFromTrigger(
       String triggerWorkflowDefinitionName) {
     return triggerWorkflowDefinitionName.replaceFirst("Trigger$", "");
+  }
+
+  /**
+   * The main workflow of a deployed trigger process, including a periodic trigger's per entity type
+   * process ({@code wfTrigger-table}); the key itself when it is not a trigger process. Only a known
+   * entity type counts as that suffix, so a workflow named like {@code OnTrigger-v2} keeps its name.
+   */
+  public static String getMainWorkflowDefinitionNameFromTriggerProcess(String processKey) {
+    int suffix = processKey.lastIndexOf(ENTITY_TRIGGER_SEPARATOR);
+    String triggerKey = processKey;
+    if (suffix >= 0
+        && Entity.getEntityList()
+            .contains(processKey.substring(suffix + ENTITY_TRIGGER_SEPARATOR.length()))) {
+      triggerKey = processKey.substring(0, suffix + "Trigger".length());
+    }
+    return getMainWorkflowDefinitionNameFromTrigger(triggerKey);
   }
 }

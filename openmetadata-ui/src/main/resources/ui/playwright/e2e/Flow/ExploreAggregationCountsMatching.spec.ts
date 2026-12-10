@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext, Locator, Page, Response } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { okJson } from '../../utils/apiResponse';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
@@ -233,12 +234,17 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('should verify left panel counts and tab search results for normal search', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'should verify left panel counts and tab search results for normal search',
+      migratedTo.split(
+        'src/test/browser/explore/ExploreTabCounts.browser.test.tsx',
+        'SearchCountConsistencyIT#exactMatchInAnotherTypeDoesNotSuppressFuzzyResults'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      await runSearchValidation(page);
-    });
+        await runSearchValidation(page);
+      }
+    );
   }
 );

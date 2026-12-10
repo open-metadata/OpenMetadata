@@ -11,73 +11,20 @@
  *  limitations under the License.
  */
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
-import { get, isEmpty } from 'lodash';
+import { get } from 'lodash';
 import { LONG_ACTION_TIMEOUT } from '../constant/common';
-import { SidebarItem } from '../constant/sidebar';
-import { ApiEndpointClass } from '../support/entity/ApiEndpointClass';
-import { ChartClass } from '../support/entity/ChartClass';
-import { ContainerClass } from '../support/entity/ContainerClass';
-import { DashboardClass } from '../support/entity/DashboardClass';
 import { DashboardDataModelClass } from '../support/entity/DashboardDataModelClass';
-import { DirectoryClass } from '../support/entity/DirectoryClass';
-import { ResponseDataType } from '../support/entity/Entity.interface';
 import { EntityClass } from '../support/entity/EntityClass';
-import { FileClass } from '../support/entity/FileClass';
 import { MetricClass } from '../support/entity/MetricClass';
-import { MlModelClass } from '../support/entity/MlModelClass';
 import { PipelineClass } from '../support/entity/PipelineClass';
-import { SearchIndexClass } from '../support/entity/SearchIndexClass';
-import { SpreadsheetClass } from '../support/entity/SpreadsheetClass';
-import { StoredProcedureClass } from '../support/entity/StoredProcedureClass';
 import { TableClass } from '../support/entity/TableClass';
-import { TopicClass } from '../support/entity/TopicClass';
-import { WorksheetClass } from '../support/entity/WorksheetClass';
 import {
   clickOutside,
-  getApiContext,
   getEntityTypeSearchIndexMapping,
   selectOptionWithRetry,
   toastNotification,
 } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
-import { parseCSV } from './entityImport';
-import { sidebarClick } from './sidebar';
-
-type LineageCSVRecord = {
-  fromEntityFQN: string;
-  fromServiceName: string;
-  fromServiceType: string;
-  toEntityFQN: string;
-  toServiceName: string;
-  toServiceType: string;
-  pipelineName: string;
-};
-
-// Asset tabs load the classic graph (getLineage); the main Lineage page loads
-// the scene. Helpers used from both wait on whichever the page asks for.
-const LINEAGE_GRAPH_RESPONSE = /\/api\/v1\/lineage\/(getLineage|scene)\?/;
-
-export const LINEAGE_CSV_HEADERS = [
-  'fromEntityFQN',
-  'fromServiceName',
-  'fromServiceType',
-  'fromOwners',
-  'fromDomain',
-  'toEntityFQN',
-  'toServiceName',
-  'toServiceType',
-  'toOwners',
-  'toDomain',
-  'fromChildEntityFQN',
-  'toChildEntityFQN',
-  'pipelineName',
-  'pipelineType',
-  'pipelineDescription',
-  'pipelineOwners',
-  'pipelineDomain',
-  'pipelineServiceName',
-  'pipelineServiceType',
-];
 
 export type LineageEdge = {
   fromEntity: {
@@ -92,14 +39,6 @@ export type LineageEdge = {
     fromColumns: string[];
     toColumn: string;
   }[];
-};
-
-export const verifyColumnLayerInactive = async (page: Page) => {
-  await page.getByTestId('lineage-layer-btn').click(); // Open Layer popover
-  await page
-    .locator('[data-testid="lineage-layer-column-btn"]:not([data-selected])')
-    .waitFor();
-  await clickOutside(page); // close Layer popover
 };
 
 export const activateColumnLayer = async (page: Page) => {
@@ -358,66 +297,6 @@ export const chooseEdgeDrawerAction = async (
   await expect(drawer).not.toBeVisible();
 };
 
-export const deleteEdge = async (
-  page: Page,
-  fromNode: EntityClass,
-  toNode: EntityClass
-) => {
-  const drawer = page.getByTestId('lineage-entity-panel');
-  const toName =
-    get(toNode, 'entityResponseData.displayName') ??
-    get(toNode, 'entityResponseData.name') ??
-    '';
-
-  // The edge drawer is modal and resizes the canvas as it opens and closes,
-  // so edge markers are still moving when the next click lands and it can hit
-  // a neighbouring edge. Only delete once the drawer shows the edge aimed at.
-  await expect(async () => {
-    if (await drawer.isVisible()) {
-      await drawer.getByTestId('drawer-close-icon').click();
-      await expect(drawer).not.toBeVisible();
-    }
-    await fitToScreen(page);
-    await clickEdgeBetweenNodes(page, fromNode, toNode, true);
-    await expect(drawer.getByTestId('edge-drawer-menu')).toBeVisible({
-      timeout: 5_000,
-    });
-    await expect(drawer).toContainText(toName, { timeout: 2_000 });
-  }).toPass({ timeout: 45_000, intervals: [1_000, 2_000, 3_000] });
-
-  await chooseEdgeDrawerAction(page, 'Delete');
-
-  await expect(
-    page.getByTestId('delete-edge-confirmation-modal')
-  ).toBeVisible();
-
-  const deleteRes = page.waitForResponse('/api/v1/lineage/**');
-  await page
-    .locator(
-      '[data-testid="delete-edge-confirmation-modal"] [data-testid="confirm-button"]'
-    )
-    .click();
-  await deleteRes;
-  await page
-    .getByTestId('delete-edge-confirmation-modal')
-    .waitFor({ state: 'detached' });
-};
-
-export const deleteEdgeBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass,
-  toNode: EntityClass
-) => {
-  const fromType = getEntityTypeSearchIndexMapping(fromNode.type);
-  const fromId = get(fromNode, 'entityResponseData.id');
-  const toType = getEntityTypeSearchIndexMapping(toNode.type);
-  const toId = get(toNode, 'entityResponseData.id');
-
-  return apiContext.delete(
-    `/api/v1/lineage/${fromType}/${fromId}/${toType}/${toId}`
-  );
-};
-
 /**
  * Pans the canvas so the target sits at the pane centre when it is off-screen or
  * something else is painted over its midpoint. The canvas never scrolls, so a
@@ -578,13 +457,16 @@ export const addLineageViaMenu = async (
       .getByRole('button')
       .click();
     await page.locator(`[role="listbox"]:visible [data-key="${toId}"]`).click();
-    await popover
-      .getByTestId('add-lineage-column-select')
-      .getByRole('button')
-      .click();
-    await page
-      .locator(`[role="listbox"]:visible [data-key="${columnFqn}"]`)
-      .click();
+    // A metric is its own column endpoint, so there is no column to pick.
+    if (columnFqn !== get(toEntity, 'entityResponseData.fullyQualifiedName')) {
+      await popover
+        .getByTestId('add-lineage-column-select')
+        .getByRole('button')
+        .click();
+      await page
+        .locator(`[role="listbox"]:visible [data-key="${columnFqn}"]`)
+        .click();
+    }
   } else {
     // Type rows carry their search index as test id, which is
     // locale-independent where the option labels are not.
@@ -641,24 +523,6 @@ export const connectEdgeBetweenNodes = async (
   // root, so bring the whole graph into view before looking for the new node.
   await fitToScreen(page);
   await expect(page.getByTestId(`lineage-node-${toNodeFqn}`)).toBeVisible();
-};
-
-export const connectEntityEdgeBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass & { entityResponseData: Pick<ResponseDataType, 'id'> },
-  toNode: EntityClass & { entityResponseData: Pick<ResponseDataType, 'id'> }
-) => {
-  return connectEdgeBetweenNodesViaAPI(
-    apiContext,
-    {
-      id: fromNode.entityResponseData.id,
-      type: getEntityTypeSearchIndexMapping(fromNode.type),
-    },
-    {
-      id: toNode.entityResponseData.id,
-      type: getEntityTypeSearchIndexMapping(toNode.type),
-    }
-  );
 };
 
 export const verifyNodePresent = async (page: Page, node: EntityClass) => {
@@ -786,91 +650,6 @@ export const verifyExpandHandleHover = async (
   }
 };
 
-export const setupEntitiesForLineage = async (
-  page: Page,
-  currentEntity:
-    | TableClass
-    | DashboardClass
-    | ChartClass
-    | StoredProcedureClass
-    | TopicClass
-    | MlModelClass
-    | ContainerClass
-    | SearchIndexClass
-    | ApiEndpointClass
-    | MetricClass
-    | DashboardDataModelClass
-    | DirectoryClass
-    | FileClass
-    | SpreadsheetClass
-    | WorksheetClass
-) => {
-  const entities = [
-    new TableClass(),
-    new DashboardClass(),
-    new ChartClass(),
-    new StoredProcedureClass(),
-    new TopicClass(),
-    new MlModelClass(),
-    new ContainerClass(),
-    new SearchIndexClass(),
-    new ApiEndpointClass(),
-    new MetricClass(),
-    new DashboardDataModelClass(),
-    new DirectoryClass(),
-    new FileClass(),
-    new SpreadsheetClass(),
-    new WorksheetClass(),
-  ] as const;
-
-  const { apiContext, afterAction } = await getApiContext(page);
-  for (const entity of entities) {
-    await entity.create(apiContext);
-  }
-  await currentEntity.create(apiContext);
-
-  const cleanup = async () => {
-    await currentEntity.delete(apiContext);
-    for (const entity of entities) {
-      await entity.delete(apiContext);
-    }
-    await afterAction();
-  };
-
-  return { currentEntity, entities, cleanup };
-};
-
-export const editPipelineEdgeDescription = async (
-  page: Page,
-  fromNode: EntityClass,
-  toNode: EntityClass,
-  _pipelineData: ResponseDataType,
-  description: string
-) => {
-  const fromNodeFqn = get(fromNode, 'entityResponseData.fullyQualifiedName');
-  const toNodeFqn = get(toNode, 'entityResponseData.fullyQualifiedName');
-
-  await page.click(
-    `[data-testid="pipeline-label-${fromNodeFqn}-${toNodeFqn}"]`
-  );
-  await page.locator('.edge-info-drawer').isVisible();
-
-  await page.click('.edge-info-drawer [data-testid="edit-description"]');
-  // The drawer opened two lines up owns the only editor in play; scoping to it
-  // beats indexing into every ProseMirror instance on the page.
-  const descriptionEditor = page.locator('.edge-info-drawer .ProseMirror');
-  await descriptionEditor.click();
-  await descriptionEditor.clear();
-  await descriptionEditor.fill(description);
-  const descRes = page.waitForResponse('/api/v1/lineage');
-  await page.getByTestId('save').click();
-  await descRes;
-
-  await expect(
-    page.getByTestId('asset-description-container').getByRole('paragraph')
-  ).toContainText(description);
-};
-
 export const verifyPipelineDataInDrawer = async (
   page: Page,
   fromNode: EntityClass,
@@ -948,34 +727,6 @@ export const applyPipelineFromModal = async (
   });
 };
 
-export const applyPipelineBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass,
-  toNode: EntityClass,
-  pipelineItem: PipelineClass
-) => {
-  return apiContext.put('/api/v1/lineage', {
-    data: {
-      edge: {
-        fromEntity: {
-          id: get(fromNode, 'entityResponseData.id'),
-          type: getEntityTypeSearchIndexMapping(fromNode.type),
-        },
-        toEntity: {
-          id: get(toNode, 'entityResponseData.id'),
-          type: getEntityTypeSearchIndexMapping(toNode.type),
-        },
-        lineageDetails: {
-          pipeline: {
-            id: get(pipelineItem, 'entityResponseData.id'),
-            type: getEntityTypeSearchIndexMapping(pipelineItem.type),
-          },
-        },
-      },
-    },
-  });
-};
-
 export const deleteNode = async (page: Page, node: EntityClass) => {
   const nodeFqn = get(node, 'entityResponseData.fullyQualifiedName');
 
@@ -1000,7 +751,7 @@ export const addColumnLineage = async (
   page: Page,
   fromColumnFqn: string,
   toColumnFqn: string,
-  toEntity: TableClass | DashboardDataModelClass,
+  toEntity: TableClass | DashboardDataModelClass | MetricClass,
   fromOwnerFqn?: string
 ) => {
   const fromColumn = await revealColumn(page, fromColumnFqn, fromOwnerFqn);
@@ -1016,55 +767,6 @@ export const addColumnLineage = async (
 
   // The canvas only draws edges whose nodes are in view.
   await fitToScreen(page);
-  await expect(
-    page.getByTestId(`column-edge-${fromColumnFqn}-${toColumnFqn}`)
-  ).toBeVisible();
-};
-
-export const isColumnMenuTarget = (
-  entity: EntityClass
-): entity is TableClass | DashboardDataModelClass =>
-  entity instanceof TableClass || entity instanceof DashboardDataModelClass;
-
-export const addColumnLineageViaAPI = async (
-  page: Page,
-  apiContext: APIRequestContext,
-  fromEntity: EntityClass,
-  toEntity: EntityClass,
-  fromColumnFqn: string,
-  toColumnFqn: string
-) => {
-  const response = await connectEdgeBetweenNodesViaAPI(
-    apiContext,
-    {
-      id: get(fromEntity, 'entityResponseData.id', ''),
-      type: getEntityTypeSearchIndexMapping(fromEntity.type) ?? '',
-    },
-    {
-      id: get(toEntity, 'entityResponseData.id', ''),
-      type: getEntityTypeSearchIndexMapping(toEntity.type) ?? '',
-    },
-    [{ fromColumns: [fromColumnFqn], toColumn: toColumnFqn }]
-  );
-  expect(response.ok()).toBeTruthy();
-
-  const lineageRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
-  await page.reload();
-  await lineageRes;
-  await waitForAllLoadersToDisappear(page);
-  await activateColumnLayer(page);
-  await revealColumn(
-    page,
-    fromColumnFqn,
-    get(fromEntity, 'entityResponseData.fullyQualifiedName')
-  );
-  await revealColumn(
-    page,
-    toColumnFqn,
-    get(toEntity, 'entityResponseData.fullyQualifiedName')
-  );
-  await fitToScreen(page);
-
   await expect(
     page.getByTestId(`column-edge-${fromColumnFqn}-${toColumnFqn}`)
   ).toBeVisible();
@@ -1142,53 +844,6 @@ export const visitLineageTab = async (page: Page) => {
   await pane.click({ position: { x: 0, y: 0 } });
 };
 
-export const getEntityColumns = (
-  entity: EntityClass,
-  entityName: string
-): Array<{ name: string; fullyQualifiedName?: string }> => {
-  if (entityName === 'table' || entityName === 'dashboardDataModel') {
-    return get(entity, 'entityResponseData.columns', []);
-  } else if (entityName === 'topic') {
-    return get(entity, 'entityResponseData.messageSchema.schemaFields', []);
-  } else if (entityName === 'dashboard') {
-    return get(entity, 'entityResponseData.charts', []);
-  } else if (entityName === 'container') {
-    return get(entity, 'entityResponseData.dataModel.columns', []);
-  } else if (entityName === 'apiEndpoint') {
-    const requestSchema = get(
-      entity,
-      'entityResponseData.requestSchema.schemaFields',
-      []
-    );
-    const responseSchema = get(
-      entity,
-      'entityResponseData.responseSchema.schemaFields',
-      []
-    );
-    const schema = responseSchema.length > 0 ? responseSchema : requestSchema;
-
-    return isEmpty(schema) ? [] : schema;
-  } else if (entityName === 'mlModel') {
-    return get(entity, 'entityResponseData.mlFeatures', []);
-  } else if (entityName === 'searchIndex') {
-    return get(entity, 'entityResponseData.fields', []);
-  } else if (entityName === 'metric') {
-    // A metric has no columns -- it is its own column-lineage endpoint.
-    return [
-      {
-        name: get(entity, 'entityResponseData.name', ''),
-        fullyQualifiedName: get(
-          entity,
-          'entityResponseData.fullyQualifiedName',
-          ''
-        ),
-      },
-    ];
-  }
-
-  return [];
-};
-
 export const openImpactAnalysisTab = async (page: Page) => {
   const impactAnalysisTab = page.getByRole('tab', {
     name: 'Impact Analysis',
@@ -1257,96 +912,6 @@ export const verifyColumnLayerActive = async (page: Page) => {
     .locator('[data-testid="lineage-layer-column-btn"][data-selected]')
     .waitFor();
   await clickOutside(page); // Close Layer popover
-};
-
-export const verifyCSVHeaders = async (headers: string[]) => {
-  LINEAGE_CSV_HEADERS.forEach((expectedHeader) => {
-    expect(headers).toContain(expectedHeader);
-  });
-};
-
-export const getLineageCSVData = async (page: Page) => {
-  await expect(page.getByTestId('export-button')).toBeEnabled();
-
-  await page.getByTestId('export-button').click();
-
-  await page
-    .locator(
-      '[data-testid="export-entity-modal"] [data-testid="submit-button"]'
-    )
-    .waitFor({
-      state: 'visible',
-    });
-
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    page.click(
-      '[data-testid="export-entity-modal"] [data-testid="submit-button"]:visible'
-    ),
-  ]);
-
-  const filePath = await download.path();
-
-  expect(filePath).not.toBeNull();
-
-  const fileContent = await download.createReadStream();
-
-  let fileData = '';
-  for await (const item of fileContent) {
-    fileData += item.toString();
-  }
-
-  const csvRows = fileData
-    .split('\n')
-    .map((row) =>
-      row.split(',').map((cell) => cell.replaceAll('"', '').trim())
-    );
-
-  const headers = csvRows[0];
-  await verifyCSVHeaders(headers);
-
-  return parseCSV(csvRows);
-};
-
-export const verifyExportLineageCSV = async (
-  page: Page,
-  currentEntity: EntityClass,
-  entities: EntityClass[],
-  pipeline: PipelineClass
-) => {
-  const parsedData = await getLineageCSVData(page);
-  const currentEntityFQN = get(
-    currentEntity,
-    'entityResponseData.fullyQualifiedName',
-    ''
-  );
-
-  const arr = [];
-  for (const entity of entities) {
-    arr.push({
-      fromEntityFQN: currentEntityFQN,
-      fromServiceName: get(
-        currentEntity,
-        'entityResponseData.service.name',
-        ''
-      ),
-      fromServiceType: get(currentEntity, 'entityResponseData.serviceType', ''),
-      toEntityFQN: get(entity, 'entityResponseData.fullyQualifiedName', ''),
-      toServiceName: get(entity, 'entityResponseData.service.name', ''),
-      toServiceType: get(entity, 'entityResponseData.serviceType', ''),
-      pipelineName: get(pipeline, 'entityResponseData.name', ''),
-    });
-  }
-
-  arr.forEach((expectedRow) => {
-    const matchingRow = parsedData.find((row) =>
-      Object.keys(expectedRow).every(
-        (key) => row[key] === expectedRow[key as keyof LineageCSVRecord]
-      )
-    );
-
-    expect(matchingRow).toBeDefined(); // Ensure a matching row exists
-  });
 };
 
 export const verifyExportLineagePNG = async (
@@ -1421,65 +986,6 @@ export const verifyExportLineagePNG = async (
   }
 };
 
-export const verifyColumnLineageInCSV = async (
-  page: Page,
-  sourceEntity: EntityClass,
-  targetEntity: EntityClass,
-  sourceColFqn: string,
-  targetColFqn: string
-) => {
-  const parsedData = await getLineageCSVData(page);
-  const expectedRow = {
-    fromEntityFQN: get(sourceEntity, 'entityResponseData.fullyQualifiedName'),
-    fromServiceName: get(sourceEntity, 'entityResponseData.service.name', ''),
-    fromServiceType: get(sourceEntity, 'entityResponseData.serviceType', ''),
-    toEntityFQN: get(targetEntity, 'entityResponseData.fullyQualifiedName', ''),
-    toServiceName: get(targetEntity, 'entityResponseData.service.name', ''),
-    toServiceType: get(targetEntity, 'entityResponseData.serviceType', ''),
-    fromChildEntityFQN: sourceColFqn,
-    toChildEntityFQN: targetColFqn,
-    pipelineName: '',
-  };
-
-  const matchingRow = parsedData.find((row) =>
-    Object.keys(expectedRow).every(
-      (key) => row[key] === expectedRow[key as keyof LineageCSVRecord]
-    )
-  );
-
-  expect(matchingRow).toBeDefined(); // Ensure a matching row exists
-};
-
-export const verifyLineageConfig = async (page: Page) => {
-  await page.getByTestId('lineage-config').click();
-
-  await page.getByTestId('field-upstream').waitFor({ state: 'visible' });
-
-  await page.getByTestId('field-upstream').fill('-1');
-  await page.getByTestId('field-downstream').fill('-1');
-  await page.getByTestId('field-nodes-per-layer').fill('3');
-
-  await page.getByText('OK').click();
-
-  await expect(
-    page.getByText('Upstream Depth size cannot be less than 0')
-  ).toBeVisible();
-  await expect(
-    page.getByText('Downstream Depth size cannot be less than 0')
-  ).toBeVisible();
-  await expect(
-    page.getByText('Nodes Per Layer size cannot be less than 5')
-  ).toBeVisible();
-
-  await page.getByTestId('field-upstream').fill('0');
-  await page.getByTestId('field-downstream').fill('0');
-  await page.getByTestId('field-nodes-per-layer').fill('5');
-
-  const saveRes = page.waitForResponse(LINEAGE_GRAPH_RESPONSE);
-  await page.getByText('OK').click();
-  await saveRes;
-};
-
 export const connectEdgeBetweenNodesViaAPI = (
   apiContext: APIRequestContext,
   fromEntity: { id: string; type: string },
@@ -1541,101 +1047,6 @@ export const updateLineageConfigFromModal = async (
 
   await page.getByText('OK').click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-};
-
-export const setLineageDepthAndVerify = async (
-  page: Page,
-  upstreamDepth: number,
-  downstreamDepth: number
-) => {
-  await page.getByTestId('lineage-config').click();
-
-  const upstreamField = page.getByTestId('field-upstream');
-  const downstreamField = page.getByTestId('field-downstream');
-
-  await upstreamField.waitFor({ state: 'visible' });
-
-  const depthChanged =
-    (await upstreamField.inputValue()) !== upstreamDepth.toString() ||
-    (await downstreamField.inputValue()) !== downstreamDepth.toString();
-
-  await upstreamField.fill(upstreamDepth.toString());
-  await downstreamField.fill(downstreamDepth.toString());
-
-  const lineageRes = depthChanged
-    ? page.waitForResponse((response) => {
-        const url = response.url();
-
-        return (
-          LINEAGE_GRAPH_RESPONSE.test(url) &&
-          url.includes(`upstreamDepth=${upstreamDepth}`) &&
-          url.includes(`downstreamDepth=${downstreamDepth}`)
-        );
-      })
-    : undefined;
-
-  await page.getByText('OK').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await lineageRes;
-};
-
-export const verifyPlatformLineageForEntity = async (
-  page: Page,
-  fromFqn: string,
-  toFqn?: string
-) => {
-  // Verify relation in platform lineage
-  const rootSceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
-  await sidebarClick(page, SidebarItem.LINEAGE);
-  expect((await rootSceneResponse).ok()).toBeTruthy();
-  await dismissLineageMapOnboarding(page);
-
-  await page
-    .getByTestId('search-entity-select')
-    .getByRole('combobox')
-    .fill(fromFqn);
-
-  const focusSceneResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/api/v1/lineage/scene') &&
-      new URL(response.url()).searchParams.get('focusFqn') === fromFqn
-  );
-  await page
-    .locator('[role="listbox"]:visible')
-    .getByTestId(`option-${fromFqn}`)
-    .click();
-  await expect(page).toHaveURL((url) =>
-    url.pathname.endsWith(`/${encodeURIComponent(fromFqn)}`)
-  );
-  expect((await focusSceneResponse).ok()).toBeTruthy();
-
-  const fromNode = page.getByTestId(`lineage-node-${fromFqn}`);
-  await expect(fromNode).toBeVisible();
-
-  // Fit rather than zoom out. Zooming is not just framing here: LineageMap's
-  // `handleMove` reads the new zoom, and when it crosses into a shallower
-  // semantic band it calls `getParentSceneRequest` and navigates to the parent
-  // scene -- so the entity this function is about to assert on gets folded into
-  // its service node ("pw-ml-model-service-… · 1 model" in the screenshot for
-  // this failure) and is genuinely absent from the DOM. `fit-screen` goes
-  // through `fitViewWithoutSemanticZoom`, which suppresses that.
-  await fitToScreen(page);
-
-  await expect(fromNode).toBeVisible();
-
-  if (toFqn) {
-    await expect(page.getByTestId(`lineage-node-${toFqn}`)).toBeVisible();
-  }
-};
-
-export const generateColumns = (count: number, prefix: string) => {
-  return Array.from({ length: count }, (_, i) => ({
-    name: `${prefix}_column_${i}`,
-    dataType: 'VARCHAR',
-    dataLength: 100,
-    dataTypeDisplay: 'varchar',
-    description: `Test column ${i}`,
-  }));
 };
 
 export const expectLineageNodeVisible = async (

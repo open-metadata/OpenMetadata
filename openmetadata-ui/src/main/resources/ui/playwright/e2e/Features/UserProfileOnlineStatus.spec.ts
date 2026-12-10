@@ -21,7 +21,6 @@ import {
   visitOwnProfilePage,
 } from '../../utils/common';
 import { sidebarClick } from '../../utils/sidebar';
-import { visitUserProfilePage } from '../../utils/user';
 
 // Create test users with passwords
 const activeUser = new UserClass();
@@ -50,105 +49,6 @@ test.describe('User Profile Online Status', () => {
       /* best effort */
     });
     await afterAction();
-  });
-
-  test('Should show online status badge on user profile for active users', async ({
-    page,
-  }) => {
-    // Since the user was created in beforeAll, they should have some activity
-    // We'll navigate to their profile and check if status is shown
-
-    await redirectToHomePage(page);
-    await visitUserProfilePage(page, activeUser.responseData.name);
-
-    // Check for online status badge
-    const onlineStatusBadge = page.locator(
-      '[data-testid="user-online-status"]'
-    );
-
-    // The user might show as online if they were recently created
-    // or might not have status if they haven't been active
-    const isVisible = await onlineStatusBadge.isVisible().catch(() => false);
-
-    if (isVisible) {
-      // If visible, verify it has proper content
-      await expect(onlineStatusBadge).toContainText(
-        /Online now|Active recently/
-      );
-
-      // The core status badge renders its label with a status dot.
-      await expect(onlineStatusBadge).toBeVisible();
-    }
-
-    // The test passes either way - we're testing that the component renders correctly
-    // when a user has activity
-  });
-
-  test('Should show "Active recently" for users active within last hour', async ({
-    page,
-  }) => {
-    // Navigate to user profile
-    await redirectToHomePage(page);
-    await visitUserProfilePage(page, activeUser.responseData.name);
-
-    // Simulate that the user was active 30 minutes ago
-    // (In real scenario, this would be set by backend based on actual activity)
-
-    // Check for online status badge
-    const onlineStatusBadge = page.getByTestId('user-online-status');
-
-    // If the user was active recently (within 60 minutes), badge should be visible
-    if (await onlineStatusBadge.isVisible()) {
-      const badgeText = await onlineStatusBadge.textContent();
-
-      expect(badgeText).toMatch(/Online now|Active recently/);
-    }
-  });
-
-  test('Should not show online status for inactive users', async ({ page }) => {
-    // Navigate to inactive user profile
-    await redirectToHomePage(page);
-    await visitUserProfilePage(page, inactiveUser.responseData.name);
-
-    // Check that online status badge is not visible
-    const onlineStatusBadge = page.getByTestId('user-online-status');
-
-    // For a user who hasn't been active, the badge should not be visible
-    // (unless they happened to login during the test)
-    const isVisible = await onlineStatusBadge.isVisible().catch(() => false);
-
-    if (!isVisible) {
-      // This is expected for inactive users
-      expect(isVisible).toBe(false);
-    }
-  });
-
-  test('Should show online status below email in user profile card', async ({
-    page,
-  }) => {
-    // Navigate to admin's profile (admin always has activity)
-    await redirectToHomePage(page);
-    await visitOwnProfilePage(page);
-
-    // Verify email element is visible
-    const emailElement = page.getByTestId('user-email-value');
-
-    await expect(emailElement).toBeVisible();
-
-    // Check if status element exists
-    const statusElement = page.getByTestId('user-online-status');
-    const statusVisible = await statusElement.isVisible().catch(() => false);
-
-    if (statusVisible) {
-      // Verify positioning - status should be below email
-      const emailBox = await emailElement.boundingBox();
-      const statusBox = await statusElement.boundingBox();
-
-      if (emailBox && statusBox) {
-        // Status badge should be below email (higher Y coordinate)
-        expect(statusBox.y).toBeGreaterThan(emailBox.y);
-      }
-    }
   });
 
   test('Should update online status in real-time when user becomes active', async ({

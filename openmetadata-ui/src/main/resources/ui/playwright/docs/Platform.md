@@ -2,7 +2,7 @@
 
 # Platform
 
-> **12 Components** | **85 Files** | **1619 Tests** | **2324 Scenarios** 🚀
+> **12 Components** | **84 Files** | **1609 Tests** | **2314 Scenarios** 🚀
 
 ## Table of Contents
 - [Other](#other)
@@ -4020,28 +4020,6 @@
 | 1 | **Team Subscriptions - Data Steward Tests** - data steward cannot edit team subscriptions | Data steward cannot edit team subscriptions |
 | | ↳ *Login as data steward and visit team page* | |
 | | ↳ *Verify edit button is not visible* | |
-
-</details>
-
-<details open>
-<summary>📄 <b>TeamAssetsRightPanel.spec.ts</b> (10 tests, 10 scenarios)</summary>
-
-> Source: [`src/main/resources/ui/playwright/e2e/Pages/TeamAssetsRightPanel.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/TeamAssetsRightPanel.spec.ts)
-
-### Team Details Assets Tab - Right Panel
-
-| # | Test Case | Description |
-|---|-----------|-------------|
-| 1 | **Team Details Assets Tab - Right Panel** - Should open right panel when clicking asset in team assets tab | Open right panel when clicking asset in team assets tab |
-| 2 | **Team Details Assets Tab - Right Panel** - Should display correct tabs for table entity in team assets context | Display correct tabs for table entity in team assets context |
-| 3 | **Team Details Assets Tab - Right Panel** - Should edit description from team assets context | Edit description from team assets context |
-| 4 | **Team Details Assets Tab - Right Panel** - Should display entity name link in panel header in team assets context | Display entity name link in panel header in team assets context |
-| 5 | **Team Details Assets Tab - Right Panel** - Should display overview tab content in team assets context | Display overview tab content in team assets context |
-| 6 | **Team Details Assets Tab - Right Panel** - Should edit tags from team assets context | Edit tags from team assets context |
-| 7 | **Team Details Assets Tab - Right Panel** - Should assign tier from team assets context | Assign tier from team assets context |
-| 8 | **Team Details Assets Tab - Right Panel** - Should edit domain from team assets context | Edit domain from team assets context |
-| 9 | **Team Details Assets Tab - Right Panel** - Should edit glossary terms from team assets context | Edit glossary terms from team assets context |
-| 10 | **Team Details Assets Tab - Right Panel** - Should edit owners from team assets context | Edit owners from team assets context |
 
 </details>
 

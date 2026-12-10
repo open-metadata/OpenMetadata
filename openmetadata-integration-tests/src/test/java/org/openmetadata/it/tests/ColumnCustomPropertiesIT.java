@@ -24,14 +24,17 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.BulkApi;
+import org.openmetadata.it.util.CustomPropertyValueContract;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.UriTestUtils;
 import org.openmetadata.schema.api.data.CreateDashboardDataModel;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.UpdateColumn;
@@ -1132,6 +1135,60 @@ public class ColumnCustomPropertiesIT {
     }
   }
 
+  /**
+   * All 16 property types through the columns API: define on {@code tableColumn}, set, replace and
+   * clear the value with {@code PUT /v1/columns/name/{fqn}}, then delete the definition.
+   */
+  @Test
+  void test_tableColumn_allPropertyTypes_crudViaColumnsApi(final TestNamespace ns) {
+    final Table table = createTestTable(ns);
+    final String columnPath =
+        "/v1/columns/name/"
+            + UriTestUtils.encodeURIComponent(table.getColumns().getFirst().getFullyQualifiedName())
+            + "?entityType=table";
+    final SharedEntities shared = SharedEntities.get();
+    CustomPropertyValueContract.exercise(
+        SdkClients.adminClient(),
+        TABLE_COLUMN,
+        "cp" + ns.uniqueShortId(),
+        CustomPropertyValueContract.variants(shared.USER1_REF, shared.USER2_REF),
+        new ColumnExtensionTarget(columnPath));
+  }
+
+  /** Reads a column's extension and writes it whole with the columns API, as the UI does. */
+  private record ColumnExtensionTarget(String columnPath)
+      implements CustomPropertyValueContract.ValueTarget {
+    @Override
+    public JsonNode extension() {
+      final String json =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, columnPath + "&fields=extension", null);
+      return JsonUtils.readTree(json).path("extension");
+    }
+
+    @Override
+    public void setValue(final String propertyName, final Object value) {
+      write(
+          CustomPropertyValueContract.withChange(
+              extension(), extension -> extension.put(propertyName, value)));
+    }
+
+    @Override
+    public void removeValue(final String propertyName) {
+      write(
+          CustomPropertyValueContract.withChange(
+              extension(), extension -> extension.remove(propertyName)));
+    }
+
+    private void write(final Map<String, Object> extension) {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PUT, columnPath, new UpdateColumn().withExtension(extension));
+    }
+  }
+
   @Test
   void test_tableColumn_clearCustomProperties(TestNamespace ns) throws Exception {
     String propName = ns.prefix("clearProp");
@@ -1607,6 +1664,54 @@ public class ColumnCustomPropertiesIT {
       assertTrue(referenceRowsTo(team.getId()).isEmpty());
     } finally {
       removeColumnTypeProperty(client, TABLE_COLUMN, propName);
+    }
+  }
+
+  /**
+   * Checks the stored rows straight after the removal: re-adding the column in the same session is
+   * consolidated against the version that still had it, which would hide a leftover row.
+   */
+  @Test
+  void test_tableColumn_removedStructColumnDropsNestedValues(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = addTeamReferenceProperty(client, TABLE_COLUMN, ns, ENTITY_REFERENCE_LIST_TYPE);
+    String textProp = ns.prefix("label");
+    addCustomPropertyToColumnType(client, TABLE_COLUMN, textProp, STRING_TYPE, null);
+    try {
+      Team team = createTeam(client, ns.prefix("held"));
+      Column leaf =
+          new Column()
+              .withName("leaf")
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(32)
+              .withExtension(Map.of(refProp, List.of(teamRef(team)), textProp, "pii"));
+      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+      Table table =
+          Tables.create()
+              .name(ns.prefix("droppedStructTable"))
+              .inSchema(schema.getFullyQualifiedName())
+              .withColumns(
+                  List.of(
+                      new Column().withName("id").withDataType(ColumnDataType.INT),
+                      structColumn("outer", leaf)))
+              .execute();
+      String leafKey = FullyQualifiedName.buildHash(table.getFullyQualifiedName() + ".outer.leaf");
+      assertNotNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertEquals(1, referenceRowsTo(team.getId()).size());
+
+      Table current = tableWith(client, table, "columns");
+      current.setColumns(
+          current.getColumns().stream().filter(c -> !"outer".equals(c.getName())).toList());
+      client.tables().update(table.getId().toString(), current);
+
+      assertNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertTrue(referenceRowsTo(team.getId()).isEmpty());
+    } finally {
+      removeColumnTypeProperty(client, TABLE_COLUMN, refProp);
+      removeColumnTypeProperty(client, TABLE_COLUMN, textProp);
     }
   }
 

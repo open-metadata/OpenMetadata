@@ -33,19 +33,29 @@ import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.UUID;
+import org.flowable.common.engine.api.FlowableException;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.DataAccessRequestPayload;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
@@ -55,6 +65,14 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
+import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
+import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
@@ -145,7 +163,7 @@ class CreateTaskTest {
 
     List<EntityReference> resolved =
         CreateTask.resolveExistingTaskAssignees(
-            existingTask, List.of(workflowAssignee), List.of(workflowAssignee));
+            existingTask, List.of(workflowAssignee), List.of(workflowAssignee), "review");
 
     assertNull(resolved);
   }
@@ -173,7 +191,7 @@ class CreateTaskTest {
 
     List<EntityReference> resolved =
         CreateTask.resolveExistingTaskAssignees(
-            existingTask, List.of(workflowAssignee), List.of(workflowAssignee));
+            existingTask, List.of(workflowAssignee), List.of(workflowAssignee), "review");
 
     assertNull(resolved);
   }
@@ -191,9 +209,38 @@ class CreateTaskTest {
         new Task().withId(UUID.randomUUID()).withWorkflowStageId("review").withAssignees(null);
 
     List<EntityReference> resolved =
-        CreateTask.resolveExistingTaskAssignees(existingTask, List.of(workflowAssignee), null);
+        CreateTask.resolveExistingTaskAssignees(
+            existingTask, List.of(workflowAssignee), null, "review");
 
     assertEquals(List.of(workflowAssignee), resolved);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"assigned,new", "assigned,ack", "ack,new"})
+  void returningIncidentClearsAssigneesInTheStageUpdate(String currentStage, String targetStage) {
+    Task existingTask =
+        new Task()
+            .withType(TaskEntityType.TestCaseResolution)
+            .withWorkflowStageId(currentStage)
+            .withAssignees(users(1));
+
+    assertEquals(
+        List.of(),
+        CreateTask.resolveExistingTaskAssignees(existingTask, List.of(), List.of(), targetStage));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"new,ack", "new,assigned", "ack,resolved", "assigned,resolved", "new,new"})
+  void staleEmptyAssigneesDoNotClearLaterAssignments(String currentStage, String targetStage) {
+    List<EntityReference> assignees = users(1);
+    Task existingTask =
+        new Task()
+            .withType(TaskEntityType.TestCaseResolution)
+            .withWorkflowStageId(currentStage)
+            .withAssignees(assignees);
+    assertEquals(
+        assignees,
+        CreateTask.resolveExistingTaskAssignees(existingTask, List.of(), List.of(), targetStage));
   }
 
   @Test
@@ -1205,6 +1252,230 @@ class CreateTaskTest {
     assertFalse(
         CreateTask.isSupersedablePriorApprovalTask(
             prior, workflowDefinitionId, UUID.randomUUID(), null));
+  }
+
+  // The new task continues the oldest open approval's cycle, whatever order the store lists them
+  // in.
+  @Test
+  void testPriorOpenApprovalsAreListedOldestFirst() {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    Task newer = openApproval(workflowDefinitionId, 2_000L);
+    Task older = openApproval(workflowDefinitionId, 1_000L);
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(newer, older));
+
+    List<Task> priors =
+        CreateTask.findPriorOpenApprovals(
+            taskRepository,
+            new Glossary().withFullyQualifiedName("glossary"),
+            workflowDefinitionId,
+            UUID.randomUUID(),
+            null);
+
+    assertEquals(List.of(older.getId(), newer.getId()), priors.stream().map(Task::getId).toList());
+  }
+
+  @Test
+  void testAnApprovalWithNoCarriedPreviewMarksAFailedReadIncomplete() {
+    Map<String, Object> payload = Map.of("feedback", "keep me");
+
+    Object result =
+        CreateTask.approvalPayload(
+            TaskEntityType.GlossaryApproval,
+            new GlossaryTerm().withName("term").withFullyQualifiedName("glossary.term"),
+            payload,
+            null,
+            () ->
+                new CreateTask.PreviewChanges(
+                    null,
+                    () -> {
+                      throw EntityNotFoundException.byMessage("glossaryTerm was deleted");
+                    }));
+
+    assertEquals(
+        Map.of("feedback", "keep me", ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY, true),
+        result);
+  }
+
+  @Test
+  void testUnreadablePriorApprovalRangeKeepsTheCarriedPreviewIncomplete() {
+    UUID termId = UUID.randomUUID();
+    GlossaryTerm term =
+        new GlossaryTerm().withId(termId).withFullyQualifiedName("glossary.term").withVersion(0.3);
+    Task prior = openApproval(UUID.randomUUID(), 1_000L);
+    Map<String, Object> payload =
+        Map.of(
+            ChangePreviewUtils.PROPOSED_CHANGES_KEY,
+            Map.of("description", new ChangePreviewUtils.FieldDiff(List.of("Proposed"), List.of())),
+            ChangePreviewUtils.PROPOSED_CHANGES_BASE_VERSION_KEY,
+            0.1);
+    Map<String, Object> expected = new HashMap<>(payload);
+    expected.put(ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY, true);
+
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(invocation -> store.get(invocation.getArgument(0)));
+    Mockito.doAnswer(invocation -> store.put(invocation.getArgument(0), invocation.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    WorkflowVariableHandler variables = new WorkflowVariableHandler(execution);
+    ApprovalCycle.recordReviewedRange(variables, new ReviewedRange(termId, 0.1, 0.2, 100L));
+
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
+    Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
+    WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
+    when(workflowHandler.priorApprovalStart(prior.getId(), term))
+        .thenThrow(new FlowableException("Prior task completed before its range could be read"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+      workflows.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+
+      Object result =
+          CreateTask.approvalPayload(
+              TaskEntityType.GlossaryApproval,
+              term,
+              payload,
+              null,
+              () ->
+                  new CreateTask.PreviewChanges(
+                      null,
+                      () ->
+                          CreateTask.cyclePreview(
+                              variables,
+                              "GlossaryTermApprovalWorkflow",
+                              term,
+                              List.of(prior),
+                              false)));
+
+      assertEquals(expected, result);
+    }
+
+    assertTrue(ApprovalCycle.reviewedRange(variables, "review", termId).isEmpty());
+    assertNull(store.get("review_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+    assertNull(store.get("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+  }
+
+  @Test
+  void testFailedHistoryReadClearsReviewedRangeInsteadOfLeavingPlaceholder() {
+    UUID termId = UUID.randomUUID();
+    GlossaryTerm term =
+        new GlossaryTerm().withId(termId).withName("term").withFullyQualifiedName("glossary.term");
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(inv -> store.get(inv.getArgument(0)));
+    Mockito.doAnswer(inv -> store.put(inv.getArgument(0), inv.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    WorkflowVariableHandler variables = new WorkflowVariableHandler(execution);
+    ApprovalCycle.recordReviewedRange(variables, new ReviewedRange(termId, 0.1, 0.2, 100L));
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    when(repository.find(termId, Include.ALL, false))
+        .thenThrow(EntityNotFoundException.byMessage("glossaryTerm was deleted"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+
+      assertThrows(
+          EntityNotFoundException.class,
+          () ->
+              CreateTask.cyclePreview(
+                  variables, "GlossaryTermApprovalWorkflow", term, List.of(), true));
+    }
+
+    assertTrue(ApprovalCycle.reviewedRange(variables, "review", termId).isEmpty());
+    assertNull(store.get("review_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+    assertNull(store.get("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+  }
+
+  // A prior task opened on a server that recorded neither its reviewed range nor its triggering
+  // edit (1.13) may hold an edit this cycle cannot see, so the preview is marked incomplete.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testPriorWithAnUnknownStartMarksThePreviewIncomplete(boolean priorStartKnown) {
+    UUID termId = UUID.randomUUID();
+    ChangeDescription edit =
+        new ChangeDescription()
+            .withPreviousVersion(0.2)
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName("description")
+                        .withOldValue("D0")
+                        .withNewValue("D1")));
+    GlossaryTerm term =
+        new GlossaryTerm()
+            .withId(termId)
+            .withName("term")
+            .withFullyQualifiedName("glossary.term")
+            .withVersion(0.3)
+            .withUpdatedBy("alice")
+            .withChangeDescription(edit);
+    GlossaryTerm before =
+        new GlossaryTerm()
+            .withId(termId)
+            .withName("term")
+            .withFullyQualifiedName("glossary.term")
+            .withVersion(0.2)
+            .withUpdatedBy("alice");
+    Task prior = openApproval(UUID.randomUUID(), 1_000L);
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(invocation -> store.get(invocation.getArgument(0)));
+    Mockito.doAnswer(invocation -> store.put(invocation.getArgument(0), invocation.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
+    Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
+    Mockito.doReturn(before).when(repository).getVersion(termId, "0.2");
+    WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
+    when(workflowHandler.priorApprovalStart(prior.getId(), term))
+        .thenReturn(
+            priorStartKnown
+                ? new ApprovalCycle.PriorStart(OptionalDouble.of(0.2), true)
+                : ApprovalCycle.PriorStart.UNKNOWN);
+
+    CyclePreview preview;
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class);
+        MockedStatic<WorkflowEventConsumer> events = mockStatic(WorkflowEventConsumer.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+      workflows.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+
+      preview =
+          CreateTask.cyclePreview(
+              new WorkflowVariableHandler(execution),
+              "GlossaryTermApprovalWorkflow",
+              term,
+              List.of(prior),
+              false);
+    }
+
+    assertEquals(0.2, preview.baseVersion());
+    assertEquals(List.of(edit), preview.changes());
+    assertEquals(priorStartKnown, preview.complete());
+  }
+
+  private static Task openApproval(UUID workflowDefinitionId, long createdAt) {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withWorkflowDefinitionId(workflowDefinitionId)
+        .withWorkflowInstanceId(UUID.randomUUID())
+        .withCreatedAt(createdAt);
   }
 
   // ---- mergeManualGrantReason ----

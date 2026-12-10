@@ -17,11 +17,7 @@ import {
   Popover,
   PopoverTrigger,
 } from '@openmetadata/ui-core-components';
-import {
-  FaceSmile,
-  Reactions as AddReactionIcon,
-} from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
+import { FaceSmile } from '@openmetadata/ui-core-components/icons';
 import { groupBy } from 'lodash';
 import { FC, MouseEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,10 +25,7 @@ import {
   REACTION_LIST,
   REACTION_TYPE_LIST,
 } from '../../../constants/reactions.constant';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../enums/reactions.enum';
 import {
   Reaction as ReactionProp,
   ReactionType,
@@ -40,8 +33,6 @@ import {
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import Emoji from './Emoji';
 import Reaction from './Reaction';
-
-const isPill = (variant: ReactionsVariant) => variant === ReactionsVariant.Pill;
 
 interface ReactionsProps {
   reactions: ReactionProp[];
@@ -51,7 +42,6 @@ interface ReactionsProps {
    * read as picked, and be taken back, in the tray.
    */
   pickedReactions?: ReactionProp[];
-  variant?: ReactionsVariant;
   onReactionSelect: (
     reaction: ReactionType,
     operation: ReactionOperation
@@ -61,7 +51,6 @@ interface ReactionsProps {
 const Reactions: FC<ReactionsProps> = ({
   reactions,
   pickedReactions = reactions,
-  variant = ReactionsVariant.Default,
   onReactionSelect,
 }) => {
   const { t } = useTranslation();
@@ -98,12 +87,11 @@ const Reactions: FC<ReactionsProps> = ({
     );
   });
 
-  // The Inbox's pills drop the tray once every reaction is picked: there is
-  // nothing left to add, and each pill takes its own back. The classic feed
-  // keeps it, as the way it takes a reaction back.
-  const canAddReaction =
-    !isPill(variant) ||
-    REACTION_LIST.some(({ reaction }) => !isReacted(reaction));
+  // The tray goes once every reaction is picked: there is nothing left to add,
+  // and each pill takes its own back.
+  const canAddReaction = REACTION_LIST.some(
+    ({ reaction }) => !isReacted(reaction)
+  );
 
   // prepare dictionary for each emojis and corresponding users list
   const modifiedReactionObject = groupBy(reactions, 'reactionType');
@@ -118,7 +106,6 @@ const Reactions: FC<ReactionsProps> = ({
           key={reaction}
           reaction={reaction}
           reactionList={reactionListValue}
-          variant={variant}
           onReactionSelect={onReactionSelect}
         />
       )
@@ -131,23 +118,17 @@ const Reactions: FC<ReactionsProps> = ({
 
   return (
     <div
-      className={classNames(
-        'tw:inline-flex tw:items-center',
-        // Many reactions wrap onto a second row rather than past the card.
-        isPill(variant) ? 'tw:flex-wrap tw:gap-1.5' : 'tw:gap-2'
-      )}
+      // Many reactions wrap onto a second row rather than past the card.
+      className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1.5"
       data-testid="feed-reaction-container">
       {emojis}
       {canAddReaction && (
         <PopoverTrigger isOpen={visible} onOpenChange={setVisible}>
           <ButtonUtility
             // The pill matches the reaction chips beside it.
-            className={classNames({
-              'tw:h-6.5 tw:w-7 tw:rounded-full! tw:p-1! tw:*:data-icon:size-4 tw:*:data-icon:text-fg-secondary tw:hover:*:data-icon:text-fg-secondary_hover':
-                isPill(variant),
-            })}
+            className="tw:h-6.5 tw:w-7 tw:rounded-full! tw:p-1! tw:*:data-icon:size-4 tw:*:data-icon:text-fg-secondary tw:hover:*:data-icon:text-fg-secondary_hover"
             data-testid="add-reactions"
-            icon={isPill(variant) ? FaceSmile : AddReactionIcon}
+            icon={FaceSmile}
             size="sm"
             tooltip={addReactionLabel}
             onClick={(e: MouseEvent) => e.stopPropagation()}

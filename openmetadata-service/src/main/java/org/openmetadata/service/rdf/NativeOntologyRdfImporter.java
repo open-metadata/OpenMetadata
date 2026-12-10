@@ -85,6 +85,21 @@ public final class NativeOntologyRdfImporter {
   private static final String FORMAT_REQUIRED =
       "Specify format as one of turtle, rdfxml, ntriples, jsonld, or csv";
 
+  private final String namePrefix;
+
+  public NativeOntologyRdfImporter() {
+    this("");
+  }
+
+  /**
+   * Names each concept and property it adds {@code namePrefix} followed by the local name of its
+   * IRI, so a library definition does not take a plain name a person's own definition would use.
+   * The IRI and the label stay the publisher's. A definition already stored keeps its name.
+   */
+  public NativeOntologyRdfImporter(final String namePrefix) {
+    this.namePrefix = namePrefix == null ? "" : namePrefix;
+  }
+
   /**
    * One parsed source: the format the server parsed it with and the definitions it states.
    *
@@ -147,8 +162,11 @@ public final class NativeOntologyRdfImporter {
     requireApplicable(source.document(), stored, source.propertyRows());
     final RdfSkipLedger dropped = RdfSkipLedger.continuing(source.document().skipped());
     final Outcomes outcomes =
-        reject(classify(source.document(), stored, maxChanged), stored, dropped);
-    final Plan plan = new Plan(stored, working, SourceFamily.of(source.format()));
+        reject(
+            classify(source.document(), stored, maxChanged, SourceFamily.of(source.format())),
+            stored,
+            dropped);
+    final Plan plan = new Plan(stored, working, SourceFamily.of(source.format()), namePrefix);
     final CreateOntologyChangeSet changeSet = plan.of(outcomes);
     return new NativeOntologyImportPreview()
         .withSummary(
@@ -172,8 +190,12 @@ public final class NativeOntologyRdfImporter {
     requireApplicable(source.document(), Stored.EMPTY, source.propertyRows());
     final RdfSkipLedger dropped = RdfSkipLedger.continuing(source.document().skipped());
     final Outcomes outcomes =
-        reject(classify(source.document(), Stored.EMPTY, maxChanged), Stored.EMPTY, dropped);
-    final Plan plan = new Plan(Stored.EMPTY, PREVIEW_TARGET, SourceFamily.of(source.format()));
+        reject(
+            classify(source.document(), Stored.EMPTY, maxChanged, SourceFamily.of(source.format())),
+            Stored.EMPTY,
+            dropped);
+    final Plan plan =
+        new Plan(Stored.EMPTY, PREVIEW_TARGET, SourceFamily.of(source.format()), namePrefix);
     plan.of(outcomes);
     final List<NativeOntologyImportItem> items = plan.itemsWithClashes();
     items.forEach(item -> item.setOperationId(null));
@@ -239,7 +261,10 @@ public final class NativeOntologyRdfImporter {
     final Stored stored = Stored.index(working);
     requireApplicable(document, stored, Map.of());
     return plan(
-        reject(classify(document, stored, Integer.MAX_VALUE), stored, new RdfSkipLedger()),
+        reject(
+            classify(document, stored, Integer.MAX_VALUE, SourceFamily.RDF),
+            stored,
+            new RdfSkipLedger()),
         stored,
         working,
         SourceFamily.RDF);
@@ -381,11 +406,14 @@ public final class NativeOntologyRdfImporter {
   }
 
   private static Outcomes classify(final NativeOntologyDocument document, final Stored stored) {
-    return classify(document, stored, MAX_CHANGED_DEFINITIONS);
+    return classify(document, stored, MAX_CHANGED_DEFINITIONS, SourceFamily.RDF);
   }
 
   private static Outcomes classify(
-      final NativeOntologyDocument document, final Stored stored, final int maxChanged) {
+      final NativeOntologyDocument document,
+      final Stored stored,
+      final int maxChanged,
+      final SourceFamily family) {
     final Outcomes outcomes =
         new Outcomes(
             firstOccurrences(
@@ -398,7 +426,7 @@ public final class NativeOntologyRdfImporter {
                 property -> property.getIri().toString(),
                 property ->
                     classifyProperty(
-                        property, stored.properties().get(property.getIri().toString()))),
+                        property, stored.properties().get(property.getIri().toString()), family)),
             classifyAxioms(document.axioms(), stored.axioms()));
     if (outcomes.changed() > maxChanged) {
       throw new BadRequestException("A native import accepts at most 1000 changed definitions");
@@ -437,8 +465,20 @@ public final class NativeOntologyRdfImporter {
         : new Updated<>(current, proposed);
   }
 
+  /**
+   * A CSV has no column for the flag, so a row keeps the stored one, but only while the row leaves
+   * the property a data property: no other kind can hold it.
+   */
+  private static Boolean displayNameFlag(
+      final OntologyProperty parsed, final OntologyProperty current, final SourceFamily family) {
+    if (family != SourceFamily.CSV) {
+      return parsed.getIsDisplayName();
+    }
+    return parsed.getKind() == OntologyPropertyKind.DATA ? current.getIsDisplayName() : null;
+  }
+
   private static Outcome<OntologyProperty> classifyProperty(
-      final OntologyProperty parsed, final OntologyProperty current) {
+      final OntologyProperty parsed, final OntologyProperty current, final SourceFamily family) {
     if (current == null) {
       return new Added<>(parsed, parsed.getIri().toString());
     }
@@ -450,6 +490,7 @@ public final class NativeOntologyRdfImporter {
             .withEnumValues(parsed.getEnumValues())
             .withUnit(parsed.getUnit())
             .withIsIdentifier(parsed.getIsIdentifier())
+            .withIsDisplayName(displayNameFlag(parsed, current, family))
             .withInverse(parsed.getInverse())
             .withCharacteristics(parsed.getCharacteristics())
             .withPropertyChain(parsed.getPropertyChain())
@@ -463,18 +504,23 @@ public final class NativeOntologyRdfImporter {
         : new Updated<>(current, proposed);
   }
 
-  /** Axioms match by signature; the stored copies of a signature absorb the parsed ones in order. */
+  /**
+   * Axioms match by signature. A signature the file repeats is a duplicate, because applying
+   * refuses a second identical rule. ADR:2026-11-16-a-live-rule-is-stated-once
+   */
   private static List<Outcome<OntologyAxiom>> classifyAxioms(
       final List<OntologyAxiom> parsed, final Map<String, List<OntologyAxiom>> stored) {
-    final Map<String, Integer> seen = new HashMap<>();
+    final Set<String> seen = new HashSet<>();
     final List<Outcome<OntologyAxiom>> outcomes = new ArrayList<>();
     for (final OntologyAxiom axiom : parsed) {
       final String signature = NativeOntologyDocument.signature(axiom);
-      final int ordinal = seen.merge(signature, 1, Integer::sum) - 1;
-      outcomes.add(
-          ordinal < stored.getOrDefault(signature, List.of()).size()
-              ? new Unchanged<>(axiom)
-              : new Added<>(axiom, signature + ":" + ordinal));
+      if (!seen.add(signature)) {
+        outcomes.add(new Duplicate<>(axiom));
+      } else if (stored.containsKey(signature)) {
+        outcomes.add(new Unchanged<>(axiom));
+      } else {
+        outcomes.add(new Added<>(axiom, signature + ":0"));
+      }
     }
     return outcomes;
   }
@@ -529,12 +575,12 @@ public final class NativeOntologyRdfImporter {
     };
   }
 
-  private static CreateOntologyChangeSet plan(
+  private CreateOntologyChangeSet plan(
       final Outcomes outcomes,
       final Stored stored,
       final OntologyWorkingSnapshot.Snapshot working,
       final SourceFamily family) {
-    return new Plan(stored, working, family).of(outcomes);
+    return new Plan(stored, working, family, namePrefix).of(outcomes);
   }
 
   /**
@@ -768,6 +814,7 @@ public final class NativeOntologyRdfImporter {
     private static final String DUPLICATE_REASON = "Listed more than once in the file.";
     private final OntologyWorkingSnapshot.Snapshot working;
     private final SourceFamily family;
+    private final String namePrefix;
     private final Set<String> conceptNames;
     private final Set<String> propertyNames;
     private final Set<String> axiomNames;
@@ -780,9 +827,11 @@ public final class NativeOntologyRdfImporter {
     private Plan(
         final Stored stored,
         final OntologyWorkingSnapshot.Snapshot working,
-        final SourceFamily family) {
+        final SourceFamily family,
+        final String namePrefix) {
       this.working = working;
       this.family = family;
+      this.namePrefix = namePrefix;
       conceptNames = lowerCased(stored.conceptNames());
       propertyNames = lowerCased(stored.propertyNames());
       axiomNames = lowerCased(stored.axiomNames());
@@ -984,14 +1033,7 @@ public final class NativeOntologyRdfImporter {
         case Added<OntologyAxiom> added -> {
           final OntologyAxiom axiom =
               identified(added, OntologyAxiom.class, axiomNames)
-                  .withDisplayName(
-                      "Imported "
-                          + added
-                              .parsed()
-                              .getAxiomType()
-                              .value()
-                              .replace('_', ' ')
-                              .toLowerCase(Locale.ROOT))
+                  .withDisplayName(sentence(added.parsed()))
                   .withDescription("Imported from native " + family)
                   .withProvenance(RelationProvenance.IMPORTED);
           final List<URI> needs = referencedNewConcepts(added.parsed());
@@ -1090,12 +1132,11 @@ public final class NativeOntologyRdfImporter {
 
     private <T extends OntologyDefinition> T identified(
         final Added<T> added, final Class<T> type, final Set<String> names) {
+      final boolean axiom = OntologyAxiom.class.equals(type);
+      final String prefix = axiom ? "" : namePrefix;
       final String name =
           availableName(
-              OntologyAxiom.class.equals(type)
-                  ? hashedName(added.key())
-                  : readableName(added.key()),
-              names);
+              axiom ? hashedName(added.key()) : prefix + readableName(added.key(), prefix), names);
       final T copy = JsonUtils.deepCopy(added.parsed(), type);
       copy.setId(UUID.randomUUID());
       copy.setName(name);
@@ -1282,12 +1323,12 @@ public final class NativeOntologyRdfImporter {
         .withBaseVersion(current == null ? null : current.getVersion());
   }
 
-  private static String readableName(final String iri) {
+  /** The local name of the IRI, cut so that {@code prefix} and the name fit the name limit. */
+  private static String readableName(final String iri, final String prefix) {
     final String local =
         localName(iri).replaceAll("[^A-Za-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
-    return local.isBlank()
-        ? "definition"
-        : local.substring(0, Math.min(MAX_NAME_LENGTH, local.length()));
+    final int room = Math.max(1, MAX_NAME_LENGTH - prefix.length());
+    return local.isBlank() ? "definition" : local.substring(0, Math.min(room, local.length()));
   }
 
   /** Axioms have no name worth reading, so theirs stays a digest of what they state. */
@@ -1331,6 +1372,7 @@ public final class NativeOntologyRdfImporter {
                     .toList())
         && Objects.equals(a.getUnit(), b.getUnit())
         && Objects.equals(a.getIsIdentifier(), b.getIsIdentifier())
+        && Boolean.TRUE.equals(a.getIsDisplayName()) == Boolean.TRUE.equals(b.getIsDisplayName())
         && Objects.equals(iriText(a.getInverse()), iriText(b.getInverse()))
         && setOrEmpty(a.getCharacteristics()).equals(setOrEmpty(b.getCharacteristics()))
         && listOrEmpty(a.getPropertyChain()).stream()

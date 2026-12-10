@@ -35,7 +35,6 @@ import {
 import { useRequiredParams } from '../../../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
 import ButtonSkeleton from '../../../../common/Skeleton/CommonSkeletons/ControlElements/ControlElements.component';
-import './metadata-agents-widget.less';
 import { MetadataAgentsWidgetProps } from './MetadataAgentsWidget.interface';
 
 const IngestionListTable = withSuspenseFallback(
@@ -200,10 +199,10 @@ function MetadataAgentsWidget({
   ]);
 
   return (
-    <Card className="metadata-agents-widget">
+    <Card className="metadata-agents-widget tw:flex tw:h-full tw:flex-col tw:justify-between">
       <div className="p-md flex items-center justify-between">
         <div className="flex gap-4 items-center">
-          <div className="agent-icon-container">
+          <div className="agent-icon-container tw:flex tw:h-fit tw:items-center tw:justify-center tw:rounded-full tw:border tw:border-utility-gray-blue-100 tw:p-2.5">
             <Application className="tw:text-utility-gray-500" size={16} />
           </div>
           <div className="flex flex-col gap-1">
@@ -233,7 +232,8 @@ function MetadataAgentsWidget({
         searchText={searchText}
         serviceCategory={serviceCategory}
         serviceName={serviceName}
-        tableContainerClassName="metadata-agents-widget-table"
+        tableClassName="tw:rounded-t-none tw:rounded-b-xl tw:border-0"
+        tableContainerClassName="metadata-agents-widget-table tw:mb-0"
         triggerIngestion={triggerIngestion}
         onIngestionWorkflowsUpdate={onIngestionWorkflowsUpdate}
         onPageChange={onPageChange}

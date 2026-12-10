@@ -55,6 +55,15 @@ export const REFRESH_TOKEN_KEY = 'refreshToken';
 
 export const USER_DATA_SIZE = 5;
 export const INITIAL_PAGING_VALUE = 1;
+// usePaging keeps these in the query string. A paging action sets the page in state first and in
+// the URL in a later (transition) render, so a list that parses its filters from the query string
+// must leave these out, or the URL catching up refetches with the filters alone.
+export const PAGING_URL_PARAMS = [
+  'currentPage',
+  'pageSize',
+  'cursorType',
+  'cursorValue',
+];
 export const JSON_TAB_SIZE = 2;
 export const KNOWLEDGE_LIST_LENGTH = 8;
 export const PAGE_SIZE = 10;
@@ -82,6 +91,9 @@ export const INGESTION_PROGRESS_START_VAL = 20;
 export const INGESTION_PROGRESS_END_VAL = 80;
 export const DEPLOYED_PROGRESS_VAL = 100;
 export const DESCRIPTION_MAX_PREVIEW_CHARACTERS = 350;
+// ADR:2026-12-08-description-previews-cut-at-fixed-character-limits-with-an-inline-toggle
+export const ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS = 600;
+export const SUMMARY_DESCRIPTION_MAX_PREVIEW_CHARACTERS = 120;
 export const MAX_CHAR_LIMIT_ENTITY_SUMMARY = 130;
 export const TEST_CASE_FEED_GRAPH_HEIGHT = 250;
 export const ONE_MINUTE_IN_MILLISECOND = 60000;
@@ -141,6 +153,8 @@ export const DESCRIPTION_LENGTH = 100;
 
 export const CHART_WIDGET_DAYS_DURATION = 14;
 
+export const LEGACY_INGESTIONS_TAB = 'ingestions';
+
 export const ROUTES = {
   HOME: '/',
   CALLBACK: '/callback',
@@ -152,7 +166,6 @@ export const ROUTES = {
   PLATFORM_LINEAGE: '/lineage',
   PLATFORM_LINEAGE_WITH_FQN: `/lineage/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,
   MY_DATA: '/my-data',
-  TOUR: '/tour',
   REPORTS: '/reports',
   EXPLORE: '/explore',
   EXPLORE_WITH_TAB: `/explore/${PLACEHOLDER_ROUTE_TAB}`,
@@ -373,6 +386,7 @@ export const SOCKET_EVENTS = {
   MOVE_GLOSSARY_TERM_CHANNEL: 'moveGlossaryTermChannel',
   CHART_DATA_STREAM: 'chartDataStream',
   QUERY_RUNNER_CHANNEL: 'queryRunnerChannel',
+  TOKEN_EXPIRED_CHANNEL: 'tokenExpiredChannel',
 };
 
 export const CACHE_WARMUP_APPLICATION_NAME = 'CacheWarmupApplication';
@@ -418,6 +432,7 @@ export const ENTITY_PATH = {
   articles: 'page',
   dataProductsTab: 'dataProductsTab',
   column: 'tableColumn',
+  topicFields: 'topicField',
   aiApplications: 'aiApplication',
   llmModels: 'llmModel',
   mcpServers: 'mcpServer',

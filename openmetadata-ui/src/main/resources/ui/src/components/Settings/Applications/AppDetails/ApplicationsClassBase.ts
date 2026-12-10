@@ -54,6 +54,7 @@ import {
   AppTelemetryColored,
   AppWeeklyInsightsDigest,
   AppWeeklyInsightsDigestColored,
+  AutoTaggerApplication,
   LayoutGrid01,
   WeeklyEmails,
 } from '@openmetadata/ui-core-components/icons';
@@ -61,7 +62,6 @@ import type { RJSFSchema } from '@rjsf/utils';
 import type { AxiosError } from 'axios';
 import type { ComponentType, FC } from 'react';
 import { lazy } from 'react';
-import { ReactComponent as DefaultAppLogo } from '../../../../assets/svg/application-colored.svg';
 import { SEARCH_INDEXING_APPLICATION } from '../../../../constants/explore.constants';
 import { AppType } from '../../../../generated/entity/applications/app';
 import { getSearchEntityTypes } from '../../../../rest/searchAPI';
@@ -80,6 +80,11 @@ import {
   appLogoLoaders,
   appScreenshotUrls,
 } from './ApplicationsClassBase.assets';
+
+// The lookup keys are built from the app name in the URL. A Map lookup only
+// returns loaders the glob produced, never an inherited object property.
+const schemaLoaderByPath = new Map(Object.entries(applicationSchemaLoaders));
+const logoLoaderByPath = new Map(Object.entries(appLogoLoaders));
 
 const ApplicationConfiguration =
   withSuspenseFallback<ApplicationConfigurationProps>(
@@ -128,6 +133,7 @@ const APP_ICONS: Record<string, AppIcon> = {
 const APP_COLORED_ICONS: Record<string, AppIcon> = {
   AIChatApplication: AppCollateAiChatColored,
   AutoPilotApplication: AppAutopilotColored,
+  AutoTaggerApplication,
   CacheWarmupApplication: AppCacheWarmupColored,
   CollateSupport: AppSupportColored,
   DataContractValidationApplication: AppDataContractValidationColored,
@@ -193,8 +199,8 @@ const withSearchEntityTypes = async (
 class ApplicationsClassBase {
   public async importSchema(fqn: string) {
     const key = `../../../../jsons/applicationSchemas/${fqn}.json`;
-    const loader = applicationSchemaLoaders[key];
-    if (!loader) {
+    const loader = schemaLoaderByPath.get(key);
+    if (typeof loader !== 'function') {
       // Callers (e.g. AppDetails.component) rely on a rejected promise to
       // surface a toast + fallback UI. Preserve that contract instead of
       // silently returning an empty object.
@@ -226,14 +232,14 @@ class ApplicationsClassBase {
   }
   public async importAppLogo(appName: string) {
     const key = `../../../../assets/svg/${appName}.svg`;
-    const loader = appLogoLoaders[key];
-    if (!loader) {
-      return { ReactComponent: DefaultAppLogo };
+    const loader = logoLoaderByPath.get(key);
+    if (typeof loader !== 'function') {
+      return { ReactComponent: LayoutGrid01 };
     }
     try {
       return await loader();
     } catch {
-      return { ReactComponent: DefaultAppLogo };
+      return { ReactComponent: LayoutGrid01 };
     }
   }
   /**

@@ -158,7 +158,10 @@ export const useFilterSelection = (config: FilterSelectionConfig) => {
             );
           })}
         </div>
-        <Button color="link-color" onClick={handleClearAll}>
+        <Button
+          color="link-color"
+          data-testid="clear-all-filters"
+          onClick={handleClearAll}>
           {t('label.clear-entity', { entity: t('label.all-lowercase') })}
         </Button>
       </div>

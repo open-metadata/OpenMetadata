@@ -444,6 +444,13 @@ export interface CollateAIAppConfig {
      */
     activityCommentsRetentionPeriod?: number;
     /**
+     * Enter the retention period in days for activity stream events: the entity change entries
+     * shown in the activity feed. Events older than this are deleted, except those with
+     * comments, which stay until the Activity Comments retention removes their comments. Use 0
+     * to retain them forever.
+     */
+    activityStreamRetentionPeriod?: number;
+    /**
      * Enter the retention period for Activity Threads of type = 'Conversation' records in days
      * (e.g., 30 for one month, 60 for two months).
      */
@@ -1475,6 +1482,11 @@ export interface AppScheduleClass {
      */
     cronExpression?:  string;
     scheduleTimeline: ScheduleTimeline;
+    /**
+     * IANA timezone the schedule runs in, for example Europe/Berlin. When unset the server
+     * timezone applies, which is UTC in the official images.
+     */
+    timezone?: string;
 }
 
 /**

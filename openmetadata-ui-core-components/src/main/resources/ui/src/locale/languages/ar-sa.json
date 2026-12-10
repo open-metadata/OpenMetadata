@@ -13,6 +13,7 @@
     "current-page": "الصفحة الحالية",
     "date-range-picker": "منتقي نطاق التاريخ",
     "delete": "حذف",
+    "deleted": "محذوف",
     "edit": "تحرير",
     "edit-assignees": "تعديل المُعيَّنين",
     "expand-navigation-menu": "توسيع قائمة التنقل",
@@ -20,6 +21,7 @@
     "hidden-breadcrumbs": "مسارات التنقل المخفية",
     "inherited": "موروث",
     "loading": "جارٍ التحميل…",
+    "next": "التالي",
     "next-page": "الانتقال إلى الصفحة التالية",
     "no-data-found": "لم يتم العثور على بيانات",
     "none-selected": "لم يتم تحديد أي عنصر",
@@ -29,6 +31,7 @@
     "page": "صفحة",
     "pagination": "ترقيم الصفحات",
     "pagination-navigation": "تنقل ترقيم الصفحات",
+    "previous": "السابق",
     "previous-page": "الانتقال إلى الصفحة السابقة",
     "records": "السجلات",
     "remove": "إزالة",
@@ -43,6 +46,10 @@
     "show-count-more": "عرض {{count}} إضافية",
     "show-hidden-breadcrumbs": "إظهار مسارات التنقل المخفية",
     "today": "اليوم",
-    "tree-select": "تحديد شجري"
+    "tree-select": "تحديد شجري",
+    "view-more": "عرض المزيد"
+  },
+  "message": {
+    "no-access-to-asset": "ليس لديك صلاحية الوصول إلى هذا الأصل"
   }
 }

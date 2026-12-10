@@ -28,6 +28,12 @@ const sizes = {
   },
 };
 
+/**
+ * **What it is:** a small coloured status dot.
+ *
+ * **Use for** a status next to text where a full badge is too heavy (nav items, legends). For a status
+ * with a label, use `BadgeWithDot`.
+ */
 export const Dot = ({
   size = 'md',
   ...props

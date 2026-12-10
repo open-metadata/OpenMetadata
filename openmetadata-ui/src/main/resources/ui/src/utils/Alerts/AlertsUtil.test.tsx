@@ -12,16 +12,17 @@
  */
 import {
   Alert,
+  AppMicrosoftTeams,
   Check,
   Clock02,
   GridView,
   Mail,
+  Slack as SlackIcon,
   Webhook,
 } from '@openmetadata/ui-core-components/icons';
 import { render, screen } from '@testing-library/react';
-import { ReactComponent as MSTeamsIcon } from '../../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../../assets/svg/slack.svg';
 import { AlertEventDetailsToDisplay } from '../../components/Alerts/AlertDetails/AlertRecentEventsTab/AlertRecentEventsTab.interface';
+import { MS_TEAMS_ICON_CLASS } from '../../constants/Teams.constants';
 import { AlertRecentEventFilters } from '../../enums/Alerts.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { EventType, Status } from '../../generated/events/api/typedEvent';
@@ -51,7 +52,6 @@ import {
   searchEntity,
 } from './AlertsUtil';
 import {
-  getAlertActionTypeDisplayName,
   getAlertEventsFilterLabels,
   getChangeEventDataFromTypedEvent,
   getConfigHeaderArrayFromObject,
@@ -121,7 +121,7 @@ describe('AlertsUtil tests', () => {
   it('getAlertsActionTypeIcon should return correct icon for Slack', () => {
     const icon = getAlertsActionTypeIcon(SubscriptionType.Slack);
 
-    expect(icon).toStrictEqual(<SlackIcon height={16} width={16} />);
+    expect(icon).toStrictEqual(<SlackIcon size={16} />);
   });
 
   it('getAlertsActionTypeIcon should return correct icon for Email', () => {
@@ -135,7 +135,9 @@ describe('AlertsUtil tests', () => {
   it('getAlertsActionTypeIcon should return correct icon for MSTeam', () => {
     const icon = getAlertsActionTypeIcon(SubscriptionType.MSTeams);
 
-    expect(icon).toStrictEqual(<MSTeamsIcon height={16} width={16} />);
+    expect(icon).toStrictEqual(
+      <AppMicrosoftTeams className={MS_TEAMS_ICON_CLASS} size={16} />
+    );
   });
 
   it('getAlertsActionTypeIcon should return correct icon for ActivityFeed', () => {
@@ -149,42 +151,6 @@ describe('AlertsUtil tests', () => {
 
     expect(icon).toStrictEqual(
       <Webhook className="tw:text-utility-gray-500" size={16} />
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for Slack', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.Slack)).toBe(
-      'label.slack'
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for Email', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.Email)).toBe(
-      'label.email'
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for MSTeam', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.MSTeams)).toBe(
-      'label.ms-team-plural'
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for ActivityFeed', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.ActivityFeed)).toBe(
-      'label.activity-feed-plural'
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for generic', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.Webhook)).toBe(
-      'label.webhook'
-    );
-  });
-
-  it('getAlertActionTypeDisplayName should return correct text for GChat', () => {
-    expect(getAlertActionTypeDisplayName(SubscriptionType.GChat)).toBe(
-      'label.g-chat'
     );
   });
 
@@ -482,6 +448,22 @@ describe('getAlertExtraInfo', () => {
     expect(totalEvents).toBeInTheDocument();
     expect(pendingEvents).toBeInTheDocument();
     expect(failedEvents).toBeInTheDocument();
+  });
+
+  it('says a disabled alert is not running instead of showing 0 pending', () => {
+    render(
+      getAlertExtraInfo(false, {
+        enabled: false,
+        failedEventsCount: 2,
+        pendingEventsCount: 0,
+        totalEventsCount: 100,
+      })
+    );
+
+    expect(screen.getByTestId('alert-not-running')).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+    expect(screen.getByText('100')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
   });
 
   it('should return zero values when alertEventCounts is undefined', () => {

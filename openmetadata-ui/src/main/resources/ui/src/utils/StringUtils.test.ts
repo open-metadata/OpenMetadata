@@ -42,8 +42,8 @@ import {
   getEncodedFqn,
   getPermissionErrorText,
   getQueryWithSlash,
+  getSafeEmbedUrl,
   getSafeHttpUrl,
-  getTrimmedContent,
   jsonToCSV,
   ordinalize,
   removeAttachmentsWithoutUrl,
@@ -441,38 +441,6 @@ describe('StringUtils', () => {
     });
   });
 
-  describe('getTrimmedContent', () => {
-    it('should trim multi-word content to the limit without a broken last word', () => {
-      const content = 'the quick brown fox jumps over the lazy dog';
-
-      const result = getTrimmedContent(content, 20);
-
-      expect(result.length).toBeLessThanOrEqual(20);
-      // last (potentially broken) word is dropped
-      expect(content.startsWith(result)).toBe(true);
-      expect(result).toBe('the quick brown fox');
-    });
-
-    it('should cap a single space-less token to the limit so see-more truncates', () => {
-      const token = 'Please'.repeat(200);
-
-      const result = getTrimmedContent(token, 350);
-
-      expect(result).toHaveLength(350);
-      expect(result).toBe(token.slice(0, 350));
-      // the returned preview must be shorter than the full token
-      expect(result.length).toBeLessThan(token.length);
-    });
-
-    it('should only consider the first three lines', () => {
-      const content = 'line-one\nline-two\nline-three\nline-four';
-
-      const result = getTrimmedContent(content, 1000);
-
-      expect(result).not.toContain('line-four');
-    });
-  });
-
   describe('stringToHTML (XSS sanitization — GHSA-59gm-6h39-397f)', () => {
     // Helper: stringify the parse() output to a comparable HTML string.
     // parse() returns a React node for real HTML input, or the raw string
@@ -718,6 +686,24 @@ describe('StringUtils', () => {
       'not a url',
     ])('should return undefined for unsafe or invalid URL %s', (url) => {
       expect(getSafeHttpUrl(url)).toBeUndefined();
+    });
+  });
+
+  describe('getSafeEmbedUrl', () => {
+    it('should return an http(s) URL on another origin unchanged', () => {
+      expect(getSafeEmbedUrl('https://www.youtube.com/embed/abc')).toBe(
+        'https://www.youtube.com/embed/abc'
+      );
+    });
+
+    it.each([
+      undefined,
+      'javascript:alert(1)',
+      'not a url',
+      `${window.location.origin}/settings`,
+      window.location.origin.toUpperCase(),
+    ])('should return undefined for a non-web or same-origin URL %s', (url) => {
+      expect(getSafeEmbedUrl(url)).toBeUndefined();
     });
   });
 });

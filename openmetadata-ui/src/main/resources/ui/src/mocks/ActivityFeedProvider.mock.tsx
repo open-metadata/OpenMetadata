@@ -14,8 +14,8 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityFeedProvider } from '../components/ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedConversations } from '../components/ActivityFeed/ActivityFeedProvider/useFeedLists';
 import { EntityType } from '../enums/entity.enum';
-import { FeedFilter } from '../enums/mydata.enum';
 import { ReactionOperation } from '../enums/reactions.enum';
 import { ActivityEvent } from '../generated/entity/activity/activityEvent';
 import {
@@ -23,146 +23,38 @@ import {
   ConversationReply,
 } from '../generated/entity/feed/conversation';
 import { ReactionType } from '../generated/type/reaction';
-import { TaskStatusGroup } from '../rest/tasksAPI';
 
 const LOADING_LABEL = 'label.loading';
-const CHILDREN_LABEL = 'label.children';
 const ACTIVITY_ID = 'activity-123';
 
+const FEED_LIST_PARAMS = { entityLink: '<#E::table::admin>' };
+
+/** Posts and deletes through the provider, and shows a cached conversation list. */
 export const DummyChildrenComponent = () => {
   const { t } = useTranslation();
-  const { postFeed, getTaskData, deleteFeed, loading } =
-    useActivityFeedProvider();
-  const handlePostFeed = () => {
-    postFeed('New Post Feed added', '123');
-  };
-
-  const handleDeleteFeed = () => {
-    deleteFeed('123', '456', true);
-  };
-
-  useEffect(() => {
-    getTaskData(
-      FeedFilter.OWNER_OR_FOLLOWS,
-      undefined,
-      EntityType.USER,
-      'admin',
-      TaskStatusGroup.Open
-    );
-  }, [getTaskData]);
-
-  if (loading) {
-    return <p data-testid="loading">{t(LOADING_LABEL)}</p>;
-  }
+  const { postFeed, deleteFeed } = useActivityFeedProvider();
+  const { items } = useFeedConversations(FEED_LIST_PARAMS, {
+    entityLabel: t('label.conversation-plural'),
+  });
 
   return (
     <div>
-      <button data-testid="post-feed" onClick={handlePostFeed}>
+      <button
+        data-testid="post-feed"
+        onClick={() => postFeed('New Post Feed added', '123')}>
         {t('label.post-feed-button')}
       </button>
-      <button data-testid="delete-feed" onClick={handleDeleteFeed}>
+      <button
+        data-testid="delete-feed"
+        onClick={() => deleteFeed('123', '456', true)}>
         {t('label.delete-feed-button')}
       </button>
-    </div>
-  );
-};
-
-export const DummyChildrenTaskCloseComponent = () => {
-  const { t } = useTranslation();
-  const { getTaskData } = useActivityFeedProvider();
-
-  useEffect(() => {
-    getTaskData(
-      FeedFilter.OWNER_OR_FOLLOWS,
-      'after-234',
-      EntityType.USER,
-      'admin',
-      TaskStatusGroup.Closed
-    );
-  }, [getTaskData]);
-
-  return <p>{t(CHILDREN_LABEL)}</p>;
-};
-
-export const DummyChildrenEntityComponent = () => {
-  const { t } = useTranslation();
-  const { getFeedData } = useActivityFeedProvider();
-
-  useEffect(() => {
-    getFeedData(FeedFilter.ALL, undefined, EntityType.TABLE, 'admin');
-  }, [getFeedData]);
-
-  return <p>{t(CHILDREN_LABEL)}</p>;
-};
-
-export const DummyChildrenMentionsComponent = () => {
-  const { t } = useTranslation();
-  const { getFeedData } = useActivityFeedProvider();
-
-  useEffect(() => {
-    getFeedData(FeedFilter.MENTIONS, undefined, EntityType.USER, 'admin');
-  }, [getFeedData]);
-
-  return <p>{t(CHILDREN_LABEL)}</p>;
-};
-
-/**
- * Requests mentioned tasks. The landing-page My Tasks widget is the only caller
- * that reaches the MENTIONS task branch, and it must still be status-filtered.
- */
-export const DummyChildrenTaskMentionsComponent = () => {
-  const { t } = useTranslation();
-  const { getTaskData } = useActivityFeedProvider();
-
-  useEffect(() => {
-    getTaskData(
-      FeedFilter.MENTIONS,
-      undefined,
-      undefined,
-      undefined,
-      TaskStatusGroup.Open
-    );
-  }, [getTaskData]);
-
-  return <p>{t(CHILDREN_LABEL)}</p>;
-};
-
-/**
- * Exposes the task list and the paging cursor so a test can observe what the
- * provider holds *between* a filter switch and the response landing.
- */
-export const DummyTaskListStateComponent = () => {
-  const { getTaskData, tasks, entityPaging, listError } =
-    useActivityFeedProvider();
-
-  const fetchTasks = (statusGroup: TaskStatusGroup) => {
-    getTaskData(
-      FeedFilter.OWNER_OR_FOLLOWS,
-      undefined,
-      EntityType.TABLE,
-      'db.schema.tbl',
-      statusGroup
-    );
-  };
-
-  return (
-    <div>
-      <button
-        aria-label="fetch open tasks"
-        data-testid="fetch-open"
-        onClick={() => fetchTasks(TaskStatusGroup.Open)}
-      />
-      <button
-        aria-label="fetch closed tasks"
-        data-testid="fetch-closed"
-        onClick={() => fetchTasks(TaskStatusGroup.Closed)}
-      />
-      <span data-testid="task-ids">
-        {tasks.map((task) => task.id).join(',')}
-      </span>
-      <span data-testid="paging-after">{entityPaging.after ?? 'none'}</span>
-      <span data-testid="list-error">
-        {listError?.response?.status ?? 'none'}
+      <span data-testid="conversation-rows">
+        {items
+          .map(
+            (conversation) => `${conversation.id}:${conversation.replyCount}`
+          )
+          .join(',')}
       </span>
     </div>
   );
@@ -180,26 +72,6 @@ export const DummyChildrenDeletePostComponent = () => {
     <button data-testid="delete-feed" onClick={handleDeleteFeed}>
       {t('delete-feed-button')}
     </button>
-  );
-};
-
-export const DummyActivityFeedComponent = () => {
-  const { t } = useTranslation();
-  const { fetchMyActivityFeed, activityEvents, isActivityLoading } =
-    useActivityFeedProvider();
-
-  useEffect(() => {
-    fetchMyActivityFeed({ days: 7, limit: 20 });
-  }, [fetchMyActivityFeed]);
-
-  if (isActivityLoading) {
-    return <p data-testid="activity-loading">{t(LOADING_LABEL)}</p>;
-  }
-
-  return (
-    <div data-testid="activity-feed">
-      <span data-testid="activity-count">{activityEvents.length}</span>
-    </div>
   );
 };
 
@@ -222,66 +94,6 @@ export const DummyEntityActivityFeedComponent = () => {
   return (
     <div data-testid="entity-activity-feed">
       <span data-testid="entity-activity-count">{activityEvents.length}</span>
-    </div>
-  );
-};
-
-export const DummyFollowingActivityComponent = () => {
-  const { t } = useTranslation();
-  const { fetchFollowingActivity, activityEvents, isActivityLoading } =
-    useActivityFeedProvider();
-
-  useEffect(() => {
-    fetchFollowingActivity({ days: 7, limit: 20 });
-  }, [fetchFollowingActivity]);
-
-  if (isActivityLoading) {
-    return <p data-testid="following-activity-loading">{t(LOADING_LABEL)}</p>;
-  }
-
-  return (
-    <div data-testid="following-activity-feed">
-      <span data-testid="following-activity-count">
-        {activityEvents.length}
-      </span>
-      {activityEvents.map((activity) => (
-        <span data-testid="following-activity-summary" key={activity.id}>
-          {activity.summary}
-        </span>
-      ))}
-    </div>
-  );
-};
-
-export const DummyActivityFilterSwitchComponent = () => {
-  const { t } = useTranslation();
-  const {
-    fetchActivityEvents,
-    fetchMyActivityFeed,
-    fetchFollowingActivity,
-    activityEvents,
-  } = useActivityFeedProvider();
-
-  return (
-    <div>
-      <button
-        data-testid="fetch-all"
-        onClick={() => fetchActivityEvents({ limit: 20 })}>
-        {t('label.all')}
-      </button>
-      <button
-        data-testid="fetch-owner"
-        onClick={() => fetchMyActivityFeed({ limit: 20 })}>
-        {t('label.my-data')}
-      </button>
-      <button
-        data-testid="fetch-following"
-        onClick={() => fetchFollowingActivity({ limit: 20 })}>
-        {t('label.following')}
-      </button>
-      <span data-testid="activity-summaries">
-        {activityEvents.map((activity) => activity.summary).join(',')}
-      </span>
     </div>
   );
 };
@@ -325,12 +137,15 @@ export const DummyActivityReactionSyncComponent = () => {
     selectedActivity,
     setActiveActivity,
     updateActivityReaction,
-    fetchMyActivityFeed,
+    fetchEntityActivity,
   } = useActivityFeedProvider();
 
   useEffect(() => {
-    fetchMyActivityFeed({ days: 7, limit: 20 });
-  }, [fetchMyActivityFeed]);
+    fetchEntityActivity(EntityType.TABLE, 'service.db.schema.table', {
+      days: 7,
+      limit: 20,
+    });
+  }, [fetchEntityActivity]);
 
   return (
     <div>

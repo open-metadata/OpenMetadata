@@ -169,12 +169,7 @@ public final class StorageServices {
   public static List<StorageService> createBatch(CreateStorageService... requests) {
     List<StorageService> results = new ArrayList<>();
     for (CreateStorageService request : requests) {
-      try {
-        results.add(create(request));
-      } catch (Exception e) {
-        // TODO: Better error handling with BatchResult
-        throw new RuntimeException("Batch creation failed", e);
-      }
+      results.add(create(request));
     }
     return results;
   }

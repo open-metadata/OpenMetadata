@@ -18,7 +18,6 @@ import {
   Tree,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { DotsGrid } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEqual } from 'lodash';
@@ -26,8 +25,10 @@ import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavigationItem } from '../../../../../../../generated/system/ui/uiCustomization';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   moveSidebarNode,
   moveSidebarNodeToRoot,
@@ -46,6 +47,7 @@ import {
 } from '../../../../../../platform/ai-shell/Sidebar/appModeSidebar.constants';
 import {
   buildMainNavItems,
+  buildSubNavs,
   MORE_NAV_KEY,
 } from '../../../../../../platform/ai-shell/Sidebar/navConfig';
 import { CustomizeEditorProps } from './customizeEditor.types';
@@ -59,6 +61,7 @@ const AiSidebarEditor = ({
   const { t } = useTranslation();
   const modules = useAllAppModules();
   const items = useMemo(() => buildMainNavItems(modules), [modules]);
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
 
   const storedNavigation = useMemo(
     () =>
@@ -79,6 +82,18 @@ const AiSidebarEditor = ({
     getSidebarHiddenKeys(items, storedNavigation)
   );
   const [isSaving, setIsSaving] = useState(false);
+  const subNavRows = useMemo(
+    () => getSidebarSubNavRows(items, subNavs),
+    [items, subNavs]
+  );
+  // Read once on mount, as the Tree reads defaultExpandedKeys.
+  const [defaultExpandedKeys] = useState(
+    () =>
+      new Set([
+        MORE_NAV_KEY,
+        ...getModulesWithHiddenSubItems(subNavRows, hiddenKeys),
+      ])
+  );
 
   const baseline = useMemo(
     () =>
@@ -89,14 +104,15 @@ const AiSidebarEditor = ({
           storedNavigation,
           APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
         ),
-        getSidebarHiddenKeys(items, storedNavigation)
+        getSidebarHiddenKeys(items, storedNavigation),
+        subNavs
       ),
-    [items, storedNavigation]
+    [items, storedNavigation, subNavs]
   );
 
   const current = useMemo(
-    () => getSidebarNavigationItems(items, treeData, hiddenKeys),
-    [items, treeData, hiddenKeys]
+    () => getSidebarNavigationItems(items, treeData, hiddenKeys, subNavs),
+    [items, treeData, hiddenKeys, subNavs]
   );
 
   const canSave = useMemo(
@@ -135,8 +151,12 @@ const AiSidebarEditor = ({
           entity: t('label.app-mode-sidebar'),
         })
       );
+
+      return true;
     } catch (error) {
       showErrorToast(error as AxiosError);
+
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -177,8 +197,13 @@ const AiSidebarEditor = ({
     });
   }, [handleSave, handleReset, canSave, isSaving, onActionsChange]);
 
-  const renderNode = (node: SidebarTreeNode, depth = 1) => {
+  const renderNode = (
+    node: SidebarTreeNode,
+    depth = 1,
+    isSubNavRow = false
+  ) => {
     const Icon = node.navIcon;
+    const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
 
     return (
       <Tree.Item
@@ -190,19 +215,25 @@ const AiSidebarEditor = ({
           className={classNames(
             // The core indents by `marginLeft`; padding keeps the hover fill and divider full width.
             'tw:ml-0! tw:h-10 tw:rounded-none tw:py-0 tw:pr-3.5',
-            depth > 1 ? 'tw:pl-10' : 'tw:pl-4'
+            {
+              'tw:pl-4': depth === 1,
+              'tw:pl-10': depth === 2,
+              'tw:pl-16': depth > 2,
+            }
           )}
-          hasChildItems={Boolean(node.children?.length)}>
+          hasChildItems={Boolean(node.children?.length || subRows.length)}>
           <Box
             align="center"
             className="tw:w-full tw:justify-between tw:group"
             direction="row">
             <Box align="center" direction="row" gap={2}>
-              <DotsGrid
-                aria-hidden
-                className="tw:size-4 tw:shrink-0 tw:cursor-grab tw:text-fg-quaternary tw:invisible tw:group-hover:visible"
-                data-testid="ai-sidebar-drag-handle"
-              />
+              {isSubNavRow ? null : (
+                <Tree.DragButton
+                  aria-label={t('label.move')}
+                  className="tw:opacity-0 tw:group-hover:opacity-100 tw:focus-visible:opacity-100"
+                  data-testid="ai-sidebar-drag-handle"
+                />
+              )}
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
               )}
@@ -219,6 +250,7 @@ const AiSidebarEditor = ({
           </Box>
         </Tree.ItemContent>
         {node.children?.map((child) => renderNode(child, depth + 1))}
+        {subRows.map((row) => renderNode(row, depth + 1, true))}
       </Tree.Item>
     );
   };
@@ -231,7 +263,7 @@ const AiSidebarEditor = ({
       <Tree
         aria-label={t('label.app-mode-sidebar')}
         className="tw:gap-0"
-        defaultExpandedKeys={new Set([MORE_NAV_KEY])}
+        defaultExpandedKeys={defaultExpandedKeys}
         selectionMode="none"
         onItemMove={handleItemMove}
         onItemRootDrop={handleItemRootDrop}>

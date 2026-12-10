@@ -31,6 +31,7 @@ export interface PortNodeData {
   port: SearchedDataProps['data'][number]['_source'];
   isInputPort: boolean;
   handleId: string;
+  onPortClick?: PortsLineageViewProps['onPortClick'];
 }
 
 export interface DataProductNodeData {

@@ -132,6 +132,19 @@ describe('AiSidebarEditor', () => {
     );
   });
 
+  it('renders a real focusable drag handle button with slot="drag" on each row', () => {
+    renderEditor();
+
+    const handles = screen.getAllByRole('button', { name: 'label.move' });
+
+    expect(handles.length).toBeGreaterThan(1);
+
+    handles.forEach((handle) => {
+      expect(handle).toHaveAttribute('slot', 'drag');
+      expect(handle).not.toHaveAttribute('aria-hidden');
+    });
+  });
+
   it('locks the visibility toggle of modules that cannot be hidden', () => {
     renderEditor();
 
@@ -237,6 +250,130 @@ describe('AiSidebarEditor', () => {
     );
     expect(createDocument).not.toHaveBeenCalled();
     expect(onDocumentSaved).toHaveBeenCalledWith(document);
+  });
+
+  const governModuleWithSubNav = () =>
+    buildModule({
+      id: 'govern',
+      labelKey: 'label.governance',
+      subNav: {
+        key: 'govern',
+        titleKey: 'label.governance',
+        rootPath: '/glossary',
+        sections: [
+          {
+            items: [
+              {
+                key: 'glossary',
+                labelKey: 'label.glossary',
+                path: '/glossary',
+              },
+              {
+                key: 'workflows',
+                labelKey: 'label.workflow-plural',
+                path: '/workflows',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+  it('opens a module expanded when one of its sub-items is hidden', () => {
+    leftSidebarClassBase.setAppModeModules([governModuleWithSubNav()]);
+    renderEditor(
+      buildDocument({
+        data: {
+          [APP_MODE_SIDEBAR_CUSTOMIZATION_KEY]: [
+            {
+              id: 'govern',
+              pageId: 'govern',
+              title: 'label.governance',
+              isHidden: false,
+              children: [
+                {
+                  id: 'govern.workflows',
+                  pageId: 'govern.workflows',
+                  title: 'label.workflow-plural',
+                  isHidden: true,
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+
+    expect(
+      screen.getByRole('switch', { name: 'label.workflow-plural' })
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole('switch', { name: 'label.glossary' })
+    ).toBeChecked();
+  });
+
+  it('keeps a module collapsed when none of its sub-items is hidden', () => {
+    leftSidebarClassBase.setAppModeModules([governModuleWithSubNav()]);
+    renderEditor();
+
+    expect(
+      screen.queryByRole('switch', { name: 'label.workflow-plural' })
+    ).toBeNull();
+  });
+
+  it('hides a single sub-nav item without hiding its module', async () => {
+    leftSidebarClassBase.setAppModeModules([
+      buildModule({
+        id: 'govern',
+        labelKey: 'label.governance',
+        subNav: {
+          key: 'govern',
+          titleKey: 'label.governance',
+          rootPath: '/glossary',
+          sections: [
+            {
+              items: [
+                {
+                  key: 'glossary',
+                  labelKey: 'label.glossary',
+                  path: '/glossary',
+                },
+                {
+                  key: 'workflows',
+                  labelKey: 'label.workflow-plural',
+                  path: '/workflows',
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ]);
+    (createDocument as jest.Mock).mockResolvedValue(buildDocument());
+    renderEditor();
+
+    fireEvent.click(
+      screen
+        .getByRole('row', { name: 'label.governance' })
+        .querySelector('[slot="chevron"]') as Element
+    );
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'label.workflow-plural' })
+    );
+    await act(async () => {
+      await latestActions().onSave();
+    });
+
+    const [govern]: NavigationItem[] = (createDocument as jest.Mock).mock
+      .calls[0][0].data[APP_MODE_SIDEBAR_CUSTOMIZATION_KEY];
+
+    expect(govern.isHidden).toBe(false);
+    expect(
+      govern.children?.map(({ id, isHidden }) => ({ id, isHidden }))
+    ).toEqual([
+      { id: 'govern.glossary', isHidden: false },
+      { id: 'govern.workflows', isHidden: true },
+    ]);
   });
 
   it('shows an error and does not notify listeners when saving fails', async () => {

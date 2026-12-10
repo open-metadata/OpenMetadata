@@ -105,6 +105,7 @@ final class NativeOntologyRdfReader {
       individuals();
       final List<OntologyConcept> concepts = concepts();
       final List<OntologyProperty> properties = properties();
+      dateDefinition();
       final List<OntologyAxiom> axioms = axioms(properties);
       references();
       skipRemaining();
@@ -369,7 +370,10 @@ final class NativeOntologyRdfReader {
             .withDeprecated(flag(subject, OWL2.deprecated))
             .withReplacedBy(annotationIri(subject, DCTerms.isReplacedBy));
     final RDFNode identifier = expressions.one(subject, OntologyRdfVocabulary.IDENTIFIER_INTENT);
-    property.withIsIdentifier(identifier != null && booleanValue(identifier));
+    property.withIsIdentifier(identifier != null && booleanValue(identifier, "Identifier intent"));
+    final RDFNode displayName = expressions.one(subject, OntologyRdfVocabulary.DISPLAY_NAME_INTENT);
+    property.withIsDisplayName(
+        displayName != null && booleanValue(displayName, "Display-name intent") ? true : null);
     property.withCharacteristics(characteristics(subject, kind));
     property.withPropertyChain(
         kind == OntologyPropertyKind.OBJECT ? propertyChain(subject) : List.of());
@@ -702,6 +706,18 @@ final class NativeOntologyRdfReader {
                     == OwlEntityDeclarations.EntityKind.CLASS));
   }
 
+  /**
+   * The definition every export writes for {@link OwlDatatypeSupport#DATE}. It is part of the
+   * datatype, not an authored axiom, so it is taken before axioms are read.
+   */
+  private void dateDefinition() {
+    remaining.remove(
+        model.createStatement(
+            model.createResource(OwlDatatypeSupport.DATE.toString()),
+            OWL2.equivalentClass,
+            XSD.dateTime));
+  }
+
   private void references() {
     for (final Statement statement : List.copyOf(remaining)) {
       if (!statement.getPredicate().equals(RDF.type)
@@ -944,12 +960,12 @@ final class NativeOntologyRdfReader {
     };
   }
 
-  private static boolean booleanValue(final RDFNode value) {
+  private static boolean booleanValue(final RDFNode value, final String label) {
     if (!value.isLiteral()
         || !value.asLiteral().getLanguage().isEmpty()
         || !XSD.xboolean.getURI().equals(value.asLiteral().getDatatypeURI())
         || !"true".equals(value.asLiteral().getLexicalForm())) {
-      throw new BadRequestException("Identifier intent must be true");
+      throw new BadRequestException(label + " must be true");
     }
     return true;
   }

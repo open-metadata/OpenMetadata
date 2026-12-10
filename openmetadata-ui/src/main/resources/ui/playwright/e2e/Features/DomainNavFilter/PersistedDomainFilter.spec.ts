@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, Page, Response, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { SubDomain } from '../../../support/domain/SubDomain';
@@ -110,89 +111,104 @@ test.afterAll('Cleanup', async ({ browser }) => {
   await afterAction();
 });
 
-test('picking a domain narrows the glossary list and includes its sub-domain', async ({
-  browser,
-}) => {
-  const { page, afterAction } = await performUserLogin(browser, viewer);
-  try {
-    await redirectToHomePage(page);
-    // The navbar domain dropdown is not shown on the home page; pick it from the glossary page.
-    await openGlossaryPage(page);
-    const pickA = persisted(page);
-    await selectDomainFromNavbar(page, domainA.responseData);
-    await pickA;
-    // The pick is persisted before the page reloads; a fresh visit lists with it applied.
-    await redirectToHomePage(page);
-    const names = await openGlossaryPage(page);
+test(
+  'picking a domain narrows the glossary list and includes its sub-domain',
+  migratedTo.split(
+    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
+    'UserResourceIT#test_pickNarrowsGlossariesToTheDomainAndItsSubDomains'
+  ),
+  async ({ browser }) => {
+    const { page, afterAction } = await performUserLogin(browser, viewer);
+    try {
+      await redirectToHomePage(page);
+      // The navbar domain dropdown is not shown on the home page; pick it from the glossary page.
+      await openGlossaryPage(page);
+      const pickA = persisted(page);
+      await selectDomainFromNavbar(page, domainA.responseData);
+      await pickA;
+      // The pick is persisted before the page reloads; a fresh visit lists with it applied.
+      await redirectToHomePage(page);
+      const names = await openGlossaryPage(page);
 
-    expect(names).toContain(glossaryInA.responseData.name);
-    expect(names).toContain(glossaryInSubA.responseData.name);
-    expect(names).not.toContain(glossaryInB.responseData.name);
-  } finally {
-    await afterAction();
-  }
-});
-
-test('the pick is persisted and restored on a fresh login', async ({
-  browser,
-}) => {
-  const first = await performUserLogin(browser, viewer);
-  try {
-    await redirectToHomePage(first.page);
-    await openGlossaryPage(first.page);
-    const pickB = persisted(first.page);
-    await selectDomainFromNavbar(first.page, domainB.responseData);
-    await pickB;
-  } finally {
-    await first.afterAction();
-  }
-
-  // A new browser context is a fresh login; the navbar must seed from the persisted defaultDomain.
-  const second = await performUserLogin(browser, viewer);
-  try {
-    await redirectToHomePage(second.page);
-    const names = await openGlossaryPage(second.page);
-
-    await expect(second.page.getByTestId('domain-dropdown')).toContainText(
-      domainB.responseData.displayName
-    );
-    expect(names).toContain(glossaryInB.responseData.name);
-    expect(names).not.toContain(glossaryInA.responseData.name);
-  } finally {
-    await second.afterAction();
-  }
-});
-
-test('clearing the selection restores the unfiltered list', async ({
-  browser,
-}) => {
-  const { page, apiContext, afterAction } = await performUserLogin(
-    browser,
-    viewer
-  );
-  try {
-    // Start from a saved pick so clearing is a real change: a retry or reordering may run this
-    // test without the previous one, and clearing "All Domains" again sends no request.
-    await setPersistedDomain(apiContext, domainB.responseData.id ?? '');
-    await redirectToHomePage(page);
-    await openGlossaryPage(page);
-    const cleared = persisted(page);
-    await clearDomainFromNavbar(page);
-    await cleared;
-
-    await redirectToHomePage(page);
-    await openGlossaryPage(page);
-    await verifyActiveDomainIsDefault(page);
-
-    // Unfiltered, the page's first page may not hold the seeded glossaries; list them all as this user.
-    const all = await (
-      await apiContext.get('/api/v1/glossaries?limit=1000000')
-    ).json();
-    const names = (all.data as { name: string }[]).map((g) => g.name);
-    for (const g of [glossaryInA, glossaryInB, glossaryInSubA]) {
-      expect(names).toContain(g.responseData.name);
+      expect(names).toContain(glossaryInA.responseData.name);
+      expect(names).toContain(glossaryInSubA.responseData.name);
+      expect(names).not.toContain(glossaryInB.responseData.name);
+    } finally {
+      await afterAction();
     }
-  } finally {
-    await afterAction();
   }
-});
+);
+
+test(
+  'the pick is persisted and restored on a fresh login',
+  migratedTo.split(
+    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
+    'UserResourceIT#test_pickNarrowsGlossariesToTheDomainAndItsSubDomains'
+  ),
+  async ({ browser }) => {
+    const first = await performUserLogin(browser, viewer);
+    try {
+      await redirectToHomePage(first.page);
+      await openGlossaryPage(first.page);
+      const pickB = persisted(first.page);
+      await selectDomainFromNavbar(first.page, domainB.responseData);
+      await pickB;
+    } finally {
+      await first.afterAction();
+    }
+
+    // A new browser context is a fresh login; the navbar must seed from the persisted defaultDomain.
+    const second = await performUserLogin(browser, viewer);
+    try {
+      await redirectToHomePage(second.page);
+      const names = await openGlossaryPage(second.page);
+
+      await expect(second.page.getByTestId('domain-dropdown')).toContainText(
+        domainB.responseData.displayName
+      );
+      expect(names).toContain(glossaryInB.responseData.name);
+      expect(names).not.toContain(glossaryInA.responseData.name);
+    } finally {
+      await second.afterAction();
+    }
+  }
+);
+
+test(
+  'clearing the selection restores the unfiltered list',
+  migratedTo.split(
+    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
+    'UserResourceIT#test_pickNarrowsGlossariesToTheDomainAndItsSubDomains'
+  ),
+  async ({ browser }) => {
+    const { page, apiContext, afterAction } = await performUserLogin(
+      browser,
+      viewer
+    );
+    try {
+      // Start from a saved pick so clearing is a real change: a retry or reordering may run this
+      // test without the previous one, and clearing "All Domains" again sends no request.
+      await setPersistedDomain(apiContext, domainB.responseData.id ?? '');
+      await redirectToHomePage(page);
+      await openGlossaryPage(page);
+      const cleared = persisted(page);
+      await clearDomainFromNavbar(page);
+      await cleared;
+
+      await redirectToHomePage(page);
+      await openGlossaryPage(page);
+      await verifyActiveDomainIsDefault(page);
+
+      // Unfiltered, the page's first page may not hold the seeded glossaries; list them all as this user.
+      const all = await (
+        await apiContext.get('/api/v1/glossaries?limit=1000000')
+      ).json();
+      const names = (all.data as { name: string }[]).map((g) => g.name);
+      for (const g of [glossaryInA, glossaryInB, glossaryInSubA]) {
+        expect(names).toContain(g.responseData.name);
+      }
+    } finally {
+      await afterAction();
+    }
+  }
+);

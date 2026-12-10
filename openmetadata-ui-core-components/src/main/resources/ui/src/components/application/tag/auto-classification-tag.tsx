@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx } from '@/utils/cx';
 import { CSSProperties, FC, MouseEvent } from 'react';
 import { AutomatedTag } from '../../../icons/AutomatedTag';
@@ -47,6 +48,7 @@ export const AutoClassificationTag: FC<
   closeButtonTestId,
   ...otherProps
 }) => {
+  const { t } = useCoreTranslation();
   const tagColorStyle = {
     '--tag-color': AUTO_CLASSIFICATION_TAG_COLOR,
   } as CSSProperties;
@@ -55,13 +57,14 @@ export const AutoClassificationTag: FC<
     <TagChipContent
       defaultIcon={
         <AutomatedTag
-          className="tw:shrink-0"
+          className="tw:shrink-0 tag-color-text"
           height={ICON_PX[size]}
           width={ICON_PX[size]}
         />
       }
       iconSize={ICON_PX[size]}
       label={label}
+      labelClassName="tag-color-text"
       maxWidth={maxWidth}
     />
   );
@@ -83,6 +86,7 @@ export const AutoClassificationTag: FC<
     return (
       <BadgeWithButton
         {...sharedProps}
+        buttonLabel={t('label.remove-entity', { entity: label })}
         buttonTestId={closeButtonTestId}
         className={cx(sharedProps.className, 'tag-tinted__close-icon')}
         isDisabled={disabled}

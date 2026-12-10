@@ -47,6 +47,8 @@ export interface BreadcrumbItemType {
   href?: string;
   /** Optional leading icon, e.g. a home icon on the first crumb. */
   icon?: FC<{ className?: string }>;
+  /** Render as plain text even when `href` or `onAction` is set, e.g. a section label. */
+  isDisabled?: boolean;
 }
 
 export interface BreadcrumbsProps extends HTMLAttributes<HTMLElement> {
@@ -240,6 +242,7 @@ const EllipsisMenu = ({
             <Dropdown.Item
               href={onAction ? undefined : item.href}
               icon={item.icon}
+              isDisabled={item.isDisabled}
               key={item.id}
               label={toText(item.label, `Item ${index + 1}`)}
               onAction={() => onAction?.(item.id)}
@@ -251,6 +254,12 @@ const EllipsisMenu = ({
   );
 };
 
+/**
+ * **What it is:** the trail from a parent page to the current one.
+ *
+ * **Use for** detail pages. Pass it to `PageHeader breadcrumb` (AI mode puts it inside the header)
+ * rather than placing it on its own.
+ */
 export const Breadcrumbs = ({
   items,
   type = 'text',
@@ -353,7 +362,8 @@ export const Breadcrumbs = ({
                   type={type}
                   onAction={onAction}
                 />
-              ) : item.href || (onAction && !isCurrent) ? (
+              ) : !item.isDisabled &&
+                (item.href || (onAction && !isCurrent)) ? (
                 // React Aria disables the physical last crumb, so clear its
                 // context when href marks that crumb as a destination.
                 <LinkContext.Provider value={{}}>

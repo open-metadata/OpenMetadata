@@ -2,12 +2,15 @@ package org.openmetadata.service.search.opensearch;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
+import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.FieldVisibility;
 import os.org.opensearch.client.opensearch._types.FieldSort;
 import os.org.opensearch.client.opensearch._types.FieldValue;
 import os.org.opensearch.client.opensearch._types.NestedSortValue;
@@ -38,9 +41,12 @@ public class OpenSearchRequestBuilder {
   private SearchType searchType;
   private String preference;
   private boolean contextMemoryVisibilityResolved;
+  private boolean auditReportVisibilityResolved;
 
   private static final ContextMemorySearchVisibility MEMORY_VISIBILITY =
       new ContextMemorySearchVisibility(new OpenSearchQueryBuilderFactory());
+  private static final AuditReportSearchVisibility REPORT_VISIBILITY =
+      new AuditReportSearchVisibility(new OpenSearchQueryBuilderFactory());
 
   public OpenSearchRequestBuilder() {}
 
@@ -78,6 +84,11 @@ public class OpenSearchRequestBuilder {
    */
   public OpenSearchRequestBuilder contextMemoryVisibilityResolved() {
     this.contextMemoryVisibilityResolved = true;
+    return this;
+  }
+
+  public OpenSearchRequestBuilder auditReportVisibilityResolved() {
+    this.auditReportVisibilityResolved = true;
     return this;
   }
 
@@ -196,6 +207,39 @@ public class OpenSearchRequestBuilder {
     return this;
   }
 
+  public OpenSearchRequestBuilder mergeSourceExcludes(Collection<String> requiredExcludes) {
+    if (requiredExcludes != null && !requiredExcludes.isEmpty() && !isFetchDisabled()) {
+      List<String> includes = currentSourceIncludes();
+      List<String> excludes =
+          FieldVisibility.mergeExcludes(currentSourceExcludes(), requiredExcludes);
+      this.sourceConfig =
+          SourceConfig.of(s -> s.filter(f -> f.includes(includes).excludes(excludes)));
+    }
+    return this;
+  }
+
+  private boolean isFetchDisabled() {
+    return sourceConfig != null
+        && sourceConfig.isFetch()
+        && Boolean.FALSE.equals(sourceConfig.fetch());
+  }
+
+  private List<String> currentSourceIncludes() {
+    return hasSourceFilter() && sourceConfig.filter().includes() != null
+        ? new ArrayList<>(sourceConfig.filter().includes())
+        : List.of();
+  }
+
+  private List<String> currentSourceExcludes() {
+    return hasSourceFilter() && sourceConfig.filter().excludes() != null
+        ? sourceConfig.filter().excludes()
+        : List.of();
+  }
+
+  private boolean hasSourceFilter() {
+    return sourceConfig != null && sourceConfig.isFilter() && sourceConfig.filter() != null;
+  }
+
   public SourceConfig fetchSource() {
     return this.sourceConfig;
   }
@@ -270,6 +314,10 @@ public class OpenSearchRequestBuilder {
    * search path that forgets to evaluate the subject must fail closed rather than leak.
    */
   public SearchRequest build(String... indices) {
+    if (!auditReportVisibilityResolved) {
+      filter(((OpenSearchQueryBuilder) REPORT_VISIBILITY.buildVisibilityFilter(null)).buildV2());
+      auditReportVisibilityResolved = true;
+    }
     if (!contextMemoryVisibilityResolved) {
       filter(((OpenSearchQueryBuilder) MEMORY_VISIBILITY.buildOrgWideOnlyFilter()).buildV2());
       contextMemoryVisibilityResolved = true;

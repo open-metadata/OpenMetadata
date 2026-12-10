@@ -150,16 +150,49 @@ export const useTreeSelectSelection = <T = unknown>({
         }
       } else if (node.isParentMutuallyExclusive) {
         const parent = parentNode ?? findParentNode(node.id, treeData);
+        const parentId = parent?.id ?? node.parentId;
+        const hasLockedSibling = Array.from(selectedNodes.values()).some(
+          (selected) => {
+            if (selected.displayOnly) {
+              return false;
+            }
+            const selectedParent =
+              selected.parentId ??
+              parentOfSelected.current.get(selected.id) ??
+              findParentNode(selected.id, treeData)?.id;
+            const locked =
+              selected.disabled ||
+              parent?.children?.some(
+                (sibling) => sibling.id === selected.id && sibling.disabled
+              );
+
+            return (
+              selected.id !== node.id &&
+              parentId !== undefined &&
+              selectedParent === parentId &&
+              locked
+            );
+          }
+        );
+        // Replacing a locked radio choice would violate its disabled state;
+        // keeping both choices would violate the group's mutual exclusion.
+        if (!isSelected && hasLockedSibling) {
+          return;
+        }
         parent?.children?.forEach((sibling) => {
-          if (sibling.id !== node.id) {
+          if (sibling.id !== node.id && !next.get(sibling.id)?.displayOnly) {
             next.delete(sibling.id);
           }
         });
         if (parent) {
           // A search-filtered tree can drop a seeded sibling, so fall back to
           // its own hint and then to whatever parent was discovered earlier.
+          // A `displayOnly` (inherited/derived) sibling stays ticked next to
+          // the user's pick: the backend strips DERIVED labels before
+          // enforcing mutual exclusivity, so the draft must not show a
+          // removal that Apply would never actually persist.
           next.forEach((selected, selectedId) => {
-            if (selectedId === node.id) {
+            if (selectedId === node.id || selected.displayOnly) {
               return;
             }
             const selectedParent =

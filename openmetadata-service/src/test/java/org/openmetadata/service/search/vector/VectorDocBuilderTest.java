@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
@@ -16,6 +17,10 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.configuration.LLMConfiguration;
+import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
@@ -25,6 +30,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.TextChunkManager;
 
@@ -37,6 +43,36 @@ class VectorDocBuilderTest {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("database", "database");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("glossaryterm", "glossaryTerm");
+  }
+
+  @Test
+  void vertexFingerprintTracksTheEmbeddingSpaceAndPreservesLegacyFingerprints() {
+    Table table = new Table().withName("orders").withDescription("Orders");
+    LLMGoogleEmbeddingConfig google = new LLMGoogleEmbeddingConfig();
+    LLMConfiguration config =
+        new LLMConfiguration()
+            .withGoogle(new LLMGoogleConfig())
+            .withEmbeddings(
+                new LLMEmbeddingsConfig()
+                    .withGoogle(google)
+                    .withProvider(LLMEmbeddingsConfig.Provider.GOOGLE));
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      String legacy = VectorDocBuilder.computeFingerprintForEntity(table);
+      holder.when(LlmConfigHolder::get).thenReturn(config);
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getGoogle().setVertexProject("   ");
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getGoogle().setVertexProject("test-project");
+      String vertex = VectorDocBuilder.computeFingerprintForEntity(table);
+      assertNotEquals(legacy, vertex);
+      google.setEmbeddingDimension(512);
+      assertNotEquals(vertex, VectorDocBuilder.computeFingerprintForEntity(table));
+      google.setEmbeddingDimension(768);
+      google.setEmbeddingModelId("another-model");
+      assertNotEquals(vertex, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getEmbeddings().setProvider(LLMEmbeddingsConfig.Provider.OPENAI);
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+    }
   }
 
   @Test
@@ -226,6 +262,55 @@ class VectorDocBuilderTest {
     String fp2 = VectorDocBuilder.computeFingerprintForEntity(table);
 
     assertEquals(fp1, fp2);
+  }
+
+  @Test
+  void onlyChangedChunkListsInvalidateLegacyFingerprints() {
+    Table table =
+        new Table()
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withDescription("Orders placed online");
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      assertEquals(
+          "12c022bd7a37c32de01e75aa6710ae49", VectorDocBuilder.computeFingerprintForEntity(table));
+      String japanese = "受注データを毎朝集計し、前日の配送状況を担当者が確認します。";
+      table.setDescription(japanese);
+      assertEquals(legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+      table.setDescription(japanese.repeat(23));
+      assertNotEquals(
+          legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+    }
+  }
+
+  @Test
+  void semanticOnlyChunkChangesInvalidateLegacyFingerprints() {
+    Database database =
+        new Database()
+            .withId(UUID.randomUUID())
+            .withName("warehouse")
+            .withDescription("Stores order records")
+            .withDatabaseSchemas(
+                List.of(new EntityReference().withDisplayName("注文履歴と配送実績の記録".repeat(34))));
+
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      String fingerprint = VectorDocBuilder.computeFingerprintForEntity(database);
+      assertNotEquals(legacyFingerprint(database), fingerprint);
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildEmbeddingFields(database, MOCK_CLIENT).get("fingerprint"));
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildChunkFields(database, MOCK_CLIENT).getFirst().get("fingerprint"));
+    }
+  }
+
+  private static String legacyFingerprint(EntityInterface<?> entity) {
+    String type = entity.getEntityReference().getType();
+    return TextChunkManager.computeFingerprint(
+        VectorDocBuilder.buildMetaLightText(entity, type)
+            + "|"
+            + VectorDocBuilder.buildBodyText(entity, type));
   }
 
   @Test

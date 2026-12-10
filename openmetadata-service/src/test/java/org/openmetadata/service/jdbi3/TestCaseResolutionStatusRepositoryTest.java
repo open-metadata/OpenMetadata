@@ -239,6 +239,22 @@ class TestCaseResolutionStatusRepositoryTest {
     }
   }
 
+  @Test
+  void updatedFieldsResolveTheUpdatingUserToAReferenceWithAnId() {
+    final EntityReference userReference = createUserReference("incident-user");
+    final TestCaseResolutionStatus status = createIncident(TestCaseResolutionStatusTypes.Ack);
+    final CollectionDAO collection = mock(CollectionDAO.class);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collection);
+      entity
+          .when(() -> Entity.getEntityReferenceByName(Entity.USER, "incident-user", Include.ALL))
+          .thenReturn(userReference);
+      new HistoryTestRepository(Set.of()).setUpdatedFields(status, "incident-user");
+    }
+    assertEquals(userReference.getId(), status.getUpdatedBy().getId());
+    assertEquals("incident-user", status.getUpdatedBy().getName());
+  }
+
   private static class HistoryTestRepository extends TestCaseResolutionStatusRepository {
     private final Set<UUID> orphanIds;
 

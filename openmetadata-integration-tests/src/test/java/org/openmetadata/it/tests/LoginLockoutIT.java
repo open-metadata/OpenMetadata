@@ -4,17 +4,26 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.exception.CatalogExceptionMessage.INVALID_USERNAME_PASSWORD;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.MAX_FAILED_LOGIN_ATTEMPT;
 import static org.openmetadata.service.jdbi3.UserRepository.AUTH_MECHANISM_FIELD;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -62,6 +71,26 @@ class LoginLockoutIT {
 
     assertEquals(200, login(user, newPassword).statusCode());
     assertEquals(401, login(user, oldPassword).statusCode());
+  }
+
+  /**
+   * The sign-in page shows the server's message, so an unknown address and a wrong password must
+   * read the same: anything else tells an attacker which addresses are registered.
+   */
+  @Test
+  void anUnknownEmailAndAWrongPasswordGetTheSameAnswer(TestNamespace ns) throws Exception {
+    User user = createUser(ns, "Right!Passw0rd" + ns.uniqueShortId());
+    String unknownEmail = ns.shortPrefix("nobody") + "@example.com";
+
+    HttpResponse<String> unknownAccount = postLogin(loginBody(unknownEmail, WRONG_PASSWORD));
+    HttpResponse<String> wrongPassword = login(user, WRONG_PASSWORD);
+
+    assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(unknownAccount), unknownAccount.body());
+    assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(wrongPassword), wrongPassword.body());
+    // TODO(#39930): an unknown address still gets 400, a wrong password 401, so the status leaks
+    // which addresses are registered. Assert 401 for both once that is fixed.
+    assertEquals(4, unknownAccount.statusCode() / 100, unknownAccount.body());
+    assertEquals(401, wrongPassword.statusCode());
   }
 
   @Test
@@ -116,6 +145,76 @@ class LoginLockoutIT {
     assertEquals(400, response.statusCode());
     assertTrue(response.body().contains("Invalid login request"), response.body());
     assertEquals(200, login(user, password).statusCode());
+  }
+
+  /**
+   * A parallel burst of {@code maxLoginFailAttempts} wrong-password logins must trip the lockout
+   * exactly the same way a sequential run does. Without the atomic increment in
+   * {@code LoginAttemptCache.recordFailedLogin}, a concurrent burst can lose increments
+   * (200 threads were observed to count as few as 24), so the counter reaches {@code
+   * maxLoginFailAttempts} only after several-fold more actual guesses per window — defeating the
+   * brute-force lockout. See {@code LoginAttemptCacheConcurrencyTest} for the unit-level proof;
+   * this test confirms the same invariant end-to-end over HTTP against a running server.
+   */
+  @Test
+  void aParallelBurstOfWrongPasswordsTripsTheLockoutAtExactlyMaxAttempt(TestNamespace ns)
+      throws Exception {
+    String password = "Right!Passw0rd" + ns.uniqueShortId();
+    User user = createUser(ns, password);
+
+    // Fire maxLoginFailAttempts wrong-password logins simultaneously, so the read→increment→write
+    // race window overlaps across requests. The buggy non-atomic counter loses increments here.
+    int parallel = maxLoginFailAttempts();
+    ExecutorService pool = Executors.newFixedThreadPool(parallel);
+    CyclicBarrier startGun = new CyclicBarrier(parallel);
+    CountDownLatch done = new CountDownLatch(parallel);
+    List<HttpResponse<String>> responses =
+        java.util.Collections.synchronizedList(new ArrayList<>());
+    Throwable[] workerFailure = new Throwable[1];
+    try {
+      for (int i = 0; i < parallel; i++) {
+        pool.submit(
+            () -> {
+              try {
+                startGun.await();
+                responses.add(login(user, WRONG_PASSWORD));
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                captureFirst(workerFailure, e);
+              } catch (Throwable t) {
+                captureFirst(workerFailure, t);
+              } finally {
+                done.countDown();
+              }
+            });
+      }
+      assertTrue(done.await(60, TimeUnit.SECONDS), "all parallel logins must complete");
+    } finally {
+      pool.shutdownNow();
+      assertTrue(pool.awaitTermination(60, TimeUnit.SECONDS), "pool must terminate");
+    }
+    if (workerFailure[0] != null) {
+      throw new AssertionError("a parallel login worker failed", workerFailure[0]);
+    }
+
+    assertEquals(parallel, responses.size(), "every parallel request must return a response");
+    for (HttpResponse<String> response : responses) {
+      assertEquals(401, response.statusCode(), "wrong password is rejected");
+    }
+
+    // The lockout must have engaged: a subsequent login — even with the right password — is
+    // refused with MAX_FAILED_LOGIN_ATTEMPT. Before the fix, the parallel burst could count fewer
+    // than maxLoginFailAttempts increments, leaving the account unlocked and the correct password
+    // working.
+    assertLockedOut(user, password);
+  }
+
+  private static void captureFirst(Throwable[] bucket, Throwable t) {
+    synchronized (bucket) {
+      if (bucket[0] == null) {
+        bucket[0] = t;
+      }
+    }
   }
 
   private static User createUser(TestNamespace ns, String password) {
@@ -185,10 +284,20 @@ class LoginLockoutIT {
     return postLogin(loginBody(user, password));
   }
 
+  /** The text the sign-in page shows: {@code message}, else {@code error} (BasicAuthProvider). */
+  private static String errorMessage(HttpResponse<String> response) {
+    JsonNode body = JsonUtils.readTree(response.body());
+    return body.has("message") ? body.get("message").asText() : body.path("error").asText();
+  }
+
   private static String loginBody(User user, String password) {
+    return loginBody(user.getEmail(), password);
+  }
+
+  private static String loginBody(String email, String password) {
     return JsonUtils.pojoToJson(
         new LoginRequest()
-            .withEmail(user.getEmail())
+            .withEmail(email)
             .withPassword(
                 Base64.getEncoder().encodeToString(password.getBytes(StandardCharsets.UTF_8))));
   }

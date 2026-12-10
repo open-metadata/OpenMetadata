@@ -112,12 +112,6 @@ export const getMutuallyExclusiveAlert = (form: Locator) =>
 export const getMutuallyExclusiveToggle = (form: Locator) =>
   form.getByTestId('mutually-exclusive-button');
 
-/** The owners / reviewers / domains picker; selected options render as chips in it. */
-export const getGlossaryFormOptionField = (
-  form: Locator,
-  field: GlossaryFormOptionField
-) => form.getByTestId(field);
-
 // Open
 
 /** Opens the Add Glossary drawer from the left panel or the empty state. */
@@ -167,16 +161,6 @@ const escapeFqnForSelector = (fqn: string) =>
 
 const getTermRow = (page: Page, termFqn: string) =>
   page.locator(`[data-row-key="${escapeFqnForSelector(termFqn)}"]`);
-
-/** Opens the Add Glossary Term drawer from a term row's "+" action (child term). */
-export const openAddChildGlossaryTermForm = async (
-  page: Page,
-  parentFqn: string
-) => {
-  await getTermRow(page, parentFqn).getByTestId('add-classification').click();
-
-  return waitForGlossaryTermForm(page, 'Add Glossary Term');
-};
 
 /** Opens the Edit Glossary Term drawer from a row of the terms table. */
 export const openEditGlossaryTermForm = async (page: Page, termFqn: string) => {

@@ -13,7 +13,7 @@
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { useTranslation } from 'react-i18next';
-import { getFileIcon } from '../../../../../utils/BlockEditorUtils';
+import { getFileIcon } from '../../../../../utils/BlockEditorFileUtils';
 import { FileType } from '../../../BlockEditor.interface';
 import AttachmentPlaceholder from './AttachmentPlaceholder';
 
@@ -23,7 +23,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 // Mock the getFileIcon utility to return a valid React component
-jest.mock('../../../../../utils/BlockEditorUtils', () => ({
+jest.mock('../../../../../utils/BlockEditorFileUtils', () => ({
   getFileIcon: jest
     .fn()
     .mockReturnValue(() => <div data-testid="mock-file-icon" />),

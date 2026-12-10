@@ -18,13 +18,14 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
-import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 public interface SearchClient
     extends IndexManagementClient,
         EntityManagementClient,
         GenericClient,
-        AggregationManagementClient,
         DataInsightAggregatorClient,
         SearchManagementClient {
   String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";
@@ -214,7 +215,8 @@ public interface SearchClient
   /**
    * Drops references to {@code params.ids} (lowercase UUIDs) from custom-property values: {@code
    * extension} entries (a single reference or a list), {@code customPropertiesTyped}, and the same
-   * fields on every column and nested child column. A property left without references is removed.
+   * fields on every column, topic schema field and nested child. A property left without
+   * references is removed.
    * Ids are compared in lower case, since documents written before 2.1 may hold them as sent. The
    * ids are held in a set, so each element of a reference list costs one hash lookup.
    */
@@ -247,7 +249,7 @@ public interface SearchClient
             && typed.removeIf(e -> e instanceof Map && isDead(e.get('refId'), dead))) {
           changed = true;
         }
-        for (def nestedKey : ['columns', 'children']) {
+        for (def nestedKey : ['columns', 'children', 'schemaFields']) {
           def nested = holder.get(nestedKey);
           if (nested instanceof List) {
             for (def child : nested) {
@@ -255,6 +257,8 @@ public interface SearchClient
             }
           }
         }
+        def messageSchema = holder.get('messageSchema');
+        if (messageSchema instanceof Map && dropRefs(messageSchema, dead)) { changed = true; }
         return changed;
       }
       Set dead = new HashSet(params.ids);
@@ -833,6 +837,9 @@ public interface SearchClient
       """
       for (String field : params.fields) {
         def refs = ctx._source[field];
+        if (refs instanceof Map && refs.get('id') == params.id) {
+          refs.putAll(params.label);
+        }
         if (refs instanceof List) {
           for (def ref : refs) {
             if (ref instanceof Map && ref.get('id') == params.id) {
@@ -946,9 +953,31 @@ public interface SearchClient
           "tier",
           "changeDescription");
 
-  Set<String> FIELDS_TO_REMOVE_WHEN_NULL = Set.of("tier", "certification", "metricGroup");
+  Set<String> FIELDS_TO_REMOVE_WHEN_NULL =
+      Set.of(
+          "tier",
+          "certification",
+          "metricGroup",
+          "primaryEntity",
+          "sourceEntity",
+          "sourceFile",
+          "embedding",
+          "textToEmbed",
+          "textToLLMContext",
+          "fingerprint",
+          "parentId",
+          "chunkIndex",
+          "chunkCount");
 
   String FIELDS_TO_REMOVE = "fieldsToRemove";
+
+  /** Returns the policy-scoped {@link SearchEngine} port backed by this client. */
+  SearchEngine searchEngine();
+
+  /** Returns the {@link RBACConditionEvaluator} bound to this client, if configured. */
+  default RBACConditionEvaluator getRbacConditionEvaluator() {
+    return null;
+  }
 
   boolean isClientAvailable();
 
@@ -974,6 +1003,15 @@ public interface SearchClient
       throws IOException {
     throw new UnsupportedOperationException(
         "rawSearchRequest is not supported by " + getClass().getSimpleName());
+  }
+
+  /**
+   * Renders this engine's typed query builders as query DSL JSON, for callers that compose raw
+   * requests for {@link #rawSearchRequest}.
+   */
+  default SearchQueryDsl getQueryDsl() {
+    throw new UnsupportedOperationException(
+        "getQueryDsl is not supported by " + getClass().getSimpleName());
   }
 
   default ExecutorService getAsyncExecutor() {
@@ -1020,50 +1058,21 @@ public interface SearchClient
   SearchLineageResult searchPlatformLineage(String index, String queryFilter, boolean deleted)
       throws IOException;
 
-  /*
-   Used for listing knowledge page hierarchy for a given parent and page type, used in Elastic/Open SearchClientExtension
-  */
-  @SuppressWarnings("unused")
-  default ResultList listPageHierarchy(
-      String parent, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    throw new CustomExceptionMessage(
-        Response.Status.NOT_IMPLEMENTED, NOT_IMPLEMENTED_ERROR_TYPE, NOT_IMPLEMENTED_METHOD);
-  }
-
-  /*
-   Used for listing knowledge page hierarchy for a given active Page and page type, used in Elastic/Open SearchClientExtension
-  */
-  @SuppressWarnings("unused")
-  default ResultList listPageHierarchyForActivePage(
-      String activeFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    throw new CustomExceptionMessage(
-        Response.Status.NOT_IMPLEMENTED, NOT_IMPLEMENTED_ERROR_TYPE, NOT_IMPLEMENTED_METHOD);
-  }
-
-  /** As {@link #listPageHierarchy}, leaving out pages {@code caller}'s access policies deny. */
-  default ResultList listPageHierarchy(
+  ResultList listPageHierarchy(
       String parent,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
-    return listPageHierarchy(parent, pageType, sortFilter, offset, limit);
-  }
+      AccessScope scope);
 
-  /**
-   * As {@link #listPageHierarchyForActivePage}, leaving out pages {@code caller}'s access policies
-   * deny.
-   */
-  default ResultList listPageHierarchyForActivePage(
+  ResultList listPageHierarchyForActivePage(
       String activeFqn,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
-    return listPageHierarchyForActivePage(activeFqn, pageType, sortFilter, offset, limit);
-  }
+      AccessScope scope);
 
   @SuppressWarnings("unused")
   default ResultList searchPageHierarchy(String query, String pageType, int offset, int limit) {

@@ -18,8 +18,21 @@ import {
   WorkflowDefinition,
 } from '../generated/governance/workflows/workflowDefinition';
 import workflowClassBase from '../utils/WorkflowClassBase';
+import { isIncidentSettingsWorkflow } from '../utils/WorkflowConfigUtils';
 
 export type WorkflowMode = 'view' | 'edit';
+
+export interface WorkflowEditPermissions {
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+// Tests and embedders that render the builder outside its page get the pre-RBAC behaviour;
+// WorkflowBuilder always passes the user's real permissions.
+const UNRESTRICTED_EDIT_PERMISSIONS: WorkflowEditPermissions = {
+  canEdit: true,
+  canDelete: true,
+};
 
 const shouldShowRunButton = (
   workflowDefinition?: WorkflowDefinition
@@ -58,6 +71,47 @@ const getIsNoOpTrigger = (workflowDefinition?: WorkflowDefinition): boolean => {
   return triggerType === Type.NoOp;
 };
 
+const getWorkflowEditingState = (
+  mode: WorkflowMode,
+  workflowDefinition?: WorkflowDefinition
+) => {
+  const isViewMode = mode === 'view';
+  const isEditMode = mode === 'edit';
+  const isNoOpTrigger = getIsNoOpTrigger(workflowDefinition);
+  const editEnabled = isEditMode && !isNoOpTrigger;
+  const viewEnabled = isViewMode && !isNoOpTrigger;
+  const hasIncidentSettings = isIncidentSettingsWorkflow(workflowDefinition);
+  const settingsEditEnabled = isEditMode && hasIncidentSettings;
+
+  return {
+    isViewMode,
+    isEditMode,
+    isNoOpTrigger,
+    editEnabled,
+    viewEnabled,
+    canSave: editEnabled || settingsEditEnabled,
+    showEditButton: viewEnabled || (isViewMode && hasIncidentSettings),
+  };
+};
+
+const getPermittedEditingState = (
+  requestedMode: WorkflowMode,
+  { canEdit, canDelete }: WorkflowEditPermissions,
+  workflowDefinition?: WorkflowDefinition
+) => {
+  // A user without Edit stays in view mode even when the URL asks for ?mode=edit.
+  const mode = canEdit ? requestedMode : 'view';
+  const state = getWorkflowEditingState(mode, workflowDefinition);
+
+  return {
+    ...state,
+    mode,
+    canRun: state.isViewMode && canEdit,
+    canDeleteInView: state.viewEnabled && canDelete,
+    showEditButton: state.showEditButton && canEdit,
+  };
+};
+
 export interface UseWorkflowModeReturn {
   mode: WorkflowMode;
   isViewMode: boolean;
@@ -90,10 +144,12 @@ export interface UseWorkflowModeReturn {
 
 export const useWorkflowMode = (
   workflowFqn?: string,
-  workflowDefinition?: WorkflowDefinition
+  workflowDefinition?: WorkflowDefinition,
+  editPermissions: WorkflowEditPermissions = UNRESTRICTED_EDIT_PERMISSIONS
 ): UseWorkflowModeReturn => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [internalMode, setInternalMode] = useState<WorkflowMode>('view');
+  const { canEdit, canDelete } = editPermissions;
 
   const initialMode = useMemo((): WorkflowMode => {
     const urlMode = searchParams.get('mode') as WorkflowMode;
@@ -114,14 +170,17 @@ export const useWorkflowMode = (
   }, [initialMode]);
 
   const enterEditMode = useCallback(() => {
-    setInternalMode('edit');
-    setSearchParams((prev) => {
-      const newParams = new URLSearchParams(prev);
-      newParams.set('mode', 'edit');
+    // Without Edit the derived mode stays 'view', so keep ?mode=edit out of the URL too.
+    if (canEdit) {
+      setInternalMode('edit');
+      setSearchParams((prev) => {
+        const newParams = new URLSearchParams(prev);
+        newParams.set('mode', 'edit');
 
-      return newParams;
-    });
-  }, [setSearchParams]);
+        return newParams;
+      });
+    }
+  }, [canEdit, setSearchParams]);
 
   const enterViewMode = useCallback(() => {
     setInternalMode('view');
@@ -143,48 +202,58 @@ export const useWorkflowMode = (
   }, [internalMode, enterEditMode, enterViewMode]);
 
   const derivedStates = useMemo(() => {
-    const isViewMode = internalMode === 'view';
-    const isEditMode = internalMode === 'edit';
-    const isNoOpTrigger = getIsNoOpTrigger(workflowDefinition);
+    const {
+      mode,
+      isViewMode,
+      isEditMode,
+      isNoOpTrigger,
+      editEnabled,
+      canRun,
+      canDeleteInView,
+      canSave,
+      showEditButton,
+    } = getPermittedEditingState(
+      internalMode,
+      { canEdit, canDelete },
+      workflowDefinition
+    );
     const caps = workflowClassBase.getCapabilities(workflowDefinition);
     const structural = caps.allowStructuralGraphEdits;
 
-    const editEnabled = isEditMode && !isNoOpTrigger;
-    const viewEnabled = isViewMode && !isNoOpTrigger;
-    const deleteEnabled = viewEnabled && caps.allowDeleteWorkflow;
+    const deleteEnabled = canDeleteInView && caps.allowDeleteWorkflow;
 
     return {
-      mode: internalMode,
+      mode,
       isViewMode,
       isEditMode,
       isNoOp: isNoOpTrigger,
 
       canEdit: editEnabled,
-      canSave: editEnabled,
+      canSave,
       canDelete: deleteEnabled,
-      canDragNodes: isEditMode && structural,
+      canDragNodes: editEnabled && structural,
       canDragNodesInViewMode: isViewMode && caps.allowViewModeDrag,
       canAccessSidebar: isEditMode,
       allowStructuralGraphEdits: structural && editEnabled,
-      showWorkflowNodePalette: caps.showWorkflowNodePalette,
+      showWorkflowNodePalette: caps.showWorkflowNodePalette && !isNoOpTrigger,
       allowFullStartNodeConfiguration: caps.allowFullStartNodeConfiguration,
       allowStartNodeFilterScheduleAndBatchEdit:
         caps.allowStartNodeFilterScheduleAndBatchEdit,
       allowScheduledTrigger: caps.allowScheduledTrigger,
 
-      showEditButton: viewEnabled,
-      showSaveButton: editEnabled,
-      showCancelButton: editEnabled,
+      showEditButton,
+      showSaveButton: canSave,
+      showCancelButton: canSave,
       showTestButton: editEnabled,
       showDeleteButton: deleteEnabled,
       showRunButton:
-        isViewMode && !!workflowFqn && shouldShowRunButton(workflowDefinition),
+        canRun && !!workflowFqn && shouldShowRunButton(workflowDefinition),
 
-      isFormDisabled: isViewMode,
-      isInputDisabled: isViewMode,
-      isDropdownDisabled: isViewMode,
+      isFormDisabled: !editEnabled,
+      isInputDisabled: !editEnabled,
+      isDropdownDisabled: !editEnabled,
     };
-  }, [internalMode, workflowFqn, workflowDefinition]);
+  }, [internalMode, workflowFqn, workflowDefinition, canEdit, canDelete]);
 
   return {
     ...derivedStates,

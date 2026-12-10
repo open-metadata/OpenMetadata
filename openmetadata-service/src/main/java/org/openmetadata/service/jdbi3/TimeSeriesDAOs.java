@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.Getter;
@@ -45,6 +46,7 @@ import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.jdbi.v3.sqlobject.statement.UseRowMapper;
+import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.analytics.WebAnalyticEvent;
 import org.openmetadata.schema.dataInsight.DataInsightChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
@@ -840,6 +842,17 @@ public interface TimeSeriesDAOs {
     List<String> findIdsByEntityFQN(
         @Bind("entityFQN") String entityFQN, @Bind("entityFQNPrefix") String entityFQNPrefix);
 
+    /**
+     * The ids of the test cases that a shape generated, deleted ones included. Reads the index on
+     * {@code generatedByClassId}, the class that generated the test, which no other test case has.
+     */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId IS NOT NULL")
+    List<String> findGeneratedIds();
+
+    /** The ids of the test cases that a shape generated for one class, deleted ones included. */
+    @SqlQuery("SELECT id FROM test_case WHERE generatedByClassId = :classId")
+    List<String> findGeneratedIdsOfClass(@Bind("classId") String classId);
+
     class TestCaseRecord {
       @Getter String json;
       @Getter Integer rank;
@@ -915,6 +928,7 @@ public interface TimeSeriesDAOs {
         Long endTs,
         String statusesJson,
         String taskNamePattern,
+        String taskStatusesJson,
         Long minDuration,
         Long maxDuration,
         Long beforeTs,
@@ -924,6 +938,7 @@ public interface TimeSeriesDAOs {
           Long endTs,
           String statuses,
           String search,
+          String taskStatuses,
           Long minDuration,
           Long maxDuration,
           Long beforeTs,
@@ -933,10 +948,41 @@ public interface TimeSeriesDAOs {
             endTs,
             buildStatusesJson(statuses),
             buildTaskNamePattern(search),
+            buildStatusesJson(taskStatuses),
             minDuration,
             maxDuration,
             beforeTs,
             afterTs);
+      }
+
+      /** A {@code before} page is scanned oldest first, so it holds the rows nearest the cursor. */
+      boolean pagesBackward() {
+        return beforeTs != null;
+      }
+
+      String scanOrder() {
+        return pagesBackward() ? "ASC" : "DESC";
+      }
+
+      PipelineStatusFilter newerThan(long timestamp) {
+        return withCursors(timestamp, null);
+      }
+
+      PipelineStatusFilter olderThan(long timestamp) {
+        return withCursors(null, timestamp);
+      }
+
+      private PipelineStatusFilter withCursors(Long before, Long after) {
+        return new PipelineStatusFilter(
+            startTs,
+            endTs,
+            statusesJson,
+            taskNamePattern,
+            taskStatusesJson,
+            minDuration,
+            maxDuration,
+            before,
+            after);
       }
 
       private static String buildStatusesJson(String statuses) {
@@ -958,9 +1004,26 @@ public interface TimeSeriesDAOs {
       }
     }
 
-    String PIPELINE_DURATION_FILTER =
+    String NO_TASK_FILTER = " :taskNamePattern IS NULL AND :taskStatusesJson IS NULL ";
+    String MYSQL_TASK_MATCH =
         """
-        AND (:taskNamePattern IS NULL OR task_timings.matched > 0)
+        (:taskNamePattern IS NULL
+          OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR JSON_CONTAINS(CAST(:taskStatusesJson AS JSON), JSON_QUOTE(task.executionStatus)))
+        """;
+    String POSTGRES_TASK_MATCH =
+        """
+        (:taskNamePattern IS NULL
+          OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+        AND (:taskStatusesJson IS NULL
+          OR CAST(:taskStatusesJson AS jsonb) @> jsonb_build_array(task.value->>'executionStatus'))
+        """;
+    String PIPELINE_DURATION_FILTER =
+        "AND (("
+            + NO_TASK_FILTER
+            + ") OR task_timings.matched > 0)\n"
+            + """
         AND ((:minDuration IS NULL AND :maxDuration IS NULL) OR (
           task_timings.maxEnd >= task_timings.minStart
           AND (:minDuration IS NULL OR task_timings.maxEnd - task_timings.minStart >= :minDuration)
@@ -974,12 +1037,16 @@ public interface TimeSeriesDAOs {
           SELECT COUNT(*) matched, MIN(task.startTime) minStart, MAX(task.endTime) maxEnd
           FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
             name TEXT PATH '$.name',
+            executionStatus TEXT PATH '$.executionStatus',
             startTime BIGINT PATH '$.startTime',
             endTime BIGINT PATH '$.endTime'
           )) task
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + MYSQL_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -998,9 +1065,12 @@ public interface TimeSeriesDAOs {
           FROM jsonb_array_elements(
             COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
           ) task(value)
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
+          WHERE NOT ("""
+            + NO_TASK_FILTER
+            + """
+            AND :minDuration IS NULL AND :maxDuration IS NULL) AND """
+            + POSTGRES_TASK_MATCH
+            + """
         ) task_timings ON TRUE
         WHERE history.entityFQNHash = :entityFQNHash
           AND history.extension = 'pipeline.pipelineStatus'
@@ -1010,31 +1080,38 @@ public interface TimeSeriesDAOs {
         """
             + PIPELINE_DURATION_FILTER;
     String MYSQL_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT JSON_ARRAYAGG(task.taskIndex)
-          FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
-            taskIndex FOR ORDINALITY, name TEXT PATH '$.name'
-          )) task
-          WHERE LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT JSON_ARRAYAGG(task.taskIndex)
+              FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
+                taskIndex FOR ORDINALITY,
+                name TEXT PATH '$.name',
+                executionStatus TEXT PATH '$.executionStatus'
+              )) task
+              WHERE """
+            + MYSQL_TASK_MATCH
+            + ") END taskIndexes\n";
     String POSTGRES_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT jsonb_agg(task.taskIndex)
-          FROM jsonb_array_elements(
-            COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-          ) WITH ORDINALITY task(value, taskIndex)
-          WHERE LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
-    String PIPELINE_STATUS_PAGE =
+        "SELECT history.json, CASE WHEN"
+            + NO_TASK_FILTER
+            + """
+            THEN NULL ELSE (
+              SELECT jsonb_agg(task.taskIndex)
+              FROM jsonb_array_elements(
+                COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
+              ) WITH ORDINALITY task(value, taskIndex)
+              WHERE """
+            + POSTGRES_TASK_MATCH
+            + ") END taskIndexes\n";
+    String PIPELINE_STATUS_CURSORS =
         """
         AND (:beforeTs IS NULL OR history.timestamp > :beforeTs)
         AND (:afterTs IS NULL OR history.timestamp < :afterTs)
-        ORDER BY history.timestamp DESC LIMIT :limit
         """;
+    String PIPELINE_STATUS_PAGE =
+        PIPELINE_STATUS_CURSORS + "ORDER BY history.timestamp <scanOrder> LIMIT :limit\n";
 
     /**
      * The runtime of the run in row {@code eets}, null unless positive. The observability average and
@@ -1094,6 +1171,23 @@ public interface TimeSeriesDAOs {
 
     @ConnectionAwareSqlQuery(
         value =
+            "SELECT EXISTS (SELECT 1 "
+                + MYSQL_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS (SELECT 1 "
+                + POSTGRES_FILTERED_PIPELINE_STATUSES
+                + PIPELINE_STATUS_CURSORS
+                + ")",
+        connectionType = POSTGRES)
+    boolean hasPipelineStatuses(
+        @BindFQN("entityFQNHash") String fqn, @BindMethods PipelineStatusFilter filter);
+
+    @ConnectionAwareSqlQuery(
+        value =
             MYSQL_PIPELINE_STATUS_SELECT + MYSQL_FILTERED_PIPELINE_STATUSES + PIPELINE_STATUS_PAGE,
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
@@ -1106,7 +1200,8 @@ public interface TimeSeriesDAOs {
     List<PipelineStatus> listPipelineStatuses(
         @BindFQN("entityFQNHash") String fqn,
         @BindMethods PipelineStatusFilter filter,
-        @Bind("limit") int limit);
+        @Bind("limit") int limit,
+        @Define("scanOrder") String scanOrder);
 
     class PipelineStatusPageMapper implements RowMapper<PipelineStatus> {
       @Override
@@ -1141,7 +1236,7 @@ public interface TimeSeriesDAOs {
                 + "  AND eets.timestamp >= :startTs "
                 + "  AND eets.timestamp <= :endTs "
                 + "  <pipelineFqnFilter> "
-                + "  <serviceTypeFilter> "
+                + "  <mysqlServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <mysqlStatusFilter> "
                 + "  <domainFilter> "
@@ -1163,7 +1258,7 @@ public interface TimeSeriesDAOs {
                 + "  AND eets.timestamp >= :startTs "
                 + "  AND eets.timestamp <= :endTs "
                 + "  <pipelineFqnFilter> "
-                + "  <serviceTypeFilter> "
+                + "  <postgresServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <postgresStatusFilter> "
                 + "  <domainFilter> "
@@ -1177,7 +1272,8 @@ public interface TimeSeriesDAOs {
         @Bind("startTs") Long startTs,
         @Bind("endTs") Long endTs,
         @Define("pipelineFqnFilter") String pipelineFqnFilter,
-        @Define("serviceTypeFilter") String serviceTypeFilter,
+        @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
+        @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
         @Define("serviceFilter") String serviceFilter,
         @Define("mysqlStatusFilter") String mysqlStatusFilter,
         @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -1204,7 +1300,7 @@ public interface TimeSeriesDAOs {
                 + "    AND eets.timestamp >= :startTs "
                 + "    AND eets.timestamp <= :endTs "
                 + "    <pipelineFqnFilter> "
-                + "    <serviceTypeFilter> "
+                + "    <mysqlServiceTypeFilter> "
                 + "    <serviceFilter> "
                 + "    <mysqlStatusFilter> "
                 + "    <domainFilter> "
@@ -1239,7 +1335,7 @@ public interface TimeSeriesDAOs {
                 + "    AND eets.timestamp >= :startTs "
                 + "    AND eets.timestamp <= :endTs "
                 + "    <pipelineFqnFilter> "
-                + "    <serviceTypeFilter> "
+                + "    <postgresServiceTypeFilter> "
                 + "    <serviceFilter> "
                 + "    <postgresStatusFilter> "
                 + "    <domainFilter> "
@@ -1263,7 +1359,8 @@ public interface TimeSeriesDAOs {
         @Bind("startTs") Long startTs,
         @Bind("endTs") Long endTs,
         @Define("pipelineFqnFilter") String pipelineFqnFilter,
-        @Define("serviceTypeFilter") String serviceTypeFilter,
+        @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
+        @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
         @Define("serviceFilter") String serviceFilter,
         @Define("mysqlStatusFilter") String mysqlStatusFilter,
         @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -1285,7 +1382,7 @@ public interface TimeSeriesDAOs {
                 + "  ON pe.fqnHash = eets.entityFQNHash "
                 + "  AND eets.extension = 'pipeline.pipelineStatus' "
                 + "WHERE pe.deleted = 0 "
-                + "  <serviceTypeFilter> "
+                + "  <mysqlServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <mysqlStatusFilter> "
                 + "  <domainFilter> "
@@ -1305,7 +1402,7 @@ public interface TimeSeriesDAOs {
                 + "  ON pe.fqnHash = eets.entityFQNHash "
                 + "  AND eets.extension = 'pipeline.pipelineStatus' "
                 + "WHERE pe.deleted = false "
-                + "  <serviceTypeFilter> "
+                + "  <postgresServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <postgresStatusFilter> "
                 + "  <domainFilter> "
@@ -1317,7 +1414,8 @@ public interface TimeSeriesDAOs {
         connectionType = POSTGRES)
     @RegisterRowMapper(SharedRowMappers.ServiceBreakdownRowMapper.class)
     List<SharedRowMappers.ServiceBreakdownRow> getServiceBreakdown(
-        @Define("serviceTypeFilter") String serviceTypeFilter,
+        @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
+        @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
         @Define("serviceFilter") String serviceFilter,
         @Define("mysqlStatusFilter") String mysqlStatusFilter,
         @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -1343,7 +1441,7 @@ public interface TimeSeriesDAOs {
                 + "  ON pe.fqnHash = eets.entityFQNHash "
                 + "  AND eets.extension = 'pipeline.pipelineStatus' "
                 + "WHERE pe.deleted = 0 "
-                + "  <serviceTypeFilter> "
+                + "  <mysqlServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <mysqlStatusFilter> "
                 + "  <domainFilter> "
@@ -1364,7 +1462,7 @@ public interface TimeSeriesDAOs {
                 + "  ON pe.fqnHash = eets.entityFQNHash "
                 + "  AND eets.extension = 'pipeline.pipelineStatus' "
                 + "WHERE pe.deleted = false "
-                + "  <serviceTypeFilter> "
+                + "  <postgresServiceTypeFilter> "
                 + "  <serviceFilter> "
                 + "  <postgresStatusFilter> "
                 + "  <domainFilter> "
@@ -1375,7 +1473,8 @@ public interface TimeSeriesDAOs {
         connectionType = POSTGRES)
     @RegisterRowMapper(SharedRowMappers.PipelineMetricsRowMapper.class)
     SharedRowMappers.PipelineMetricsRow getPipelineMetricsData(
-        @Define("serviceTypeFilter") String serviceTypeFilter,
+        @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
+        @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
         @Define("serviceFilter") String serviceFilter,
         @Define("mysqlStatusFilter") String mysqlStatusFilter,
         @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -2172,7 +2271,8 @@ public interface TimeSeriesDAOs {
     int deleteOrphanedRecords(@Bind("limit") int limit);
   }
 
-  interface TestCaseResolutionStatusTimeSeriesDAO extends EntityTimeSeriesDAO {
+  interface TestCaseResolutionStatusTimeSeriesDAO
+      extends EntityTimeSeriesDAO, IncidentOpenIntervalDAO {
     @Override
     default String getTimeSeriesTableName() {
       return "test_case_resolution_status_time_series";
@@ -2241,10 +2341,111 @@ public interface TimeSeriesDAOs {
     @SqlUpdate("DELETE FROM test_case_incident WHERE entityFQNHash = :entityFQNHash")
     void deleteIncidents(@BindFQN("entityFQNHash") String entityFQNHash);
 
+    @Transaction
     default void delete(String entityFQNHash) {
       deleteRecords(entityFQNHash);
       deleteIncidents(entityFQNHash);
     }
+
+    // FQNs can be reused after a test moves. A surviving parent relationship takes precedence.
+    String INCIDENT_OWNED_BY_MOVED_TEST =
+        """
+        SELECT 1 FROM test_case_resolution_status_time_series owned
+        INNER JOIN entity_relationship parent ON parent.toId = owned.id
+          AND parent.relation = 9 AND parent.fromEntity = 'testCase'
+          AND parent.toEntity = 'testCaseResolutionStatus'
+        INNER JOIN test_case owner ON owner.id = parent.fromId
+        WHERE owned.stateId = candidate.stateId AND owner.fqnHash != candidate.entityFQNHash
+        UNION ALL
+        SELECT 1 FROM test_case_incident owned
+        INNER JOIN entity_relationship parent ON parent.toId = owned.latestRecordId
+          AND parent.relation = 9 AND parent.fromEntity = 'testCase'
+          AND parent.toEntity = 'testCaseResolutionStatus'
+        INNER JOIN test_case owner ON owner.id = parent.fromId
+        WHERE owned.stateId = candidate.stateId AND owner.fqnHash != candidate.entityFQNHash
+        """;
+
+    @SqlQuery(
+        "SELECT id FROM test_case_resolution_status_time_series candidate "
+            + "WHERE entityFQNHash IN (<fqns>) AND NOT EXISTS ("
+            + INCIDENT_OWNED_BY_MOVED_TEST
+            + ")")
+    List<UUID> listStatusIdsForTestCases(@BindListFQN("fqns") List<String> fqns);
+
+    @SqlQuery(
+        "SELECT stateId FROM test_case_incident candidate "
+            + "WHERE entityFQNHash IN (<fqns>) AND NOT EXISTS ("
+            + INCIDENT_OWNED_BY_MOVED_TEST
+            + ")")
+    List<String> listIncidentIdsForTestCases(@BindListFQN("fqns") List<String> fqns);
+
+    @SqlQuery(
+        """
+        SELECT DISTINCT incident.stateId FROM test_case_incident incident
+        INNER JOIN entity_relationship parent ON parent.toId = incident.latestRecordId
+          AND parent.relation = 9 AND parent.fromEntity = 'testCase'
+          AND parent.toEntity = 'testCaseResolutionStatus'
+        WHERE parent.fromId IN (<ids>)
+        """)
+    List<String> listIncidentIdsForTestCaseIds(@BindList("ids") List<String> ids);
+
+    @SqlQuery(
+        "SELECT DISTINCT stateId FROM test_case_resolution_status_time_series WHERE id IN (<ids>) AND stateId IS NOT NULL")
+    List<String> listIncidentIdsForStatusRecords(@BindList("ids") List<String> ids);
+
+    @SqlQuery(
+        "SELECT id FROM test_case_resolution_status_time_series WHERE stateId IN (<stateIds>)")
+    List<UUID> listStatusIdsForIncidents(@BindList("stateIds") List<String> stateIds);
+
+    @SqlUpdate(
+        "DELETE FROM test_case_resolution_status_time_series WHERE id IN (<ids>) AND stateId IS NULL")
+    void deleteStatusRecordsWithoutIncident(@BindList("ids") List<String> ids);
+
+    @SqlUpdate("DELETE FROM test_case_incident WHERE stateId IN (<stateIds>)")
+    void deleteIncidentSummariesByStateIds(@BindList("stateIds") List<String> stateIds);
+
+    @SqlUpdate("DELETE FROM test_case_resolution_status_time_series WHERE stateId IN (<stateIds>)")
+    void deleteIncidentHistoryByStateIds(@BindList("stateIds") List<String> stateIds);
+
+    @Transaction
+    default void deleteIncidentsByStateIds(List<String> stateIds) {
+      deleteIncidentHistoryByStateIds(stateIds);
+      deleteIncidentSummariesByStateIds(stateIds);
+    }
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            """
+          UPDATE test_case_incident i
+          INNER JOIN (
+            SELECT id, timestamp, testCaseResolutionStatusType, assignee, json
+            FROM test_case_resolution_status_time_series WHERE stateId = :stateId
+            ORDER BY timestamp DESC, id DESC LIMIT 1
+          ) latest ON TRUE
+          SET i.testCaseResolutionStatusType = latest.testCaseResolutionStatusType,
+              i.assignee = latest.assignee, i.severity = JSON_UNQUOTE(JSON_EXTRACT(latest.json, '$.severity')),
+              i.updatedAt = latest.timestamp, i.latestRecordId = latest.id,
+              i.createdAt = (SELECT MIN(timestamp) FROM test_case_resolution_status_time_series WHERE stateId = :stateId)
+          WHERE i.stateId = :stateId
+          """,
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            """
+          UPDATE test_case_incident i
+          SET testCaseResolutionStatusType = latest.testCaseResolutionStatusType,
+              assignee = latest.assignee, severity = latest.json ->> 'severity',
+              updatedAt = latest.timestamp, latestRecordId = latest.id,
+              createdAt = (SELECT MIN(timestamp) FROM test_case_resolution_status_time_series WHERE stateId = :stateId)
+          FROM (
+            SELECT id, timestamp, testCaseResolutionStatusType, assignee, json
+            FROM test_case_resolution_status_time_series WHERE stateId = :stateId
+            ORDER BY timestamp DESC, id DESC LIMIT 1
+          ) latest
+          WHERE i.stateId = :stateId
+          """,
+        connectionType = POSTGRES)
+    void refreshIncidentSummary(@Bind("stateId") String stateId);
 
     @SqlQuery("SELECT stateId FROM test_case_resolution_status_time_series WHERE id = :id")
     String getStateId(@Bind("id") String id);
@@ -2256,10 +2457,14 @@ public interface TimeSeriesDAOs {
 
     // An incident row summarizes the records of its stateId, so it goes with the last of them.
     @Override
+    @Transaction
     default void deleteById(UUID id) {
       String stateId = getStateId(id.toString());
+      boolean hasIncident = stateId != null && lockIncident(stateId) != null;
       deleteById(getTimeSeriesTableName(), id.toString());
-      if (stateId != null) {
+      if (hasIncident) {
+        rebuildOpenIntervals(List.of(stateId));
+        refreshIncidentSummary(stateId);
         deleteIncidentWithoutRecords(stateId);
       }
     }
@@ -2288,7 +2493,7 @@ public interface TimeSeriesDAOs {
                 + "createdAt = LEAST(test_case_incident.createdAt, EXCLUDED.createdAt), "
                 + "updatedAt = EXCLUDED.updatedAt, latestRecordId = EXCLUDED.latestRecordId",
         connectionType = POSTGRES)
-    void upsertIncident(
+    void upsertIncidentSummary(
         @Bind("stateId") String stateId,
         @BindFQN("entityFQNHash") String entityFQNHash,
         @Bind("statusType") String statusType,
@@ -2296,6 +2501,28 @@ public interface TimeSeriesDAOs {
         @Bind("severity") String severity,
         @Bind("timestamp") long timestamp,
         @Bind("recordId") String recordId);
+
+    @Transaction
+    default void upsertIncident(
+        String stateId,
+        String entityFQNHash,
+        String statusType,
+        String assignee,
+        String severity,
+        long timestamp,
+        String recordId,
+        boolean migrationContext) {
+      upsertIncidentSummary(
+          stateId, entityFQNHash, statusType, assignee, severity, timestamp, recordId);
+      // Forced upgrades replay older task migrations before the interval schema is created.
+      // Their history is projected by the later backfill; normal writes must never skip it.
+      if (!migrationContext || openIntervalTableExists()) {
+        recordOpenInterval(
+            stateId,
+            timestamp,
+            OPEN_STATUSES.contains(TestCaseResolutionStatusTypes.fromValue(statusType)));
+      }
+    }
 
     // Keeps the incident row's denormalized severity in step with a severity edited on the
     // record that row points at; an edit on any older record of the chain leaves it alone.
@@ -2591,11 +2818,8 @@ public interface TimeSeriesDAOs {
             + "COUNT(DISTINCT i.assignee) AS assigneeCount, "
             + "MIN(i.createdAt) AS firstSeen, "
             + "MAX(i.updatedAt) AS lastSeen, "
-            + "<createdAtAgg> AS incidentCreatedAt, "
             + "COUNT(DISTINCT <tableFqn>) AS tableCount, "
-            + "COUNT(DISTINCT "
-            + TEST_DEFINITION_ID
-            + ") AS testDefinitionCount, "
+            + "COUNT(DISTINCT <testDefinitionId>) AS testDefinitionCount, "
             + "COUNT(*) OVER () AS totalGroups "
             + INCIDENT_GROUPS_FROM
             + "GROUP BY <groupByCols> "
@@ -2607,8 +2831,8 @@ public interface TimeSeriesDAOs {
         @Define("statusRank") String statusRank,
         @Define("statusCounts") String statusCounts,
         @Define("assigneesExpr") String assigneesExpr,
-        @Define("createdAtAgg") String createdAtAgg,
         @Define("tableFqn") String tableFqn,
+        @Define("testDefinitionId") String testDefinitionId,
         @Define("groupKey") String groupKey,
         @Define("groupType") String groupType,
         @Define("groupByCols") String groupByCols,
@@ -2642,6 +2866,84 @@ public interface TimeSeriesDAOs {
         @BindList("groupKeys") List<String> groupKeys,
         @BindMap Map<String, ?> params,
         @Bind("relatedLimit") int relatedLimit);
+
+    @SqlQuery(
+        """
+        WITH scoped_incidents AS (
+          SELECT DISTINCT <groupKey> AS groupKey, i.stateId
+          FROM test_case_incident i
+          INNER JOIN test_case tc ON tc.fqnHash = i.entityFQNHash
+          <dimensionJoin>
+          <cond> AND tc.deleted = FALSE AND <groupKey> IN (<groupKeys>)
+          AND i.createdAt <= :trendEnd
+        ), samples AS (<samples>)
+        SELECT scoped.groupKey, s.sample, COUNT(*) AS incidentCount
+        FROM scoped_incidents scoped
+        INNER JOIN test_case_incident_open_interval periods ON periods.stateId = scoped.stateId
+        INNER JOIN samples s ON periods.openedAt <= s.sampledAt
+          AND (periods.closedAt IS NULL OR periods.closedAt > s.sampledAt)
+        WHERE periods.openedAt <= :trendEnd
+          AND (periods.closedAt IS NULL OR periods.closedAt > :trendSample0)
+        GROUP BY scoped.groupKey, s.sample
+        """)
+    @RegisterRowMapper(IncidentGroupTrendCountMapper.class)
+    List<IncidentGroupTrendCount> listIncidentGroupTrendCounts(
+        @Define("groupKey") String groupKey,
+        @Define("dimensionJoin") String dimensionJoin,
+        @Define("cond") String condition,
+        @Define("samples") String samples,
+        @BindList("groupKeys") List<String> groupKeys,
+        @BindMap Map<String, ?> params);
+
+    default Map<String, List<Integer>> incidentGroupTrends(
+        IncidentGroupBy groupBy,
+        ListFilter filter,
+        List<String> groupKeys,
+        IncidentGroupTrend window) {
+      if (groupKeys.isEmpty()) {
+        return Map.of();
+      }
+      IncidentGroupDimension dimension = IncidentGroupDimension.from(groupBy);
+      ListFilter historyFilter = incidentTrendFilter(filter);
+      String condition = historyFilter.getCondition();
+      Map<String, Object> params = new HashMap<>(historyFilter.getQueryParams());
+      params.putAll(window.bindings());
+      List<IncidentGroupTrendCount> rows =
+          listIncidentGroupTrendCounts(
+              dimension.groupKey(),
+              dimension.join(),
+              condition,
+              IncidentGroupTrend.samplesSql(),
+              groupKeys,
+              params);
+      Map<String, List<IncidentGroupTrendCount>> byGroup =
+          rows.stream().collect(Collectors.groupingBy(IncidentGroupTrendCount::groupKey));
+      return groupKeys.stream()
+          .collect(
+              Collectors.toMap(
+                  key -> key,
+                  key -> IncidentGroupTrend.counts(byGroup.getOrDefault(key, List.of()))));
+    }
+
+    // Applying current status or creation-date filters to history would erase resolutions and
+    // incidents that were already open at the start of the window. The group key is applied by
+    // listIncidentGroups, outside ListFilter, and the trend query receives the page's keys
+    // directly.
+    Set<String> CURRENT_STATE_FILTER_KEYS =
+        Set.of(
+            "testCaseResolutionStatusType",
+            "incidentDateField",
+            "incidentStartTs",
+            "incidentEndTs",
+            "incidentGroupKey");
+
+    static ListFilter incidentTrendFilter(ListFilter filter) {
+      ListFilter history = new ListFilter(null);
+      filter.getQueryParams().entrySet().stream()
+          .filter(entry -> !CURRENT_STATE_FILTER_KEYS.contains(entry.getKey()))
+          .forEach(entry -> history.addQueryParam(entry.getKey(), entry.getValue()));
+      return history;
+    }
 
     @SqlQuery("SELECT COUNT(DISTINCT <groupKey>) " + INCIDENT_GROUPS_FROM)
     int countIncidentGroups(
@@ -2715,15 +3017,17 @@ public interface TimeSeriesDAOs {
               String.join(" ", statusRankWhens), OPEN_STATUSES.size() + 1);
       // A test case has one test definition, so this join does not multiply incident rows; it is
       // what lets a group of any dimension name its definitions.
-      String joins = dimension.join() + " " + TEST_DEFINITION_JOIN;
+      boolean definitionGroup = groupBy == IncidentGroupBy.TestDefinition;
+      String definitionId = definitionGroup ? dimension.groupKey() : TEST_DEFINITION_ID;
+      String joins = dimension.join() + (definitionGroup ? "" : " " + TEST_DEFINITION_JOIN);
       List<TestCaseIncidentGroupCount> counts =
           listIncidentGroups(
               openStatuses,
               statusRank,
               String.join(", ", statusCountExprs),
               assigneesExpr(),
-              createdAtAggExpr(),
               tableFqnExpr(),
+              definitionId,
               dimension.groupKey(),
               dimension.groupType(),
               dimension.groupByCols(),
@@ -2741,21 +3045,30 @@ public interface TimeSeriesDAOs {
       } else if (offset == 0) {
         total = 0;
       } else {
-        total = countIncidentGroups(openStatuses, dimension.groupKey(), joins, condition, params);
+        total =
+            countIncidentGroups(
+                openStatuses, dimension.groupKey(), dimension.join(), condition, params);
       }
-      IncidentGroupScope scope =
-          new IncidentGroupScope(dimension, openStatuses, joins, condition, params);
+      IncidentGroupScope scope = new IncidentGroupScope(dimension, openStatuses, condition, params);
       List<String> groupKeys = counts.stream().map(TestCaseIncidentGroupCount::groupKey).toList();
       return new IncidentGroupPage(
           counts,
           total,
-          topRelatedKeys(scope, tableFqnExpr(), groupKeys),
-          topRelatedKeys(scope, TEST_DEFINITION_ID, groupKeys));
+          groupBy == IncidentGroupBy.Table
+              ? selfRelatedKeys(groupKeys)
+              : topRelatedKeys(scope, tableFqnExpr(), dimension.join(), groupKeys),
+          definitionGroup
+              ? selfRelatedKeys(groupKeys)
+              : topRelatedKeys(scope, definitionId, joins, groupKeys));
+    }
+
+    private static Map<String, List<String>> selfRelatedKeys(List<String> groupKeys) {
+      return groupKeys.stream().collect(Collectors.toMap(key -> key, List::of));
     }
 
     // Related keys by group key, each group's list ordered from the most incidents down.
     private Map<String, List<String>> topRelatedKeys(
-        IncidentGroupScope scope, String relatedKey, List<String> groupKeys) {
+        IncidentGroupScope scope, String relatedKey, String joins, List<String> groupKeys) {
       List<IncidentGroupRelatedKey> rows =
           groupKeys.isEmpty()
               ? List.of()
@@ -2763,7 +3076,7 @@ public interface TimeSeriesDAOs {
                   scope.openStatuses(),
                   scope.dimension().groupKey(),
                   scope.dimension().groupByCols(),
-                  scope.joins(),
+                  joins,
                   scope.condition(),
                   relatedKey,
                   groupKeys,
@@ -2783,23 +3096,15 @@ public interface TimeSeriesDAOs {
       return jsonArrayAgg("i.assignee");
     }
 
-    private static String createdAtAggExpr() {
-      return jsonArrayAgg("i.createdAt");
-    }
-
     private static String jsonArrayAgg(String expression) {
       return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
           ? String.format("JSON_ARRAYAGG(%s)", expression)
           : String.format("JSON_AGG(%s)", expression);
     }
 
-    // test_case.entityFQN is column-level for column test cases, so the origin table FQN is
-    // extracted from the entityLink (<#E::table::fqn> or <#E::table::fqn::columns::col>)
-    // instead.
+    // This generated key preserves column tests' origin table without parsing JSON on each read.
     private static String tableFqnExpr() {
-      return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
-          ? "TRIM(TRAILING '>' FROM SUBSTRING_INDEX(SUBSTRING_INDEX(tc.entityLink, '::', 3), '::', -1))"
-          : "TRIM(TRAILING '>' FROM SPLIT_PART(tc.entityLink, '::', 3))";
+      return "tc.incidentTableFqn";
     }
 
     // Outer, so an incident whose test case lost its definition relationship still counts, as it
@@ -2826,7 +3131,6 @@ public interface TimeSeriesDAOs {
     record IncidentGroupScope(
         IncidentGroupDimension dimension,
         String openStatuses,
-        String joins,
         String condition,
         Map<String, Object> params) {}
 
@@ -2911,6 +3215,7 @@ public interface TimeSeriesDAOs {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE fromEntity = 'testSuite' AND toEntity = 'testCase' AND fromId = :testSuiteId
+                AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) ts ON dqdts1.entityFQNHash = ts.fqnHash
             LEFT JOIN data_quality_data_time_series dqdts2 FORCE INDEX (idx_entity_timestamp_desc) ON
                 (dqdts1.entityFQNHash = dqdts2.entityFQNHash AND dqdts1.timestamp < dqdts2.timestamp)
@@ -2926,6 +3231,7 @@ public interface TimeSeriesDAOs {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE fromEntity = 'testSuite' AND toEntity = 'testCase' AND fromId = :testSuiteId
+                AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) ts ON dqdts1.entityFQNHash = ts.fqnHash
             LEFT JOIN data_quality_data_time_series dqdts2 ON
                 (dqdts1.entityFQNHash = dqdts2.entityFQNHash AND dqdts1.timestamp < dqdts2.timestamp)
@@ -2962,6 +3268,50 @@ public interface TimeSeriesDAOs {
       return listLastTestCaseResultsForTestSuite(Map.of("testSuiteId", testSuiteId.toString()));
     }
 
+    /** Status of each live test case's latest result at or before {@code asOf}. */
+    @ConnectionAwareSqlQuery(
+        value =
+            """
+            WITH suite_test_cases AS (
+                SELECT tc.fqnHash
+                FROM entity_relationship er
+                INNER JOIN test_case tc ON er.toId = tc.id
+                WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
+                AND er.fromId = :testSuiteId AND (tc.deleted = FALSE OR tc.deleted IS NULL)
+            ),
+            latest_results AS (
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(dqdts.json, '$.testCaseStatus')) as testCaseStatus,
+                       ROW_NUMBER() OVER (PARTITION BY dqdts.entityFQNHash ORDER BY dqdts.timestamp DESC) as rn
+                FROM data_quality_data_time_series dqdts
+                WHERE dqdts.entityFQNHash IN (SELECT fqnHash FROM suite_test_cases)
+                AND dqdts.timestamp <= :asOf
+            )
+            SELECT testCaseStatus FROM latest_results WHERE rn = 1
+            """,
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            """
+            WITH suite_test_cases AS (
+                SELECT tc.fqnHash
+                FROM entity_relationship er
+                INNER JOIN test_case tc ON er.toId = tc.id
+                WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
+                AND er.fromId = :testSuiteId AND (tc.deleted = FALSE OR tc.deleted IS NULL)
+            ),
+            latest_results AS (
+                SELECT dqdts.json->>'testCaseStatus' as testCaseStatus,
+                       ROW_NUMBER() OVER (PARTITION BY dqdts.entityFQNHash ORDER BY dqdts.timestamp DESC) as rn
+                FROM data_quality_data_time_series dqdts
+                WHERE dqdts.entityFQNHash IN (SELECT fqnHash FROM suite_test_cases)
+                AND dqdts.timestamp <= :asOf
+            )
+            SELECT testCaseStatus FROM latest_results WHERE rn = 1
+            """,
+        connectionType = POSTGRES)
+    List<String> listLatestTestCaseStatusesAsOf(
+        @Bind("testSuiteId") String testSuiteId, @Bind("asOf") long asOf);
+
     record ResultSummaryRow(
         String testSuiteId, String testCaseFQN, String testCaseStatus, long timestamp) {}
 
@@ -2984,7 +3334,7 @@ public interface TimeSeriesDAOs {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ),
             latest_results AS (
                 SELECT dqdts.entityFQNHash,
@@ -3009,7 +3359,7 @@ public interface TimeSeriesDAOs {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ),
             latest_results AS (
                 SELECT dqdts.entityFQNHash,
@@ -3052,7 +3402,7 @@ public interface TimeSeriesDAOs {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) er_sub ON dqdts.entityFQNHash = er_sub.fqnHash
             GROUP BY er_sub.fromId""")
     @UseRowMapper(SuiteMaxTimestampMapper.class)
@@ -3127,10 +3477,19 @@ public interface TimeSeriesDAOs {
       int assigneeCount,
       long firstSeen,
       long lastSeen,
-      String incidentCreatedAt,
       int tableCount,
       int testDefinitionCount,
       int totalGroups) {}
+
+  record IncidentGroupTrendCount(String groupKey, int sample, int incidentCount) {}
+
+  class IncidentGroupTrendCountMapper implements RowMapper<IncidentGroupTrendCount> {
+    @Override
+    public IncidentGroupTrendCount map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new IncidentGroupTrendCount(
+          rs.getString("groupKey"), rs.getInt("sample"), rs.getInt("incidentCount"));
+    }
+  }
 
   record IncidentGroupRelatedKey(String groupKey, String relatedKey) {}
 
@@ -3162,7 +3521,6 @@ public interface TimeSeriesDAOs {
           rs.getInt("assigneeCount"),
           rs.getLong("firstSeen"),
           rs.getLong("lastSeen"),
-          rs.getString("incidentCreatedAt"),
           rs.getInt("tableCount"),
           rs.getInt("testDefinitionCount"),
           rs.getInt("totalGroups"));

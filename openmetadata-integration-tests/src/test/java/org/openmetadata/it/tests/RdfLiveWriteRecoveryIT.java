@@ -22,7 +22,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -48,6 +50,7 @@ import org.openmetadata.service.rdf.rebuild.RdfMutation;
 import org.openmetadata.service.rdf.rebuild.ReleaseGraphs;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.testcontainers.containers.GenericContainer;
 
 /** Durable delivery through real MySQL/PostgreSQL transactions and HTTP/TDB2 writes. */
@@ -289,6 +292,26 @@ public class RdfLiveWriteRecoveryIT {
 
   @ParameterizedTest
   @EnumSource(RdfTestDatabase.Backend.class)
+  void anRdfOffMarkWrittenAfterARebuildStartedKeepsTheProjectionDegradedUntilALaterRebuild(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      assertFalse(fixture.primary.isDegraded());
+
+      fixture.primary.recordRdfDisabled();
+      assertTrue(fixture.other.isDegraded());
+
+      final long rebuildStarted = fixture.primary.failureVersion();
+      fixture.other.recordRdfDisabled();
+      fixture.primary.markRebuilt(rebuildStarted);
+      assertTrue(fixture.primary.isDegraded());
+
+      fixture.primary.markRebuilt(fixture.primary.failureVersion());
+      assertFalse(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
   void migrationReapplicationPreservesFailuresAndPendingWrites(
       final RdfTestDatabase.Backend backend) {
     try (Fixture fixture = new Fixture(backend)) {
@@ -311,6 +334,36 @@ public class RdfLiveWriteRecoveryIT {
       assertEquals(2, fixture.other.pendingWrites());
       assertTrue(fixture.lastError().contains("JsonParsingException"));
       assertTrue(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aStoreThatCannotServeTheWriteDeadLettersItAtOnceAndDeliversTheNext(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      fixture.primary.enqueue("refused");
+      fixture.primary.enqueue(insert(1));
+      assertTrue(
+          fixture.primary.processNext(
+              payload -> {
+                if ("refused".equals(payload)) {
+                  throw new RdfStorageUnsupportedException("no Graph Store extension");
+                }
+                fixture.apply(payload);
+              }),
+          "A write the store can never accept must not hold the queue");
+      assertEquals(1, fixture.deadLetters());
+      assertTrue(fixture.other.isDegraded());
+      assertTrue(fixture.primary.processNext(fixture::apply));
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertTrue(
+          fixture
+              .storage
+              .executeSparqlQuery(
+                  "ASK { GRAPH <" + GRAPH + "> { <urn:queued:1> <" + NAME + "> \"value\" } }",
+                  "json")
+              .contains("true"));
     }
   }
 
@@ -348,6 +401,68 @@ public class RdfLiveWriteRecoveryIT {
       fixture.primary.markRebuilt(fixture.primary.failureVersion());
       assertFalse(fixture.newStore().isDegraded());
       assertEquals(0, fixture.deadLetters());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aRefreshQueuedAgainLaterIsRetiredWithoutBeingApplied(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      fixture.primary.enqueue(refresh);
+      fixture.primary.enqueue(insert(2));
+      fixture.primary.enqueue(refresh);
+      final long last = fixture.primary.enqueuedWatermark();
+      final List<String> applied = new ArrayList<>();
+
+      while (fixture.other.processNext(applied::add, refresh::equals)) {
+        // drain
+      }
+
+      assertEquals(List.of(insert(2), refresh), applied);
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertEquals(last, fixture.newStore().acknowledgedWatermark());
+      fixture.primary.enqueue(refresh);
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+      assertEquals(List.of(insert(2), refresh, refresh), applied, "a lone refresh is applied");
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void anOldRefreshIsAppliedEvenWhenAnotherCopyIsPending(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      fixture.primary.enqueue(refresh);
+      fixture.clock.advance(61_000);
+      fixture.primary.enqueue(refresh);
+      final List<String> applied = new ArrayList<>();
+
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+
+      assertEquals(List.of(refresh), applied);
+      assertEquals(1, fixture.primary.pendingWrites());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aCopyOutsideTheNextHundredRowsDoesNotRetireTheHead(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      final List<String> queued = new ArrayList<>();
+      queued.add(refresh);
+      for (int index = 2; index <= 101; index++) {
+        queued.add(insert(index));
+      }
+      queued.add(refresh);
+      fixture.primary.enqueueAll(queued);
+      final List<String> applied = new ArrayList<>();
+
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+
+      assertEquals(List.of(refresh), applied);
+      assertEquals(101, fixture.primary.pendingWrites());
     }
   }
 

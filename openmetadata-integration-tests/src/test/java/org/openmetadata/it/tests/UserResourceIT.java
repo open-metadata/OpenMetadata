@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -138,6 +139,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     supportsEntityStatus = false;
     supportsImportExport = false;
     supportsCreationAudit = true;
+  }
+
+  /** The user picker searches this index, so a deleted user must leave it. */
+  @Test
+  void test_hardDeletedUser_leavesTheUserSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
   }
 
   private static final Profile PROFILE =
@@ -585,8 +592,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Fetch with roles field to verify
     User fetched = Users.get(user.getId().toString(), "roles");
-    assertNotNull(fetched.getRoles());
-    assertTrue(fetched.getRoles().size() >= 1);
+    assertEquals(List.of(roleId), fetched.getRoles().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1120,6 +1126,52 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
+  void test_pickNarrowsGlossariesToTheDomainAndItsSubDomains(TestNamespace ns) {
+    // The navbar pick scopes the Glossary page's list: a parent pick includes its sub-domains, a
+    // sibling domain's glossary is left out, and clearing the pick lists them all again.
+    Domain picked = createAggregateDomain(ns.prefix("navGlossA"));
+    Domain other = createAggregateDomain(ns.prefix("navGlossB"));
+    Domain subDomain =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("navGlossSubA"))
+                    .withParent(picked.getFullyQualifiedName())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("sub-domain of the pick"));
+    String inPicked = createGlossaryIn(ns.shortPrefix("navGlA"), picked);
+    String inSubDomain = createGlossaryIn(ns.shortPrefix("navGlSubA"), subDomain);
+    String inOther = createGlossaryIn(ns.shortPrefix("navGlB"), other);
+    User user = createEntity(selfLoginUserRequest());
+    user.setDefaultDomain(new EntityReference().withId(picked.getId()).withType("domain"));
+    patchDefaultDomainAsSelf(user);
+
+    String narrowed = getAs(user, "/v1/glossaries?limit=1000000");
+    assertTrue(narrowed.contains(inPicked), "the picked domain's glossary is listed");
+    assertTrue(narrowed.contains(inSubDomain), "a sub-domain's glossary is listed under the pick");
+    assertFalse(narrowed.contains(inOther), "another domain's glossary is not listed");
+
+    clearDefaultDomainAsSelf(Users.get(user.getId().toString(), "defaultDomain"));
+    String all = getAs(user, "/v1/glossaries?limit=1000000");
+    assertTrue(
+        all.contains(inPicked) && all.contains(inSubDomain) && all.contains(inOther),
+        "clearing the pick lists every domain's glossary again");
+  }
+
+  private static String createGlossaryIn(String name, Domain domain) {
+    return SdkClients.adminClient()
+        .glossaries()
+        .create(
+            new CreateGlossary()
+                .withName(name)
+                .withDescription("glossary in " + domain.getName())
+                .withDomains(List.of(domain.getFullyQualifiedName())))
+        .getId()
+        .toString();
+  }
+
+  @Test
   void test_pickNarrowsClassificationTagsAndTheirCount(TestNamespace ns) {
     // Tags follow the pick like other mostly global lists, and a classification's tag count labels
     // that list, so it must agree with it on both the single and the batch path.
@@ -1400,8 +1452,9 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Verify teams updated
     User verifyFetch = Users.get(updated.getId().toString(), "teams");
-    assertNotNull(verifyFetch.getTeams());
-    assertTrue(verifyFetch.getTeams().size() >= 1);
+    assertEquals(
+        List.of(teamRef.getId()),
+        verifyFetch.getTeams().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1439,10 +1492,14 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
             .withEmail(email1) // Same email as user1
             .withDescription("Second user with duplicate email");
 
-    assertThrows(
-        Exception.class,
-        () -> createEntity(createRequest2),
-        "Creating user with duplicate email should fail");
+    // The UI shows its "already exists" message only for this 409 body.
+    OpenMetadataException conflict =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> createEntity(createRequest2),
+            "Creating user with duplicate email should fail");
+    assertEquals(409, conflict.getStatusCode());
+    assertTrue(conflict.getMessage().contains("already exists"), conflict.getMessage());
   }
 
   @Test
@@ -1500,8 +1557,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     deleteEntity(userId);
 
     // Verify deleted
-    assertThrows(
-        Exception.class, () -> getEntity(userId), "Deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntity(userId),
+            "Deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
 
     // Get with include=deleted
     User deleted = getEntityIncludeDeleted(userId);
@@ -1878,10 +1939,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     hardDeleteEntity(userId);
 
     // Verify completely gone (even with include=deleted)
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(userId),
-        "Hard deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntityIncludeDeleted(userId),
+            "Hard deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
   }
 
   @Test
@@ -3281,6 +3344,66 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
   }
 
+  /**
+   * A login writes the row directly, so a read cached before the login must not hide it, and a
+   * second login inside the entity-update session window must still record its own time.
+   */
+  @Test
+  void test_login_recordsLoginAndActivityTimes(TestNamespace ns) throws Exception {
+    String userName = ns.shortPrefix("logintimes");
+    String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    User user =
+        createEntity(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + "@example.com")
+                .withPassword(password)
+                .withConfirmPassword(password)
+                .withCreatePasswordType(CreateUser.CreatePasswordType.ADMIN_CREATE)
+                .withIsBot(false));
+    String userId = user.getId().toString();
+    assertNull(Users.get(userId, "lastLoginTime,lastActivityTime").getLastLoginTime());
+
+    long beforeFirstLogin = System.currentTimeMillis();
+    assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
+    User afterFirst = Users.get(userId, "lastLoginTime,lastActivityTime");
+    assertNotNull(afterFirst.getLastLoginTime());
+    assertTrue(afterFirst.getLastLoginTime() >= beforeFirstLogin);
+    assertEquals(afterFirst.getLastLoginTime(), afterFirst.getLastActivityTime());
+
+    long firstLoginTime = afterFirst.getLastLoginTime();
+    Awaitility.await().until(() -> System.currentTimeMillis() > firstLoginTime);
+    assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
+    User afterSecond = Users.get(userId, "lastLoginTime,lastActivityTime,version");
+    assertTrue(afterSecond.getLastLoginTime() > firstLoginTime);
+    assertEquals(afterSecond.getLastLoginTime(), afterSecond.getLastActivityTime());
+    assertEquals(user.getVersion(), afterSecond.getVersion());
+  }
+
+  /**
+   * The UI sends the password as Base64 of its UTF-8 bytes; the server must decode those bytes as
+   * UTF-8 too, or a password with any non-ASCII character never matches (issue #28694).
+   */
+  @Test
+  void test_login_acceptsNonAsciiPassword(TestNamespace ns) throws Exception {
+    String userName = ns.shortPrefix("nonascii");
+    String password = "T\u00ebst\u00a7123\u00a3aA!";
+    User user =
+        createEntity(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + "@example.com")
+                .withPassword(password)
+                .withConfirmPassword(password)
+                .withCreatePasswordType(CreateUser.CreatePasswordType.ADMIN_CREATE)
+                .withIsBot(false));
+
+    HttpResponse<String> response = basicLogin(user.getEmail(), password);
+
+    assertEquals(200, response.statusCode(), response.body());
+    assertFalse(JsonUtils.readTree(response.body()).path("accessToken").asText().isEmpty());
+  }
+
   /** A user created by an admin with a password, so its stored record carries the hash. */
   private User createPasswordUser(TestNamespace ns, String base) {
     String userName = ns.shortPrefix(base);
@@ -3556,6 +3679,252 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     assertEquals(1, PATCH_MAPPER.readTree(result).path("numberOfRowsFailed").asInt(), result);
     assertTrue(Boolean.TRUE.equals(Users.get(teamAdmin.getId().toString()).getIsAdmin()));
+  }
+
+  /** Each row is authorized as the PUT of the user it names, not by the type-level import check. */
+  @Test
+  void test_usersImportCannotEditUsersOutsideCallerPermissions(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain held = createAggregateDomain(ns.prefix("csvHeld"));
+    Domain other = createAggregateDomain(ns.prefix("csvOther"));
+    String prefix = ns.prefix("domainUserEditor");
+    Rule editInDomain =
+        userRule(prefix + "_edit", MetadataOperation.EDIT_ALL).withCondition("hasDomain()");
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_policy")
+                    .withRules(
+                        List.of(
+                            userRule(prefix + "_view", MetadataOperation.VIEW_ALL), editInDomain)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String editorName = "csvdomeditor" + ns.shortPrefix();
+    User editor =
+        createEntity(
+            new CreateUser()
+                .withName(editorName)
+                .withEmail(editorName + "@test.com")
+                .withRoles(List.of(role.getId()))
+                .withDomains(List.of(held.getFullyQualifiedName())));
+    String teamName = "csvdomteam" + ns.shortPrefix();
+    Team team = createGroupTeam(teamName);
+    User inHeld = createTeamUserInDomain("csvinheld" + ns.shortPrefix(), team, held);
+    User inOther = createTeamUserInDomain("csvinother" + ns.shortPrefix(), team, other);
+    OpenMetadataClient asEditor = clientFor(editor);
+    ArrayNode patch = PATCH_MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/description").put("value", "patched");
+    OpenMetadataException patchDenied =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                asEditor
+                    .getHttpClient()
+                    .executeForString(HttpMethod.PATCH, "/v1/users/" + inOther.getId(), patch));
+    assertEquals(403, patchDenied.getStatusCode(), patchDenied.getMessage());
+    String header =
+        admin
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/users/export?team=" + teamName, null)
+            .lines()
+            .findFirst()
+            .orElseThrow();
+    String csv =
+        String.join(
+                "\n",
+                header,
+                String.join(
+                    ",",
+                    inHeld.getName(),
+                    "",
+                    "imported",
+                    inHeld.getEmail(),
+                    "",
+                    "false",
+                    teamName,
+                    ""),
+                String.join(
+                    ",",
+                    inOther.getName(),
+                    "",
+                    "imported",
+                    inOther.getEmail(),
+                    "",
+                    "false",
+                    teamName,
+                    ""))
+            + "\n";
+
+    for (boolean dryRun : List.of(true, false)) {
+      JsonNode result = PATCH_MAPPER.readTree(usersImport(asEditor, teamName, csv, dryRun));
+      assertEquals("partialSuccess", result.path("status").asText(), result.toString());
+      assertEquals(1, result.path("numberOfRowsFailed").asInt(), result.toString());
+    }
+    assertEquals("imported", Users.get(inHeld.getId().toString()).getDescription());
+    assertNotEquals("imported", Users.get(inOther.getId().toString()).getDescription());
+  }
+
+  /**
+   * A non-admin's row cannot carry roles, so it keeps the stored ones, as a non-admin PUT does: on
+   * another user's row and on the importer's own, whose deny role an admin assigned.
+   */
+  @Test
+  void test_usersImportByNonAdminKeepsStoredRoles(TestNamespace ns) throws Exception {
+    String prefix = ns.prefix("csvKeepRoles");
+    Role editRole =
+        createRoleWithRules(
+            prefix + "_edit",
+            userRule(prefix + "_view", MetadataOperation.VIEW_ALL),
+            userRule(prefix + "_editAll", MetadataOperation.EDIT_ALL));
+    Role denyRole =
+        createRoleWithRules(
+            prefix + "_deny",
+            userRule(prefix + "_noDelete", MetadataOperation.DELETE).withEffect(Rule.Effect.DENY));
+    Role targetRole =
+        createRoleWithRules(
+            prefix + "_target", userRule(prefix + "_read", MetadataOperation.VIEW_ALL));
+    String teamName = "csvkeeproles" + ns.shortPrefix();
+    Team team = createGroupTeam(teamName);
+    String editorName = "csvroleseditor" + ns.shortPrefix();
+    User editor =
+        createEntity(
+            new CreateUser()
+                .withName(editorName)
+                .withEmail(editorName + "@test.com")
+                .withTeams(List.of(team.getId()))
+                .withRoles(List.of(editRole.getId(), denyRole.getId())));
+    String targetName = "csvrolestarget" + ns.shortPrefix();
+    User target =
+        createEntity(
+            new CreateUser()
+                .withName(targetName)
+                .withEmail(targetName + "@test.com")
+                .withTeams(List.of(team.getId()))
+                .withRoles(List.of(targetRole.getId())));
+
+    JsonNode result =
+        PATCH_MAPPER.readTree(
+            usersImport(clientFor(editor), teamName, usersCsv(teamName, target, editor), false));
+
+    assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+    User importedTarget = Users.get(target.getId().toString(), "roles");
+    assertEquals("imported", importedTarget.getDescription());
+    assertEquals(Set.of(targetRole.getId()), referenceIds(importedTarget.getRoles()));
+    assertEquals(
+        Set.of(editRole.getId(), denyRole.getId()),
+        referenceIds(Users.get(editor.getId().toString(), "roles").getRoles()));
+  }
+
+  /** An admin's empty Roles cell clears the roles, as the CSV's empty-cell convention says. */
+  @Test
+  void test_usersImportByAdminClearsRolesFromAnEmptyCell(TestNamespace ns) throws Exception {
+    String prefix = ns.prefix("csvClearRoles");
+    Role role =
+        createRoleWithRules(
+            prefix + "_role", userRule(prefix + "_read", MetadataOperation.VIEW_ALL));
+    String teamName = "csvclearroles" + ns.shortPrefix();
+    Team team = createGroupTeam(teamName);
+    String userName = "csvclearuser" + ns.shortPrefix();
+    User user =
+        createEntity(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + "@test.com")
+                .withTeams(List.of(team.getId()))
+                .withRoles(List.of(role.getId())));
+
+    JsonNode result =
+        PATCH_MAPPER.readTree(
+            usersImport(SdkClients.adminClient(), teamName, usersCsv(teamName, user), false));
+
+    assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+    assertEquals(Set.of(), referenceIds(Users.get(user.getId().toString(), "roles").getRoles()));
+  }
+
+  /** The users CSV has no columns for personas or domains, so an import keeps them, whoever runs it. */
+  @Test
+  void test_usersImportKeepsPersonasAndDomains(TestNamespace ns) throws Exception {
+    Persona persona = Personas.create(new CreatePersona().withName(ns.prefix("csvKeepPersona")));
+    Domain domain = createAggregateDomain(ns.prefix("csvKeepDomain"));
+    String teamName = "csvkeepfields" + ns.shortPrefix();
+    Team team = createGroupTeam(teamName);
+    Map<String, OpenMetadataClient> importers =
+        Map.of("admin", SdkClients.adminClient(), "editor", createUserEditorClient(ns));
+
+    for (Map.Entry<String, OpenMetadataClient> importer : importers.entrySet()) {
+      String userName = "csvkeep" + importer.getKey() + ns.shortPrefix();
+      User user =
+          createEntity(
+              new CreateUser()
+                  .withName(userName)
+                  .withEmail(userName + "@test.com")
+                  .withTeams(List.of(team.getId()))
+                  .withPersonas(List.of(persona.getEntityReference()))
+                  .withDefaultPersona(persona.getEntityReference())
+                  .withDomains(List.of(domain.getFullyQualifiedName())));
+
+      JsonNode result =
+          PATCH_MAPPER.readTree(
+              usersImport(importer.getValue(), teamName, usersCsv(teamName, user), false));
+
+      assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+      User imported = Users.get(user.getId().toString(), "personas,defaultPersona,domains");
+      assertEquals("imported", imported.getDescription(), importer.getKey());
+      assertEquals(
+          Set.of(persona.getId()), referenceIds(imported.getPersonas()), importer.getKey());
+      assertEquals(persona.getId(), imported.getDefaultPersona().getId(), importer.getKey());
+      assertEquals(Set.of(domain.getId()), referenceIds(imported.getDomains()), importer.getKey());
+    }
+  }
+
+  private Role createRoleWithRules(String name, Rule... rules) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Policy policy =
+        admin
+            .policies()
+            .create(new CreatePolicy().withName(name + "_policy").withRules(List.of(rules)));
+    return admin
+        .roles()
+        .create(
+            new CreateRole().withName(name).withPolicies(List.of(policy.getFullyQualifiedName())));
+  }
+
+  // A header and one row per user that keeps the user in the team and leaves the Roles cell empty.
+  private static String usersCsv(String teamName, User... users) {
+    String header =
+        getAsAdmin("/v1/users/export?team=" + teamName).lines().findFirst().orElseThrow();
+    StringBuilder csv = new StringBuilder(header).append('\n');
+    for (User user : users) {
+      csv.append(
+              String.join(
+                  ",", user.getName(), "", "imported", user.getEmail(), "", "false", teamName, ""))
+          .append('\n');
+    }
+    return csv.toString();
+  }
+
+  private static Set<UUID> referenceIds(List<EntityReference> references) {
+    return references == null
+        ? Set.of()
+        : references.stream().map(EntityReference::getId).collect(Collectors.toSet());
+  }
+
+  private static User createTeamUserInDomain(String name, Team team, Domain domain) {
+    return SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.com")
+                .withTeams(List.of(team.getId()))
+                .withDomains(List.of(domain.getFullyQualifiedName())));
   }
 
   /**
@@ -5145,6 +5514,31 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertTrue(
         allTime.getData().stream().noneMatch(u -> Boolean.TRUE.equals(u.getIsBot())),
         "Online users response must exclude bots");
+  }
+
+  @Test
+  void test_listOnlineUsers_lastDay_excludesActiveBot(TestNamespace ns) {
+    User bot = createBotUser(ns, "onlinebot");
+    User human = createRegularUser(ns, "onlinehuman");
+    long now = System.currentTimeMillis();
+    markActive(bot, now);
+    markActive(human, now);
+    // Otherwise the bot could be missing only for being inactive.
+    assertEquals(now, Users.get(bot.getId().toString(), "lastActivityTime").getLastActivityTime());
+
+    // The Online Users page asks for the last day (1440 minutes) by default.
+    List<UUID> online =
+        listOnlineUsers(1440, 1_000_000).getData().stream().map(User::getId).toList();
+
+    assertTrue(online.contains(human.getId()), "A user active in the window must be listed");
+    assertFalse(online.contains(bot.getId()), "A bot active in the window must not be listed");
+  }
+
+  private void markActive(User user, long time) {
+    ArrayNode setTimes = PATCH_MAPPER.createArrayNode();
+    setTimes.addObject().put("op", "add").put("path", "/lastLoginTime").put("value", time);
+    setTimes.addObject().put("op", "add").put("path", "/lastActivityTime").put("value", time);
+    patchUserAsAdmin(user.getId().toString(), setTimes);
   }
 
   @Test

@@ -14,6 +14,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +25,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.governance.workflows.ApprovalOutcome;
+import org.openmetadata.schema.governance.workflows.ApprovalOutcomeDecision;
+import org.openmetadata.schema.governance.workflows.Stage;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
+import org.openmetadata.schema.governance.workflows.WorkflowInstanceState;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.Workflow;
@@ -37,6 +42,7 @@ class WorkflowInstanceRepositoryTest {
 
   private static final String STOP_REASON = "Terminated by admin: sink running";
   private static final String PROCESS_ENDED = "processEnded";
+  private static final String APPROVALS = "approvals";
   private static final Map<String, Object> SINK_EXCEPTION =
       Map.of(
           WorkflowVariableHandler.getNamespacedVariableName(
@@ -121,6 +127,34 @@ class WorkflowInstanceRepositoryTest {
               Map<String, Object> document = storedDocument();
               Map<String, Object> variables = storedVariables(document);
               variables.put(PROCESS_ENDED, true);
+              document.put("variables", variables);
+              storedJson.set(JsonUtils.pojoToJson(document));
+              return 1;
+            });
+    when(timeSeriesDao.recordEndFromOutside(anyString(), anyString(), anyLong(), anyString()))
+        .thenAnswer(
+            invocation -> {
+              setStoredFields(invocation.getArgument(1), invocation.getArgument(2));
+              Map<String, Object> document = storedDocument();
+              Map<String, Object> variables = storedVariables(document);
+              variables.put("terminationReason", invocation.getArgument(3));
+              document.put("variables", variables);
+              storedJson.set(JsonUtils.pojoToJson(document));
+              return 1;
+            });
+    when(timeSeriesDao.appendApproval(anyString(), anyString()))
+        .thenAnswer(
+            invocation -> {
+              Map<String, Object> document = storedDocument();
+              Map<String, Object> variables = storedVariables(document);
+              List<Object> approvals = new ArrayList<>();
+              // The stored document is read back as plain JSON, so its approvals are a list of
+              // maps.
+              if (variables.get(APPROVALS) instanceof List<?> stored) {
+                approvals.addAll(stored);
+              }
+              approvals.add(JsonUtils.readValue(invocation.getArgument(1), Map.class));
+              variables.put(APPROVALS, approvals);
               document.put("variables", variables);
               storedJson.set(JsonUtils.pojoToJson(document));
               return 1;
@@ -275,6 +309,55 @@ class WorkflowInstanceRepositoryTest {
   }
 
   @Test
+  void aStageWhoseHistoryWriteFailedDoesNotFailARunWhoseWorkSucceeded() {
+    storeRunningInstance();
+    when(stateRepository.listAllStatesForInstance(workflowInstanceId))
+        .thenReturn(
+            List.of(
+                stageState("SetGlossaryTermStatusToApproved", WorkflowStatus.RUNNING),
+                stageState("SetGlossaryTermStatusToApproved_failed", WorkflowStatus.EXCEPTION)));
+
+    repository.recordProcessEnd(workflowInstanceId, 42L, Map.of());
+
+    assertEquals(WorkflowStatus.FINISHED, storedInstance().getStatus());
+  }
+
+  @Test
+  void aFailedStageFailsTheRun() {
+    storeRunningInstance();
+    when(stateRepository.listAllStatesForInstance(workflowInstanceId))
+        .thenReturn(List.of(stageState("CheckEntityAttributes", WorkflowStatus.FAILURE)));
+
+    repository.recordProcessEnd(workflowInstanceId, 42L, Map.of());
+
+    assertEquals(WorkflowStatus.FAILURE, storedInstance().getStatus());
+  }
+
+  @Test
+  void aDecidedApprovalStepOutlivesTheRunBeingSuperseded() {
+    storeRunningInstance();
+    repository.recordApproval(
+        workflowInstanceId,
+        new ApprovalOutcome()
+            .withId(UUID.randomUUID())
+            .withNode("Review")
+            .withDecision(ApprovalOutcomeDecision.APPROVED)
+            .withDecidedBy(List.of("ana"))
+            .withDecidedAt(7L));
+
+    repository.markInstanceAsSuperseded(workflowInstanceId, "newer run");
+
+    Map<String, Object> variables = storedInstance().getVariables();
+    assertEquals(WorkflowStatus.SUPERSEDED, storedInstance().getStatus());
+    assertEquals("newer run", variables.get("terminationReason"));
+    assertEquals(
+        List.of("Review"),
+        JsonUtils.convertObjects(variables.get(APPROVALS), ApprovalOutcome.class).stream()
+            .map(ApprovalOutcome::getNode)
+            .toList());
+  }
+
+  @Test
   void aSupersededInstanceStaysSupersededEvenWhenAStopWasRequested() {
     storeRunningInstance();
     repository.requestStop(workflowInstanceId, new StopRequest(true, STOP_REASON, "admin", 1L));
@@ -385,6 +468,13 @@ class WorkflowInstanceRepositoryTest {
                 .withId(workflowInstanceId)
                 .withStatus(status)
                 .withVariables(variables)));
+  }
+
+  private static WorkflowInstanceState stageState(String stageName, WorkflowStatus status) {
+    return new WorkflowInstanceState()
+        .withId(UUID.randomUUID())
+        .withStage(new Stage().withName(stageName))
+        .withStatus(status);
   }
 
   private WorkflowInstance storedInstance() {

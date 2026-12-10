@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -109,7 +110,7 @@ test.describe(
     test.beforeAll(
       'Setup domain, tables, incidents and users',
       async ({ browser }) => {
-        // test.slow() does not extend a hook's timeout, so set an explicit budget for creating the
+        // test.slow() in a hook uses up the first test's slow() (Playwright 1.65+), so set an explicit budget for creating the
         // entities and waiting for both incidents to be indexed.
         test.setTimeout(3 * 60 * 1000);
 
@@ -171,7 +172,7 @@ test.describe(
       }
     );
 
-    // `enableAccessControl` is global and other specs turn it off; re-assert it per test.
+    // Search enforcement is global and other specs turn it off; re-assert it per test.
     test.beforeEach(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
 
@@ -204,37 +205,47 @@ test.describe(
       }
     });
 
-    test('user without a domain cannot see incidents belonging to a domain', async ({
-      noDomainPage,
-    }) => {
-      const listedFqns = await openIncidentManager(noDomainPage);
+    test(
+      'user without a domain cannot see incidents belonging to a domain',
+      migratedTo.javaIT(
+        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
+      ),
+      async ({ noDomainPage }) => {
+        const listedFqns = await openIncidentManager(noDomainPage);
 
-      await test.step('the domained incident is withheld', async () => {
-        expect(listedFqns).not.toContain(restrictedTestCaseFqn);
+        await test.step('the domained incident is withheld', async () => {
+          expect(listedFqns).not.toContain(restrictedTestCaseFqn);
 
-        await expect(
-          noDomainPage
-            .getByTestId('test-case-incident-manager-table')
-            .getByRole('link', { name: restrictedTestCaseName })
-        ).toHaveCount(0);
-      });
+          await expect(
+            noDomainPage
+              .getByTestId('test-case-incident-manager-table')
+              .getByRole('link', { name: restrictedTestCaseName })
+          ).toHaveCount(0);
+        });
 
-      await test.step('the domainless incident is still listed', async () => {
+        await test.step('the domainless incident is still listed', async () => {
+          expect(listedFqns).toContain(domainlessTestCaseFqn);
+
+          await expect(
+            noDomainPage
+              .getByTestId('test-case-incident-manager-table')
+              .getByRole('link', { name: domainlessTestCaseName })
+          ).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'admin sees incidents from every domain',
+      migratedTo.javaIT(
+        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
+      ),
+      async ({ adminPage }) => {
+        const listedFqns = await openIncidentManager(adminPage);
+
+        expect(listedFqns).toContain(restrictedTestCaseFqn);
         expect(listedFqns).toContain(domainlessTestCaseFqn);
-
-        await expect(
-          noDomainPage
-            .getByTestId('test-case-incident-manager-table')
-            .getByRole('link', { name: domainlessTestCaseName })
-        ).toBeVisible();
-      });
-    });
-
-    test('admin sees incidents from every domain', async ({ adminPage }) => {
-      const listedFqns = await openIncidentManager(adminPage);
-
-      expect(listedFqns).toContain(restrictedTestCaseFqn);
-      expect(listedFqns).toContain(domainlessTestCaseFqn);
-    });
+      }
+    );
   }
 );

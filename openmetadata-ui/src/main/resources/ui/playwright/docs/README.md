@@ -7,9 +7,9 @@
 | Metric | Count |
 |--------|-------|
 | **Components** | 32 |
-| **Test Files** | 205 |
-| **Test Cases** | 3478 |
-| **Total Scenarios** | 5139 🚀 |
+| **Test Files** | 204 |
+| **Test Cases** | 3468 |
+| **Total Scenarios** | 5129 🚀 |
 
 ---
 
@@ -28,13 +28,13 @@
 
 ## Platform
 
-> **12 Components** | **1619 Tests** | **2324 Scenarios**
+> **12 Components** | **1609 Tests** | **2314 Scenarios**
 
 | Component | Files | Tests | Total Scenarios | Skipped |
 |-----------|-------|-------|-----------------|---------|
 | [Entities](./Platform.md#entities) | 17 | 978 | 1265 | 0 |
 | [Other](./Platform.md#other) | 29 | 264 | 429 | 0 |
-| [Users & Teams](./Platform.md#users-teams) | 12 | 111 | 159 | 0 |
+| [Users & Teams](./Platform.md#users-teams) | 11 | 101 | 149 | 0 |
 | [Navigation](./Platform.md#navigation) | 4 | 59 | 59 | 0 |
 | [Lineage (UI)](./Platform.md#lineage-ui-) | 3 | 59 | 118 | 0 |
 | [Personas & Customizations](./Platform.md#personas-customizations) | 5 | 50 | 152 | 0 |

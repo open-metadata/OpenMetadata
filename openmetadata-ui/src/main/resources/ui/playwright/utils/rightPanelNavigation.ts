@@ -12,11 +12,8 @@
  */
 
 import { expect, Page } from '@playwright/test';
-import { DataProduct } from '../support/domain/DataProduct';
-import { Domain } from '../support/domain/Domain';
 import { GlossaryTerm } from '../support/glossary/GlossaryTerm';
 import { TagClass } from '../support/tag/TagClass';
-import { TeamClass } from '../support/team/TeamClass';
 import { UserClass } from '../support/user/UserClass';
 import { redirectToHomePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
@@ -87,68 +84,6 @@ export async function navigateToTagAssetsAndOpenPanel(
   const tagCard = page.getByTestId(`table-data-card_${entityFqn}`);
   await expect(tagCard).toBeVisible();
   await tagCard.dispatchEvent('click');
-  await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
-}
-
-/**
- * Navigate to a domain's Data Products tab, click a data product card to open the right panel.
- * Clicks the card body (not the entity-link) to trigger the panel rather than navigating to the detail page.
- */
-export async function navigateToDomainDataProductsAndOpenPanel(
-  page: Page,
-  domain: Domain,
-  dataProduct: DataProduct
-): Promise<void> {
-  await redirectToHomePage(page);
-  await domain.visitEntityPage(page);
-
-  const dpRes = page.waitForResponse((response) => {
-    const url = response.url();
-
-    return (
-      url.includes('/api/v1/search/query') && url.includes('index=dataProduct')
-    );
-  });
-
-  await page
-    .locator('.domain-details-page-tabs')
-    .getByText('Data Products')
-    .click();
-  await dpRes;
-  await waitForAllLoadersToDisappear(page);
-
-  // dispatchEvent fires the click on the card's outer div directly; the entity-link child
-  // never becomes the event target, so React Router does not navigate away.
-  const card = page.getByTestId(`explore-card-${dataProduct.data.name}`);
-  await card.waitFor({ state: 'visible' });
-  await card.dispatchEvent('click');
-
-  await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
-}
-
-/**
- * Navigate to a team's Assets tab, click the entity row to open the right panel.
- */
-export async function navigateToTeamAssetsAndOpenPanel(
-  page: Page,
-  team: TeamClass,
-  entityFqn: string
-): Promise<void> {
-  await redirectToHomePage(page);
-  await team.visitTeamPage(page);
-  const assetsRes = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.request().method() === 'GET' &&
-      response.url().includes('/api/v1/search/query'),
-    200
-  );
-  await page.getByTestId('assets').click();
-  await assetsRes;
-  await waitForAllLoadersToDisappear(page);
-  const teamCard = page.getByTestId(`table-data-card_${entityFqn}`);
-  await teamCard.waitFor({ state: 'visible' });
-  await teamCard.dispatchEvent('click');
   await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
 }
 

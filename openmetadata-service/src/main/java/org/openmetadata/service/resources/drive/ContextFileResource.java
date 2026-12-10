@@ -10,6 +10,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -49,6 +52,7 @@ import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
@@ -61,6 +65,7 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -71,6 +76,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
@@ -81,6 +87,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -89,6 +96,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 
 @Tag(
@@ -113,11 +121,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
+  private final ContextFilePassageService passageService;
   private long maxFileSize = 5 * 1024 * 1024L;
 
   public ContextFileResource(Authorizer authorizer, Limits limits) {
     super(CONTEXT_FILE_ENTITY, authorizer, limits);
     this.extractionService = new ContextFileProcessingService(repository);
+    this.passageService = new ContextFilePassageService(repository);
   }
 
   @Override
@@ -212,8 +222,12 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     if (updatedBy != null && !updatedBy.isBlank()) {
       filter.addQueryParam("updatedBy", updatedBy);
     }
+    Fields fields = getFields(ContextFileVisibility.guardFields(fieldsParam));
     if (orderBy == null || orderBy.isBlank()) {
       return visibleOnly(
+          securityContext,
+          filter,
+          fields,
           super.listInternal(
               uriInfo,
               securityContext,
@@ -221,30 +235,79 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
               filter,
               limit,
               before,
-              after),
-          securityContext);
+              after));
     }
 
     RestUtil.validateCursors(before, after);
-    Fields fields = getFields(ContextFileVisibility.guardFields(fieldsParam));
     OperationContext operationContext = new OperationContext(entityType, getViewOperations(fields));
     ResourceContextInterface resourceContext = filter.getResourceContext(entityType);
     authorizer.authorize(securityContext, operationContext, resourceContext);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
-            uriInfo, fields, filter, limit, before, after, resolveOrderBy(orderBy));
-    return visibleOnly(addHref(uriInfo, resultList), securityContext);
+            uriInfo,
+            fields,
+            filter,
+            limit,
+            ListCursors.unseal(before),
+            ListCursors.unseal(after),
+            resolveOrderBy(orderBy));
+    return visibleOnly(
+        securityContext,
+        filter,
+        fields,
+        addHref(uriInfo, readableOnly(securityContext, fields, resultList)));
+  }
+
+  /**
+   * Leaves out the rows a rule refuses, as an unordered listing does
+   * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read). The page is not refilled;
+   * its cursors are sealed, since one may point at a row left out.
+   */
+  private ResultList<ContextFile> readableOnly(
+      SecurityContext securityContext, Fields fields, ResultList<ContextFile> page) {
+    if (rowsMayDiffer(securityContext, fields)) {
+      page.setData(rowAuthorization(fields).readable().apply(securityContext, page.getData()));
+      page.getPaging()
+          .withBefore(ListCursors.seal(page.getPaging().getBefore()))
+          .withAfter(ListCursors.seal(page.getPaging().getAfter()));
+    }
+    return page;
   }
 
   /**
    * Drops the files this caller may not see. A page is filtered after it is read, so it can come
    * back shorter than {@code limit} — the paging cursors still walk every file, which is what keeps
-   * the next page from skipping any.
+   * the next page from skipping any. The total counts only files the caller may see, as Context
+   * Center memories do (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
    */
   private ResultList<ContextFile> visibleOnly(
-      ResultList<ContextFile> files, SecurityContext securityContext) {
-    return ContextFileVisibility.filterByVisibility(files, securityContext);
+      SecurityContext securityContext,
+      ListFilter filter,
+      Fields fields,
+      ResultList<ContextFile> files) {
+    ResultList<ContextFile> visible =
+        ContextFileVisibility.filterByVisibility(files, securityContext);
+    Paging paging = visible.getPaging();
+    if (paging != null
+        && paging.getTotal() != null
+        && !ContextFileVisibility.seesEveryFile(securityContext)) {
+      paging.setTotal(
+          ContextMemoryResource.listedTotal(
+              paging.getTotal(),
+              visible.getData().size(),
+              () -> visibleCount(securityContext, filter, fields)));
+    }
+    return visible;
+  }
+
+  /**
+   * How many files under {@code filter} the caller may see, passing the same row and sharing checks
+   * as a page listed with {@code fields}: a field that needs ViewAll makes the count need it too.
+   */
+  private int visibleCount(SecurityContext securityContext, ListFilter filter, Fields fields) {
+    return repository.countVisible(
+        filter, securityContext, viewPermissionFilter, rowAuthorization(fields).operations());
   }
 
   @GET
@@ -256,11 +319,32 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @PathParam("id") UUID id,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    ContextFile file =
-        getInternal(
-            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fieldsParam), include);
-    ContextFileVisibility.enforceVisibility(file, securityContext);
-    return file;
+    return visibleFile(uriInfo, securityContext, id, fieldsParam, include);
+  }
+
+  @GET
+  @Path("/{id}/passages")
+  @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
+  public ContextFilePassages searchPassages(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("q") @NotBlank String query,
+      @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.searchPassages(file, securityContext, query, limit);
+  }
+
+  @GET
+  @Path("/{id}/passages/{index}")
+  @Operation(operationId = "readDriveFilePassage", summary = "Read a file passage by index")
+  public ContextFilePassages readPassage(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("index") @Min(0) int index) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readPassage(file, securityContext, index);
   }
 
   @GET
@@ -323,8 +407,14 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   /** The file, for a caller who may see it; anybody else is refused. */
   private ContextFile visibleFile(
       UriInfo uriInfo, SecurityContext securityContext, UUID id, Include include) {
-    ContextFile file =
-        getInternal(uriInfo, securityContext, id, ContextFileVisibility.guardFields(""), include);
+    return visibleFile(uriInfo, securityContext, id, "", include);
+  }
+
+  private ContextFile visibleFile(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, String fields, Include include) {
+    final ContextFile file =
+        getInternal(
+            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fields), include);
     ContextFileVisibility.enforceVisibility(file, securityContext);
     return file;
   }
@@ -357,7 +447,8 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       throws IOException {
     String user = securityContext.getUserPrincipal().getName();
     String originalFileName =
-        fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName();
+        ContextFileUploadSupport.decodeMultipartFileName(
+            fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName());
     String contentType = URLConnection.guessContentTypeFromName(originalFileName);
     if (contentType == null) {
       contentType = "application/octet-stream";

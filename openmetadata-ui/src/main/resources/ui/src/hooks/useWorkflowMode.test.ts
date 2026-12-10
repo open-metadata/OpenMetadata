@@ -12,6 +12,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
+import { TEST_CASE_RESOLUTION_WORKFLOW_NAME } from '../constants/WorkflowBuilder.constants';
 import {
   Type,
   WorkflowDefinition,
@@ -200,6 +201,29 @@ describe('useWorkflowMode — allowStructuralGraphEdits', () => {
 describe('useWorkflowMode — noOp workflow restrictions', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it('allows saving incident settings while keeping system workflow operations locked', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode(TEST_CASE_RESOLUTION_WORKFLOW_NAME, {
+        ...noOpWorkflow,
+        name: TEST_CASE_RESOLUTION_WORKFLOW_NAME,
+      })
+    );
+
+    expect(result.current.showEditButton).toBe(true);
+    expect(result.current.canSave).toBe(false);
+
+    act(() => result.current.enterEditMode());
+
+    expect(result.current.canSave).toBe(true);
+    expect(result.current.showSaveButton).toBe(true);
+    expect(result.current.showCancelButton).toBe(true);
+    expect(result.current.allowStructuralGraphEdits).toBe(false);
+    expect(result.current.canEdit).toBe(false);
+    expect(result.current.showTestButton).toBe(false);
+    expect(result.current.showDeleteButton).toBe(false);
+    expect(result.current.showWorkflowNodePalette).toBe(false);
+  });
+
   it('hides the Edit button for noOp workflows in view mode', () => {
     const { result } = renderHook(() =>
       useWorkflowMode('some-fqn', noOpWorkflow)
@@ -282,5 +306,78 @@ describe('useWorkflowMode — view mode restrictions', () => {
     );
 
     expect(result.current.canDelete).toBe(true);
+  });
+});
+
+describe('useWorkflowMode — role permissions', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  const onDemandWorkflow = {
+    ...regularWorkflow,
+    trigger: {
+      type: Type.PeriodicBatchEntity,
+      config: { schedule: { scheduleTimeline: 'None' } },
+    } as WorkflowDefinition['trigger'],
+  } as WorkflowDefinition;
+
+  it('keeps a view-only user in view mode with nothing to edit, run or delete', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', onDemandWorkflow, {
+        canEdit: false,
+        canDelete: false,
+      })
+    );
+
+    act(() => result.current.enterEditMode());
+
+    expect(mockSetSearchParams).not.toHaveBeenCalled();
+    expect(result.current.isViewMode).toBe(true);
+    expect(result.current.isEditMode).toBe(false);
+    expect(result.current.showEditButton).toBe(false);
+    expect(result.current.showSaveButton).toBe(false);
+    expect(result.current.showRunButton).toBe(false);
+    expect(result.current.showDeleteButton).toBe(false);
+    expect(result.current.isFormDisabled).toBe(true);
+  });
+
+  it('lets an editor edit and run but not delete without Delete', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', onDemandWorkflow, {
+        canEdit: true,
+        canDelete: false,
+      })
+    );
+
+    expect(result.current.showEditButton).toBe(true);
+    expect(result.current.showRunButton).toBe(true);
+    expect(result.current.showDeleteButton).toBe(false);
+
+    act(() => result.current.enterEditMode());
+
+    expect(result.current.isEditMode).toBe(true);
+    expect(result.current.showSaveButton).toBe(true);
+  });
+
+  it('shows delete only when the capability and the Delete permission both allow it', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', regularWorkflow, {
+        canEdit: true,
+        canDelete: true,
+      })
+    );
+
+    expect(result.current.showDeleteButton).toBe(true);
+  });
+
+  it('opens a new workflow read-only for a user without Create', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode(undefined, undefined, {
+        canEdit: false,
+        canDelete: false,
+      })
+    );
+
+    expect(result.current.isEditMode).toBe(false);
+    expect(result.current.showSaveButton).toBe(false);
   });
 });

@@ -15,9 +15,16 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
+import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
@@ -32,6 +39,11 @@ class OntologyConceptQueryServiceTest {
   private static final URI MANAGER_IRI = URI.create("urn:hr:Manager");
   private static final URI MANAGES_IRI = URI.create("urn:hr:manages");
   private static final URI MANAGED_BY_IRI = URI.create("urn:hr:managedBy");
+  private static final OntologyProperty TRANSFER_ID =
+      new OntologyProperty()
+          .withId(UUID.randomUUID())
+          .withName("transferId")
+          .withKind(OntologyPropertyKind.DATA);
 
   @Test
   void aReaderWhoMayViewOnlyTheTwelfthBoundTableGetsSqlOverIt() {
@@ -118,7 +130,7 @@ class OntologyConceptQueryServiceTest {
     assertEquals("part of", OntologyConceptQueryService.hopLabel(INCOMING, partOf, null));
     assertEquals(
         "SELECT t1.transfer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.customer_id -- has part\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 new BoundConcept("Customer", List.of(customers)),
                 List.of(
@@ -180,7 +192,7 @@ class OntologyConceptQueryServiceTest {
     assertEquals("manages", hop.label());
     assertEquals(
         "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id -- manages\n"
+            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(employees, List.of(hop)).sql());
   }
@@ -197,29 +209,29 @@ class OntologyConceptQueryServiceTest {
     assertAll(
         () ->
             assertEquals(
-                employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"),
-                sql(
+                List.of("managed by", employeesJoinedOn("t0.manager_id = t1.employee_id")),
+                labelAndSql(
                     employees,
                     OntologyConceptQueryService.hop(managedBy, OUTGOING, inverses, managers)),
                 "Employee to Manager over managed by"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"),
-                sql(
+                List.of("managed by", employeesJoinedOn("t0.manager_id = t1.employee_id")),
+                labelAndSql(
                     employees,
                     OntologyConceptQueryService.hop(manages, INCOMING, inverses, managers)),
                 "Employee to Manager over manages, incoming"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
-                sql(
+                List.of("manages", employeesJoinedOn("t0.employee_id = t1.manager_id")),
+                labelAndSql(
                     managers,
                     OntologyConceptQueryService.hop(manages, OUTGOING, inverses, employees)),
                 "Manager to Employee over manages"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
-                sql(
+                List.of("manages", employeesJoinedOn("t0.employee_id = t1.manager_id")),
+                labelAndSql(
                     managers,
                     OntologyConceptQueryService.hop(managedBy, INCOMING, inverses, employees)),
                 "Manager to Employee over managed by, incoming"));
@@ -240,8 +252,7 @@ class OntologyConceptQueryServiceTest {
             managerBoundEmployees("Manager", managedBy));
 
     assertEquals("manages", hop.label());
-    assertEquals(
-        employeesJoinedOn("t0.manager_id = t1.employee_id -- manages"), sql(employees, hop));
+    assertEquals(employeesJoinedOn("t0.manager_id = t1.employee_id"), sql(employees, hop));
   }
 
   @Test
@@ -258,8 +269,7 @@ class OntologyConceptQueryServiceTest {
             managers);
 
     assertEquals("managed by", hop.label());
-    assertEquals(
-        employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"), sql(managers, hop));
+    assertEquals(employeesJoinedOn("t0.manager_id = t1.employee_id"), sql(managers, hop));
   }
 
   @Test
@@ -276,7 +286,7 @@ class OntologyConceptQueryServiceTest {
 
     assertEquals("manages", hop.label());
     assertEquals(
-        employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
+        employeesJoinedOn("t0.employee_id = t1.manager_id"),
         sql(managerBoundEmployees("Manager", managedBy), hop));
   }
 
@@ -326,6 +336,119 @@ class OntologyConceptQueryServiceTest {
     assertEquals(reportsTo.getId(), hop.property());
     assertNull(hop.inverse());
     assertEquals("reports to", hop.label());
+  }
+
+  @Test
+  void aStoredRowFilterIsParsedAsTheColumnsTypeAndAppliedByTheStatement() {
+    final BindingRow stored = filteredTransfers("void' OR '1'='1");
+
+    final BoundTable bound =
+        OntologyBoundTables.of(
+            transfers(ColumnDataType.VARCHAR), stored, Map.of(TRANSFER_ID.getId(), TRANSFER_ID));
+
+    assertEquals(
+        "SELECT `transfer_id`\nFROM `payments`.`transfers`\n"
+            + "WHERE `status` <> 'void'' OR ''1''=''1'\nLIMIT 50",
+        OntologyConceptSqlGenerator.generate(
+                new BoundConcept("Funds Transfer", List.of(bound)), List.of())
+            .sql());
+  }
+
+  @Test
+  void aStoredRowFilterThatNoLongerParsesIsABadRequestThatNamesTheTable() {
+    final BindingRow stored = filteredTransfers("void");
+    final Table retyped = transfers(ColumnDataType.INT);
+    final Table withoutTheColumn =
+        transfers(ColumnDataType.VARCHAR).withColumns(List.of(column("transfer_id")));
+
+    assertEquals(
+        "The row filter of finance.warehouse.payments.transfers no longer applies. The value for"
+            + " column status does not parse as INT: a whole number is written in ASCII digits,"
+            + " with a leading minus sign when negative and no leading zeros",
+        assertThrows(BadRequestException.class, () -> statementOver(retyped, stored)).getMessage());
+    assertEquals(
+        "The row filter of finance.warehouse.payments.transfers no longer applies. A row filter"
+            + " column must exist in the bound table",
+        assertThrows(BadRequestException.class, () -> statementOver(withoutTheColumn, stored))
+            .getMessage());
+  }
+
+  @Test
+  void theRowFilterOfATableTheStatementDoesNotReadIsNeverParsed() {
+    final BoundTable stale =
+        OntologyBoundTables.of(transfers(ColumnDataType.INT), filteredTransfers("void"), Map.of());
+    final BoundTable customers =
+        new BoundTable(
+            "finance.warehouse.payments.customers",
+            "Mysql",
+            List.of(List.of("customer_id")),
+            Map.of(),
+            List.of(),
+            List.of());
+    final BoundTable settled =
+        new BoundTable(
+            "finance.warehouse.payments.settled_transfers",
+            "Mysql",
+            List.of(List.of("transfer_id")),
+            Map.of(),
+            List.of(),
+            List.of(
+                new TableConstraint()
+                    .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                    .withColumns(List.of("customer_id"))
+                    .withReferredColumns(
+                        List.of("finance.warehouse.payments.customers.customer_id"))));
+
+    assertEquals(
+        "SELECT t1.`transfer_id`\nFROM `payments`.`customers` t0\n"
+            + "JOIN `payments`.`settled_transfers` t1 ON t0.`customer_id` = t1.`customer_id`\n"
+            + "LIMIT 50",
+        OntologyConceptSqlGenerator.generate(
+                new BoundConcept("Customer", List.of(customers)),
+                List.of(
+                    new Hop(
+                        UUID.randomUUID(),
+                        null,
+                        "sent",
+                        new BoundConcept("Funds Transfer", List.of(stale, settled)))))
+            .sql());
+  }
+
+  private static String statementOver(final Table table, final BindingRow stored) {
+    return OntologyConceptSqlGenerator.generate(
+            new BoundConcept(
+                "Funds Transfer", List.of(OntologyBoundTables.of(table, stored, Map.of()))),
+            List.of())
+        .sql();
+  }
+
+  private static BindingRow filteredTransfers(final String value) {
+    return new BindingRow(
+        TRANSFER,
+        asset(TRANSFER, 1),
+        OntologyBindingAssetType.TABLE,
+        "hash1",
+        List.of(
+            new OntologyColumnBinding()
+                .withPropertyId(TRANSFER_ID.getId())
+                .withColumnPath(List.of("transfer_id"))),
+        null,
+        null,
+        new OntologyRowFilter()
+            .withColumn(List.of("status"))
+            .withOperator(OntologyRowFilterOperator.NOT_EQUALS)
+            .withValue(value));
+  }
+
+  private static Table transfers(final ColumnDataType statusType) {
+    return new Table()
+        .withFullyQualifiedName("finance.warehouse.payments.transfers")
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withColumns(List.of(column("transfer_id"), column("status").withDataType(statusType)));
+  }
+
+  private static Column column(final String name) {
+    return new Column().withName(name).withDataType(ColumnDataType.INT);
   }
 
   private static OntologyProperty manages() {
@@ -396,6 +519,11 @@ class OntologyConceptQueryServiceTest {
 
   private static String sql(final BoundConcept from, final Hop hop) {
     return OntologyConceptSqlGenerator.generate(from, List.of(hop)).sql();
+  }
+
+  /** The label a hop is returned with and the statement over it. The label is no part of the SQL. */
+  private static List<String> labelAndSql(final BoundConcept from, final Hop hop) {
+    return List.of(hop.label(), sql(from, hop));
   }
 
   private static List<BindingRow> rows(final UUID concept, final int count) {

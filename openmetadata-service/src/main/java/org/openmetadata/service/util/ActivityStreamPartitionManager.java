@@ -35,7 +35,9 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  *   <li>Handling MySQL vs PostgreSQL partition syntax differences</li>
  * </ul>
  *
- * <p>Called by DataRetention app on a scheduled basis.
+ * <p>Not scheduled: DataRetention bounds activity_stream with batched row deletes instead (#30333).
+ * The 2.0 migration left every row in the catch-all partition, so splitting it would move the whole
+ * table under lock.
  */
 @Slf4j
 public class ActivityStreamPartitionManager {

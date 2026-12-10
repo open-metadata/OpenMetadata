@@ -13,23 +13,28 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SessionMultiNodeCluster;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.sso.browser.PushFeedSocket;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.LoginRequest;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
@@ -47,6 +52,13 @@ import org.openmetadata.service.security.session.UserSession;
 class SessionMultiNodeIT {
   private static final String USER_REFRESH_TOKENS =
       " WHERE userId = :userId AND tokenType = 'REFRESH_TOKEN'";
+  private static final String ADMIN_EMAIL = "admin@open-metadata.org";
+  private static final long ADMIN_TOKEN_TTL_SECONDS = 600;
+  private static final Duration PUSH_FEED_SWEEP_INTERVAL =
+      Duration.ofSeconds(
+          Long.getLong("openmetadata.websocketSessionValidationIntervalSeconds", 60));
+  private static final Duration ENTITY_CACHE_TTL = Duration.ofSeconds(30);
+  private static final Duration PUSH_FEED_CLOSE_MARGIN = Duration.ofSeconds(15);
 
   @Test
   void refreshAndLogoutAreSharedAcrossNodes(TestNamespace ns) throws Exception {
@@ -182,6 +194,71 @@ class SessionMultiNodeIT {
         getRawWithBearer(
             client, accessToken, cluster.nodeBBaseUrl() + "/api/v1/users/loggedInUser");
     assertEquals(401, meOnBAfterLogout.statusCode(), meOnBAfterLogout.body());
+  }
+
+  /**
+   * Rewriting the session's provider stands in for switching the server's: the predicate compares
+   * the two, and switching the shared IT server's provider would break concurrently running tests.
+   */
+  @Test
+  void pushFeedHandshakeRejectsASessionIssuedByAProviderNoLongerConfigured(TestNamespace ns)
+      throws Exception {
+    SessionMultiNodeCluster cluster = SessionMultiNodeCluster.getInstance();
+    User user = createUser(ns);
+
+    SessionCookies cookies = new SessionCookies();
+    HttpClient client = HttpClient.newHttpClient();
+
+    JsonNode loginResponse =
+        login(client, cookies, cluster.nodeABaseUrl(), user.getEmail(), passwordFor(ns));
+    String accessToken = loginResponse.get("accessToken").asText();
+    HttpResponse<String> handshakeBeforeSwitch =
+        pushFeedHandshake(client, cookies, cluster.nodeBBaseUrl());
+    assertEquals(200, handshakeBeforeSwitch.statusCode(), handshakeBeforeSwitch.body());
+
+    UserSession current = loadSession(cookies.get("OM_SESSION"));
+    persistSession(
+        current.toBuilder()
+            .provider(AuthProvider.GOOGLE.value())
+            .updatedAt(System.currentTimeMillis())
+            .version(safeVersion(current) + 1)
+            .build());
+
+    HttpResponse<String> apiOnB =
+        getRawWithBearer(
+            client, accessToken, cluster.nodeBBaseUrl() + "/api/v1/users/loggedInUser");
+    assertEquals(401, apiOnB.statusCode(), apiOnB.body());
+    HttpResponse<String> handshakeAfterSwitch =
+        pushFeedHandshake(client, cookies, cluster.nodeBBaseUrl());
+    assertEquals(401, handshakeAfterSwitch.statusCode(), handshakeAfterSwitch.body());
+  }
+
+  /**
+   * A personal access token carries no session, so the session revocation a delete performs never
+   * reaches a socket opened with one (#38245). The nodes of this in-process cluster share one
+   * push-feed socket registry, so this checks the close end to end across the nodes' endpoints; the
+   * sweep that closes such a socket on a peer without Redis has its own unit test
+   * (OpenMetadataApplicationAuthReloadTest).
+   */
+  @Test
+  void pushFeedSocketOpenedWithAPersonalAccessTokenClosesWhenItsUserIsDeletedOnAnotherNode(
+      TestNamespace ns) throws Exception {
+    SessionMultiNodeCluster cluster = SessionMultiNodeCluster.getInstance();
+    User user = createUser(ns);
+    String personalAccessToken =
+        CredentialFixtures.createPat(user, ns.prefix("push-feed")).getJwtToken();
+
+    try (PushFeedSocket socket = PushFeedSocket.open(cluster.nodeBBaseUrl(), personalAccessToken)) {
+      HttpResponse<String> deleted = deleteUserThrough(cluster.nodeABaseUrl(), user);
+      assertEquals(200, deleted.statusCode(), deleted.body());
+
+      Awaitility.await("the deleted user's socket on the other node is closed")
+          .atMost(PUSH_FEED_SWEEP_INTERVAL.plus(ENTITY_CACHE_TTL).plus(PUSH_FEED_CLOSE_MARGIN))
+          .until(() -> !socket.isConnected());
+      assertEquals(
+          List.of(PushFeedSocket.disconnectedBy(PushFeedSocket.SERVER_DISCONNECT)),
+          socket.received());
+    }
   }
 
   @Test
@@ -485,6 +562,28 @@ class SessionMultiNodeIT {
     HttpRequest request =
         HttpRequest.newBuilder(URI.create(url))
             .header("Authorization", "Bearer " + bearerToken)
+            .GET()
+            .build();
+    return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> deleteUserThrough(String baseUrl, User user) throws Exception {
+    String adminToken =
+        JwtAuthProvider.tokenFor(
+            ADMIN_EMAIL, ADMIN_EMAIL, new String[] {"admin"}, ADMIN_TOKEN_TTL_SECONDS);
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/users/" + user.getId()))
+            .header("Authorization", "Bearer " + adminToken)
+            .DELETE()
+            .build();
+    return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> pushFeedHandshake(
+      HttpClient client, SessionCookies cookies, String baseUrl) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/push/feed/?EIO=4&transport=polling"))
+            .header("Cookie", cookies.asHeaderValue())
             .GET()
             .build();
     return client.send(request, HttpResponse.BodyHandlers.ofString());
