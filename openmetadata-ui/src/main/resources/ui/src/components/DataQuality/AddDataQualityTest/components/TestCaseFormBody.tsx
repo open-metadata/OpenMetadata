@@ -519,7 +519,11 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   const [selectedTableData, setSelectedTableData] = useState<Table | undefined>(
     table
   );
-  const [tablesCache, setTablesCache] = useState<TablesCache>(new Map());
+  // A ref, not state: nothing renders from it, and a refresh must not re-run
+  // the effects that load the selected table and reset its fields. Picking a
+  // table clears the combobox filter, whose debounced search lands after the
+  // column may already be picked.
+  const tablesCacheRef = useRef<TablesCache>(new Map());
   const [tableOptions, setTableOptions] = useState<FormSelectItem[]>([]);
   const [isTableLoading, setIsTableLoading] = useState(false);
 
@@ -786,21 +790,17 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
           trackTotalHits: true,
         });
 
-        setTablesCache((prev) => {
-          const newCache = new Map(prev);
-          response.hits.hits.forEach((hit) => {
-            const source = hit._source as TableSearchSource;
-            newCache.set(source.fullyQualifiedName ?? source.name, source);
-            while (newCache.size > TABLES_CACHE_MAX_SIZE) {
-              const oldestKey = newCache.keys().next().value;
-              if (oldestKey === undefined) {
-                break;
-              }
-              newCache.delete(oldestKey);
+        const cache = tablesCacheRef.current;
+        response.hits.hits.forEach((hit) => {
+          const source = hit._source as TableSearchSource;
+          cache.set(source.fullyQualifiedName ?? source.name, source);
+          while (cache.size > TABLES_CACHE_MAX_SIZE) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey === undefined) {
+              break;
             }
-          });
-
-          return newCache;
+            cache.delete(oldestKey);
+          }
         });
 
         setTableOptions(
@@ -896,7 +896,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
 
   useEffect(() => {
     if (selectedTableFqn) {
-      const cachedTableData = tablesCache.get(selectedTableFqn);
+      const cachedTableData = tablesCacheRef.current.get(selectedTableFqn);
       if (cachedTableData) {
         setSelectedTableData(convertSearchSourceToTable(cachedTableData));
       } else {
@@ -905,21 +905,15 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
     } else {
       setSelectedTableData(table);
     }
-  }, [selectedTableFqn, table, tablesCache, fetchSelectedTableData]);
-
-  // Reset on a table change only, not on tablesCache: picking a table clears
-  // the combobox filter, whose debounced search refreshes the cache after the
-  // column may already be picked. Edit mode prefills selectedColumn/
-  // dimensionColumns/topDimensions via form.reset(buildEditDefaults(...)) with
-  // the table field disabled, so this only fires from that prefill and must
-  // not wipe it.
-  useEffect(() => {
+    // Edit mode prefills selectedColumn/dimensionColumns/topDimensions via
+    // form.reset(buildEditDefaults(...)); the table field is disabled there,
+    // so this effect only fires from that prefill and must not wipe it.
     if (!isEditMode) {
       form.setValue('selectedColumn', undefined as never);
       form.setValue('dimensionColumns', undefined);
       form.setValue('topDimensions', undefined);
     }
-  }, [selectedTableFqn, table, form, isEditMode]);
+  }, [selectedTableFqn, table, fetchSelectedTableData, form, isEditMode]);
 
   useEffect(() => {
     // Edit mode prefills dimensionColumns/topDimensions via

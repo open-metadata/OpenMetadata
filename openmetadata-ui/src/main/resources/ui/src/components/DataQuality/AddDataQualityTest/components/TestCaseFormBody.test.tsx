@@ -354,6 +354,12 @@ describe('TestCaseFormBody', () => {
   });
 
   it('keeps a picked column when a table search lands after it', async () => {
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        total: { value: 1 },
+        hits: [{ _source: SELECTED_TABLE }],
+      },
+    } as never);
     await act(async () => {
       renderBody({}, {
         testLevel: TestLevel.COLUMN,
@@ -366,6 +372,11 @@ describe('TestCaseFormBody', () => {
     await act(async () => {
       formRef?.setValue('selectedColumn', 'email' as never);
     });
+    await waitFor(() =>
+      expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ supportedDataType: 'VARCHAR' })
+      )
+    );
     const searchCalls = mockSearchQuery.mock.calls.length;
 
     // Picking a table clears the combobox filter, which runs a debounced search
@@ -382,6 +393,9 @@ describe('TestCaseFormBody', () => {
     );
 
     expect(formRef?.getValues('selectedColumn')).toBe('email');
+    expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supportedDataType: 'VARCHAR' })
+    );
   });
 
   it('disables column select and dimension columns select when no table is selected', async () => {
