@@ -68,7 +68,6 @@ const shardGrep = shardPlan?.grep ? new RegExp(shardPlan.grep) : undefined;
 // spec reads when its page boots; a co-scheduled LineageInteraction test opened on Column.
 const dedicatedStateTestIgnore = hasDedicatedIngestionLane
   ? [
-      '**/SearchSettings.spec.ts',
       '**/ChangeRequestReviewLifecycle.spec.ts',
       '**/LineageSettings.spec.ts',
       '**/SearchSeparation/**',
@@ -523,7 +522,6 @@ export default defineConfig({
           {
             name: 'GlobalSettings',
             testMatch: [
-              '**/SearchSettings.spec.ts',
               '**/ChangeRequestReviewLifecycle.spec.ts',
               '**/LineageSettings.spec.ts',
             ],
