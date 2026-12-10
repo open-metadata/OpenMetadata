@@ -364,6 +364,38 @@ public class DatabaseServiceResourceIT
     assertEquals(targetToken, storedPassword(target.getId()));
   }
 
+  /**
+   * The edit-connection form shows a stored password as the mask the server returns, and clearing
+   * it sends a JSON-patch remove: the stored secret must go, not be kept or saved as "".
+   */
+  @Test
+  void mysqlPassword_isMaskedOnRead_andRemovedByPatch(TestNamespace ns) {
+    DatabaseService service = createEntity(mysqlService(ns.prefix("mask_remove"), "stored-pw"));
+    String passwordPath = "/connection/config/authType/password";
+
+    assertEquals(
+        PASSWORD_MASK,
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(passwordPath)
+            .asText());
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "remove").put("path", passwordPath);
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertTrue(
+        storedJson(service.getId()).at(passwordPath).isMissingNode(),
+        "The stored password must be gone, not saved as \"\"");
+    assertTrue(
+        JsonUtils.valueToTree(getEntity(service.getId().toString()))
+            .at(passwordPath)
+            .isMissingNode(),
+        "Admin GET after remove must not show a mask");
+  }
+
   @Test
   void serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped(TestNamespace ns) {
     DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_origin"), "origin-pw"));
@@ -415,6 +447,10 @@ public class DatabaseServiceResourceIT
   }
 
   private static String storedPassword(UUID id) {
+    return storedJson(id).at("/connection/config/authType/password").asText();
+  }
+
+  private static JsonNode storedJson(UUID id) {
     String json =
         TestSuiteBootstrap.getJdbi()
             .withHandle(
@@ -424,7 +460,7 @@ public class DatabaseServiceResourceIT
                         .bind("id", id.toString())
                         .mapTo(String.class)
                         .one());
-    return JsonUtils.readTree(json).at("/connection/config/authType/password").asText();
+    return JsonUtils.readTree(json);
   }
 
   @Test
