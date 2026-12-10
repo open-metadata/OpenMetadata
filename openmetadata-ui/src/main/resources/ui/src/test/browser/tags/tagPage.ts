@@ -107,6 +107,14 @@ export const serveTagPage = (
     }),
     http.get('/api/v1/classifications/name/:fqn', () =>
       HttpResponse.json(classification)
+    ),
+    // Deleting the tag opens its classification's page, which lists the
+    // classifications and the classification's remaining tags.
+    http.get('/api/v1/classifications', () =>
+      HttpResponse.json({ data: [classification], paging: { total: 1 } })
+    ),
+    http.get('/api/v1/tags', () =>
+      HttpResponse.json({ data: [], paging: { total: 0 } })
     )
   );
   server.searches = searches;
