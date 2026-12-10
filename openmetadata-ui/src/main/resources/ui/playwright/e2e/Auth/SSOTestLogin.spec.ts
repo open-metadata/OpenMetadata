@@ -12,11 +12,7 @@
  */
 import { Page, Route } from '@playwright/test';
 import { redirectToHomePage } from '../../utils/common';
-import {
-  enableSSOEditMode,
-  navigateToSSOConfiguration,
-  selectSSOProvider,
-} from '../../utils/sso';
+import { enableSSOEditMode, selectSSOProvider } from '../../utils/sso';
 import { test } from '../fixtures/pages';
 
 const { expect } = test;
@@ -24,7 +20,6 @@ const { expect } = test;
 const TEST_LOGIN_URL = '**/system/security/test-login';
 const START_URL = `${TEST_LOGIN_URL}/start`;
 const RESULT_URL = `${TEST_LOGIN_URL}/result/**`;
-const SECURITY_CONFIG_URL = '**/system/security/config';
 const VALIDATE_URL = '**/system/security/validate';
 
 // Stands in for the identity provider a server-driven test sends its popup to.
@@ -41,28 +36,6 @@ const SIGNED_IN_RESULT = {
     principalDomain: 'example.com',
     resolvedDomain: 'example.com',
     passed: true,
-  },
-};
-
-const EXISTING_GOOGLE_CONFIG = {
-  authenticationConfiguration: {
-    provider: 'google',
-    providerName: 'Google',
-    clientType: 'public',
-    authority: 'https://accounts.google.com',
-    clientId: 'google-client-id',
-    callbackUrl: 'http://localhost:8585/callback',
-    publicKeyUrls: ['https://www.googleapis.com/oauth2/v3/certs'],
-    jwtPrincipalClaims: ['email'],
-    enableSelfSignup: false,
-  },
-  authorizerConfiguration: {
-    className: 'org.openmetadata.service.security.DefaultAuthorizer',
-    containerRequestFilter: 'org.openmetadata.service.security.JwtFilter',
-    adminPrincipals: ['admin'],
-    principalDomain: 'open-metadata.org',
-    enforcePrincipalDomain: false,
-    enableSecureSocketConnection: false,
   },
 };
 
@@ -139,23 +112,3 @@ test.describe('SSO Test Login', { tag: ['@sso', '@basic'] }, () => {
     await expect.poll(() => popup.isClosed()).toBe(true);
   });
 });
-
-test.describe(
-  'SSO Test Login save gate for an existing configuration',
-  { tag: ['@sso', '@basic'] },
-  () => {
-    test.beforeEach(async ({ page }) => {
-      // Never persist: the configuration being edited is served by the mock, and nothing is saved.
-      await page.route(SECURITY_CONFIG_URL, (route) =>
-        route.request().method() === 'GET'
-          ? fulfillJson(EXISTING_GOOGLE_CONFIG)(route)
-          : route.fallback()
-      );
-      await redirectToHomePage(page);
-      await navigateToSSOConfiguration(page);
-      // An existing Google configuration opens on its Overview tab; the form is under Configure.
-      await page.getByRole('tab', { name: 'Configure' }).click();
-      await expect(page.getByTestId('save-sso-configuration')).toBeVisible();
-    });
-  }
-);
