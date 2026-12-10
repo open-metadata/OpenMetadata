@@ -661,6 +661,24 @@ describe('ActivityFeedTab', () => {
   });
 
   // A failed list fetch leaves the list empty; it must not read as "no tasks".
+  it('offers Load more with no rows once the list stops reading on by itself', async () => {
+    mockActivityHasMore = true;
+    renderComponent(ActivityFeedTabs.ALL);
+
+    fireEvent.click(await screen.findByTestId('load-more'));
+
+    expect(mockActivityLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Load more under a failed list with no rows', async () => {
+    mockTaskListState = { error: { response: { status: 500 } }, hasMore: true };
+    renderComponent(ActivityFeedTabs.TASKS);
+
+    await screen.findByText('message.something-went-wrong');
+
+    expect(screen.queryByTestId('load-more')).not.toBeInTheDocument();
+  });
+
   describe('a failed list fetch is not an empty list', () => {
     it('shows an error with a retry instead of the no-open-tasks message', async () => {
       mockTaskListState = { error: { response: { status: 500 } } };

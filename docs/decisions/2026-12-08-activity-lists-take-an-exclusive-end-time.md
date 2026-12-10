@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-08 (initial); v2 2026-12-09 (adds `startTs`); v3 2026-12-10 (the page names
-  the next `endTs` in `paging.after`)
+  the next `endTs` in `paging.after`); v4 2026-12-10 (the UI reads past at most 3 empty pages)
 - **Deciders:** Harsh Vador
 - **Guard:** `ActivityResourceIT` ("test_getEntityActivityByFqn_endTsPagesToOlderEvents",
   "test_getUserActivity_endTsReturnsOnlyOlderEvents",
@@ -10,6 +10,7 @@
   ("userActivityStopsBeforeEndTs", "userActivityHasNoUpperBoundWithoutEndTs",
   "userActivityFullPageNamesTheNextPagesEndTs", "userActivityShortPageIsTheLast",
   "userActivityFullPageWithinOneMillisecondMovesPastIt",
+  "userActivityFirstFullPageWithinOneMillisecondMovesPastIt",
   "entityActivityCountStopsBeforeEndTs", "entityActivityCountStartsAtStartTs",
   "userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor", "userActivityFloorsStartTsAtItsNinetyDayCap")
 - **Related:** ADR:2026-11-16-a-capped-inbox-feed-is-cut-at-its-oldest-item
@@ -46,5 +47,8 @@ Older activity on an entity or user page can be loaded on demand, and the Inbox 
 paging for these lists. A page can repeat events that share its oldest timestamp; if more than
 `limit` events share one millisecond, paging skips the rest of them. On `/user/{userId}` a page can
 be short or empty while `paging.after` still names an older page, because the caller may not view
-every event the server read. The other activity lists (`/v1/activity`, `/my-feed`, `/following`,
-`/mentions`, `/about`) take no end time yet.
+every event the server read. The UI reads past such an empty page by itself, at most
+`MAX_EMPTY_PAGES_READ_ON` (3) in a row, then offers Load more even with no rows, so a profile whose
+recent events the caller can see none of costs a few requests, not one per page of the window.
+The other activity lists (`/v1/activity`, `/my-feed`, `/following`, `/mentions`, `/about`) take no
+end time yet.

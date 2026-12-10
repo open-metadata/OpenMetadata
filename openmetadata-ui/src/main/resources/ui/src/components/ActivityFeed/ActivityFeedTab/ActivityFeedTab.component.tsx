@@ -345,17 +345,18 @@ const ActivityDateBar = ({
     </div>
   ) : null;
 
-// Below a list with rows that has more, once it is idle.
+// Below a list that has more, once idle; a failed list with no rows shows its error.
 const LoadMoreButton = ({
   hasRows,
-  list: { hasMore, isBusy, loadMore },
+  list: { error, hasMore, isBusy, loadMore },
 }: {
   hasRows: boolean;
-  list: Pick<FeedList<unknown>, 'hasMore' | 'isBusy' | 'loadMore'>;
+  list: Pick<FeedList<unknown>, 'error' | 'hasMore' | 'isBusy' | 'loadMore'>;
 }) => {
   const { t } = useTranslation();
+  const canLoadMore = (hasRows || !error) && hasMore && !isBusy;
 
-  return hasRows && hasMore && !isBusy ? (
+  return canLoadMore ? (
     <Button
       className="tw:mx-auto tw:my-3"
       color="secondary"
