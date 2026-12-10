@@ -32,6 +32,7 @@ from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.connections.source_api_client import TrackedREST
 from metadata.ingestion.ometa.client import ClientConfig, LimitsException
+from metadata.ingestion.source.dashboard.powerbi.constants import MAX_PROJECT_FILTER_SIZE
 from metadata.ingestion.source.dashboard.powerbi.file_client import PowerBiFileClient
 from metadata.ingestion.source.dashboard.powerbi.models import (
     DashboardsResponse,
@@ -63,6 +64,24 @@ logger = utils_logger()
 
 GETGROUPS_DEFAULT_PARAMS = {"$top": "1", "$skip": "0"}
 API_RESPONSE_MESSAGE_KEY = "message"
+
+
+def project_filter_batches(filter_pattern: FilterPattern | None) -> list[FilterPattern]:
+    """Split the project filter into batches of at most ``MAX_PROJECT_FILTER_SIZE`` include
+    patterns, each keeping every exclude, so no OData ``$filter`` exceeds the API's node limit.
+    No filter is one batch including every workspace."""
+    if not filter_pattern:
+        return [FilterPattern(includes=[".*"])]
+    if not filter_pattern.includes:
+        return [filter_pattern]
+    batches = []
+    for start in range(0, len(filter_pattern.includes), MAX_PROJECT_FILTER_SIZE):
+        batch = deepcopy(filter_pattern)
+        batch.includes = filter_pattern.includes[start : start + MAX_PROJECT_FILTER_SIZE]
+        batches.append(batch)
+    return batches
+
+
 AUTH_TOKEN_MAX_RETRIES = 5
 AUTH_TOKEN_RETRY_WAIT = 120
 
@@ -269,21 +288,34 @@ class PowerBiApiClient:
             raise PowerBiApiError(response.status_code, path, str(data[API_RESPONSE_MESSAGE_KEY])[:ERROR_DETAIL_LIMIT])
         return data
 
-    def test_fetch_dashboards(self) -> list[PowerBIDashboard] | None:
+    def test_fetch_dashboards(self, project_filter: FilterPattern | None = None) -> list[PowerBIDashboard] | None:
         """Fetch dashboards for the test-connection GetDashboards step.
 
         Separate from ``fetch_dashboards``, which is the ingestion path: that one
         swallows failures and returns None by design, which as a check would report
-        "0 dashboards" for an outright error.
+        "0 dashboards" for an outright error. Without admin APIs it reads the first
+        workspace ``project_filter`` keeps, as ingestion would.
         """
         if self.config.useAdminApis:
             response = DashboardsResponse(**self._test_get("/myorg/admin/dashboards"))
             return response.value
-        groups = GroupsResponse(**self._test_get("/myorg/groups", params=GETGROUPS_DEFAULT_PARAMS))
-        if not groups.value:
+        group_id = self._first_workspace(project_filter)
+        if group_id is None:
             return []
-        group_id = groups.value[0].id
         return DashboardsResponse(**self._test_get(f"/myorg/groups/{group_id}/dashboards")).value
+
+    def _first_workspace(self, project_filter: FilterPattern | None) -> str | None:
+        """The first workspace ingestion would read: the same OData ``$filter`` batches
+        ``fetch_all_workspaces`` sends, tried in order until one returns a workspace."""
+        for batch in project_filter_batches(project_filter) if project_filter else [None]:
+            params = deepcopy(GETGROUPS_DEFAULT_PARAMS)
+            query = self.create_filter_query(batch) if batch else None
+            if query:
+                params["$filter"] = query
+            groups = GroupsResponse(**self._test_get("/myorg/groups", params=params))
+            if groups.value:
+                return groups.value[0].id
+        return None
 
     def fetch_all_org_dashboards(self, group_id: str) -> list[PowerBIDashboard] | None:
         """Method to fetch all powerbi dashboards within the group

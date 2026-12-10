@@ -45,6 +45,7 @@ from metadata.core.connections.test_connection.network import (
     NETWORK_ERRORS,
     probe_or_fail,
 )
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.entity.services.connections.database.snowflakeConnection import (
     SnowflakeConnection as SnowflakeConnectionConfig,
 )
@@ -70,7 +71,6 @@ from metadata.ingestion.source.database.snowflake.queries import (
     SNOWFLAKE_TEST_GET_VIEWS,
 )
 from metadata.utils.credentials import normalize_pem_string
-from metadata.utils.filters import filter_by_database
 from metadata.utils.logger import ingestion_logger
 
 if TYPE_CHECKING:
@@ -98,25 +98,17 @@ class SnowflakeEngineWrapper(BaseModel):
     database_name: str | None = None
 
 
-def _init_database(engine_wrapper: SnowflakeEngineWrapper):
-    """
-    Initialize database
-    """
-    if not engine_wrapper.service_connection.database:
-        if not engine_wrapper.database_name:
-            with engine_wrapper.engine.connect() as conn:
-                databases = conn.execute(text(SNOWFLAKE_GET_DATABASES)).all()
-            for database in databases:
-                if filter_by_database(
-                    engine_wrapper.service_connection.databaseFilterPattern,
-                    database.name,
-                ):
-                    continue
-
-                engine_wrapper.database_name = database.name
-                break
-    else:
+def _init_database(engine_wrapper: SnowflakeEngineWrapper, scope: ProbeScope) -> None:
+    """Resolve the database to probe: the configured ``database`` (which, as in ingestion,
+    bypasses the database filter), else the first one the scope keeps."""
+    if engine_wrapper.service_connection.database:
         engine_wrapper.database_name = engine_wrapper.service_connection.database
+    elif not engine_wrapper.database_name:
+        with engine_wrapper.engine.connect() as conn:
+            databases = conn.execute(text(SNOWFLAKE_GET_DATABASES)).all()
+        engine_wrapper.database_name = next(
+            (database.name for database in databases if scope.keeps_database(database.name)), None
+        )
 
 
 def probe_access_history_available(engine: Engine, account_usage_schema: str | None) -> bool:
@@ -302,9 +294,12 @@ class SnowflakeChecks:
     before the gate.
     """
 
-    def __init__(self, db: Borrowed[Engine], service_connection: SnowflakeConnectionConfig) -> None:
+    def __init__(
+        self, db: Borrowed[Engine], service_connection: SnowflakeConnectionConfig, scope: ProbeScope | None = None
+    ) -> None:
         self._db = db
         self.service_connection = service_connection
+        self._scope = scope or ProbeScope.of_connection(service_connection)
         self.errors = _snowflake_errors(service_connection.accountUsageSchema)
         self._wrapper: SnowflakeEngineWrapper | None = None
 
@@ -322,7 +317,7 @@ class SnowflakeChecks:
     def _database(self) -> str | None:
         """Resolve (and cache) the database to probe. Runs ``SHOW DATABASES`` only
         when none is configured; called from a check, never at construction."""
-        _init_database(self._engine_wrapper)
+        _init_database(self._engine_wrapper, self._scope)
         return self._engine_wrapper.database_name
 
     def _probe_target(self) -> tuple[str, int] | None:
@@ -524,4 +519,5 @@ class SnowflakeConnection(BaseConnection[SnowflakeConnectionConfig, Engine]):
         return SnowflakeChecks(
             db=self.borrow(),
             service_connection=self.service_connection,
+            scope=self.probe_scope(),
         )
