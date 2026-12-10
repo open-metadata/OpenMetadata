@@ -185,15 +185,17 @@ test.describe('Service Ingestion Pagination', () => {
   });
 
   /**
-   * Tests default ingestion pagination size
-   * @description Verifies ingestion pipelines load with a default page size of 15
+   * Tests the ingestion pipeline request size
+   * @description Verifies the service page reads ingestion pipelines 100 per request. The Agents
+   * tab reads every agent and pages them 15 at a time on screen
+   * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
    */
-  test('Default Pagination size should be 15', async ({ page }) => {
+  test('Ingestion pipelines are read 100 per request', async ({ page }) => {
     const servicePageResponse = page.waitForResponse(
       '/api/v1/services/databaseServices/name/*'
     );
     const validateIngestionPipelineLimitSize = page.waitForResponse(
-      '/api/v1/services/ingestionPipelines?fields=**&limit=15'
+      '/api/v1/services/ingestionPipelines?fields=**&limit=100'
     );
 
     await page.getByText(table.service.name).click();
