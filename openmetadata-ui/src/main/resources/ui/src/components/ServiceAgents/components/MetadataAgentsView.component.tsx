@@ -59,7 +59,7 @@ import AgentGroup from './AgentGroup.component';
 import RunHistoryDrawer from './RunHistoryDrawer.component';
 
 const AGENTS_EMPTY_CARD_CLASS =
-  'tw:bg-primary tw:border tw:border-secondary tw:rounded-xl';
+  'tw:bg-surface tw:border tw:border-secondary tw:rounded-xl';
 
 interface MetadataAgentsViewProps {
   addAgentSlot?: ReactNode;
