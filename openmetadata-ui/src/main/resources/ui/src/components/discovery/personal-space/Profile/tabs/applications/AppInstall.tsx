@@ -51,6 +51,7 @@ import {
 import { getRelativeTime } from '../../../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../../../../utils/i18next/LocalUtil';
+import { getSafeHttpUrl } from '../../../../../../utils/StringUtils';
 import {
   showErrorToast,
   showSuccessToast,
@@ -163,7 +164,7 @@ const AppInstallDetailsStep: FC<{
                       noTextPadding
                       aria-label={appData.developer}
                       color="link-color"
-                      href={appData.developerUrl}
+                      href={getSafeHttpUrl(appData.developerUrl)}
                       rel="noreferrer"
                       size="sm"
                       target="_blank"
