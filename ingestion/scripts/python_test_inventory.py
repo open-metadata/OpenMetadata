@@ -358,6 +358,17 @@ def check_smells(rows: list[dict], baseline: dict[str, dict[str, int]]) -> list[
     ]
 
 
+def check_totals(rows: list[dict], base: dict[str, dict[str, int]]) -> list[str]:
+    """Return one line per smell whose total grew past the base's; totals survive moving a test."""
+    current = smell_counts(rows)
+    return [
+        f"{smell} total {before} -> {after}"
+        for smell in SMELLS
+        if (after := sum(c.get(smell, 0) for c in current.values()))
+        > (before := sum(c.get(smell, 0) for c in base.values()))
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="ingestion directory")
@@ -366,6 +377,9 @@ def main() -> None:
     parser.add_argument("--csv", type=Path, help="write one row per test file here")
     parser.add_argument("--write-baseline", type=Path, help="record each file's assertion-smell counts here")
     parser.add_argument("--check", type=Path, help="fail when a file has more assertion smells than this baseline")
+    parser.add_argument(
+        "--check-total", type=Path, help="also fail when a smell's total exceeds this baseline (the base branch's)"
+    )
     args = parser.parse_args()
     rows = inventory(args.root, tests_root=args.tests, sources=args.source)
     if args.csv:
@@ -377,6 +391,8 @@ def main() -> None:
         args.write_baseline.write_text(json.dumps(smell_counts(rows), indent=1, sort_keys=True) + "\n")
     if args.check:
         grown = check_smells(rows, json.loads(args.check.read_text()))
+        if args.check_total:
+            grown += check_totals(rows, json.loads(args.check_total.read_text()))
         sys.stdout.write("".join(f"{line}\n" for line in grown))
         if grown:
             sys.stdout.write(

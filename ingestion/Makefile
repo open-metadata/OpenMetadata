@@ -79,7 +79,7 @@ python_affected:  ## List the ingestion unit and integration tests this branch c
 
 .PHONY: python_affected_run
 python_affected_run:  ## Run the ingestion unit tests this branch can break
-	@paths="$$($(PYTHON) $(INGESTION_DIR)/scripts/select_python_tests.py --suite unit $(ARGS))"; \
+	@paths="$$($(PYTHON) $(INGESTION_DIR)/scripts/select_python_tests.py --suite unit $(ARGS))" || exit 1; \
 	if [ "$$paths" = "ALL" ]; then $(MAKE) unit_ingestion; \
 	elif [ -n "$$paths" ]; then $(MAKE) unit_ingestion ARGS="$$(echo $$paths)"; \
 	else echo "No unit tests selected"; fi

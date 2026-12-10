@@ -58,8 +58,12 @@ runs:
         env/bin/python -m pytest -q --noconftest \
           ingestion/tests/tooling/test_select_python_tests.py \
           ingestion/tests/tooling/test_python_test_inventory.py
+        # Totals are held to the base branch's baseline, so rewriting the baseline in the PR cannot raise them.
+        if ! git show HEAD^1:ingestion/tests/assertion-smells-baseline.json > "$RUNNER_TEMP/base-smells.json" 2>/dev/null; then
+          cp ingestion/tests/assertion-smells-baseline.json "$RUNNER_TEMP/base-smells.json"
+        fi
         env/bin/python ingestion/scripts/python_test_inventory.py \
-          --check ingestion/tests/assertion-smells-baseline.json
+          --check ingestion/tests/assertion-smells-baseline.json --check-total "$RUNNER_TEMP/base-smells.json"
         selected=$(env/bin/python ingestion/scripts/select_python_tests.py --base HEAD^1 --suite unit)
         {
           echo '### Selected unit tests'

@@ -13,13 +13,15 @@
 Layers come from `ingestion/.importlinter`; test ownership from `python_test_inventory.py`.
 A connector change runs that connector's tests, the tests of connectors that import it, and the
 entrypoint tests. A framework change runs every test owned by its layer or a higher one, since
-siblings in a layer may import each other. Primitives, generated models, anything a lower layer
-imports upward, test setup, build inputs, the selector itself, and unrecognised paths run
+siblings in a layer may import each other. Any test whose imports reach a changed module runs too.
+Primitives, generated models, anything a lower layer imports upward, test setup, shared test data,
+build inputs, the selector itself, unrecognised paths, and a Python change that selects nothing run
 everything. Selection only adds tests; the nightly full run backs up what it cannot see, such as
 connectors loaded by name at runtime.
 """
 
 import argparse
+import ast
 import configparser
 import subprocess
 import sys
@@ -96,7 +98,9 @@ def changed_files(repo: Path, base: str) -> list[str]:
         return [line for line in out.splitlines() if line]
 
     merge_base = git("merge-base", base, "HEAD")[0]
-    return sorted(set(git("diff", "--name-only", merge_base)) | set(git("ls-files", "--others", "--exclude-standard")))
+    # --no-renames: a moved module also reports the path it left, which its importers still name
+    changed = git("diff", "--name-only", "--no-renames", merge_base)
+    return sorted(set(changed) | set(git("ls-files", "--others", "--exclude-standard")))
 
 
 def upward_targets(root: Path) -> set[str]:
@@ -122,6 +126,53 @@ def connector_importers(sources: list[Path], layers: dict[str, int]) -> dict[str
     return importers
 
 
+class ImportGraph:
+    """Module-level imports of `metadata.*` sources and `ingestion.tests.*` test modules."""
+
+    def __init__(self, repo: Path):
+        self.files: dict[str, Path] = {}
+        for base in (repo / "ingestion/src", repo):
+            roots = [base / "metadata"] if base.name == "src" else [repo / "ingestion/tests"]
+            for root in roots:
+                for path in root.rglob("*.py"):
+                    if "__pycache__" not in path.parts:
+                        self.files[module_of(path, base)] = path
+        self.importers: dict[str, set[str]] = {}
+        for module, path in self.files.items():
+            for imported in self.imports_of(module, path):
+                self.importers.setdefault(imported, set()).add(module)
+
+    def imports_of(self, module: str, path: Path) -> set[str]:
+        package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        found: set[str] = set()
+        for node in ast.walk(parse(path)):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    anchor = package.split(".")[: len(package.split(".")) - node.level + 1]
+                    base = ".".join([*anchor, base] if base else anchor)
+                names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+            for name in names:
+                if name.startswith(("metadata", "ingestion.tests")):
+                    parts = name.split(".")
+                    found.update(".".join(parts[:i]) for i in range(1, len(parts) + 1))
+        return {name for name in found if name in self.files or any(f.startswith(name + ".") for f in self.files)}
+
+    def affected(self, modules: set[str]) -> set[str]:
+        """The modules and every module that imports one of them, transitively."""
+        seen = set(modules)
+        frontier = list(modules)
+        while frontier:
+            for importer in self.importers.get(frontier.pop(), ()):
+                if importer not in seen:
+                    seen.add(importer)
+                    frontier.append(importer)
+        return seen
+
+
 def module_of(path: Path, src: Path) -> str:
     rel = path.relative_to(src)
     parts = list(rel.with_suffix("").parts) if path.suffix == ".py" else list(rel.parent.parts)
@@ -130,7 +181,7 @@ def module_of(path: Path, src: Path) -> str:
     return ".".join(parts)
 
 
-def test_packages(path: Path, row: dict, layers: dict[str, int], sources: list[Path]) -> set[str]:
+def packages_of_test(path: Path, row: dict, layers: dict[str, int], sources: list[Path]) -> set[str]:
     packages = set(row["owner"].split()) | set(row["also"].split())
     for module in imported_modules(parse(path)):
         match = owning_package(module, layers, sources)
@@ -146,6 +197,8 @@ class Changes:
     connectors: set[str] = field(default_factory=set)
     framework_rank: int | None = None
     framework_packages: set[str] = field(default_factory=set)
+    modules: set[str] = field(default_factory=set)
+    relevant: bool = False
 
 
 def classify(path: str, repo: Path, layers: dict[str, int], upward: set[str]) -> tuple[str, str]:
@@ -160,7 +213,7 @@ def classify(path: str, repo: Path, layers: dict[str, int], upward: set[str]) ->
     elif path.startswith(UNRELATED_PREFIXES) or (path.endswith(".md") and not path.startswith("ingestion/src/")):
         kind = ("skip", "")
     elif path.startswith("ingestion/tests/"):
-        kind = classify_test_path(path.removeprefix("ingestion/tests/"))
+        kind = classify_test_path(path.removeprefix("ingestion/tests/"), root / "tests")
     elif path.startswith("ingestion/src/metadata/"):
         module = module_of(repo / path, root / "src")
         match = owning_package(module, layers, [root / "src/metadata"])
@@ -179,17 +232,21 @@ def classify(path: str, repo: Path, layers: dict[str, int], upward: set[str]) ->
     return kind
 
 
-def classify_test_path(rel: str) -> tuple[str, str]:
+def classify_test_path(rel: str, tests_root: Path) -> tuple[str, str]:
     suite = rel.split("/", 1)[0]
     name = Path(rel).name
+    directory = tests_root / Path(rel).parent
     if suite not in SUITES:
         kind = ("all", "unrecognised test path")
     elif Path(rel).parent == Path(suite) and name in SUITE_SETUP:
         kind = ("all", f"{suite} suite setup change")
     elif name.startswith("test_") and name.endswith(".py"):
-        kind = ("test", rel)
-    else:
+        kind = ("test", rel) if (tests_root / rel).exists() else ("skip", "")
+    elif name.endswith(".py") or any(directory.glob("test_*.py")):
         kind = ("helper", Path(rel).parent.as_posix())
+    else:
+        # data read by tests elsewhere (tests/unit/resources/...): the readers are not visible statically
+        kind = ("all", "shared test data change")
     return kind
 
 
@@ -207,7 +264,7 @@ def with_importers(connectors: set[str], importers: dict[str, set[str]]) -> set[
     return affected
 
 
-def test_reason(
+def reason_for_test(
     row: dict, packages: set[str], owner_rank: int | None, changes: Changes, connector_rank: int
 ) -> str | None:
     rel = row["path"]
@@ -239,6 +296,13 @@ def select(repo: Path, changed: list[str] | None = None, base: str | None = None
     changes = Changes()
     for path in changed:
         kind, detail = classify(path, repo, layers, upward)
+        changes.relevant |= kind != "skip"
+        if path.endswith(".py") and path.startswith(("ingestion/src/metadata/", "ingestion/tests/")):
+            changes.modules.add(
+                module_of(repo / path, repo / "ingestion/src") if "/src/" in path else module_of(repo / path, repo)
+            )
+        elif path.startswith("ingestion/src/metadata/"):
+            changes.modules.add(module_of(repo / path, repo / "ingestion/src"))
         if kind == "all":
             selection.run_all(f"{path}: {detail}")
         elif kind == "test":
@@ -253,12 +317,20 @@ def select(repo: Path, changed: list[str] | None = None, base: str | None = None
             changes.framework_packages.add(detail)
     if not selection.everything:
         changes.connectors = with_importers(changes.connectors, connector_importers(sources, layers))
+        graph = ImportGraph(repo)
+        reached = graph.affected(changes.modules)
         for row in inventory(root):
-            packages = test_packages(root / "tests" / row["path"], row, layers, sources)
+            test_module = module_of(root / "tests" / row["path"], repo)
+            if test_module in reached and row["path"] not in changes.tests:
+                selection.tests[row["path"]] = "imports a changed module"
+                continue
+            packages = packages_of_test(root / "tests" / row["path"], row, layers, sources)
             ranks = [owning_package(f"metadata.{p}", layers, sources)[0] for p in row["owner"].split()]
-            reason = test_reason(row, packages, min(ranks) if ranks else None, changes, layers[CONNECTORS])
+            reason = reason_for_test(row, packages, min(ranks) if ranks else None, changes, layers[CONNECTORS])
             if reason:
                 selection.tests[row["path"]] = reason
+        if not selection.tests and changes.relevant:
+            selection.run_all("no test selected for a Python change; running everything rather than nothing")
     return selection
 
 

@@ -523,3 +523,28 @@ def test_only_functions_pytest_collects_are_counted():
         )
     )
     assert [function.name for function in collect_test_functions(tree)] == ["test_one", "test_two", "test_three"]
+
+
+def test_smell_totals_may_not_grow_over_the_base_baseline_even_when_the_baseline_is_rewritten(ingestion, tmp_path):
+    write_test(
+        ingestion,
+        "unit/utils/test_fqn.py",
+        "from metadata.utils import fqn\n\ndef test_fqn():\n    assert fqn.build() == 'x'\n",
+    )
+    base = tmp_path / "base.json"
+    script = Path(__file__).resolve().parents[2] / "scripts/python_test_inventory.py"
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(ingestion), *args], capture_output=True, text=True, check=False
+        )
+
+    assert run("--write-baseline", str(base)).returncode == 0
+    write_test(
+        ingestion, "unit/utils/test_new.py", "from metadata.utils import fqn\n\ndef test_new():\n    fqn.build()\n"
+    )
+    rewritten = tmp_path / "rewritten.json"
+    run("--write-baseline", str(rewritten))
+    result = run("--check", str(rewritten), "--check-total", str(base))
+    assert result.returncode == 1
+    assert "no_assertion total 0 -> 1" in result.stdout

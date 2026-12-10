@@ -31,12 +31,16 @@ respects.
     entrypoint tests;
   - a framework change runs every test owned by its layer or a higher one, because siblings in a layer may
     import each other;
-  - a changed test runs that test, and a changed test helper or conftest runs its directory.
+  - a changed test runs that test, and a changed test helper or conftest runs its directory;
+  - any test whose imports reach a changed module, through `metadata.*` sources or other test modules,
+    runs too; the import graph is read statically on every run.
 - **Assertion smells only shrink.** `ingestion/tests/assertion-smells-baseline.json` records each file's tests
   with no assertion, only mock-call checks, only existence checks, or 3+ internal patches;
   `python_test_inventory.py --check` fails a PR whose file exceeds it.
 - **Fallback.** A change to primitives, generated models, any target of an `ignore_imports` edge, suite
-  setup, build inputs, the selector or an unrecognised path runs everything.
+  setup, shared test data, build inputs, the selector or an unrecognised path runs everything. So does a
+  Python change that selects no test: an empty selection never skips the suite. A moved file counts at
+  both its old and its new path.
 - **Backstop.** The nightly run executes every test. It catches what static selection cannot see, such as
   connectors loaded by name at runtime.
 
