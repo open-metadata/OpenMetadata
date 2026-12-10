@@ -20,6 +20,9 @@ from datetime import datetime
 from sqlalchemy import Select, column, literal_column, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    StackTraceError,
+)
 from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig import (
     QueryParserType,
 )
@@ -199,7 +202,8 @@ class QueryParserSource(Source, ABC):
             .limit(self.source_config.resultLimit)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
         )
         if self.source_config.filterCondition:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
-            statement = statement.where(text(self.source_config.filterCondition))  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+            # Parenthesised so an OR in the condition cannot escape the time window
+            statement = statement.where(text(f"({self.source_config.filterCondition})"))  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
         return statement
 
     def yield_query_history_table_rows(self, start_time: datetime, end_time: datetime) -> Iterator[dict]:
@@ -215,9 +219,17 @@ class QueryParserSource(Source, ABC):
                 for row in conn.execute(statement):
                     row_count += 1
                     yield {key.lower(): value for key, value in row._asdict().items()}
+        # A failed read is reported as a failure, not a warning: the table name is typed
+        # by the user, so a typo or missing grant must not pass as a run with no queries
         except (SQLAlchemyError, OSError) as exc:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Failed to read Query History Table {table}: {exc}")
+            self.status.failed(
+                StackTraceError(
+                    name=table,  # pyright: ignore[reportArgumentType]
+                    error=f"Failed to read Query History Table {table}: {exc}",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
         self.warn_if_query_log_truncated(row_count, "query history")
 
     def close(self):

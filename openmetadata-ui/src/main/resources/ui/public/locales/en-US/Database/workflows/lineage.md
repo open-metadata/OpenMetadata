@@ -67,6 +67,8 @@ It is read through the service connection, so the service user needs `SELECT` on
 - `start_time`: when the query ran. Only rows inside the `Query Log Duration` window are read.
 
 and may expose `database_name`, `schema_name`, `user_name`, `end_time`, `duration`, `query_type`, `aborted` and `cost`. `Result Limit` and `Filter Condition` apply to it.
+
+It takes precedence over a `Query History Table` set on the service connection (MySQL, Trino, Databricks, ...), which expects that database's native log columns instead. Sources that do not read a query log, such as Unity Catalog lineage (built from system lineage tables) or Dremio, ignore it.
 $$
 
 $$section

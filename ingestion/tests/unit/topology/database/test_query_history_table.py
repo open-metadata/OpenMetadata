@@ -14,6 +14,7 @@ connector's built-in query history, for any SQL connector.
 """
 
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -22,9 +23,13 @@ from sqlalchemy.dialects import mssql
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.source.database.mssql.lineage import MssqlLineageSource
 from metadata.ingestion.source.database.mssql.usage import MssqlUsageSource
+from metadata.ingestion.source.database.postgres.lineage import PostgresLineageSource
+from metadata.ingestion.source.database.timescale.lineage import TimescaleLineageSource
+from metadata.ingestion.source.database.vertica.lineage import VerticaLineageSource
 
 START = datetime(2026, 12, 1)
 END = datetime(2026, 12, 3)
@@ -38,14 +43,15 @@ ROWS = [
 ]
 
 
-def _workflow_source(pipeline_type: str, **pipeline_config) -> WorkflowSource:
+MSSQL_CONNECTION = {"type": "Mssql", "database": "master", "username": "sa", "hostPort": "localhost:1433"}
+
+
+def _workflow_source(pipeline_type: str, connection: dict = MSSQL_CONNECTION, **pipeline_config) -> WorkflowSource:
     return WorkflowSource.model_validate(
         {
-            "type": "mssql",
-            "serviceName": "local_mssql",
-            "serviceConnection": {
-                "config": {"type": "Mssql", "database": "master", "username": "sa", "hostPort": "localhost:1433"}
-            },
+            "type": connection["type"].lower(),
+            "serviceName": "local_service",
+            "serviceConnection": {"config": connection},
             "sourceConfig": {
                 "config": {"type": pipeline_type, "queryHistoryTable": "om_query_history", **pipeline_config}
             },
@@ -78,6 +84,7 @@ def _source(source_cls, config: WorkflowSource, engine):
     source.engine = engine
     source.start, source.end = START, END
     source._result_limit_warned = False
+    source.status = Status()
     return source
 
 
@@ -102,12 +109,65 @@ class TestQueryHistoryTableLineage:
 
         assert [q.query for q in queries] == ["INSERT INTO sales.dbo.c SELECT * FROM sales.dbo.b"]
 
-    def test_a_missing_table_yields_nothing_instead_of_failing(self, history_engine):
+    def test_a_missing_table_is_reported_as_a_failure(self, history_engine):
         config = _workflow_source("DatabaseLineage")
         config.sourceConfig.config.queryHistoryTable = "no_such_table"
         source = _source(MssqlLineageSource, config, history_engine)
 
         assert list(source.get_table_query()) == []
+        assert [failure.name for failure in source.status.failures] == ["no_such_table"]
+
+    def test_an_or_in_filter_condition_stays_inside_the_window(self, history_engine):
+        config = _workflow_source("DatabaseLineage", filterCondition="database_name = 'hr' OR user_name = 'etl'")
+        source = _source(MssqlLineageSource, config, history_engine)
+
+        queries = list(source.get_table_query())
+
+        assert "SELECT * FROM sales.dbo.old" not in [q.query for q in queries]
+        assert len(queries) == 3
+
+    def test_a_row_without_query_text_is_skipped(self, history_engine):
+        with history_engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO om_query_history VALUES (NULL, '2026-12-02 13:00:00.000000', 'sales', 'etl')")
+            )
+        source = _source(MssqlLineageSource, _workflow_source("DatabaseLineage"), history_engine)
+
+        queries = list(source.get_table_query())
+
+        assert len(queries) == 3
+        assert all(q.query for q in queries)
+
+    def test_a_source_without_a_sql_connection_reads_nothing(self):
+        source = _source(MssqlLineageSource, _workflow_source("DatabaseLineage"), engine=None)
+
+        assert list(source.get_table_query()) == []
+
+
+class TestConnectorsThatIterateDatabases:
+    """Postgres and Vertica walk every database for their built-in query log. One query
+    history table already holds every database's history, so it is read once."""
+
+    @pytest.mark.parametrize("source_cls", [PostgresLineageSource, TimescaleLineageSource])
+    def test_postgres_reads_the_table_without_reconnecting(self, history_engine, source_cls):
+        connection = {"type": "Postgres", "username": "u", "hostPort": "localhost:5432", "database": "sales"}
+        source = _source(source_cls, _workflow_source("DatabaseLineage", connection), history_engine)
+
+        with patch("metadata.ingestion.source.database.postgres.query_parser.get_connection") as get_connection:
+            queries = list(source.get_table_query())
+
+        assert len(queries) == 3
+        get_connection.assert_not_called()
+
+    def test_vertica_reads_the_table_once_without_listing_databases(self, history_engine):
+        connection = {"type": "Vertica", "username": "u", "hostPort": "localhost:5433"}
+        source = _source(VerticaLineageSource, _workflow_source("DatabaseLineage", connection), history_engine)
+
+        with patch("metadata.ingestion.source.database.vertica.query_parser.get_connection") as get_connection:
+            queries = list(source.get_table_query())
+
+        assert len(queries) == 3
+        get_connection.assert_not_called()
 
 
 class TestQueryHistoryTableUsage:
@@ -125,6 +185,17 @@ class TestQueryHistoryTableUsage:
         assert first.databaseName == "sales"
         assert first.startTime == "2026-12-01 10:00:00.000000"
         assert first.endTime is None
+
+    def test_a_row_without_query_text_is_skipped(self, history_engine):
+        with history_engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO om_query_history VALUES (NULL, '2026-12-01 13:00:00.000000', 'sales', 'etl')")
+            )
+        source = _source(MssqlUsageSource, _workflow_source("DatabaseUsage"), history_engine)
+
+        batches = list(source.get_table_query())
+
+        assert [len(batch.queries) for batch in batches] == [1, 2]
 
 
 def test_mssql_renders_the_read_with_top_not_limit():
