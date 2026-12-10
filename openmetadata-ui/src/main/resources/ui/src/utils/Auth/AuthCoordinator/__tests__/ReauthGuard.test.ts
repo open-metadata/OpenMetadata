@@ -15,8 +15,10 @@ import { extractDetailsFromToken } from '../../../AuthProvider.util';
 import { getOidcToken } from '../../../SwTokenStorageUtils';
 import {
   decideReauth,
+  hasEverSignedOut,
   hasReplacedToken,
   markReauthAttempt,
+  markSignedOut,
   REAUTH_COOLDOWN_MS,
   waitForSiblingToken,
 } from '../ReauthGuard';
@@ -129,6 +131,18 @@ describe('ReauthGuard', () => {
       } finally {
         setItem.mockRestore();
       }
+    });
+  });
+
+  describe('hasEverSignedOut', () => {
+    it('is false when no sign-out was ever recorded', () => {
+      expect(hasEverSignedOut()).toBe(false);
+    });
+
+    it('is true once a sign-out is recorded, however long ago', () => {
+      markSignedOut(Date.now() - 86_400_000);
+
+      expect(hasEverSignedOut()).toBe(true);
     });
   });
 
