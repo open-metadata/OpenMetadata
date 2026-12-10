@@ -537,10 +537,18 @@ public class ClassificationRepository extends EntityRepository<Classification> {
 
   public class ClassificationUpdater extends EntityUpdater {
     private boolean renameProcessed = false;
+    // Taken from the request itself: in-session consolidation later diffs from an older version.
+    private final Boolean storedMutuallyExclusive;
+    private final boolean patchChangesMutuallyExclusive;
 
     public ClassificationUpdater(
         Classification original, Classification updated, Operation operation) {
       super(original, updated, operation);
+      storedMutuallyExclusive = original.getMutuallyExclusive();
+      patchChangesMutuallyExclusive =
+          operation.isPatch()
+              && Boolean.TRUE.equals(storedMutuallyExclusive)
+                  != Boolean.TRUE.equals(updated.getMutuallyExclusive());
     }
 
     @Override
@@ -551,8 +559,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      // Mutually exclusive cannot be updated
-      updated.setMutuallyExclusive(original.getMutuallyExclusive());
+      updateMutuallyExclusive(consolidatingChanges);
       restrictSystemProviderChange(updated::setProvider);
       preserveAutoClassificationConfigOnPut();
       compareAndUpdate(
@@ -567,6 +574,53 @@ public class ClassificationRepository extends EntityRepository<Classification> {
                   updated.getAutoClassificationConfig(),
                   true));
       compareAndUpdate("name", () -> updateName(updated));
+    }
+
+    /**
+     * Only a PATCH changes mutuallyExclusive: a PUT body that leaves it out reads as false, so
+     * re-sending a classification would switch it off. The consolidation pass that reverts to the
+     * session's first version is not a request, so it is left unchecked. See
+     * ADR:2026-12-10-classification-mutual-exclusivity-changes-by-patch.
+     */
+    private void updateMutuallyExclusive(boolean consolidatingChanges) {
+      if (!consolidatingChanges) {
+        applyMutuallyExclusiveRequest();
+      }
+      compareAndUpdate(
+          "mutuallyExclusive",
+          () ->
+              recordChange(
+                  "mutuallyExclusive",
+                  original.getMutuallyExclusive(),
+                  updated.getMutuallyExclusive()));
+    }
+
+    private void applyMutuallyExclusiveRequest() {
+      if (operation.isPatch()) {
+        rejectMutuallyExclusiveChange();
+      } else {
+        updated.setMutuallyExclusive(storedMutuallyExclusive);
+      }
+    }
+
+    /**
+     * System classifications such as Tier keep their seeded value: code reading them relies on it.
+     * Switching one on waits until no asset carries two of its tags, since every later write to
+     * such an asset would fail the mutual exclusivity check.
+     */
+    private void rejectMutuallyExclusiveChange() {
+      if (patchChangesMutuallyExclusive && ProviderType.SYSTEM.equals(original.getProvider())) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.systemEntityModifyNotAllowed(original.getName(), entityType));
+      }
+      int conflicting =
+          patchChangesMutuallyExclusive && Boolean.TRUE.equals(updated.getMutuallyExclusive())
+              ? daoCollection.tagUsageDAO().countTargetsWithSiblingTags(getOriginalFqn())
+              : 0;
+      if (conflicting > 0) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.mutuallyExclusiveConflicts(original.getName(), conflicting));
+      }
     }
 
     private void preserveAutoClassificationConfigOnPut() {

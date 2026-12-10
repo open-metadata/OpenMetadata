@@ -905,6 +905,38 @@ public interface ClassificationTagDAOs {
                 hash = true)
             String tagFQNHashPrefix);
 
+    /**
+     * The number of assets and fields that carry two or more tags directly under the
+     * classification {@code parentFqn}, which would conflict if it became mutually exclusive. Like
+     * the check on write, it counts the tags an applied glossary term implies, and leaves out
+     * pending glossary labels.
+     */
+    default int countTargetsWithSiblingTags(String parentFqn) {
+      String parentHash = FullyQualifiedName.buildHash(parentFqn);
+      return countTargetsWithSiblingTags(
+          TagLabel.TagSource.CLASSIFICATION.ordinal(),
+          TagLabel.TagSource.GLOSSARY.ordinal(),
+          parentHash + ".%",
+          parentHash + ".%.%");
+    }
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM (SELECT targetFQNHash FROM ("
+            + "SELECT targetFQNHash, tagFQNHash FROM tag_usage WHERE source = :classification "
+            + "AND tagFQNHash LIKE :childHash AND tagFQNHash NOT LIKE :grandchildHash "
+            + "UNION SELECT term.targetFQNHash, implied.tagFQNHash FROM tag_usage term "
+            + "JOIN tag_usage implied ON implied.targetFQNHash = term.tagFQNHash "
+            + "WHERE term.source = :glossary AND term.state <> "
+            + PENDING_STATE
+            + " AND implied.source = :classification AND implied.tagFQNHash LIKE :childHash "
+            + "AND implied.tagFQNHash NOT LIKE :grandchildHash) labels "
+            + "GROUP BY targetFQNHash HAVING COUNT(*) > 1) conflicting")
+    int countTargetsWithSiblingTags(
+        @Bind("classification") int classification,
+        @Bind("glossary") int glossary,
+        @Bind("childHash") String childHash,
+        @Bind("grandchildHash") String grandchildHash);
+
     class TagLabelMapper implements RowMapper<TagLabel> {
       @Override
       public TagLabel map(ResultSet r, StatementContext ctx) throws SQLException {

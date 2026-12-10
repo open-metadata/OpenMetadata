@@ -438,6 +438,13 @@ public final class CatalogExceptionMessage {
         tag1.getTagFQN(), tag2.getTagFQN());
   }
 
+  public static String mutuallyExclusiveConflicts(String name, int conflictingTargets) {
+    return String.format(
+        "Can't make %s mutually exclusive. Assets or fields that carry more than one of its tags: "
+            + "%d. Remove the extra tags first.",
+        name, conflictingTargets);
+  }
+
   public static String disabledTag(TagLabel tag) {
     return String.format(
         "Tag label %s is disabled and can't be assigned to a data asset.", tag.getTagFQN());

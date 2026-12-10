@@ -250,9 +250,11 @@ const TagsForm = ({
     [isEditing, isClassification, permissions]
   );
 
+  // The server keeps a system classification's seeded value, so its toggle is read-only.
   const disableMutuallyExclusiveField = useMemo(
-    () => (isEditing ? !permissions?.editAll : !isClassification),
-    [isEditing, isClassification, permissions]
+    () =>
+      isEditing ? !permissions?.editAll || isSystemTag : !isClassification,
+    [isEditing, isClassification, isSystemTag, permissions]
   );
 
   const fetchUserTeamOptions = useCallback(async (searchText = '') => {

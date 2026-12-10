@@ -12,7 +12,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -23,9 +25,13 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.AutoClassificationConfig;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -212,9 +218,201 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     assertEquals("Updated description", updated.getDescription());
   }
 
-  // NOTE: mutuallyExclusive cannot be changed after creation - the API explicitly ignores
-  // any attempt to update this field. See ClassificationRepository.entitySpecificUpdate():
-  //   "updated.setMutuallyExclusive(original.getMutuallyExclusive());"
+  @Test
+  void patch_classificationMutuallyExclusive_200_OK(TestNamespace ns) {
+    Classification classification =
+        createEntity(
+            new CreateClassification()
+                .withName(ns.prefix("classification_mutex_toggle"))
+                .withDescription("Classification whose exclusivity is switched"));
+    Tag tagA = createTag(classification, "a");
+    Tag tagB = createTag(classification, "b");
+    TableResourceIT tableResourceIT = new TableResourceIT();
+
+    classification.setMutuallyExclusive(true);
+    Classification exclusive = patchEntity(classification.getId().toString(), classification);
+    assertTrue(exclusive.getMutuallyExclusive());
+    assertTrue(exclusive.getVersion() > classification.getVersion());
+    assertEquals(
+        "mutuallyExclusive", exclusive.getChangeDescription().getFieldsUpdated().get(0).getName());
+    InvalidRequestException bothTags =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> createTable(tableResourceIT, ns, "both_exclusive", tagA, tagB));
+    assertTrue(bothTags.getMessage().contains("mutually exclusive"), bothTags.getMessage());
+
+    exclusive.setMutuallyExclusive(false);
+    Classification categorizing = patchEntity(exclusive.getId().toString(), exclusive);
+    assertFalse(categorizing.getMutuallyExclusive());
+    assertNotNull(createTable(tableResourceIT, ns, "both_categorizing", tagA, tagB));
+  }
+
+  @Test
+  void put_classificationMutuallyExclusive_keepsStoredValue(TestNamespace ns) {
+    Classification classification =
+        createEntity(
+            new CreateClassification()
+                .withName(ns.prefix("classification_mutex_put"))
+                .withDescription("Exclusive classification")
+                .withMutuallyExclusive(true));
+
+    // The body's mutuallyExclusive defaults to false, as it does for a client that leaves it out.
+    CreateClassification putBody =
+        new CreateClassification()
+            .withName(classification.getName())
+            .withDescription("Re-sent by PUT");
+    Classification updated =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.PUT, "/v1/classifications", putBody, Classification.class);
+
+    assertEquals("Re-sent by PUT", updated.getDescription());
+    assertTrue(updated.getMutuallyExclusive(), "PUT must not switch mutual exclusivity off");
+    assertTrue(getEntity(classification.getId().toString()).getMutuallyExclusive());
+  }
+
+  @Test
+  void patch_classificationMutuallyExclusive_withConflictingAsset_400(TestNamespace ns)
+      throws Exception {
+    Classification classification =
+        createEntity(
+            new CreateClassification()
+                .withName(ns.prefix("classification_mutex_conflict"))
+                .withDescription("Classification with an asset carrying two of its tags"));
+    String id = classification.getId().toString();
+    Tag tagA = createTag(classification, "a");
+    Tag tagB = createTag(classification, "b");
+    Tag childOfA =
+        SdkClients.adminClient()
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("a_child")
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withParent(tagA.getFullyQualifiedName())
+                    .withDescription("A nested tag, governed by its parent tag"));
+    TableResourceIT tableResourceIT = new TableResourceIT();
+    createTable(tableResourceIT, ns, "nested", tagA, childOfA);
+    Table conflicting = createTable(tableResourceIT, ns, "conflict", tagA, tagB);
+
+    classification.setMutuallyExclusive(true);
+    InvalidRequestException error =
+        assertThrows(InvalidRequestException.class, () -> patchEntity(id, classification));
+    assertTrue(error.getMessage().contains("more than one of its tags: 1."), error.getMessage());
+    assertFalse(getEntity(id).getMutuallyExclusive());
+
+    // Once the extra tag is gone the switch goes through; the nested tag never conflicted.
+    JsonNode keepOnlyTagA =
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "replace", "path", "/tags", "value", List.of(label(tagA)))));
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PATCH, "/v1/tables/" + conflicting.getId(), keepOnlyTagA, Table.class);
+    assertTrue(patchEntity(id, classification).getMutuallyExclusive());
+  }
+
+  @Test
+  void patch_classificationMutuallyExclusive_glossaryTermConflict_400(TestNamespace ns) {
+    Classification classification =
+        createEntity(
+            new CreateClassification()
+                .withName(ns.prefix("classification_mutex_term"))
+                .withDescription("Classification whose tag a glossary term implies"));
+    Tag tagA = createTag(classification, "a");
+    Tag tagB = createTag(classification, "b");
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.shortPrefix("clf_mx_glossary"))
+                    .withDescription("Glossary whose term implies a tag"));
+    GlossaryTerm term =
+        SdkClients.adminClient()
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("term")
+                    .withGlossary(glossary.getFullyQualifiedName())
+                    .withDescription("Term that implies tag a")
+                    .withTags(List.of(label(tagA))));
+    TableResourceIT tableResourceIT = new TableResourceIT();
+    tableResourceIT.createEntity(
+        tableResourceIT
+            .createRequest(ns.shortPrefix("clf_mx_term"), ns)
+            .withTags(
+                List.of(
+                    label(tagB),
+                    new TagLabel()
+                        .withTagFQN(term.getFullyQualifiedName())
+                        .withSource(TagLabel.TagSource.GLOSSARY))));
+
+    classification.setMutuallyExclusive(true);
+    InvalidRequestException error =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> patchEntity(classification.getId().toString(), classification));
+    assertTrue(error.getMessage().contains("more than one of its tags: 1."), error.getMessage());
+  }
+
+  @Test
+  void patch_classificationDescription_afterSwitchingExclusivityOff_200(TestNamespace ns) {
+    Classification classification =
+        createEntity(
+            new CreateClassification()
+                .withName(ns.prefix("classification_mutex_session"))
+                .withDescription("Exclusive classification switched off in a session")
+                .withMutuallyExclusive(true));
+    String id = classification.getId().toString();
+    Tag tagA = createTag(classification, "a");
+    Tag tagB = createTag(classification, "b");
+
+    classification.setMutuallyExclusive(false);
+    Classification categorizing = patchEntity(id, classification);
+    createTable(new TableResourceIT(), ns, "session", tagA, tagB);
+
+    // Consolidation reverts this edit to the exclusive first version before replaying it; that
+    // internal pass must not be read as switching exclusivity on.
+    categorizing.setDescription("Edited in the same session");
+    Classification edited = patchEntity(id, categorizing);
+    assertEquals("Edited in the same session", edited.getDescription());
+    assertFalse(edited.getMutuallyExclusive());
+  }
+
+  @Test
+  void patch_systemClassificationMutuallyExclusive_400() {
+    Classification tier = SdkClients.adminClient().classifications().getByName("Tier");
+    assertTrue(tier.getMutuallyExclusive());
+
+    tier.setMutuallyExclusive(false);
+    InvalidRequestException error =
+        assertThrows(
+            InvalidRequestException.class, () -> patchEntity(tier.getId().toString(), tier));
+    assertTrue(error.getMessage().contains("can not be modified"), error.getMessage());
+    assertTrue(getEntity(tier.getId().toString()).getMutuallyExclusive());
+  }
+
+  private static Tag createTag(Classification classification, String name) {
+    return SdkClients.adminClient()
+        .tags()
+        .create(
+            new CreateTag()
+                .withName(name)
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag " + name));
+  }
+
+  private static TagLabel label(Tag tag) {
+    return new TagLabel().withTagFQN(tag.getFullyQualifiedName());
+  }
+
+  private static Table createTable(
+      TableResourceIT tableResourceIT, TestNamespace ns, String suffix, Tag... tags) {
+    return tableResourceIT.createEntity(
+        tableResourceIT
+            .createRequest(ns.shortPrefix("clf_mx_" + suffix), ns)
+            .withTags(Arrays.stream(tags).map(ClassificationResourceIT::label).toList()));
+  }
 
   @Test
   void test_classificationNameUniqueness(TestNamespace ns) {
