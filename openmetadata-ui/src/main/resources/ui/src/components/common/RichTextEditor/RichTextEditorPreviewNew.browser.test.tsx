@@ -25,7 +25,7 @@ const LONG_COMMENT = Array.from(
 ).join(' ');
 
 // A state change rather than a rerender, so the previewer stays mounted with
-// its measured state, as it does when a feed refreshes a comment.
+// its measured state while its caller passes it new markdown.
 const SwappingPreview = ({ next }: { next: string }) => {
   const [markdown, setMarkdown] = useState(LONG_COMMENT);
 
