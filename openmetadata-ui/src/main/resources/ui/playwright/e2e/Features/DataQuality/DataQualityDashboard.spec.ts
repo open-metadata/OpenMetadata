@@ -701,107 +701,112 @@ test.describe(
 
     // Resolved incidents stay visible, but starting another incident preserves
     // the completed incident and its history under the original stateId.
-    test('Start a distinct incident from a resolved incident on the Test Case page', async ({
-      page,
-    }) => {
-      let resolvedStateId = '';
+    test(
+      'Start a distinct incident from a resolved incident on the Test Case page',
+      migratedTo.split(
+        'src/test/browser/data-quality/test-case-details/TestCaseDetailsPage.browser.test.tsx',
+        'IncidentTaskIntegrationIT#testResolvedIncident_NewTaskOpensDistinctIncidentAndKeepsResolvedCompleted'
+      ),
+      async ({ page }) => {
+        let resolvedStateId = '';
 
-      await test.step('Open the resolved test case from the DQ tab', async () => {
-        await visitDataQualityTab(page, table4);
-        await page
-          .getByTestId(uniquenessTestCaseName)
-          .getByText(uniquenessTestCaseName)
-          .click();
-        await waitForAllLoadersToDisappear(page);
-      });
-
-      await test.step('Test Case page shows the resolved incident with its edit affordance', async () => {
-        const { apiContext } = await getApiContext(page);
-        const fetchLatestIncident = () =>
-          apiContext
-            .get(
-              `/api/v1/dataQuality/testCases/testCaseIncidentStatus?latest=true` +
-                `&startTs=0&endTs=${getCurrentMillis()}` +
-                `&testCaseFQN=${uniquenessTestCaseFqn}`
-            )
-            .then((res) => res.json());
-
-        let latest = await fetchLatestIncident();
-        // A failed earlier attempt may have left a new incident open;
-        // restore the resolved precondition so retries stay deterministic.
-        if (
-          latest.data?.[0]?.testCaseResolutionStatusType !==
-          TestCaseResolutionStatusTypes.Resolved
-        ) {
-          await apiContext.post(
-            '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
-            {
-              data: {
-                testCaseReference: uniquenessTestCaseFqn,
-                testCaseResolutionStatusType:
-                  TestCaseResolutionStatusTypes.Resolved,
-              },
-            }
-          );
-          await page.reload();
+        await test.step('Open the resolved test case from the DQ tab', async () => {
+          await visitDataQualityTab(page, table4);
+          await page
+            .getByTestId(uniquenessTestCaseName)
+            .getByText(uniquenessTestCaseName)
+            .click();
           await waitForAllLoadersToDisappear(page);
-          latest = await fetchLatestIncident();
-        }
-        resolvedStateId = latest.data?.[0]?.stateId ?? '';
-
-        expect(resolvedStateId).not.toBe('');
-
-        await expect(
-          page.locator(`[data-testid="${uniquenessTestCaseName}-status"]`)
-        ).toContainText('Resolved');
-        await expect(
-          page.locator('[data-testid="edit-resolution-icon"]')
-        ).toBeVisible();
-      });
-
-      await test.step('Start a new incident and preserve the resolved incident', async () => {
-        await page.click('[data-testid="edit-resolution-icon"]');
-        await page
-          .getByTestId('test-case-resolution-status-type')
-          .getByRole('button')
-          .click();
-        await expect(
-          page.getByRole('option', { name: 'Ack', exact: true })
-        ).toHaveCount(0);
-        await page.getByRole('option', { name: 'New', exact: true }).click();
-
-        const createResponse = page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === '/api/v1/tasks' &&
-            response.request().method() === 'POST'
-        );
-        await page.click('#update-status-button');
-        const response = await createResponse;
-
-        expect(response.status()).toBe(201);
-
-        const newIncident = await response.json();
-
-        expect(newIncident.id).toBeTruthy();
-        expect(newIncident.id).not.toBe(resolvedStateId);
-
-        await expect(
-          page.locator(`[data-testid="${uniquenessTestCaseName}-status"]`)
-        ).toContainText('New');
-
-        const { apiContext } = await getApiContext(page);
-        const resolvedResponse = await apiContext.get(
-          `/api/v1/tasks/${resolvedStateId}`
-        );
-
-        expect(resolvedResponse.status()).toBe(200);
-        expect(await resolvedResponse.json()).toMatchObject({
-          id: resolvedStateId,
-          status: 'Completed',
-          workflowStageId: 'resolved',
         });
-      });
-    });
+
+        await test.step('Test Case page shows the resolved incident with its edit affordance', async () => {
+          const { apiContext } = await getApiContext(page);
+          const fetchLatestIncident = () =>
+            apiContext
+              .get(
+                `/api/v1/dataQuality/testCases/testCaseIncidentStatus?latest=true` +
+                  `&startTs=0&endTs=${getCurrentMillis()}` +
+                  `&testCaseFQN=${uniquenessTestCaseFqn}`
+              )
+              .then((res) => res.json());
+
+          let latest = await fetchLatestIncident();
+          // A failed earlier attempt may have left a new incident open;
+          // restore the resolved precondition so retries stay deterministic.
+          if (
+            latest.data?.[0]?.testCaseResolutionStatusType !==
+            TestCaseResolutionStatusTypes.Resolved
+          ) {
+            await apiContext.post(
+              '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
+              {
+                data: {
+                  testCaseReference: uniquenessTestCaseFqn,
+                  testCaseResolutionStatusType:
+                    TestCaseResolutionStatusTypes.Resolved,
+                },
+              }
+            );
+            await page.reload();
+            await waitForAllLoadersToDisappear(page);
+            latest = await fetchLatestIncident();
+          }
+          resolvedStateId = latest.data?.[0]?.stateId ?? '';
+
+          expect(resolvedStateId).not.toBe('');
+
+          await expect(
+            page.locator(`[data-testid="${uniquenessTestCaseName}-status"]`)
+          ).toContainText('Resolved');
+          await expect(
+            page.locator('[data-testid="edit-resolution-icon"]')
+          ).toBeVisible();
+        });
+
+        await test.step('Start a new incident and preserve the resolved incident', async () => {
+          await page.click('[data-testid="edit-resolution-icon"]');
+          await page
+            .getByTestId('test-case-resolution-status-type')
+            .getByRole('button')
+            .click();
+          await expect(
+            page.getByRole('option', { name: 'Ack', exact: true })
+          ).toHaveCount(0);
+          await page.getByRole('option', { name: 'New', exact: true }).click();
+
+          const createResponse = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === '/api/v1/tasks' &&
+              response.request().method() === 'POST'
+          );
+          await page.click('#update-status-button');
+          const response = await createResponse;
+
+          expect(response.status()).toBe(201);
+
+          const newIncident = await response.json();
+
+          expect(newIncident.id).toBeTruthy();
+          expect(newIncident.id).not.toBe(resolvedStateId);
+
+          await expect(
+            page.locator(`[data-testid="${uniquenessTestCaseName}-status"]`)
+          ).toContainText('New');
+
+          const { apiContext } = await getApiContext(page);
+          const resolvedResponse = await apiContext.get(
+            `/api/v1/tasks/${resolvedStateId}`
+          );
+
+          expect(resolvedResponse.status()).toBe(200);
+          expect(await resolvedResponse.json()).toMatchObject({
+            id: resolvedStateId,
+            status: 'Completed',
+            workflowStageId: 'resolved',
+          });
+        });
+      }
+    );
 
     test(
       'Dashboard batches all report aggregations into one request (no N+1)',
@@ -1181,67 +1186,77 @@ test.describe(
       }
     );
 
-    test('Test Cases list filter — Data Product', async ({ page }) => {
-      const dataProductDisplayName =
-        dataProduct.responseData.displayName ?? dataProduct.data.displayName;
-      const dataProductName = dataProduct.data.name;
+    test(
+      'Test Cases list filter — Data Product',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-cases/TestCasesList.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const dataProductDisplayName =
+          dataProduct.responseData.displayName ?? dataProduct.data.displayName;
+        const dataProductName = dataProduct.data.name;
 
-      await test.step('Navigate to DQ Test Cases tab', async () => {
-        await page.goto('/data-quality/test-cases');
-        await waitForAllLoadersToDisappear(page);
-      });
+        await test.step('Navigate to DQ Test Cases tab', async () => {
+          await page.goto('/data-quality/test-cases');
+          await waitForAllLoadersToDisappear(page);
+        });
 
-      await test.step('Add Data Product advanced filter', async () => {
-        const dataProductOptionsRes = page.waitForResponse(
-          '/api/v1/search/query?*index=dataProduct*'
-        );
-        await page.click('[data-testid="advanced-filter"]');
-        await page.getByTestId('advanced-filter-option-dataProductFqn').click();
-        await dataProductOptionsRes;
+        await test.step('Add Data Product advanced filter', async () => {
+          const dataProductOptionsRes = page.waitForResponse(
+            '/api/v1/search/query?*index=dataProduct*'
+          );
+          await page.click('[data-testid="advanced-filter"]');
+          await page
+            .getByTestId('advanced-filter-option-dataProductFqn')
+            .click();
+          await dataProductOptionsRes;
 
-        await expect(
-          page.getByTestId('data-product-select-filter')
-        ).toBeVisible();
-      });
+          await expect(
+            page.getByTestId('data-product-select-filter')
+          ).toBeVisible();
+        });
 
-      await test.step('Select data product and verify API carries dataProductFqn', async () => {
-        const dataProductInput = page
-          .getByTestId('data-product-select-filter')
-          .getByRole('combobox');
-        const dataProductOptionsRes = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/search/query') &&
-            r.url().includes('index=dataProduct') &&
-            r.url().includes(encodeURIComponent(dataProductName))
-        );
-        await dataProductInput.click();
-        await dataProductInput.fill(dataProductName);
-        await dataProductOptionsRes;
+        await test.step('Select data product and verify API carries dataProductFqn', async () => {
+          const dataProductInput = page
+            .getByTestId('data-product-select-filter')
+            .getByRole('combobox');
+          const dataProductOptionsRes = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/search/query') &&
+              r.url().includes('index=dataProduct') &&
+              r.url().includes(encodeURIComponent(dataProductName))
+          );
+          await dataProductInput.click();
+          await dataProductInput.fill(dataProductName);
+          await dataProductOptionsRes;
 
-        const filterApiRes = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/dataQuality/testCases/search/list') &&
-            r.url().includes('dataProductFqn')
-        );
-        await page
-          .getByRole('listbox')
-          .getByRole('option', { name: dataProductDisplayName, exact: true })
-          .click();
-        await filterApiRes;
-      });
+          const filterApiRes = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/dataQuality/testCases/search/list') &&
+              r.url().includes('dataProductFqn')
+          );
+          await page
+            .getByRole('listbox')
+            .getByRole('option', { name: dataProductDisplayName, exact: true })
+            .click();
+          await filterApiRes;
+        });
 
-      await test.step('Remove Data Product filter', async () => {
-        const getTestCases = page.waitForResponse(
-          '/api/v1/dataQuality/testCases/search/list?*'
-        );
-        await page.click('[data-testid="advanced-filter"]');
-        await page.getByTestId('advanced-filter-option-dataProductFqn').click();
-        await getTestCases;
+        await test.step('Remove Data Product filter', async () => {
+          const getTestCases = page.waitForResponse(
+            '/api/v1/dataQuality/testCases/search/list?*'
+          );
+          await page.click('[data-testid="advanced-filter"]');
+          await page
+            .getByTestId('advanced-filter-option-dataProductFqn')
+            .click();
+          await getTestCases;
 
-        await expect(
-          page.getByTestId('data-product-select-filter')
-        ).not.toBeVisible();
-      });
-    });
+          await expect(
+            page.getByTestId('data-product-select-filter')
+          ).not.toBeVisible();
+        });
+      }
+    );
   }
 );

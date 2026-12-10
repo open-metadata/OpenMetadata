@@ -27,3 +27,10 @@ export const SummaryListHighlightKeys = [
 
 // Muted empty-state text in the entity summary panel sections.
 export const NO_DATA_PLACEHOLDER_CLASS_NAME = 'tw:text-xs tw:text-quaternary';
+
+// Summary-panel sections (domains, owners) share a bottom rule and header row.
+// Dark keeps the subtle border the legacy @grey-15 remapped to.
+export const SUMMARY_SECTION_CLASS_NAME =
+  'tw:border-b-[0.6px] tw:border-utility-gray-blue-100 tw:pb-4 tw:dark:border-subtle';
+export const SUMMARY_SECTION_HEADER_CLASS_NAME =
+  'tw:mb-3 tw:flex tw:items-center tw:gap-2 tw:px-3.5';
