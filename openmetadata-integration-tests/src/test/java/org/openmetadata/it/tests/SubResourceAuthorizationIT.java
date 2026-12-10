@@ -824,28 +824,36 @@ public class SubResourceAuthorizationIT {
 
   /**
    * A domain-restricted user pages a node's children like anyone else: the domain filter keeps what
-   * is reachable from that node, not only from the root the page leaves out.
+   * is reachable from that node within their domain, not an asset of another domain nor one behind
+   * it, and not nothing because the page leaves out the root.
    */
   @Test
   void lineageParentPage_showsADomainUserTheChildrenInTheirDomain(TestNamespace ns) {
     Domain allowed = createDomain(ns, "pp_allowed");
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Domain foreign = createDomain(ns, "pp_foreign");
     Table root = createTableInDomain(ns, schema, "ppd_root", allowed);
     Table parent = createTableInDomain(ns, schema, "ppd_parent", allowed);
     Table child = createTableInDomain(ns, schema, "ppd_child", allowed);
+    Table outside = createTableInDomain(ns, schema, "ppd_outside", foreign);
+    Table behind = createTableInDomain(ns, schema, "ppd_behind", allowed);
     addLineage(root, parent);
     addLineage(parent, child);
+    addLineage(parent, outside);
+    addLineage(outside, behind);
     OpenMetadataClient restricted = domainOnlyClient(ns, "ppdomain", allowed);
     String page = parentPagePath(root, parent);
-    Awaitility.await("the admin's page of the parent's children holds the child")
+    Awaitility.await("the admin's page of the parent's children reaches the asset behind")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
-        .until(() -> adminGet(page).contains(child.getFullyQualifiedName()));
+        .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
 
     String view = restricted.getHttpClient().executeForString(HttpMethod.GET, page, null);
 
     assertTrue(view.contains(child.getFullyQualifiedName()), view);
+    assertFalse(view.contains(outside.getFullyQualifiedName()), view);
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
   }
 
   /** A filtered Load more: the children of {@code parent}, walked from {@code root}. */
@@ -1081,6 +1089,54 @@ public class SubResourceAuthorizationIT {
         nodeKeys(restricted.getHttpClient().executeForString(HttpMethod.GET, path, null));
 
     assertTrue(nodes.containsAll(tables), nodes.toString());
+  }
+
+  /**
+   * A pipeline reaches the table it writes only through the edge it carries. A filter that matches
+   * that table keeps it with that edge, so a caller who can view the table sees it as an admin
+   * does.
+   */
+  @Test
+  void lineageSearch_aFilteredPipelineKeepsTheTableItWrites(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table source = createTable(ns, schema, "plf_source", List.of());
+    Table target = createTable(ns, schema, "plf_target", List.of());
+    Pipeline pipeline =
+        SdkClients.adminClient()
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("plf_edge"))
+                    .withService(
+                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+    addLineage(source, target, pipeline);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("pipelinefilter"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String onlyTheTarget =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"fullyQualifiedName\":\""
+            + target.getFullyQualifiedName()
+            + "\"}}]}}}";
+    // A pipeline's walk reaches the tables its edges write through its upstream lineage.
+    String path =
+        "/v1/lineage/getLineage?type=pipeline&upstreamDepth=1&downstreamDepth=0&fqn="
+            + encodeURIComponent(pipeline.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(onlyTheTarget);
+    Set<String> expected = Set.of(pipeline.getFullyQualifiedName(), target.getFullyQualifiedName());
+    Awaitility.await("the admin's filtered pipeline lineage keeps the table it writes")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(expected, nodeKeys(adminGet(path))));
+
+    Set<String> nodes =
+        nodeKeys(restricted.getHttpClient().executeForString(HttpMethod.GET, path, null));
+
+    assertEquals(expected, nodes);
   }
 
   private static Set<String> nodeKeys(String lineage) {

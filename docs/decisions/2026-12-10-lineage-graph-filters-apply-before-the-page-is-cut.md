@@ -5,8 +5,10 @@
 - **Deciders:** Adrià Manero
 - **Guard:** `LineageFilterIT` (`getLineage_filter_findsMatchOutsideTheFirstPage`,
   `getLineage_upstreamFilter_keepsTheNodeBetweenMatchAndRoot`,
-  `getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised`, `aggregate_*`),
-  `SubResourceAuthorizationIT#lineageAggregate_leavesOutNeighboursTheCallerCannotView`,
+  `getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised`,
+  `getLineage_parentFqnWithoutAFilterIsRefused`, `aggregate_*`),
+  `SubResourceAuthorizationIT` (`lineageAggregate_*`, `lineageParentPage_*`,
+  `lineageSearch_aFilteredPipelineKeepsTheTableItWrites`),
   `FilteredLineagePageTest`, `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
@@ -47,7 +49,10 @@ whole lineage first.
   ceiling of ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request, not the 1,000 a page
   of search lineage checks. The graph's filter dropdown uses it.
 - A walked node with no edge from the level above (the tables a pipeline or stored procedure root
-  writes, which an edge names only as its pipeline) hangs off the root.
+  writes, which an edge names only as its pipeline) hangs off the root, and the edge the root
+  carries into it is drawn. That edge is what connects the node to the root: without it, the view
+  and domain filters, which keep what the drawn edges connect to the root, would hide the node
+  from every caller but an admin.
 - The graph's search box finds matches with one request to that aggregation per search of two or
   more characters (FQN or display name containing the text, within the graph's filter), and draws
   a match that is not loaded yet by asking `/getLineage` for the root

@@ -568,7 +568,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   /**
    * The edges into this node that the page links. A document stores the edges that end at it, so
-   * an edge into a downstream node runs parent to child and any other runs child to parent.
+   * an edge into a downstream node runs parent to child and any other runs child to parent. A node
+   * a pipeline or stored procedure root reaches only through an edge it carries hangs off the root
+   * with no edge from it, so the edge the root carries into it is drawn: it is what connects the
+   * node to the root, for the caller and for the view and domain filters.
    */
   private void addShownEdges(
       SearchLineageResult result,
@@ -577,6 +580,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       FilteredLineagePage.Selection selection,
       SearchLineageRequest request) {
     String fqn = document.get(FQN_FIELD).toString();
+    String rootFqn = request.getFqn();
     Map<String, EsLineageData> edges =
         downstreamNode ? result.getDownstreamEdges() : result.getUpstreamEdges();
     for (EsLineageData edge :
@@ -584,10 +588,17 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       String from =
           edge.getFromEntity() == null ? null : edge.getFromEntity().getFullyQualifiedName();
       boolean linked = downstreamNode ? selection.isLink(from, fqn) : selection.isLink(fqn, from);
-      if (from != null && linked) {
+      boolean carriedByRoot = rootFqn.equals(pipelineFqn(edge)) && selection.isLink(rootFqn, fqn);
+      if (from != null && (linked || carriedByRoot)) {
         edges.putIfAbsent(edge.getDocId(), edge.withToEntity(getRelationshipRef(document)));
       }
     }
+  }
+
+  private static String pipelineFqn(EsLineageData edge) {
+    return edge.getPipeline() instanceof Map<?, ?> pipeline && pipeline.get(FQN_FIELD) != null
+        ? pipeline.get(FQN_FIELD).toString()
+        : null;
   }
 
   /**
