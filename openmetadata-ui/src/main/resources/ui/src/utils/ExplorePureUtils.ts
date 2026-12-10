@@ -12,7 +12,15 @@
  */
 import type { OldJsonTree } from '@react-awesome-query-builder/ui';
 import type { AxiosError } from 'axios';
-import { get, isEmpty, isObject, isString, isUndefined } from 'lodash';
+import {
+  castArray,
+  get,
+  isEmpty,
+  isObject,
+  isString,
+  isUndefined,
+  omit,
+} from 'lodash';
 import type { Bucket } from 'Models';
 import Qs, { ParsedQs } from 'qs';
 import type { Key } from 'react';
@@ -568,6 +576,50 @@ export const getQuickFilterMust = (
   }
 
   return [];
+};
+
+/**
+ * The part of a quickFilter that no filter chip represents. Links into Explore
+ * send clauses the chips cannot show (a `must_not`, a nested owner query, a
+ * plain `term`); rebuilding the filter from the chips alone dropped them. A
+ * `must` clause belongs to the chips once it yields a chip value — the parse
+ * `getSelectedValuesFromQuickFilter` runs — so a removed chip cannot come back
+ * from a kept clause.
+ */
+export const getNonChipQuickFilter = (
+  dropdownItems: SearchDropdownOption[],
+  quickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const nonChipMust = getQueryFilterMust(quickFilter).filter((clause) =>
+    isEmpty(
+      getParseValueFromLocation(
+        castArray(
+          (clause.bool?.should ?? []) as
+            | QueryFieldInterface
+            | QueryFieldInterface[]
+        ),
+        dropdownItems
+      )
+    )
+  );
+  const otherBool = omit(quickFilter?.query?.bool, 'must');
+  const bool = isEmpty(nonChipMust)
+    ? otherBool
+    : { ...otherBool, must: nonChipMust };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
+};
+
+/** ANDs the chips' `must` clauses onto the part of the quickFilter no chip represents. */
+export const buildQuickFilterWithChips = (
+  chipMust: QueryFieldInterface[],
+  nonChipQuickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const must = [...chipMust, ...getQueryFilterMust(nonChipQuickFilter)];
+  const otherBool = omit(nonChipQuickFilter?.query?.bool, 'must');
+  const bool = isEmpty(must) ? otherBool : { ...otherBool, must };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
 };
 
 const SERVICE_DRILL_DOWN_KEYS: ReadonlySet<string> = new Set([
