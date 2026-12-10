@@ -353,16 +353,33 @@ describe('Impact analysis', () => {
       await expect
         .poll(() => entityCount.length)
         .toBeGreaterThan(previousTableRequests);
-      expect(lastParam(entityCount, 'column_filter')).toBeNull();
-      expect(lastParam(entityCount, 'query_filter')).toBeNull();
 
-      // Switching modes clears the quick filters. Select Service in Table mode too.
+      const firstAssetRequest = entityCount[previousTableRequests];
+
+      expect(firstAssetRequest.searchParams.get('column_filter')).toBeNull();
+      expect([null, queryFilter]).toContain(
+        firstAssetRequest.searchParams.get('query_filter')
+      );
+
+      // The mode switch can fetch once with the old Service filter before
+      // the quick filters clear. Wait for the refreshed Asset Level request.
+      await expect
+        .poll(() =>
+          entityCount.length > previousTableRequests
+            ? lastParam(entityCount, 'query_filter')
+            : undefined
+        )
+        .toBeNull();
+      expect(lastParam(entityCount, 'column_filter')).toBeNull();
+
       await applyFilter('Service', 'pw_snowflake');
 
       await expect
         .poll(() => lastParam(entityCount, 'query_filter'))
         .toBe(queryFilter);
       expect(lastParam(entityCount, 'column_filter')).toBeNull();
+
+      const assetQueryFilter = lastParam(entityCount, 'query_filter');
 
       await userEvent.click(page.getByTestId('export-button'));
 
@@ -372,9 +389,7 @@ describe('Impact analysis', () => {
       );
       expect(lastParam(exports, 'direction')).toBe('Downstream');
       expect(lastParam(exports, 'column_filter')).toBeNull();
-      expect(lastParam(exports, 'query_filter')).toBe(
-        lastParam(entityCount, 'query_filter')
-      );
+      expect(lastParam(exports, 'query_filter')).toBe(assetQueryFilter);
     },
     scaled(90_000)
   );
