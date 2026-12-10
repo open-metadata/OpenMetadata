@@ -245,6 +245,9 @@ def describe(
     hint = _layer_named_by_directory(directories[1:], layers)
     if hint and (not candidates or hint[0] < min(rank for rank, _, _ in candidates)):
         candidates.add(hint)
+    # A test already filed under a package it imports stays with that package.
+    if hint and hint[1] != CONNECTORS and any(tail == hint[1] for _, tail, _ in candidates):
+        candidates = {candidate for candidate in candidates if candidate[0] >= hint[0]}
     # Root modules of ingestion.source (sqa_types, models, connections) are fixtures for other layers.
     if any(package != CONNECTORS and rank < max(layers.values()) for rank, _, package in candidates):
         candidates = {candidate for candidate in candidates if candidate[2] != CONNECTORS}
