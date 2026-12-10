@@ -1,6 +1,6 @@
 ---
 name: dev-setup
-description: Set up, verify, or repair a local OpenMetadata development environment on macOS or Linux. Installs the toolchain (Java 21, Maven, Node 22, Yarn 1.x, Python 3.10+, ANTLR 4.9.2, Docker), creates the Python venv, generates models, installs UI dependencies and pre-commit hooks. Use for a fresh clone, a new worktree, onboarding, or when a build fails with a missing/wrong tool.
+description: Set up, verify, or repair a local OpenMetadata development environment on macOS or Linux. Installs the toolchain (Java 21, Maven, Node 26, Yarn 1.x, Python 3.10+, ANTLR 4.9.2, Docker), creates the Python venv, generates models, installs UI dependencies and pre-commit hooks. Use for a fresh clone, a new worktree, onboarding, or when a build fails with a missing/wrong tool.
 user-invocable: true
 argument-hint: "[--check] [--slim] [--with-build] [--with-docker] [-y]"
 allowed-tools:
@@ -90,7 +90,7 @@ cd openmetadata-ui/src/main/resources/ui && yarn tsc --noEmit --version  # UI de
 1. Detects platform → `brew` / `apt` / `dnf` / `yum` / `pacman` / `zypper`.
 2. Installs the build toolchain plus the headers the ingestion wheels compile against
    (libffi, openssl, sasl/gssapi, krb5, libpq, librdkafka, unixodbc, libxml2/xslt).
-3. Ensures Java 21, Maven ≥ 3.6, Node 22, Yarn 1.x, Python ≥ 3.10, ANTLR 4.9.2, Docker.
+3. Ensures Java 21, Maven ≥ 3.6, Node 26, Yarn 1.x, Python ≥ 3.10, ANTLR 4.9.2, Docker.
 4. Creates `env/`, then runs the CLAUDE.md bootstrap sequence:
    `make install_dev_env` → `make generate` → `make yarn_install_cache` →
    `make install_test precommit_install` → `make prerequisites`.
@@ -129,8 +129,8 @@ rather than hand-patching.
 
 **Node is not version 22**
 Some distro releases provide Node 18/20 while rolling installations may already have Node 24/26.
-The UI `.nvmrc` pins Node 22 (`engines.node: ">=22.23.5"`). The script uses `mise` when it is
-already installed, otherwise it falls back to a user-local `nvm` install of Node 22 — neither
+The UI `.nvmrc` pins Node 26 (`engines.node: ">=26.15.0"`). The script uses `mise` when it is
+already installed, otherwise it falls back to a user-local `nvm` install of Node 26 — neither
 path needs root. Re-source `.dev-env.local.sh` afterwards.
 
 **`yarn --version` is not 4.18.1 inside the repo**

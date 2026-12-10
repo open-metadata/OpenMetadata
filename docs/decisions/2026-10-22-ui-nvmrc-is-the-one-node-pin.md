@@ -1,7 +1,7 @@
 # The UI .nvmrc is the one Node pin, and raising it waits for Collate's Node pins
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-22 (initial) · v2 2026-10-29 (Yarn 4: `engines.node` enforced by a repo plugin) · v3 2026-11-30 (the plugin test runs in the CI rule checks)
+- **Revisions:** v1 2026-10-22 (initial) · v2 2026-10-29 (Yarn 4: `engines.node` enforced by a repo plugin) · v3 2026-11-30 (the plugin test runs in the CI rule checks) · v4 2026-12-10 (Node 26: install Yarn with npm)
 - **Deciders:** Chirag Madlani
 - **Guard:** `engines.node` in both UI `package.json` files (`yarn install` rejects an older Node through `.yarn/plugins/engines-node.cjs`); `scripts/check_prerequisites.sh` and `scripts/dev_setup.sh` read the floor from `.nvmrc`; reviewer for the hand-kept pins and the Collate merge order
 - **Related:** [OpenMetadata #35921](https://github.com/open-metadata/OpenMetadata/issues/35921), [OpenMetadata #35923](https://github.com/open-metadata/OpenMetadata/pull/35923)
@@ -26,7 +26,7 @@ so an unpatched Node fails `yarn install` instead of building quietly.
 The pins that cannot read the file must match it by hand: `<nodeVersion>` in both poms
 (frontend-maven-plugin 1.12.1 has no version-file support) and `docker/olivaw/Dockerfile`, whose
 tarball is checksum-verified against pinned SHA256 values. The test-only `mock-oidc-provider`
-image uses the floating `node:22-alpine` tag instead.
+image uses the floating `node:26-alpine` tag instead.
 
 `openmetadata-collate` runs `yarn install` in this UI with its own Node pins. A PR that raises the
 `.nvmrc` merges only together with, or after, the Collate change that raises Collate's Node pins,
@@ -59,3 +59,15 @@ plugin in CI (`validate-jsons-yamls.yml`), so a Yarn upgrade that breaks the plu
 `ci-rules` filter of `.github/ci/paths.yml` changes. That filter lists `.yarn/plugins/**`,
 `.yarn/releases/**`, `.yarnrc.yml` and the test itself, so a Yarn upgrade that breaks the plugin
 still fails CI before it merges.
+
+## Amendment: Node 26 ships no Yarn or corepack (2026-12-10)
+
+From Node 25 the Node.js distribution no longer bundles corepack, and the official `node:26` Docker
+images no longer include Yarn. Every place that gets Yarn installs Yarn 1 with
+`npm install -g yarn@1.22.22`, which then hands off to the Yarn 4 release `.yarnrc.yml` pins: CI
+steps, `docker/storybook/Dockerfile`, `docker/olivaw/Dockerfile` and `scripts/dev_setup.sh`.
+`corepack enable` is not used, because it fails on Node 26.
+
+Yarn 4 checks only the project's own `engines.node` (see the v2 amendment), so a dependency whose
+`engines` stops at an older Node, such as `@windmillcode/quill-emoji` (`18.x || 20.x || 22.x`),
+does not block `yarn install`. Whether it still works is covered by its tests, not the install.

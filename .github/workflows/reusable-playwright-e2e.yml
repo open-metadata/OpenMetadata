@@ -700,7 +700,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
@@ -1150,7 +1150,7 @@ jobs:
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -1725,7 +1725,7 @@ jobs:
         id: install-dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -2361,7 +2361,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
