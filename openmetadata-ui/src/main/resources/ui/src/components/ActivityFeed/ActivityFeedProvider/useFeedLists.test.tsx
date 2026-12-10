@@ -37,10 +37,10 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import {
   ACTIVITY_PAGE_SIZE,
   FeedActivityScope,
-  MAX_EMPTY_PAGES_READ_ON,
   FeedList,
   FeedTaskListScope,
   getFeedConversationParams,
+  MAX_EMPTY_PAGES_READ_ON,
   updateCachedConversations,
   updateCachedTasks,
   useFeedActivity,
