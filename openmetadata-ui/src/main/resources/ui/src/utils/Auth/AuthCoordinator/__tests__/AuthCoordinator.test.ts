@@ -23,6 +23,7 @@ import type { RefreshFailedPayload } from '../types';
 jest.mock('../../../SwTokenStorageUtils', () => ({
   clearOidcToken: jest.fn(),
   getOidcToken: jest.fn(() => 'stale-token'),
+  isOidcTokenStoreEmpty: jest.fn(async () => false),
   setOidcToken: jest.fn(),
   setOidcTokenStrict: jest.fn(),
 }));
@@ -1541,9 +1542,9 @@ describe('AuthCoordinator', () => {
   // If its silent refresh resolves after the sign-out started, the session
   // must stay ended: no persisted token, no `refreshed`, queued requests fail.
   describe('a refresh overtaken by a sign-out', () => {
-    const { setOidcTokenStrict } = jest.requireMock(
+    const { isOidcTokenStoreEmpty, setOidcTokenStrict } = jest.requireMock(
       '../../../SwTokenStorageUtils'
-    ) as { setOidcTokenStrict: jest.Mock };
+    ) as { isOidcTokenStoreEmpty: jest.Mock; setOidcTokenStrict: jest.Mock };
 
     // Resolves once the renewer is running, with a handle to complete it.
     const startRefreshBehind401 = async () => {
@@ -1658,10 +1659,12 @@ describe('AuthCoordinator', () => {
       coordinator.registerRenewer(renewer);
       const { axios, triggerError } = createMockAxios();
       coordinator.install(axios, () => true);
-      localStorage.setItem('om-signed-out-at', String(Date.now()));
+      // Older than the refresh start, so only the completed-sign-out guard
+      // (not the overtaken-by-sign-out check) can stop it.
+      localStorage.setItem('om-signed-out-at', String(Date.now() - 60_000));
       coordinator.pause();
       coordinator.resume();
-      mockedGetOidcToken.mockResolvedValueOnce('');
+      isOidcTokenStoreEmpty.mockResolvedValueOnce(true);
 
       await expect(
         triggerError({
@@ -1676,8 +1679,6 @@ describe('AuthCoordinator', () => {
 
     it('refreshes after a past sign-out once a new session stored a token', async () => {
       localStorage.setItem('om-signed-out-at', String(Date.now() - 60_000));
-      mockedGetOidcToken.mockReset();
-      mockedGetOidcToken.mockResolvedValue('signed-back-in-token');
       coordinator.registerRenewer(async () => ({
         expiresAt: Date.now() + 300_000,
         idToken: 'new-session',

@@ -250,6 +250,28 @@ export const getOidcToken = async (): Promise<string> => {
   }
 };
 
+const hasStoredOidcToken = (stateStr: string | null): boolean =>
+  Boolean(stateStr && JSON.parse(stateStr)[OIDC_TOKEN_KEY]);
+
+// True only when the durable store was read and holds no token. Unlike
+// `getOidcToken`, a failed read, unparsable state or a broken service worker
+// (whose in-memory fallback may never have seen this session's token) is
+// unknown, not empty, so a caller never mistakes a storage fault for a sign-out.
+export const isOidcTokenStoreEmpty = async (): Promise<boolean> => {
+  try {
+    if (!isServiceWorkerAvailable()) {
+      return !hasStoredOidcToken(localStorage.getItem(APP_STATE_KEY));
+    }
+
+    return (
+      !swStorageBroken &&
+      !hasStoredOidcToken(await swTokenStorage.getItem(APP_STATE_KEY))
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const setOidcToken = async (token: string): Promise<void> => {
   try {
     const state = await getAppState();

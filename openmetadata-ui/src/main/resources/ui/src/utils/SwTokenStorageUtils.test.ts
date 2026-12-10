@@ -16,6 +16,7 @@ import {
   getOidcToken,
   getRefreshToken,
   isApiOnlyToken,
+  isOidcTokenStoreEmpty,
   isServiceWorkerAvailable,
   resetSwTokenStorageState,
   setApiOnlyTokenListener,
@@ -196,6 +197,54 @@ describe('SwTokenStorageUtils', () => {
       expect(results).toEqual(['', '']);
       expect(mockRemoveItem).toHaveBeenCalledWith('app_state');
       expect(onRejected).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('isOidcTokenStoreEmpty', () => {
+    beforeEach(() => {
+      mockNavigator.serviceWorker = {};
+      (global.window as unknown as MockWindow).indexedDB = {};
+    });
+
+    it.each([
+      ['no app state', null],
+      ['app state without a token', JSON.stringify({})],
+    ])('is true when the service worker holds %s', async (_, stored) => {
+      mockGetItem.mockResolvedValue(stored);
+
+      await expect(isOidcTokenStoreEmpty()).resolves.toBe(true);
+    });
+
+    it('is false when the service worker holds a token', async () => {
+      mockGetItem.mockResolvedValue(JSON.stringify({ primary: 'token' }));
+
+      await expect(isOidcTokenStoreEmpty()).resolves.toBe(false);
+    });
+
+    it.each([
+      ['the read fails', () => mockGetItem.mockRejectedValue(new Error('sw'))],
+      ['the state is unparsable', () => mockGetItem.mockResolvedValue('{bad')],
+    ])('is false (unknown) when %s', async (_, arrange) => {
+      arrange();
+
+      await expect(isOidcTokenStoreEmpty()).resolves.toBe(false);
+    });
+
+    it('is false once the service worker is broken, even with an empty in-memory fallback', async () => {
+      mockGetItem.mockRejectedValueOnce(new Error('sw'));
+      await getOidcToken();
+      mockGetItem.mockResolvedValue(null);
+
+      await expect(isOidcTokenStoreEmpty()).resolves.toBe(false);
+      expect(mockGetItem).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads localStorage when no service worker is available', async () => {
+      delete mockNavigator.serviceWorker;
+      mockLocalStorage.getItem.mockReturnValue(null);
+
+      await expect(isOidcTokenStoreEmpty()).resolves.toBe(true);
+      expect(mockLocalStorage.getItem).toHaveBeenCalledWith('app_state');
     });
   });
 

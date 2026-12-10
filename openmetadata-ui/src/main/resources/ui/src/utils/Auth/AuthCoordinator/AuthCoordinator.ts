@@ -16,7 +16,11 @@ import {
   EXPIRY_THRESHOLD_MILLES,
   extractDetailsFromToken,
 } from '../../AuthProvider.util';
-import { getOidcToken, setOidcTokenStrict } from '../../SwTokenStorageUtils';
+import {
+  getOidcToken,
+  isOidcTokenStoreEmpty,
+  setOidcTokenStrict,
+} from '../../SwTokenStorageUtils';
 import { CrossTabLock, LockTimeoutError } from './CrossTabLock';
 import { TypedEventBus } from './eventBus';
 import { ProactiveTimer } from './ProactiveTimer';
@@ -324,9 +328,9 @@ export class AuthCoordinator {
     // The checks above only see a sign-out that overtakes this refresh. One
     // that already finished left storage empty, and the next login stores a
     // token before any refresh, so an empty store behind a sign-out marker
-    // means renewing would revive the session the user ended. A failed read
-    // is not evidence of a sign-out.
-    if (hasEverSignedOut() && (await this.isTokenStoreEmpty())) {
+    // means renewing would revive the session the user ended.
+    // ADR:2026-10-28-auth-coordinator-pause-is-always-resumed-or-unloaded
+    if (hasEverSignedOut() && (await isOidcTokenStoreEmpty())) {
       throw new SignedOutDuringRefreshError();
     }
 
@@ -340,14 +344,6 @@ export class AuthCoordinator {
     }
 
     return this.runExclusiveRefresh(renewer, 0, signedOut);
-  }
-
-  private async isTokenStoreEmpty(): Promise<boolean> {
-    try {
-      return (await getOidcToken()) === '';
-    } catch {
-      return false;
-    }
   }
 
   // Recovery path is bounded to `MAX_RECOVERY_ATTEMPTS` so a broken IdP

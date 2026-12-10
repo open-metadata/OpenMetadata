@@ -1,12 +1,14 @@
 # Every AuthCoordinator pause is ended by resume() or by leaving the page
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-28 (initial)
+- **Revisions:** v1 2026-10-28 (initial) · v2 2026-12-10 (a refresh that starts after a completed
+  sign-out is refused)
 - **Deciders:** Chirag Madlani
 - **Guard:** `AuthCoordinator.test.ts` (`a refresh overtaken by a sign-out`); `AuthProvider.test.tsx`
-  (`pauses the coordinator before logging out so an armed timer cannot redirect`); reviewer for new
-  `pause()` callers and new `invokeSilentReauth` implementations
-- **Related:** #36319, #36447
+  (`pauses the coordinator before logging out so an armed timer cannot redirect`);
+  `SwTokenStorageUtils.test.ts` (`isOidcTokenStoreEmpty`); reviewer for new `pause()` callers, new
+  `invokeSilentReauth` implementations and new login paths
+- **Related:** #36319, #36447, open-metadata/openmetadata-collate#8753
 
 ## Context
 A silent refresh in flight while the user signed out could still save its token and emit
@@ -34,3 +36,18 @@ A silent re-authentication that finishes without leaving the page, such as an if
 would leave the coordinator paused: every later 401 fails, and no `refresh-failed` fires to recover.
 Adding one requires `startSilentReauth` to call `resume()` once it finishes. Calling `resume()`
 after a redirect call does not work, because those calls can resolve before the page unloads.
+
+## Amendment (v2, 2026-12-10)
+v1 only dropped a refresh that a sign-out overtakes. `signOut()` resumes in its `finally`, so a
+refresh that *starts* after the sign-out finished (a late 401 from a request in flight during the
+logout, or a forced SSE refresh) passed every check, and a provider that could still renew silently
+signed the user back in.
+
+- `doRefresh()` refuses to run when a sign-out marker is stored and `isOidcTokenStoreEmpty()`
+  reports the token store readable and empty. It fails as `SignedOutDuringRefreshError`, like v1.
+- This holds only because **every login path persists its token before it calls or triggers a
+  refresh**. A login that obtains its first token through `ensureFreshToken()` would be refused
+  silently once any sign-out was recorded in the browser; it must store a token first.
+- A storage fault is not a sign-out: `isOidcTokenStoreEmpty()` returns false when the read fails,
+  the state is unparsable, or the service worker is broken (its in-memory fallback may never have
+  held this session's token), so the refresh proceeds and the tab can recover.
