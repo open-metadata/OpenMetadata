@@ -1,13 +1,13 @@
 # A recursive CSV import groups each table's rows and stores large results compressed
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-10 (test case import visibility)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `CsvRecordOrdererTest`, `CsvBatchBoundaryTest`, `CsvImportPerformanceTest` (one patch per
   edited table, original row order in the results), `EntityCsvImportLoopTest` (cancel after the
   batch is indexed, one count per record), `CsvEntityDiffTest`, `CsvImportExportJobHandlerTest`
   (`completeImportJobCompressesLargeResultsAndRoundTripsCleanly`,
-  `importThrottlesProgressDatabaseWritesAcrossSmallBatches`)
+  `importThrottlesProgressDatabaseWritesAcrossSmallBatches`), `TestCaseImportExportE2eFlow.spec.ts`
 - **Related:** #39721, PR #40033, ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
 ## Context
@@ -75,3 +75,11 @@ the async job table.
   usually from the server that ran it.
 - 1,000 cache entries covers the distinct roles, policies and test definitions of a typical import,
   with memory bounded per AGENTS.md. A larger catalog misses the cache and still reads correctly.
+
+## Amendment · 2026-12-10
+
+The Data Quality tab queries search once when a test case import completes. It can keep showing the
+old display names even after the next automatic refresh. Test case imports now refresh the test
+case index once after flushing all batched updates, including successful edits in a partially
+successful import. Individual batches still use `refresh=false`. If the final refresh fails, the
+server logs the failure and returns the row results for the edits already committed.
