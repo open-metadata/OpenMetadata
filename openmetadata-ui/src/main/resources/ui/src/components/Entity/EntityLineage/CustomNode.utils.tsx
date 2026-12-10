@@ -358,7 +358,7 @@ const ColumnContentInner = ({
           </div>
         )}
         {onColumnLineageEdit && fullyQualifiedName && (
-          <span className="lineage-column-menu tw:flex tw:items-center tw:opacity-0 tw:group-hover:opacity-100 tw:focus-within:opacity-100">
+          <span className="lineage-column-menu tw:absolute tw:top-1/2 tw:right-1 tw:flex tw:-translate-y-1/2 tw:items-center tw:opacity-0 tw:group-hover:opacity-100 tw:focus-within:opacity-100">
             <LineageColumnMenu
               onEdit={(direction, triggerRef) =>
                 onColumnLineageEdit(fullyQualifiedName, direction, triggerRef)

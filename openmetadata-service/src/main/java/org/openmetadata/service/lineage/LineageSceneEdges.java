@@ -110,38 +110,10 @@ final class LineageSceneEdges {
             + edge.getToEntity().getFullyQualifiedName());
   }
 
+  // No per-node column cap: capping columns per node silently dropped every edge through the
+  // 11th+ column of a wide view, breaking whole upstream links. FIELD_EDGE_LIMIT bounds the scene.
   static List<LineageSceneEdge> limitFieldEdges(List<LineageSceneEdge> edges, int size) {
-    int edgeLimit = Math.max(1, Math.min(size, FIELD_EDGE_LIMIT));
-    Map<String, Set<String>> selectedFieldsByNode = new LinkedHashMap<>();
-    List<LineageSceneEdge> selectedEdges = new ArrayList<>();
-    for (LineageSceneEdge edge : edges) {
-      if (selectedEdges.size() >= edgeLimit) {
-        break;
-      }
-      String fromNodeId = nodeId(edge.getFrom());
-      String toNodeId = nodeId(edge.getTo());
-      String fromFieldId = fieldHandle(edge.getFrom());
-      String toFieldId = fieldHandle(edge.getTo());
-      if (!canSelectFieldEndpoint(selectedFieldsByNode, fromNodeId, fromFieldId)
-          || !canSelectFieldEndpoint(selectedFieldsByNode, toNodeId, toFieldId)) {
-        continue;
-      }
-      selectFieldEndpoint(selectedFieldsByNode, fromNodeId, fromFieldId);
-      selectFieldEndpoint(selectedFieldsByNode, toNodeId, toFieldId);
-      selectedEdges.add(edge);
-    }
-    return selectedEdges;
-  }
-
-  private static boolean canSelectFieldEndpoint(
-      Map<String, Set<String>> selectedFieldsByNode, String nodeId, String fieldId) {
-    if (nullOrEmpty(fieldId)) {
-      return true;
-    }
-    Set<String> selectedFields = selectedFieldsByNode.get(nodeId);
-    return selectedFields == null
-        || selectedFields.contains(fieldId)
-        || selectedFields.size() < FIELD_ENDPOINTS_PER_NODE;
+    return edges.stream().limit(Math.max(1, Math.min(size, FIELD_EDGE_LIMIT))).toList();
   }
 
   private static void selectFieldEndpoint(
