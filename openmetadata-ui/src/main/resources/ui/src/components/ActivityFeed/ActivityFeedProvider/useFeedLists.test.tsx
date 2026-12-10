@@ -535,7 +535,7 @@ describe('useFeedActivity', () => {
     expect(getEntityActivityByFqn).not.toHaveBeenCalled();
   });
 
-  it("keeps paging a user's page the server emptied, from the end time it names", async () => {
+  it("reads on past a user's page the server emptied, from the end time it names, without a click", async () => {
     const newest = Date.now();
     (getUserActivity as jest.Mock)
       .mockResolvedValueOnce({ data: [], paging: { after: String(newest) } })
@@ -554,20 +554,34 @@ describe('useFeedActivity', () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByTestId('has-more')).toHaveTextContent('true')
+      expect(screen.getByTestId('rows')).toHaveTextContent('u1')
     );
 
-    fireEvent.click(screen.getByText('more'));
-
-    await waitFor(() =>
-      expect(screen.getByTestId('has-more')).toHaveTextContent('false')
-    );
-
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
     expect(getUserActivity).toHaveBeenLastCalledWith(
       'user-1',
       expect.objectContaining({ endTs: newest })
     );
-    expect(screen.getByTestId('rows')).toHaveTextContent('u1');
+    expect(screen.getByTestId('has-more')).toHaveTextContent('false');
+  });
+
+  it('stops reading on past an emptied page once the next read fails', async () => {
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: '100' } })
+      .mockRejectedValueOnce(new Error('failed'));
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
   });
 
   it('ends at a page that names no next end time', async () => {

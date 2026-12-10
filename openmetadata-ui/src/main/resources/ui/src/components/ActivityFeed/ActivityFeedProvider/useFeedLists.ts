@@ -18,7 +18,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { orderBy, uniqBy } from 'lodash';
+import { last, orderBy, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -207,6 +207,13 @@ const useFeedList = <T extends FeedListItem>({
     () => uniqBy(data?.pages.flatMap((page) => page.data) ?? [], 'id'),
     [data]
   );
+  const isLastPageEmpty = last(data?.pages)?.data.length === 0;
+
+  useEffect(() => {
+    if (isLastPageEmpty && hasNextPage && !isFetchingNextPage && !error) {
+      void fetchNextPage();
+    }
+  }, [isLastPageEmpty, hasNextPage, isFetchingNextPage, error, fetchNextPage]);
 
   const loadMore = useCallback(() => {
     void fetchNextPage();
