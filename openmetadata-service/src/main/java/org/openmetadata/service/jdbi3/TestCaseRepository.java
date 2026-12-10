@@ -2775,7 +2775,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                 (TestDefinition) getEntityByName(TEST_DEFINITION, testDefinitionFqn);
             if (testDefinition == null) {
               throw EntityNotFoundException.byMessage(
-                  entityNotFound(TEST_DEFINITION, testDefinitionFqn));
+                  CatalogExceptionMessage.entityNotFound(TEST_DEFINITION, testDefinitionFqn));
             }
 
             // Parse parameter values
