@@ -121,6 +121,11 @@ generic shape.
 - A change to `datatype` returns 400. A change to `enumValues`, `entityTypes` or `multiValued` that
   would break a stored value returns 409, and so does a move that would leave a value without a
   property. Neither removes a value.
+- A refused move names, for each term it lists, the property that stops it and the fix: a value
+  no property at the new place accepts or a name clash returns 409, a missing required value 400.
+  `POST /v1/glossaryTerms/{id}/moveCheck` runs the same check without moving, under the move's
+  permission, and the Move dialog and the drag-and-drop confirmation call it before they offer the
+  move.
 - `CreateProperty`, `EditProperty` and `DeleteProperty` are checked on the glossary or term that
   declares the definition. The server diffs old and new definitions by name, and each added,
   changed or removed definition needs its operation. `EditPropertyValues` is checked on the term

@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.openmetadata.schema.api.data.GlossaryTermMoveCheck;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
 import org.openmetadata.schema.type.EntityReference;
@@ -129,6 +130,12 @@ public final class GlossaryTermPropertyGuard {
             ? scopes.above(updated.getParent(), updated.getGlossary())
             : scopes.above(original.getFullyQualifiedName());
     validateOwnDefinitions(original, updated);
+    if (placementChanged) {
+      // Before the per-term checks below, so every move is refused with the same property-naming
+      // message.
+      checkMove(
+          updated, original.getFullyQualifiedName(), updated.getParent(), updated.getGlossary());
+    }
     final GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(
             original.getPropertyDefinitions(), updated.getPropertyDefinitions());
@@ -149,10 +156,6 @@ public final class GlossaryTermPropertyGuard {
     final Typed typed = syncReferences(original, updated, above);
     requireValuesUnlessWorkflow(updated, above);
     checkBelow(original, updated, change);
-    if (placementChanged) {
-      checkMove(
-          updated, original.getFullyQualifiedName(), updated.getParent(), updated.getGlossary());
-    }
     return new PropertyWrite(typed);
   }
 
@@ -259,44 +262,47 @@ public final class GlossaryTermPropertyGuard {
       final String rootFqn,
       final EntityReference newParent,
       final EntityReference newGlossary) {
+    findMoveProblems(movedRoot, rootFqn, newParent, newGlossary).throwIfAny(rootFqn);
+  }
+
+  /** Rule 8 without refusing: what would stop the move, for the caller to show. */
+  public GlossaryTermMoveCheck checkMoveProblems(
+      final GlossaryTerm movedRoot,
+      final String rootFqn,
+      final EntityReference newParent,
+      final EntityReference newGlossary) {
+    return findMoveProblems(movedRoot, rootFqn, newParent, newGlossary).toCheck();
+  }
+
+  private GlossaryTermMoveProblems findMoveProblems(
+      final GlossaryTerm movedRoot,
+      final String rootFqn,
+      final EntityReference newParent,
+      final EntityReference newGlossary) {
     final Above newAbove = scopes.above(newParent, newGlossary);
-    final TermPropertyViolations conflicts = new TermPropertyViolations();
-    final TermPropertyViolations missing = new TermPropertyViolations();
-    collectMoveViolations(movedRoot, newAbove, List.of(), conflicts, missing);
+    final GlossaryTermMoveProblems problems = new GlossaryTermMoveProblems();
+    problems.collect(movedRoot, newAbove.ancestors(), newAbove.glossary());
     final Map<String, GlossaryTerm> declarers = declarersBelow(movedRoot, rootFqn);
     scopes.scanBelow(
         rootFqn,
         page ->
             page.forEach(
                 term ->
-                    collectMoveViolations(
+                    problems.collect(
                         term,
-                        newAbove,
-                        subtreeAncestors(term, rootFqn, declarers),
-                        conflicts,
-                        missing)));
-    conflicts.throwConflictIfAny(
-        "Moving '%s' would leave these terms with a property name clash or values no property covers"
-            .formatted(rootFqn));
-    missing.throwBadRequestIfAny(
-        "Moving '%s' needs a value for the required properties of the new glossary or ancestors on these terms"
-            .formatted(rootFqn));
+                        chainAbove(term, rootFqn, declarers, newAbove),
+                        newAbove.glossary())));
+    return problems;
   }
 
-  private static void collectMoveViolations(
+  private static List<GlossaryTerm> chainAbove(
       final GlossaryTerm term,
-      final Above newAbove,
-      final List<GlossaryTerm> subtreeAncestors,
-      final TermPropertyViolations conflicts,
-      final TermPropertyViolations missing) {
-    final List<GlossaryTerm> chain = new ArrayList<>(subtreeAncestors);
+      final String rootFqn,
+      final Map<String, GlossaryTerm> declarers,
+      final Above newAbove) {
+    final List<GlossaryTerm> chain = new ArrayList<>(subtreeAncestors(term, rootFqn, declarers));
     chain.addAll(newAbove.ancestors());
-    if (!GlossaryTermPropertyRules.fitsAncestors(term, chain, newAbove.glossary())) {
-      conflicts.add(term.getFullyQualifiedName());
-    } else if (!GlossaryTermPropertyRules.missingRequired(term, chain, newAbove.glossary())
-        .isEmpty()) {
-      missing.add(term.getFullyQualifiedName());
-    }
+    return chain;
   }
 
   private void validateOwnDefinitions(final GlossaryTerm original, final GlossaryTerm updated) {
