@@ -126,11 +126,23 @@ export const fillSupersetFormDetails = async ({
     );
 
     if (provider) {
-      await page.getByRole('button', { name: 'db Provider *' }).click();
-      await page
-        .locator(`.core-select-widget-popover:visible`)
-        .getByRole('option', { name: provider })
-        .click();
+      const trigger = page
+        .getByTestId('select-widget-root/connection/provider')
+        .getByRole('button');
+      const option = page
+        .locator('.core-select-widget-popover')
+        .getByRole('option', { name: provider, exact: true });
+
+      // React Aria dismisses the popover when the form scrolls or re-renders
+      // underneath it (e.g. right after the test-connection modal closes), which
+      // detaches the option mid-click. Reopen and pick again until it sticks.
+      await expect(async () => {
+        if (!(await option.isVisible())) {
+          await trigger.click();
+        }
+        await option.click({ timeout: 5_000 });
+        await expect(trigger).toContainText(provider, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
     }
   } else if (
     connectionType === 'PostgresConnection' ||
