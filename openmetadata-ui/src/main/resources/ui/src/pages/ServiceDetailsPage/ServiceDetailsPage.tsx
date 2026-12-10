@@ -122,7 +122,8 @@ import {
 import { getDatabases } from '../../rest/databaseAPI';
 import { getDriveAssets } from '../../rest/driveAPI';
 import {
-  getIngestionPipelines,
+  ALL_INGESTION_PIPELINES_PAGE_SIZE,
+  getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
 import { getMlModels } from '../../rest/mlModelAPI';
@@ -279,9 +280,6 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const {
     paging: ingestionPaging,
-    currentPage: currentIngestionPage,
-    pageSize: ingestionPageSize,
-    pagingCursor: ingestionPagingCursor,
     handlePageChange: handleIngestionPageChange,
     handlePagingChange: handleIngestionPagingChange,
   } = ingestionPagingInfo;
@@ -393,18 +391,21 @@ const ServiceDetailsPage: FunctionComponent = () => {
       };
     }, [location.search]);
 
+  // A new filter is a new list, so the on-screen pager starts over, as it does for a new search.
   const handleTypeFilterChange = useCallback(
     (type: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setTypeFilter(type);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const handleStatusFilterChange = useCallback(
     (status: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setStatusFilter(status);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const activeTab = useMemo(() => {
@@ -613,7 +614,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
       try {
         setIsCollateAgentLoading(true);
         // AutoPilot creates at most one automation per template, so the list is
-        // bounded and served in a single unpaginated fetch.
+        // bounded; the helper follows the cursor so it is read whole.
         const { data } = await getAiAutomationsByService(
           decodedServiceFQN,
           getEntityTypeFromServiceCategory(serviceCategory)
@@ -635,42 +636,32 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
-  const getAllIngestionWorkflows = useCallback(
-    async (paging?: Omit<Paging, 'total'>, limit?: number) => {
-      try {
-        setIsIngestionPipelineLoading(true);
-        const response = await getIngestionPipelines({
-          arrQueryFields: [
-            TabSpecificField.OWNERS,
-            TabSpecificField.PIPELINE_STATUSES,
-          ],
-          serviceFilter: decodedServiceFQN,
-          serviceType: getEntityTypeFromServiceCategory(serviceCategory),
-          paging,
-          agentType: AgentType.Metadata,
-          limit,
-        });
+  // The whole list is read and the Metadata view pages it on screen, so the summary card and the
+  // badge count every agent.
+  const getAllIngestionWorkflows = useCallback(async () => {
+    try {
+      setIsIngestionPipelineLoading(true);
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [
+          TabSpecificField.OWNERS,
+          TabSpecificField.PIPELINE_STATUSES,
+        ],
+        serviceFilter: decodedServiceFQN,
+        serviceType: getEntityTypeFromServiceCategory(serviceCategory),
+        agentType: AgentType.Metadata,
+      });
 
-        if (response.data) {
-          setIngestionPipelines(response.data);
-          handleIngestionPagingChange(response.paging);
-        } else {
-          handleIngestionPagingChange({} as Paging);
-        }
-      } finally {
-        setIsIngestionPipelineLoading(false);
-      }
-    },
-    [
-      decodedServiceFQN,
-      serviceCategory,
-      ingestionPaging,
-      handleIngestionPagingChange,
-    ]
-  );
+      setIngestionPipelines(pipelines);
+      handleIngestionPagingChange({ total: pipelines.length });
+    } finally {
+      setIsIngestionPipelineLoading(false);
+    }
+  }, [decodedServiceFQN, serviceCategory, handleIngestionPagingChange]);
 
+  // Reads every match, like the unfiltered list, so a search pages on screen too and never stops at
+  // one server page.
   const searchPipelines = useCallback(
-    async (searchText: string, page?: number) => {
+    async (searchText: string) => {
       try {
         setIsIngestionPipelineLoading(true);
         const typeFilterArray = isEmpty(typeFilter)
@@ -727,31 +718,35 @@ const ServiceDetailsPage: FunctionComponent = () => {
               }
             : baseQueryFilter;
 
-        const res = await searchQuery({
-          pageNumber: page,
-          pageSize: ingestionPageSize,
-          searchIndex: SearchIndex.INGESTION_PIPELINE,
-          query: `*${getEncodedFqn(
-            escapeESReservedCharacters(searchText ?? '')
-          )}*`,
-          queryFilter: combinedQueryFilter,
-        });
-        const pipelines = res.hits.hits.map((hit) => hit._source);
-        const total = res?.hits?.total.value ?? 0;
+        const query = `*${getEncodedFqn(
+          escapeESReservedCharacters(searchText ?? '')
+        )}*`;
+        const pipelines: IngestionPipeline[] = [];
+        let total = 0;
+        let pageNumber = 1;
+        let pageHits = 0;
+        do {
+          const res = await searchQuery({
+            pageNumber,
+            pageSize: ALL_INGESTION_PIPELINES_PAGE_SIZE,
+            searchIndex: SearchIndex.INGESTION_PIPELINE,
+            query,
+            queryFilter: combinedQueryFilter,
+          });
+          pageHits = res.hits.hits.length;
+          total = res.hits.total.value ?? 0;
+          pipelines.push(...res.hits.hits.map((hit) => hit._source));
+          pageNumber++;
+          // An empty page ends the read even if the total says more, so a shrinking index cannot loop.
+        } while (pageHits > 0 && pipelines.length < total);
 
         setIngestionPipelines(pipelines);
-        handleIngestionPagingChange({ total });
+        handleIngestionPagingChange({ total: pipelines.length });
       } finally {
         setIsIngestionPipelineLoading(false);
       }
     },
-    [
-      ingestionPageSize,
-      handleIngestionPagingChange,
-      serviceDetails,
-      typeFilter,
-      statusFilter,
-    ]
+    [handleIngestionPagingChange, serviceDetails, typeFilter, statusFilter]
   );
 
   const include = useMemo(
@@ -1347,34 +1342,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, []);
 
   const onPageChange = useCallback(
-    ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (cursorType) {
-        getAllIngestionWorkflows(
-          { [cursorType]: ingestionPaging[cursorType] },
-          ingestionPageSize
-        );
-
-        handleIngestionPageChange(
-          currentPage,
-          {
-            cursorType: cursorType,
-            cursorValue: ingestionPaging[cursorType],
-          },
-          ingestionPageSize
-        );
-      } else if (!isEmpty(searchText)) {
-        searchPipelines(searchText, currentPage);
-        handleIngestionPageChange(currentPage);
-      }
+    ({ currentPage }: PagingHandlerParams) => {
+      // Every list is read whole and paged on screen, so a page change sends no request.
+      handleIngestionPageChange(currentPage);
     },
-    [
-      ingestionPaging,
-      searchText,
-      ingestionPageSize,
-      handleIngestionPageChange,
-      searchPipelines,
-      getAllIngestionWorkflows,
-    ]
+    [handleIngestionPageChange]
   );
 
   const onCollateAgentPageChange = useCallback(
@@ -1712,13 +1684,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
   useEffect(() => {
     if (!isOpenMetadataService) {
       isEmpty(searchText) && isEmpty(statusFilter) && isEmpty(typeFilter)
-        ? getAllIngestionWorkflows(
-            {},
-            ingestionPagingCursor?.pageSize ?? ingestionPageSize
-          )
-        : searchPipelines(searchText, currentIngestionPage);
+        ? getAllIngestionWorkflows()
+        : searchPipelines(searchText);
     }
-  }, [searchText, ingestionPageSize, statusFilter, typeFilter]);
+    // Not keyed on the page size: the whole list, or every match of a search, is read and paged on
+    // screen, so a new page size only re-cuts the cards already loaded.
+  }, [searchText, statusFilter, typeFilter]);
 
   useEffect(() => {
     if (isCollateAIWidgetSupported) {
@@ -1730,7 +1701,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
       // release the seeded loading flag.
       setIsCollateAgentLoading(false);
     }
-  }, [collateAgentPageSize, isCollateAIWidgetSupported]);
+    // Not keyed on the page size either: both pagers share the URL `pageSize`, and the automations
+    // are read whole, so a Metadata page-size change must not re-read them.
+  }, [isCollateAIWidgetSupported]);
 
   useEffect(() => {
     fetchWorkflowInstanceStates();
@@ -1750,24 +1723,18 @@ const ServiceDetailsPage: FunctionComponent = () => {
           limit: collateAgentPagingCursor?.pageSize ?? collateAgentPageSize,
         });
       } else if (isEmpty(searchText)) {
-        await getAllIngestionWorkflows(
-          {},
-          ingestionPagingCursor?.pageSize ?? ingestionPageSize
-        );
+        await getAllIngestionWorkflows();
       } else {
         // Refresh means "re-read what I am looking at", so a live search is re-run rather than
         // discarded. Clearing it instead would both wipe the user's filter and cost two requests,
         // since the effect keyed on `searchText` fetches as well.
-        await searchPipelines(searchText, currentIngestionPage);
+        await searchPipelines(searchText);
       }
     },
     [
       collateAgentPagingCursor,
       collateAgentPageSize,
-      currentIngestionPage,
       getAllIngestionWorkflows,
-      ingestionPagingCursor,
-      ingestionPageSize,
       searchPipelines,
       searchText,
     ]
