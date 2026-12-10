@@ -13,7 +13,6 @@
 
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Profiler } from 'react';
-import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { Task } from '../../../generated/entity/tasks/task';
@@ -1028,22 +1027,10 @@ describe('a selection-only consumer', () => {
 });
 
 const CardActionsReader = () => {
-  const { showActivityDrawer } = useActivityFeedActions();
-  const { updateActivityReaction } = useFeedActions();
+  useActivityFeedActions();
+  useFeedActions();
 
-  return (
-    <button
-      data-testid="card-actions"
-      onClick={() => {
-        showActivityDrawer(activity);
-        void updateActivityReaction(
-          activity.id,
-          ReactionType.ThumbsUp,
-          ReactionOperation.ADD
-        );
-      }}
-    />
-  );
+  return <span />;
 };
 
 describe('a card that reads only the drawer actions', () => {
