@@ -1,10 +1,10 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `InheritedFieldPropagationRecoveryIT`
-- **Related:** #31112 (inherited-field propagation runs as a background update-by-query)
+- **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context
 
@@ -40,3 +40,22 @@ staying stale until a reindex. The cost is one status read per propagation (usua
 and, on failure, one queued replay. A task still running after 15 minutes is logged and left alone.
 The staged-index gap during a recreate reindex (propagation reaches the live alias, not the staged
 index) is a separate problem this does not address.
+
+## Amendment v2 (2026-12-10): a script error is not replayed
+
+A blank propagation script (#40249) failed to compile on every parent whose displayName was
+cleared. Each failure was replayed 3 times, and a failed compile is never cached but still spends
+the engine's compile-rate limit (OpenSearch 75 per 5 minutes for `update` scripts; Elasticsearch
+150 per 5 minutes shared by every script context). A burst of such parents spent the limit, after
+which every uncached propagation script was refused and dropped after its own replays.
+
+- A finished task whose error cause chain holds `script_exception` is not queued: replaying the
+  same script on the same documents fails the same way. It is logged once at error level and does
+  not count towards the parent's repair cap.
+- A compile the engine refused because the limit was spent is still replayed: it succeeds once the
+  limit refills. OpenSearch reports it as `circuit_breaking_exception`, Elasticsearch as
+  `general_script_exception` caused by `circuit_breaking_exception`, so the chain is classified by
+  error type, not by message text or HTTP status.
+- On Elasticsearch a sliced update-by-query whose script fails to compile never reports
+  `completed`, so the check reaches its 15-minute deadline and logs the outcome as unknown; it is
+  not replayed either way.

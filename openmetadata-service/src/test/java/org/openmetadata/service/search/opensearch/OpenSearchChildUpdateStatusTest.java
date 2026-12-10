@@ -44,6 +44,33 @@ class OpenSearchChildUpdateStatusTest {
   }
 
   @Test
+  void aScriptTheEngineCouldNotCompileIsNotReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "error": {"type": "script_exception",
+              "reason": "compile error", "caused_by": {"type": "illegal_argument_exception",
+                "reason": "invalid function definition: found no statements for function [execute] with [0] parameters"}}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertFalse(status.replayable(), status.failure());
+  }
+
+  @Test
+  void aCompileRefusedAtTheCompileRateLimitIsReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "error": {"type": "circuit_breaking_exception",
+              "reason": "[script] Too many dynamic script compilations within, max: [75/5m]"}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+  }
+
+  @Test
   void documentFailuresFailTheTask() {
     assertTrue(
         statusOf(
