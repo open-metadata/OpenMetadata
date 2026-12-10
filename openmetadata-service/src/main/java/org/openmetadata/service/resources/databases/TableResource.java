@@ -2106,11 +2106,13 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           String glossaryTerms,
       @Parameter(
               description =
-                  "Return only columns without a description (null or blank). Combines with the"
-                      + " other filters with AND; a nested match is returned under its ancestors.")
-          @QueryParam("missingDescription")
-          @DefaultValue("false")
-          boolean missingDescription) {
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextById(id);
@@ -2125,7 +2127,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             sortBy,
             sortOrder,
-            parseColumnFilters(tags, glossaryTerms, missingDescription),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2216,11 +2218,13 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           String glossaryTerms,
       @Parameter(
               description =
-                  "Return only columns without a description (null or blank). Combines with the"
-                      + " other filters with AND; a nested match is returned under its ancestors.")
-          @QueryParam("missingDescription")
-          @DefaultValue("false")
-          boolean missingDescription) {
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
@@ -2235,7 +2239,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             sortBy,
             sortOrder,
-            parseColumnFilters(tags, glossaryTerms, missingDescription),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2257,8 +2261,8 @@ public class TableResource extends EntityResource<Table, TableRepository> {
   }
 
   private ColumnFilter parseColumnFilters(
-      String tags, String glossaryTerms, boolean missingDescription) {
-    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), missingDescription);
+      String tags, String glossaryTerms, Boolean hasDescription) {
+    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), hasDescription);
   }
 
   private Set<String> parseFqnCsv(String csv) {

@@ -23,7 +23,7 @@ describe('getColumnFilterParams', () => {
     ).toEqual({});
   });
 
-  it('joins tag filters and sends missingDescription only when it is set', () => {
+  it('joins tag filters and asks for hasDescription=false only when the description filter is set', () => {
     expect(
       getColumnFilterParams({
         tags: ['PII.Sensitive', 'PersonalData.Email'],
@@ -33,18 +33,18 @@ describe('getColumnFilterParams', () => {
     ).toEqual({
       tags: 'PII.Sensitive,PersonalData.Email',
       glossaryTerms: 'Business.Revenue',
-      missingDescription: true,
+      hasDescription: false,
     });
   });
 
-  it('sends missingDescription alone when it is the only filter', () => {
+  it('sends hasDescription=false alone when it is the only filter', () => {
     expect(
       getColumnFilterParams({
         tags: [],
         glossaryTerms: [],
         missingDescription: true,
       })
-    ).toEqual({ missingDescription: true });
+    ).toEqual({ hasDescription: false });
   });
 });
 

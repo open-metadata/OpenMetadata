@@ -1188,12 +1188,25 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     String nullDescriptionColumn = String.format("col_%02d", nullDescriptionIndex);
     String blankDescriptionColumn = String.format("col_%02d", blankDescriptionIndex);
 
-    TableColumnList withoutFilter =
-        searchColumns(client, encodedFqn, "limit=50&offset=0&missingDescription=false");
+    TableColumnList withoutFilter = searchColumns(client, encodedFqn, "limit=50&offset=0");
     assertEquals(totalColumns, withoutFilter.getPaging().getTotal());
 
+    TableColumnList described =
+        searchColumns(client, encodedFqn, "limit=100&offset=0&hasDescription=true");
+    assertEquals(
+        totalColumns - 2,
+        described.getPaging().getTotal(),
+        "hasDescription=true counts every described column and leaves out null and blank ones");
+    assertEquals(totalColumns - 2, described.getData().size());
+    assertFalse(
+        described.getData().stream()
+            .anyMatch(
+                c ->
+                    nullDescriptionColumn.equals(c.getName())
+                        || blankDescriptionColumn.equals(c.getName())));
+
     TableColumnList filtered =
-        searchColumns(client, encodedFqn, "limit=50&offset=0&missingDescription=true");
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
     assertEquals(
         2,
         filtered.getPaging().getTotal(),
@@ -1205,7 +1218,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     TableColumnList filteredById =
         searchColumnsById(
-            client, table.getId().toString(), "limit=50&offset=0&missingDescription=true");
+            client, table.getId().toString(), "limit=50&offset=0&hasDescription=false");
     assertEquals(
         2,
         filteredById.getPaging().getTotal(),
@@ -1215,8 +1228,8 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         searchColumns(
             client,
             encodedFqn,
-            "limit=50&offset=0&missingDescription=true&q=" + blankDescriptionColumn);
-    assertEquals(1, filteredWithQuery.getPaging().getTotal(), "q and missingDescription AND");
+            "limit=50&offset=0&hasDescription=false&q=" + blankDescriptionColumn);
+    assertEquals(1, filteredWithQuery.getPaging().getTotal(), "q and hasDescription AND");
     assertEquals(blankDescriptionColumn, filteredWithQuery.getData().get(0).getName());
   }
 
@@ -1281,7 +1294,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
 
     TableColumnList filtered =
-        searchColumns(client, encodedFqn, "limit=50&offset=0&missingDescription=true");
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
     assertEquals(
         List.of("flat_no_desc", "struct_parent"),
         filtered.getData().stream().map(Column::getName).toList(),
@@ -1302,8 +1315,8 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         searchColumns(
             client,
             encodedFqn,
-            "limit=50&offset=0&fields=tags&missingDescription=true&tags=" + encodedTag);
-    assertEquals(1, filteredWithTag.getPaging().getTotal(), "tags and missingDescription AND");
+            "limit=50&offset=0&fields=tags&hasDescription=false&tags=" + encodedTag);
+    assertEquals(1, filteredWithTag.getPaging().getTotal(), "tags and hasDescription AND");
     Column taggedParent = filteredWithTag.getData().get(0);
     assertEquals("struct_parent", taggedParent.getName());
     assertEquals(

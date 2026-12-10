@@ -3697,14 +3697,16 @@ public class TableRepository extends EntityRepository<Table> {
             || !columnFilter.hasTagFilter()
             || columnMatchesTagFilter(column, columnFilter, tagsByHash);
     boolean matchesDescription =
-        columnFilter == null || !columnFilter.missingDescription() || isDescriptionMissing(column);
+        columnFilter == null
+            || columnFilter.hasDescription() == null
+            || columnFilter.hasDescription() == hasDescription(column);
     return matchesQuery && matchesTags && matchesDescription;
   }
 
   // Blank counts as missing, as in the hasDescription check of
   // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
-  private static boolean isDescriptionMissing(Column column) {
-    return nullOrEmpty(column.getDescription()) || column.getDescription().isBlank();
+  private static boolean hasDescription(Column column) {
+    return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
   }
 
   private boolean columnNameMatches(Column column, String searchTerm) {
@@ -3736,12 +3738,13 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code missingDescription}
+   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
    * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
-   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics).
+   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics). A
+   * null {@code hasDescription} does not filter on the description.
    */
   public record ColumnFilter(
-      Set<String> tagFQNs, Set<String> glossaryTermFQNs, boolean missingDescription) {
+      Set<String> tagFQNs, Set<String> glossaryTermFQNs, Boolean hasDescription) {
     public boolean hasTagFilter() {
       return !nullOrEmpty(tagFQNs) || !nullOrEmpty(glossaryTermFQNs);
     }
