@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** UI and backend maintainers
 - **Guard:** `EntityListDisplayNameSortIT` (order, paging both ways, case ties, labels past 256
-  characters, filters kept, 400s), `EntityListSortParamsTest`, `useNameSort.test.tsx`,
+  characters, root listings, 400s), `EntityListSortParamsTest`, `useNameSort.test.tsx`,
   `ServiceMainTabContent.test.tsx` ("Name column sort")
 - **Related:** #38690, ADR:2026-11-03-entity-list-cursors-are-row-values-on-postgres-only,
   ADR:2026-11-09-curated-assets-sort-a-to-z-by-display-name
@@ -25,13 +25,17 @@ lag after a rename, a 10,000-row paging window and a 256-character keyword field
 - The sort key is the label shown, derived by the database and never stored in the entity JSON:
   `LOWER(LEFT(COALESCE(NULLIF(displayName, ''), name), 256))`. MySQL holds it in the virtual column
   `displayNameSort` with an index on `(displayNameSort, id)`; PostgreSQL indexes the expression,
-  and `EntityDAO` repeats it verbatim so the planner uses the index.
+  and `EntityDAO` repeats it verbatim so the planner uses the index. The v220 Java data migration
+  (`DisplayNameSortKeys`) adds them, per ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
 - The list endpoints of database, databaseSchema, table, storedProcedure, topic, dashboard,
   dashboardDataModel, pipeline, mlmodel, container, searchIndex, apiCollection, apiEndpoint,
   directory, file and spreadsheet accept `sortBy=displayName` and `sortOrder=asc|desc`
   (`EntityListSortParams`). Any other `sortBy` or `sortOrder` is a 400; `/v1/tables` also rejects
   `sortBy` with `includeEmptyTestSuite=false`. A new list on this path must add the column or index
   to its table first.
+- A DAO whose listing narrows the rows itself (the `root=true` listings of containers, directories,
+  files and spreadsheets) overrides `EntityDAO.displayNameSortScope`, so the sorted page keeps the
+  same rows as the name-ordered one.
 - Paging stays keyset: the cursor carries the raw label and the id, and the database applies the
   same `LOWER(LEFT(...))` to the cursor, so Java never mirrors the database's case folding. Labels
   equal after folding, or sharing their first 256 characters, are ordered by id. Every other filter
@@ -41,7 +45,7 @@ lag after a rename, a 10,000-row paging window and a 256-character keyword field
 
 ## Consequences
 One migration adds the key to sixteen entity tables: on MySQL a virtual column, which adds without
-a rebuild, plus an online index build; on PostgreSQL an index build that blocks writes to the table
-while it runs. Nothing is backfilled and no JSON changes, so the order follows every rename the
-moment it commits. A cursor from the unsorted listing has the same shape as a sorted one and is not
+a rebuild, plus an online index build; on PostgreSQL a `CONCURRENTLY` index build, which does not
+block writes but takes longer on large tables. Nothing is backfilled and no JSON changes, so the
+order follows every rename the moment it commits. A cursor from the unsorted listing has the same shape as a sorted one and is not
 rejected; clients reset to the first page when the order changes.

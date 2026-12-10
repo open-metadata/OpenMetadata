@@ -18,6 +18,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
@@ -59,5 +60,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         McpServerConnectionMaskMigration.STEP_NAME,
         () -> McpServerConnectionMaskMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DisplayNameSortKeys.STEP_NAME,
+        () -> DisplayNameSortKeys.addOnPostgres(handle));
   }
 }
