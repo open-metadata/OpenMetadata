@@ -13,6 +13,7 @@
 
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Profiler } from 'react';
+import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { Task } from '../../../generated/entity/tasks/task';
@@ -51,6 +52,7 @@ import { addTaskComment, listMyVisibleTasks } from '../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import ActivityFeedProvider, {
+  useActivityFeedActions,
   useActivityFeedProvider,
 } from './ActivityFeedProvider';
 import { useFeedActions } from './useFeedActions';
@@ -1022,5 +1024,52 @@ describe('a selection-only consumer', () => {
     );
 
     expect(onRender).toHaveBeenCalledTimes(rendersOnSelect);
+  });
+});
+
+const CardActionsReader = () => {
+  const { showActivityDrawer } = useActivityFeedActions();
+  const { updateActivityReaction } = useFeedActions();
+
+  return (
+    <button
+      data-testid="card-actions"
+      onClick={() => {
+        showActivityDrawer(activity);
+        void updateActivityReaction(
+          activity.id,
+          ReactionType.ThumbsUp,
+          ReactionOperation.ADD
+        );
+      }}
+    />
+  );
+};
+
+describe('a card that reads only the drawer actions', () => {
+  it('does not re-render when the selection changes', async () => {
+    (listActivityReplies as jest.Mock).mockResolvedValue({
+      data: [activityReply],
+      paging: { total: 1 },
+    });
+    const onRender = jest.fn();
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <Profiler id="card" onRender={onRender}>
+          <CardActionsReader />
+        </Profiler>
+        <DummySetActiveActivityComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+
+    expect(screen.getByTestId('selected-activity-id')).toHaveTextContent(
+      activity.id
+    );
+    expect(onRender).toHaveBeenCalledTimes(1);
   });
 });
