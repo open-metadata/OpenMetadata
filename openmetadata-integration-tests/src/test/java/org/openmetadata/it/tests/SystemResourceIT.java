@@ -61,6 +61,8 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.api.configuration.LogoConfiguration;
 import org.openmetadata.api.configuration.ThemeConfiguration;
 import org.openmetadata.api.configuration.UiThemePreference;
@@ -71,7 +73,9 @@ import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -478,6 +482,101 @@ public class SystemResourceIT {
   }
 
   @Test
+  void test_putAppConfiguration_nonAdminForbidden() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      assertEquals(
+          403,
+          statusOf(
+              () ->
+                  SdkClients.user1Client()
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          appConfigurationWith(other),
+                          RequestOptions.builder().build())));
+      assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_putAppConfiguration_adminWritesTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      putAppConfiguration(appConfigurationWith(other));
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_patchAppConfiguration_persistsTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/defaultAppMode").put("value", other);
+    try {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+              patch);
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  private static String otherAppMode(String appConfigurationJson) throws Exception {
+    String current =
+        MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
+    return "classic".equals(current) ? "ai" : "classic";
+  }
+
+  private static String storedAppMode() throws Exception {
+    return MAPPER
+        .readTree(getAppConfigurationJson())
+        .path("config_value")
+        .path("defaultAppMode")
+        .asText();
+  }
+
+  private static void putAppConfiguration(String json) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", json, RequestOptions.builder().build());
+  }
+
+  private static String getAppConfigurationJson() {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static String appConfigurationWith(String defaultAppMode) throws Exception {
+    return MAPPER.writeValueAsString(
+        Map.of(
+            "config_type",
+            SettingsType.APP_CONFIGURATION.value(),
+            "config_value",
+            Map.of("defaultAppMode", defaultAppMode)));
+  }
+
+  @Test
   void testGlossaryTagPropagationPreference(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String settingsPath = "/v1/system/settings/" + SettingsType.GLOSSARY_SETTINGS.value();
@@ -688,6 +787,9 @@ public class SystemResourceIT {
   private static final String ALLOWED_DOMAIN = "open-metadata.org";
   private static final String OUT_OF_DOMAIN = "not-allowed.example";
   private static final String TEST_LOGIN_PATH = "/v1/system/security/test-login";
+  // pipelineServiceClient is left out: the test server runs without Airflow.
+  private static final List<String> STATUS_CHECKS_A_RUNNING_SERVER_PASSES =
+      List.of("database", "searchInstance", "jwks");
   private static final String ADMIN_EMAIL = "admin@open-metadata.org";
   // Mirrors TestLoginRoundTrip.MAX_CREDENTIAL_TESTS_PER_WINDOW, which is package-private.
   private static final int CREDENTIAL_TESTS_PER_WINDOW = 10;
@@ -773,6 +875,14 @@ public class SystemResourceIT {
     assertFalse(
         statusNode.has("LDAP"),
         "The status reports on an LDAP directory only when LDAP is the login provider");
+    STATUS_CHECKS_A_RUNNING_SERVER_PASSES.forEach(check -> assertStepPassed(statusNode, check));
+  }
+
+  private static void assertStepPassed(JsonNode statusNode, String step) {
+    JsonNode validation = statusNode.path(step);
+    assertTrue(
+        validation.path("passed").asBoolean(),
+        "The " + step + " check should pass: " + validation.path("message").asText());
   }
 
   @Test
@@ -1503,6 +1613,7 @@ public class SystemResourceIT {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
   void test_resetSearchSettingsToDefault() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1519,7 +1630,9 @@ public class SystemResourceIT {
     SearchSettings searchConfig =
         MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
 
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
+    boolean searchEnforced =
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH);
+    searchConfig.getGlobalSettings().setEnableAccessControl(!searchEnforced);
     searchConfig.getGlobalSettings().setMaxAggregateSize(5000);
 
     AssetTypeConfiguration tableConfig =
@@ -1558,7 +1671,10 @@ public class SystemResourceIT {
     SearchSettings modifiedSearchConfig =
         MAPPER.convertValue(modifiedSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(true, modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertEquals(
+        searchEnforced,
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH));
     assertEquals(5000, modifiedSearchConfig.getGlobalSettings().getMaxAggregateSize());
 
     client
@@ -1582,7 +1698,7 @@ public class SystemResourceIT {
     SearchSettings resetSearchConfig =
         MAPPER.convertValue(resetSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(false, resetSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(resetSearchConfig.getGlobalSettings().getEnableAccessControl());
     assertEquals(10000, resetSearchConfig.getGlobalSettings().getMaxAggregateSize());
   }
 

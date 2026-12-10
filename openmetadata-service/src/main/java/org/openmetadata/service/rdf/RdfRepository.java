@@ -61,6 +61,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -76,12 +77,14 @@ import org.openmetadata.service.rdf.storage.InferenceInvalidatingRdfStorage;
 import org.openmetadata.service.rdf.storage.RdfStorageFactory;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.storage.RdfStorageMaintenanceException;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
 import org.openmetadata.service.rdf.storage.StorageFacts;
 import org.openmetadata.service.rdf.translator.ConceptBindingLookup;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.LiveTagLookup;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 @Slf4j
 public class RdfRepository {
@@ -594,9 +597,11 @@ public class RdfRepository {
     final EntityInterface<?> entity;
     try {
       entity = projectionLoaders.entityLoader().apply(entityType, entityId);
-    } catch (EntityNotFoundException exception) {
-      // A queued update can outlive a hard delete. Reconcile that tombstone instead of restoring
-      // an obsolete snapshot or leaving an unrecoverable retry at the head of the queue.
+    } catch (EntityNotFoundException | EntityRelationshipNotFoundException exception) {
+      // A queued update can outlive a hard delete, or run while its cascade has removed the
+      // entity's required parent link but not yet its row. Reconcile that tombstone instead of
+      // restoring an obsolete snapshot or leaving a failed retry at the head of the queue, which
+      // reads as a degraded projection and refuses every non-admin graph read until it clears.
       delete(new EntityReference().withType(entityType).withId(entityId));
       return;
     }
@@ -1901,10 +1906,15 @@ public class RdfRepository {
   }
 
   public String executeSparqlQueryDirect(String query, String format) {
+    return executeSparqlQueryDirect(
+        query, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  public String executeSparqlQueryDirect(String query, String format, AccessScope scope) {
     if (!isEnabled()) {
       throw new IllegalStateException("RDF not enabled");
     }
-    return storageService.executeSparqlQuery(query, format);
+    return storageService.executeSparqlQuery(query, format, scope);
   }
 
   /** Streams a read query that already names its dataset, so no graph restriction is added. */
@@ -1923,7 +1933,13 @@ public class RdfRepository {
    * its own dataset with FROM or FROM NAMED runs as written.
    */
   public String executeAssertedSparqlQuery(final String query, final String format) {
-    return executeSparqlQueryDirect(assertedOnly(query), format);
+    return executeAssertedSparqlQuery(
+        query, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  public String executeAssertedSparqlQuery(
+      final String query, final String format, final AccessScope scope) {
+    return executeSparqlQueryDirect(assertedOnly(query), format, scope);
   }
 
   private String assertedOnly(final String query) {
@@ -1988,15 +2004,27 @@ public class RdfRepository {
    */
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query, final String format, final String inferenceLevel) {
+    return executeSparqlQueryWithInferenceResult(
+        query,
+        format,
+        inferenceLevel,
+        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  }
+
+  public InferenceQueryResult executeSparqlQueryWithInferenceResult(
+      final String query,
+      final String format,
+      final String inferenceLevel,
+      final AccessScope scope) {
     if (!isEnabled()) {
       throw new IllegalStateException("RDF not enabled");
     }
     requireAvailableInference(inferenceLevel);
     final String results;
     try {
-      results = storageService.executeSparqlQuery(query, format);
-    } catch (UnsupportedRdfSerializationException exception) {
-      // The caller asked for a format the result cannot be written in: a 400, not a server fault.
+      results = storageService.executeSparqlQuery(query, format, scope);
+    } catch (UnsupportedRdfSerializationException | RdfStorageUnsupportedException exception) {
+      // Serialization rejections and missing Policy AST capabilities are surfaced directly.
       throw exception;
     } catch (RuntimeException exception) {
       LOG.error("Error executing SPARQL query with inference", exception);

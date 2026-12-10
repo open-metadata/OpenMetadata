@@ -24,6 +24,7 @@ import { Theme } from '../context/UntitledUIThemeProvider/theme-provider.interfa
 import {
   CanvasButton,
   CanvasButtonColors,
+  CanvasButtonHitData,
   createCanvasButton,
   drawCanvasButton,
   ECanvasButtonType,
@@ -42,6 +43,7 @@ import {
   computeEdgeStyle,
   computeEdgeVisualState,
   LineageEdgeColors,
+  withLayerOrderWarning,
 } from '../utils/EdgeStyleUtils';
 import { getEdgePathData } from '../utils/EntityLineageEdgeUtils';
 import { getEntityName } from '../utils/EntityNameUtils';
@@ -53,12 +55,15 @@ interface UseCanvasEdgeRendererProps {
   edges: Edge[];
   hoverEdge?: Edge | null;
   dqHighlightedEdges: Set<string>;
+  /** Edges that go against the architecture layer order. */
+  layerOrderIssueEdges?: Set<string>;
   pathHighlightedEdgeIds?: Set<string>;
   isPathHighlightActive?: boolean;
   colors: LineageEdgeColors;
   containerWidth: number;
   containerHeight: number;
   theme: Theme;
+  onButtonsDrawn?: (buttons: CanvasButtonHitData[]) => void;
 }
 
 interface EdgeHitEntry {
@@ -75,11 +80,6 @@ interface CanvasEdgePath {
   targetX: number;
   targetY: number;
   path: Path2D;
-}
-
-export interface CanvasButtonHitData {
-  button: CanvasButton;
-  edge: Edge;
 }
 
 const getCanvasEdgePath = (
@@ -262,6 +262,7 @@ const getCanvasButtonHit = (
 export function useCanvasEdgeRenderer({
   canvasRef,
   dqHighlightedEdges,
+  layerOrderIssueEdges,
   edges,
   hoverEdge,
   pathHighlightedEdgeIds,
@@ -270,6 +271,7 @@ export function useCanvasEdgeRenderer({
   containerWidth,
   containerHeight,
   theme,
+  onButtonsDrawn,
 }: UseCanvasEdgeRendererProps) {
   const rafIdRef = useRef<number>();
   const isDirtyRef = useRef(false);
@@ -310,7 +312,7 @@ export function useCanvasEdgeRenderer({
       }
       edgePathCacheRef.current.set(edge, pathData);
 
-      const style = computeEdgeStyle(
+      const computedStyle = computeEdgeStyle(
         edge,
         tracedNodes,
         tracedColumns,
@@ -322,6 +324,14 @@ export function useCanvasEdgeRenderer({
         edge.targetHandle,
         edge.id === hoverEdge?.id || selectedEdge?.id === edge.id
       );
+      const style = withLayerOrderWarning(computedStyle, edge, {
+        colors,
+        dqHighlightedEdges,
+        layerOrderIssueEdges,
+        tracedNodes,
+        tracedColumns,
+        emphasisedEdgeIds: [hoverEdge?.id, selectedEdge?.id],
+      });
       const weight = getRollupWeight(edge);
       const isPathHighlighted = pathHighlightedEdgeIds?.has(edge.id) ?? false;
       const paint = getPathPaint(
@@ -365,6 +375,7 @@ export function useCanvasEdgeRenderer({
       tracedNodes,
       tracedColumns,
       dqHighlightedEdges,
+      layerOrderIssueEdges,
       selectedColumn,
       colors,
       columnsInCurrentPages,
@@ -404,6 +415,7 @@ export function useCanvasEdgeRenderer({
       visibleEdgesRef.current = [];
       edgeHitPathsRef.current = [];
       canvasButtonsRef.current = [];
+      onButtonsDrawn?.([]);
 
       if (isCanvasReadyRef.current) {
         isCanvasReadyRef.current = false;
@@ -479,6 +491,7 @@ export function useCanvasEdgeRenderer({
 
     edgeHitPathsRef.current = hitPaths;
     canvasButtonsRef.current = canvasButtons;
+    onButtonsDrawn?.(canvasButtons);
 
     ctx.restore();
 
@@ -501,6 +514,7 @@ export function useCanvasEdgeRenderer({
     isRepositioning,
     setIsCanvasReady,
     isDQEnabled,
+    onButtonsDrawn,
     getNode,
   ]);
 
@@ -614,6 +628,7 @@ export function useCanvasEdgeRenderer({
     selectedEdge,
     selectedColumn,
     dqHighlightedEdges,
+    layerOrderIssueEdges,
     pathHighlightedEdgeIds,
     isPathHighlightActive,
     colors,
@@ -635,6 +650,5 @@ export function useCanvasEdgeRenderer({
     getEdgeAtPoint,
     getButtonAtPoint,
     setHoveredButton: onSetHoveredButton,
-    hoveredButton,
   };
 }

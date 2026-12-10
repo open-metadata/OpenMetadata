@@ -15,13 +15,17 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
+import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-/** Opens the Add Domain drawer on an empty Domains page; returns the creates it sent. */
-const openAddDomain = async () => {
+/**
+ * Opens the Add Domain drawer on an empty Domains page; the server answers a
+ * create with `status`. Returns the creates it sent.
+ */
+const openAddDomain = async (status = 400) => {
   const creates: unknown[] = [];
   worker.use(
     http.get('/api/v1/search/query', () =>
@@ -40,7 +44,10 @@ const openAddDomain = async () => {
     http.post('/api/v1/domains', async ({ request }) => {
       creates.push(await request.json());
 
-      return HttpResponse.json({ code: 400 }, { status: 400 });
+      return HttpResponse.json(
+        { code: status, message: 'Entity already exists' },
+        { status }
+      );
     })
   );
   await renderApp('/domain');
@@ -107,5 +114,114 @@ describe('The Add Domain form', suiteTimeout(150_000), () => {
     await expect
       .poll(() => description.element().textContent)
       .toBe('hello world ');
+  });
+
+  test('a name the server already has is shown on the name field', async () => {
+    const creates = await openAddDomain(409);
+    const form = page.getByTestId('add-domain-form');
+    await userEvent.fill(field('name'), 'PW_Existing_Domain');
+    const description = form.getByCSS(
+      '.om-block-editor[contenteditable="true"]'
+    );
+    await userEvent.click(description);
+    await userEvent.keyboard('Test description');
+    await userEvent.click(form.getByTestId('domainType').getByRole('button'));
+    await userEvent.click(
+      page.getByRole('option', { name: 'Aggregate', exact: true })
+    );
+    await save();
+
+    await expect
+      .element(form.getByText('Domain with this name already exists.'))
+      .toBeVisible();
+    await expect.element(form).toBeVisible();
+
+    expect(creates).toEqual([
+      expect.objectContaining({
+        name: 'PW_Existing_Domain',
+        domainType: 'Aggregate',
+      }),
+    ]);
+  });
+
+  test('the slash, mention and hashtag popups insert into the description', async () => {
+    await openAddDomain();
+    const hit = (source: Record<string, string>) => ({
+      _id: source.id,
+      _index: source.entityType,
+      _source: source,
+    });
+    // Mentions search users and teams; hashtags search data assets.
+    worker.use(
+      http.get('/api/v1/search/query', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const source = (params.get('index') ?? '').includes('user')
+          ? {
+              id: '0a8f0c1e-0000-4000-8000-000000000001',
+              name: 'admin',
+              displayName: 'admin',
+              fullyQualifiedName: 'admin',
+              entityType: 'user',
+            }
+          : {
+              id: '0a8f0c1e-0000-4000-8000-000000000002',
+              name: 'pw_orders',
+              displayName: 'pw_orders',
+              fullyQualifiedName: 'svc.db.schema.pw_orders',
+              entityType: 'table',
+            };
+
+        return HttpResponse.json({
+          hits: { total: { value: 1 }, hits: [hit(source)] },
+        });
+      }),
+      // The inserted mention's user card.
+      http.get('/api/v1/users/name/:name', () =>
+        HttpResponse.json({ ...ADMIN_USER, name: 'admin' })
+      )
+    );
+    const description = page
+      .getByTestId('add-domain-form')
+      .getByCSS('.om-block-editor[contenteditable="true"]');
+    await userEvent.click(description);
+
+    // Each popup item is picked with Enter: a click moves focus out of the
+    // editor, and under load the next keystrokes land before it returns.
+    await userEvent.keyboard('@admin');
+
+    await expect
+      .element(page.getByCSS('.mention-item').getByText('admin'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(description.getByCSS('a[data-type="mention"]'))
+      .toBeVisible();
+
+    await userEvent.keyboard(' #pw_orders');
+
+    await expect
+      .element(page.getByTestId('hash-mention-pw_orders'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(description.getByCSS('a[data-type="hashtag"]'))
+      .toBeVisible();
+
+    // The image block goes last: it takes focus once inserted, and its upload
+    // popover needs an attachment provider this drawer lacks, so nothing is
+    // typed after it. The slash menu opens only at the start of a line.
+    await userEvent.keyboard('{Enter}/image');
+
+    await expect.element(page.getByCSS('#editor-command-Image')).toBeVisible();
+
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(description.getByTestId('add-image-container'))
+      .toBeVisible();
   });
 });

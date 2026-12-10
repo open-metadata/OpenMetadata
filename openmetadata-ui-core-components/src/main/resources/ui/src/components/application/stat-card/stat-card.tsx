@@ -87,6 +87,8 @@ export interface StatCardProps {
   icon?: FC<{ className?: string }>;
   /** Delta pill on the right, e.g. { direction: 'up', label: '+12%' }. */
   trend?: { direction: StatCardTrendDirection; label: string };
+  /** Extra content under the description, e.g. a progress bar. */
+  children?: ReactNode;
   className?: string;
   'data-testid'?: string;
 }
@@ -103,6 +105,7 @@ export const StatCard = ({
   tone = 'neutral',
   icon,
   trend,
+  children,
   className,
   'data-testid': dataTestId,
 }: StatCardProps) => (
@@ -142,6 +145,7 @@ export const StatCard = ({
           {description}
         </Typography>
       )}
+      {children}
     </Card.Content>
   </Card>
 );

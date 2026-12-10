@@ -37,10 +37,7 @@ import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
 import { getNameFromFQN } from '../../utils/FqnUtils';
 import observabilityRouterClassBase from '../../utils/ObservabilityRouterClassBase';
-import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
-import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import DateRangeFilter from '../common/DateRangeFilter/DateRangeFilter';
-import PermissionPlaceholder from '../common/EmptyPlaceholder/PermissionPlaceholder';
 import { UserTeamSelectableList } from '../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { IncidentManagerProps } from './IncidentManager.interface';
 import IncidentManagerTable from './IncidentManagerTable.component';
@@ -65,7 +62,6 @@ const IncidentManager = ({
     [t]
   );
   const {
-    commonTestCasePermission,
     filters,
     testCaseListData,
     isPermissionLoading,
@@ -142,27 +138,6 @@ const IncidentManager = ({
       filters.endTs,
     ].some((value) => value !== undefined && value !== '') ||
     filters.dateField === 'updatedAt';
-
-  // Consumer via a hook return value (useIncidentManagerListPage is out of this batch's
-  // scope — incident permissions decouple from test-case perms in an open upstream PR
-  // #26521). Pure rename: `!hasViewAccess` is De Morgan's law applied to the old
-  // `!ViewAll && !ViewBasic` — the exact same condition, just via the named flag.
-  const hasViewAccess = getDerivedPermissionFlags(
-    commonTestCasePermission ?? DEFAULT_ENTITY_PERMISSION
-  ).hasViewAccess;
-
-  if (!hasViewAccess) {
-    return (
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <PermissionPlaceholder
-          data-testid="permission-error-placeholder"
-          permissionValue={t('label.view-entity', {
-            entity: t('label.test-case'),
-          })}
-        />
-      </div>
-    );
-  }
 
   // Keep the incident rows and filter band below the surrounding page-card surface.
   // ADR:2026-10-28-incident-tables-and-filters-use-the-muted-step

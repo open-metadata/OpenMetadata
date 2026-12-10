@@ -137,6 +137,10 @@ export interface Profile {
      */
     nullCount?: number;
     /**
+     * No. of null and empty string values in a column.
+     */
+    nullMissingCount?: number;
+    /**
      * No.of null value proportion in columns.
      */
     nullProportion?: number;

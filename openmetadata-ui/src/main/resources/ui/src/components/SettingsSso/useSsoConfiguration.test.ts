@@ -376,6 +376,53 @@ describe('useSsoConfiguration', () => {
     expect(result.current.internalData).toBeUndefined();
   });
 
+  it('shows a saved client type read-only, and hides it for SAML, which is always public', async () => {
+    const { result: okta } = renderHook(() =>
+      useSsoConfiguration({
+        securityConfig: OKTA_CONFIDENTIAL_CONFIG,
+        forceEditMode: true,
+      })
+    );
+    await waitFor(() => expect(okta.current.hasExistingConfig).toBe(true));
+
+    expect(
+      get(okta.current.uiSchema, 'authenticationConfiguration.clientType')
+    ).toEqual(
+      expect.objectContaining({
+        'ui:widget': 'radio',
+        'ui:disabled': true,
+        'ui:help': 'message.sso-client-type-locked',
+      })
+    );
+
+    const { result: saml } = renderHook(() =>
+      useSsoConfiguration({
+        securityConfig: SAML_CONFIG_WITH_ACS_CALLBACK,
+        forceEditMode: true,
+      })
+    );
+    await waitFor(() => expect(saml.current.hasExistingConfig).toBe(true));
+
+    expect(
+      get(saml.current.uiSchema, 'authenticationConfiguration.clientType')
+    ).toEqual({ 'ui:widget': 'hidden', 'ui:hideError': true });
+  });
+
+  it('lets a new configuration choose its client type', async () => {
+    const { result } = renderHook(() =>
+      useSsoConfiguration({ selectedProvider: AuthProvider.Okta })
+    );
+    await waitFor(() => expect(result.current.internalData).toBeDefined());
+
+    const clientType = get(
+      result.current.uiSchema,
+      'authenticationConfiguration.clientType'
+    );
+
+    expect(clientType['ui:widget']).toBe('radio');
+    expect(clientType['ui:disabled']).toBeUndefined();
+  });
+
   it('offers the SAML signing switches only while Strict Mode is on', async () => {
     const { result } = renderHook(() =>
       useSsoConfiguration({ selectedProvider: AuthProvider.Saml })

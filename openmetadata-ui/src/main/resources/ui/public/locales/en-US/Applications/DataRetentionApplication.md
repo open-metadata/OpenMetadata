@@ -24,6 +24,13 @@ Enter the retention period for comments on Activity Events in days. Use 0 to ret
 $$
 
 $$section
+### Activity Stream Retention Period (days) $(id="activityStreamRetentionPeriod")
+
+Enter the retention period in days for activity stream events: the entity change entries shown in the activity feed. Events older than this are deleted, except those with comments, which stay until the Activity Comments retention removes their comments. Use 0 to retain them forever.
+
+$$
+
+$$section
 ### Test Case Results Retention Period (days) $(id="testCaseResultsRetentionPeriod")
 
 Enter the retention period for Test Case Results in days (e.g., 30 for one month, 60 for two months).

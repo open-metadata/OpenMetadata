@@ -319,6 +319,16 @@ const mountOwnAdminProfile = async (
   return { server, user };
 };
 
+/**
+ * Removing a chip refocuses the field, which can reopen its list over Save
+ * after any check for it has run; keyboard activation is not blocked by it,
+ * and moving focus to Save closes the list.
+ */
+const pressSave = async (testId: string) => {
+  (page.getByTestId(testId).element() as HTMLElement).focus();
+  await userEvent.keyboard('{Enter}');
+};
+
 const closeOpenListbox = async () => {
   if (page.getByRole('listbox').query()) {
     await userEvent.keyboard('{Escape}');
@@ -356,8 +366,7 @@ describe('User profile › personas', suiteTimeout(150_000), () => {
           .getByRole('button')
       );
     }
-    await closeOpenListbox();
-    await userEvent.click(page.getByTestId('user-profile-persona-edit-save'));
+    await pressSave('user-profile-persona-edit-save');
 
     await expect.element(card.getByText('No persona assigned')).toBeVisible();
     await expect
@@ -406,10 +415,7 @@ describe('User profile › personas', suiteTimeout(150_000), () => {
         .getByTestId('autocomplete-selected-item')
         .getByRole('button')
     );
-    await closeOpenListbox();
-    await userEvent.click(
-      page.getByTestId('user-profile-default-persona-edit-save')
-    );
+    await pressSave('user-profile-default-persona-edit-save');
 
     await expect.element(page.getByText('No default persona')).toBeVisible();
     await expect
@@ -534,12 +540,8 @@ describe('Navbar › profile dropdown personas', suiteTimeout(150_000), () => {
       useApplicationStore.setState({
         selectedPersona: server.current(user.name)?.defaultPersona,
       });
-    const saveDefaultPersona = async () => {
-      await closeOpenListbox();
-      await userEvent.click(
-        page.getByTestId('user-profile-default-persona-edit-save')
-      );
-    };
+    const saveDefaultPersona = () =>
+      pressSave('user-profile-default-persona-edit-save');
 
     await userEvent.click(page.getByTestId('default-edit-user-persona'));
     const select = page.getByTestId('default-persona-select-list');

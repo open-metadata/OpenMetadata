@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -39,7 +40,6 @@ import {
 } from '../../Glossary/AddGlossary/AddGlossary.utils';
 import { useUserTeamOptions } from '../../Glossary/hooks/useEntityReferenceOptions';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-detail-form-tab.less';
 
 interface ContractDetailFormValues {
   name: string;
@@ -225,27 +225,29 @@ export const ContractDetailFormTab: React.FC<{
       nextLabel={nextLabel}
       title={t('label.contract-detail-plural')}
       onNext={onNext}>
-      <div className="contract-form-content-container">
-        <HookForm
-          className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
-          form={form}>
-          {fields.map((field) => (
-            <div key={field.id}>{getField(field)}</div>
-          ))}
-          <FormField control={form.control} name="description">
-            {({ field }) => (
-              <Box className="tw:gap-1.5" direction="col">
-                <FormItemLabel label={t('label.description')} />
-                <RichTextEditor
-                  className="contract-description new-form-style"
-                  initialValue={initialValues?.description ?? ''}
-                  onTextChange={field.onChange}
-                />
-              </Box>
-            )}
-          </FormField>
-        </HookForm>
-      </div>
+      <Card className="contract-form-content-container">
+        <Card.Content className="tw:flex tw:flex-col tw:gap-6">
+          <HookForm
+            className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
+            form={form}>
+            {fields.map((field) => (
+              <div key={field.id}>{getField(field)}</div>
+            ))}
+            <FormField control={form.control} name="description">
+              {({ field }) => (
+                <Box className="tw:gap-1.5" direction="col">
+                  <FormItemLabel label={t('label.description')} />
+                  <RichTextEditor
+                    className="contract-description new-form-style"
+                    initialValue={initialValues?.description ?? ''}
+                    onTextChange={field.onChange}
+                  />
+                </Box>
+              )}
+            </FormField>
+          </HookForm>
+        </Card.Content>
+      </Card>
     </ContractFormStep>
   );
 };

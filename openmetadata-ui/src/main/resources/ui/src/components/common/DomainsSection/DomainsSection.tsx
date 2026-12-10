@@ -12,11 +12,16 @@
  */
 import { Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { compare } from 'fast-json-patch';
 import { get, isEmpty } from 'lodash';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NO_DATA_PLACEHOLDER_CLASS_NAME } from '../../../constants/EntitySummaryPanelUtils.constant';
+import {
+  NO_DATA_PLACEHOLDER_CLASS_NAME,
+  SUMMARY_SECTION_CLASS_NAME,
+  SUMMARY_SECTION_HEADER_CLASS_NAME,
+} from '../../../constants/EntitySummaryPanelUtils.constant';
 import { EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/entity/type';
 import { useEntityRules } from '../../../hooks/useEntityRules';
@@ -30,7 +35,16 @@ import { AssetsUnion } from '../../DataAssets/AssetsSelectionModal/AssetSelectio
 import DomainSelectableList from '../DomainSelectableList/DomainSelectableList.component';
 import DomainTags from '../DomainTags/DomainTags';
 import Loader from '../Loader/Loader';
-import './DomainsSection.less';
+
+const DOMAINS_SECTION_CLASS = classNames(
+  'domains-section',
+  SUMMARY_SECTION_CLASS_NAME
+);
+const DOMAINS_HEADER_CLASS = classNames(
+  'domains-header',
+  SUMMARY_SECTION_HEADER_CLASS_NAME
+);
+const DOMAINS_CONTENT_CLASS = 'domains-content tw:px-3.5';
 
 interface DomainsSectionProps {
   domains?: EntityReference[];
@@ -212,27 +226,27 @@ const DomainsSection: React.FC<DomainsSectionProps> = ({
 
   if (isLoading) {
     return (
-      <div className="domains-section">
-        <div className="domains-header">
+      <div className={DOMAINS_SECTION_CLASS}>
+        <div className={DOMAINS_HEADER_CLASS}>
           <Typography size="text-xs" weight="semibold">
             {t('label.domain-plural')}
           </Typography>
         </div>
-        <div className="domains-content">{loadingState}</div>
+        <div className={DOMAINS_CONTENT_CLASS}>{loadingState}</div>
       </div>
     );
   }
 
   if (!activeDomains.length) {
     return (
-      <div className="domains-section">
-        <div className="domains-header">
+      <div className={DOMAINS_SECTION_CLASS}>
+        <div className={DOMAINS_HEADER_CLASS}>
           <Typography size="text-xs" weight="semibold">
             {t('label.domain-plural')}
           </Typography>
           {selectableList}
         </div>
-        <div className="domains-content">
+        <div className={DOMAINS_CONTENT_CLASS}>
           <Typography className={NO_DATA_PLACEHOLDER_CLASS_NAME}>
             {t('label.no-entity-assigned', {
               entity: t('label.domain-plural'),
@@ -244,14 +258,14 @@ const DomainsSection: React.FC<DomainsSectionProps> = ({
   }
 
   return (
-    <div className="domains-section">
-      <div className="domains-header">
+    <div className={DOMAINS_SECTION_CLASS}>
+      <div className={DOMAINS_HEADER_CLASS}>
         <Typography size="text-xs" weight="semibold">
           {t('label.domain-plural')}
         </Typography>
         {selectableList}
       </div>
-      <div className="domains-content">{domainsDisplay}</div>
+      <div className={DOMAINS_CONTENT_CLASS}>{domainsDisplay}</div>
     </div>
   );
 };

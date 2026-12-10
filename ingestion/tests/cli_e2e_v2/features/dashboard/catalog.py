@@ -67,6 +67,8 @@ class ExpectedDashboard:
     description: str | None = None
     project: str | None = None
     source_url: str | None = None
+    tags: frozenset[str] | None = None
+    """Exact tag FQNs on the dashboard; an empty set requires none, `None` leaves tags unchecked."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,8 @@ class ExpectedDashboardCatalog:
         for dashboard in self.dashboards:
             if not isinstance(dashboard.charts, frozenset) or not isinstance(dashboard.datamodels, frozenset):
                 raise TypeError(f"dashboard {dashboard.name}: links must be frozensets")
+            if dashboard.tags is not None and not isinstance(dashboard.tags, frozenset):
+                raise TypeError(f"dashboard {dashboard.name}: tags must be a frozenset or None")
             if dashboard.charts - charts:
                 raise ValueError(
                     f"dashboard {dashboard.name} links undeclared charts {sorted(dashboard.charts - charts)}"
@@ -141,7 +145,11 @@ def read_dashboard_catalog(om: OpenMetadata, service_name: str) -> DashboardSnap
     params = {"service": service_fqn}
     return DashboardSnapshot(
         service,
-        tuple(om.list_all_entities(entity=Dashboard, params=params, fields=["charts", "dataModels"], limit=_PAGE_SIZE)),
+        tuple(
+            om.list_all_entities(
+                entity=Dashboard, params=params, fields=["charts", "dataModels", "tags"], limit=_PAGE_SIZE
+            )
+        ),
         tuple(om.list_all_entities(entity=Chart, params=params, limit=_PAGE_SIZE)),
         tuple(om.list_all_entities(entity=DashboardDataModel, params=params, limit=_PAGE_SIZE)),
     )
@@ -195,6 +203,7 @@ def dashboard_catalog_matches(expected: ExpectedDashboardCatalog) -> Callable[[D
                 description=(declared.description, _text(dashboard.description)),
                 project=(declared.project, dashboard.project),
                 sourceUrl=(declared.source_url, _text(dashboard.sourceUrl)),
+                tags=(declared.tags, _tag_fqns(dashboard.tags)),
             )
             _links(
                 f"{path}.charts",
@@ -220,6 +229,10 @@ def dashboard_catalog_matches(expected: ExpectedDashboardCatalog) -> Callable[[D
 
 def _text(value: Any) -> str | None:
     return None if value is None else model_str(value)
+
+
+def _tag_fqns(labels: Any) -> frozenset[str]:
+    return frozenset(model_str(label.tagFQN) for label in labels or ())
 
 
 def _inventory(kind: str, declared: dict[str, Any], observed: Iterable[Any], diffs: list[str]) -> dict[str, tuple]:

@@ -47,6 +47,14 @@
       "default": false,
       "title": "Generate Sample Data"
     },
+    "sampleDataCount": {
+      "description": "Number of messages to sample from each topic when 'Generate Sample Data' is enabled. Sampling stops early, with fewer messages, when a topic has no more to read within the per-topic polling window. Pub/Sub does not sample messages.",
+      "type": "integer",
+      "default": 10,
+      "minimum": 1,
+      "maximum": 1000,
+      "title": "Sample Data Count"
+    },
     "markDeletedTopics": {
       "description": "Optional configuration to soft delete topics in OpenMetadata if the source topics are deleted. Also, if the topic is deleted, all the associated entities like sample data, lineage, etc., with that topic will be deleted",
       "type": "boolean",

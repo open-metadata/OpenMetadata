@@ -1025,8 +1025,8 @@ class ODCSConverterTest {
 
     assertNotNull(odcs.getId());
     assertEquals("1.0.0", odcs.getVersion());
-    assertEquals("service.database", odcs.getDomain());
-    assertEquals("service.database.schema.table", odcs.getDataProduct());
+    assertNull(odcs.getDomain());
+    assertNull(odcs.getDataProduct());
     assertEquals("2023-11-14T22:13:20Z", odcs.getContractCreatedTs());
     assertEquals(List.of("terms-of-use"), odcs.getTags());
     assertEquals("fallback_contract", odcs.getSchema().get(0).getName());

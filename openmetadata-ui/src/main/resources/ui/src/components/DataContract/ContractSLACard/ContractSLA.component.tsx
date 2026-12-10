@@ -27,7 +27,10 @@ import {
 import { isEmpty, lowerCase } from 'lodash';
 import { ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DATA_CONTRACT_SLA } from '../../../constants/DataContract.constants';
+import {
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
+  DATA_CONTRACT_SLA,
+} from '../../../constants/DataContract.constants';
 import {
   DataContract,
   RefreshFrequencyUnit,
@@ -44,7 +47,6 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-sla.less';
 
 const SLA_ICON_SIZE = 16;
 
@@ -115,7 +117,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.freshness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.freshness'),
               data: description,
@@ -131,7 +133,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.completeness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.completeness'),
               data: `${contract.sla?.availabilityTime}`,
@@ -147,7 +149,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.latency-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.latency'),
               data: `${contract.sla?.maxLatency?.value} ${lowerCase(
@@ -165,7 +167,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.retention-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.retention'),
               data: `${contract.sla?.retention?.period} ${lowerCase(
@@ -183,7 +185,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.column-name-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.column'),
               data: tableColumnNameMap?.get(contract.sla?.columnName ?? ''),
@@ -199,7 +201,12 @@ const ContractSLA: React.FC<{
   const renderOutcomeIcon = (key: string): ReactNode => {
     const outcomeOf = SLA_CHECK_OUTCOME[key];
     if (!slaValidation || !outcomeOf) {
-      return <TotalOccurrences className="sla-icon" size={SLA_ICON_SIZE} />;
+      return (
+        <TotalOccurrences
+          className="sla-icon tw:text-fg-quaternary"
+          size={SLA_ICON_SIZE}
+        />
+      );
     }
     const met = outcomeOf(slaValidation);
     if (met === true) {
@@ -257,12 +264,15 @@ const ContractSLA: React.FC<{
 
   return (
     <Grid.Item
-      className="layout-column contract-card-items"
+      className="layout-column contract-card-items tw:mb-8 tw:last:mb-0"
       data-testid="contract-sla-card"
       span={24}>
-      <div className="contract-card-header-container">
+      <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
         <div className="d-flex items-center gap-1">
-          <Typography className="contract-card-header">
+          <Typography
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.service-level-agreement')}
           </Typography>
           {inheritedIcon}
@@ -272,9 +282,13 @@ const ContractSLA: React.FC<{
 
       <div className="sla-item-container">
         {renderSLAData.map((item) => (
-          <div className="sla-item" key={item.key}>
+          <div
+            className="sla-item tw:mb-3 tw:flex tw:items-center tw:gap-2"
+            key={item.key}>
             {renderOutcomeIcon(item.key)}
-            <span className="sla-description">{item.label}</span>
+            <span className="sla-description tw:text-sm tw:text-tertiary">
+              {item.label}
+            </span>
           </div>
         ))}
       </div>

@@ -1073,7 +1073,7 @@ describe('IncidentManagerPage', () => {
     });
   });
 
-  describe('permission gating (useIncidentManagerListPage.commonTestCasePermission)', () => {
+  describe('without a resource-level test case view grant', () => {
     // usePermissionProvider is called more than once per render (this component plus
     // useIncidentManagerListPage internally), so `mockReturnValueOnce` only overrides the
     // FIRST call and silently falls back to the granted default for the rest — use a
@@ -1091,7 +1091,7 @@ describe('IncidentManagerPage', () => {
       }
     });
 
-    it('shows the permission placeholder instead of the table when neither ViewAll nor ViewBasic is granted', async () => {
+    it('renders the incident table and its empty state when the list API refuses a caller without a view grant', async () => {
       (usePermissionProvider as jest.Mock).mockReturnValue({
         permissions: {
           testCase: {
@@ -1101,19 +1101,20 @@ describe('IncidentManagerPage', () => {
         },
         getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
       });
+      (
+        getListTestCaseIncidentStatusFromSearch as jest.Mock
+      ).mockRejectedValueOnce({ response: { status: 403 } });
 
       await act(async () => {
         render(<IncidentManager />);
       });
 
       expect(
-        await screen.findByTestId('permission-error-placeholder')
+        await screen.findByTestId('test-case-incident-manager-table')
       ).toBeInTheDocument();
+      expect(screen.getByTestId('empty-placeholder')).toBeInTheDocument();
       expect(
-        screen.queryByTestId('test-case-incident-manager-table')
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByTestId('incident-filter-bar')
+        screen.queryByTestId('permission-error-placeholder')
       ).not.toBeInTheDocument();
     });
   });

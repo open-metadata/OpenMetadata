@@ -19,6 +19,7 @@ import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import {
   checkBannedReach,
   checkRouteBudgets,
+  largestImportCycle,
   staticClosure,
 } from './bundle-route-budget.mjs';
 
@@ -271,9 +272,12 @@ if (!existsSync(bundleGraphPath)) {
 const bundleGraph = JSON.parse(readFileSync(bundleGraphPath, 'utf8'));
 // The report lives in node_modules/.cache and outlives checkouts, so one
 // written by an older build can lack the graphs these checks read.
-const missingGraphKeys = ['chunks', 'modules', 'lazyEntries'].filter(
-  (key) => bundleGraph[key] === undefined
-);
+const missingGraphKeys = [
+  'chunks',
+  'modules',
+  'lazyModules',
+  'lazyEntries',
+].filter((key) => bundleGraph[key] === undefined);
 if (missingGraphKeys.length > 0) {
   throw new Error(
     `Bundle graph report predates the ${missingGraphKeys.join(
@@ -355,6 +359,12 @@ for (const [route, budget] of Object.entries(ROUTE_FIRST_VIEW_BROTLI_BYTES)) {
 
 const routeBudgets = checkRouteBudgets(bundleGraph, ROUTE_BEYOND_BOOT_BYTES);
 console.log(routeBudgets.report.join('\n'));
+// Reported, not yet gated: #7947 works this number down before it gets a ceiling.
+console.log(
+  `Largest import cycle (static + lazy imports): ${
+    largestImportCycle(bundleGraph).length
+  } modules.`
+);
 // Banned reach first: its chain names the exact import to make lazy.
 failures.push(
   ...checkBannedReach(bundleGraph, BANNED_STATIC_REACH),
