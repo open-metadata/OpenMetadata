@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
@@ -235,6 +236,47 @@ class DataInsightSnapshotAccessIT {
     assertEquals(403, searchStatus(ownerLimited, both));
     assertEquals(200, searchStatus(admin, both));
     assertEquals(200, searchStatus(ownerLimited, COPY_TABLES));
+  }
+
+  /**
+   * A filtered caller may name only entity indexes, their aliases and the snapshot indexes. An
+   * expression with no names reaches every index, and engine syntax such as date math is not
+   * classified, so both are refused.
+   */
+  @Test
+  void aFilteredSearchNamingAnythingElseIsRefused() {
+    String dateMath = "<" + COPY_TABLES + ">";
+    assertAll(
+        () -> assertEquals(403, searchStatus(typeDenied, ","), "query, no names"),
+        () -> assertEquals(403, aggregateStatus(typeDenied, ","), "aggregate, no names"),
+        () -> assertEquals(403, searchStatus(typeDenied, dateMath), "query, date math"),
+        () -> assertEquals(403, aggregateStatus(typeDenied, dateMath), "aggregate, date math"),
+        () -> assertEquals(200, searchStatus(typeDenied, LIVE_TABLES), "a managed name"));
+  }
+
+  private int aggregateStatus(OpenMetadataClient caller, String index) {
+    int status = 200;
+    try {
+      String body =
+          MAPPER.writeValueAsString(
+              Map.of(
+                  "index",
+                  index,
+                  "fieldName",
+                  "name.keyword",
+                  "fieldValue",
+                  ".*",
+                  "query",
+                  idsFilter(),
+                  "size",
+                  100));
+      caller.getHttpClient().executeForString(HttpMethod.POST, "/v1/search/aggregate", body);
+    } catch (OpenMetadataException e) {
+      status = e.getStatusCode();
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException(e);
+    }
+    return status;
   }
 
   private void assertCountsWhatItLists(String who, OpenMetadataClient caller, int expected)
