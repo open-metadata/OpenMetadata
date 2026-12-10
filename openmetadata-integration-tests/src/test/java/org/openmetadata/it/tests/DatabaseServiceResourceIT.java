@@ -1621,12 +1621,13 @@ public class DatabaseServiceResourceIT
                             new Column()
                                 .withName("id")
                                 .withDataType(ColumnDataType.INT)
-                                .withDescription("Original column description"))));
+                                .withDisplayName("Original column name"))));
 
-    // Only the column rows of the foreign table, so the table-level check does not run
+    // Only the column rows of the foreign table, so the table-level check does not run. Edits the
+    // display name, since the default role may edit any description.
     List<String> lines =
         exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column description", "Rewritten column")
+            .replace("Original column name", "Rewritten column name")
             .lines()
             .toList();
     String columnRows =
@@ -1634,20 +1635,23 @@ public class DatabaseServiceResourceIT
             + "\n"
             + String.join(
                 "\n",
-                lines.stream().skip(1).filter(line -> line.contains("Rewritten column")).toList());
+                lines.stream()
+                    .skip(1)
+                    .filter(line -> line.contains("Rewritten column name"))
+                    .toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
       assertTrue(result.getNumberOfRowsFailed() > 0, result.getImportResultsCsv());
     }
     assertEquals(
-        "Original column description",
+        "Original column name",
         admin
             .tables()
             .get(table.getId().toString(), "columns")
             .getColumns()
             .getFirst()
-            .getDescription());
+            .getDisplayName());
   }
 
   @Test
