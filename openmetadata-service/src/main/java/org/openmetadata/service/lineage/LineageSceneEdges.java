@@ -111,8 +111,7 @@ final class LineageSceneEdges {
             + edge.getToEntity().getFullyQualifiedName());
   }
 
-  // Round-robin across asset pairs: a per-node column cap hid links through wide views, and a
-  // plain first-N cut lets one wide pair crowd every other neighbour out of the budget.
+  // Round-robin across asset pairs so one wide pair can't use up the field-edge budget.
   static List<LineageSceneEdge> limitFieldEdges(List<LineageSceneEdge> edges, int size) {
     int edgeLimit = Math.max(1, Math.min(size, FIELD_EDGE_LIMIT));
     List<Iterator<LineageSceneEdge>> pairQueues = new ArrayList<>();
