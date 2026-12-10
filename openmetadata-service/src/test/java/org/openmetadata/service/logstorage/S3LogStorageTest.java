@@ -632,6 +632,49 @@ public class S3LogStorageTest {
   }
 
   @Test
+  void retriesPendingLinesWithoutOverwritingAnotherServersFlush() throws Exception {
+    AtomicReference<String> stored = new AtomicReference<>("base\n");
+    AtomicReference<String> version = new AtomicReference<>("base-tag");
+    when(mockS3Client.getObject(any(GetObjectRequest.class)))
+        .thenAnswer(
+            invocation -> {
+              byte[] bytes = stored.get().getBytes(StandardCharsets.UTF_8);
+              return new ResponseInputStream<>(
+                  GetObjectResponse.builder()
+                      .contentLength((long) bytes.length)
+                      .eTag(version.get())
+                      .build(),
+                  new ByteArrayInputStream(bytes));
+            });
+    when(mockS3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+        .thenAnswer(
+            invocation -> {
+              PutObjectRequest request = invocation.getArgument(0);
+              if (version.compareAndSet("base-tag", "other-tag")) {
+                stored.set("base\nother server\n");
+              }
+              if (!version.get().equals(request.ifMatch())) {
+                throw S3Exception.builder().statusCode(412).build();
+              }
+              RequestBody body = invocation.getArgument(1);
+              try (InputStream input = body.contentStreamProvider().newStream()) {
+                stored.set(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+              }
+              return PutObjectResponse.builder().build();
+            });
+    mockAsyncPutObject();
+    s3LogStorage.appendLogs(testPipelineFQN, testRunId, "this server\n");
+
+    var flush = S3LogStorage.class.getDeclaredMethod("writePartialLogsForStream", String.class);
+    flush.setAccessible(true);
+    flush.invoke(s3LogStorage, testPipelineFQN + "/" + testRunId);
+    assertEquals("base\nother server\n", stored.get());
+
+    flush.invoke(s3LogStorage, testPipelineFQN + "/" + testRunId);
+    assertEquals("base\nother server\nthis server\n", stored.get());
+  }
+
+  @Test
   void testGetLogsWithPagination() throws IOException {
     String logContent = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n";
 
@@ -1099,6 +1142,7 @@ public class S3LogStorageTest {
         GetObjectResponse.builder()
             .contentLength(largeSize)
             .metadata(java.util.Map.of("last-flushed-line", "100"))
+            .eTag("existing-partial")
             .build();
     when(mockS3Client.getObject(
             argThat((GetObjectRequest req) -> req != null && partialKey.equals(req.key()))))
@@ -1139,6 +1183,7 @@ public class S3LogStorageTest {
     assertEquals("upload-id-123", copyCaptor.getValue().uploadId());
     assertEquals(1, copyCaptor.getValue().partNumber());
     assertEquals("bytes=0-" + (largeSize - 1), copyCaptor.getValue().copySourceRange());
+    assertEquals("existing-partial", copyCaptor.getValue().copySourceIfMatch());
 
     org.mockito.ArgumentCaptor<UploadPartRequest> partCaptor =
         org.mockito.ArgumentCaptor.forClass(UploadPartRequest.class);
@@ -1146,7 +1191,10 @@ public class S3LogStorageTest {
         .uploadPart(partCaptor.capture(), any(software.amazon.awssdk.core.sync.RequestBody.class));
     assertEquals(2, partCaptor.getValue().partNumber());
 
-    verify(mockS3Client).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
+    verify(mockS3Client)
+        .completeMultipartUpload(
+            argThat(
+                (CompleteMultipartUploadRequest req) -> "existing-partial".equals(req.ifMatch())));
     verify(mockS3Client, never())
         .putObject(
             argThat((PutObjectRequest req) -> req != null && partialKey.equals(req.key())),

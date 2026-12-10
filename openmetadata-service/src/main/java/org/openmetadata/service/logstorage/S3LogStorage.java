@@ -1291,9 +1291,9 @@ public class S3LogStorage implements LogStorageInterface {
 
     try {
       if (probe.useMpu) {
-        concatenateViaMultipartUpload(partialKey, probe.size, newContentBytes, metadata);
+        concatenateViaMultipartUpload(partialKey, probe, newContentBytes, metadata);
       } else {
-        putMergedPartial(partialKey, probe.existingBody, newContent, metadata);
+        putMergedPartial(partialKey, probe, newContent, metadata);
       }
       if (metrics != null) {
         metrics.recordS3Write();
@@ -1332,17 +1332,18 @@ public class S3LogStorage implements LogStorageInterface {
       long size = contentLength != null ? contentLength : 0L;
       long priorFlushedLine = parseLastFlushedLine(response.response().metadata());
       String generation = response.response().metadata().get(LOG_GENERATION);
+      String eTag = response.response().eTag();
 
       if (size >= MIN_MPU_PART_BYTES) {
         response.abort();
-        return new PartialProbe(size, priorFlushedLine, null, true, generation);
+        return new PartialProbe(size, priorFlushedLine, null, true, generation, eTag);
       }
       try (response) {
         String existingBody = new String(response.readAllBytes(), StandardCharsets.UTF_8);
-        return new PartialProbe(size, priorFlushedLine, existingBody, false, generation);
+        return new PartialProbe(size, priorFlushedLine, existingBody, false, generation, eTag);
       }
     } catch (NoSuchKeyException e) {
-      return new PartialProbe(0L, 0L, "", false, null);
+      return new PartialProbe(0L, 0L, "", false, null, null);
     }
   }
 
@@ -1360,14 +1361,21 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private void putMergedPartial(
-      String partialKey, String existingBody, String newContent, Map<String, String> metadata) {
-    String mergedBody = existingBody + newContent;
+      String partialKey, PartialProbe probe, String newContent, Map<String, String> metadata) {
+    String mergedBody = probe.existingBody + newContent;
     PutObjectRequest.Builder putBuilder =
         PutObjectRequest.builder()
             .bucket(bucketName)
             .key(partialKey)
             .contentType("text/plain")
             .metadata(metadata);
+    // A competing server can append between the probe and this write. Requeue the batch if
+    // the object changed so the next flush appends to the newer version.
+    if (probe.eTag == null) {
+      putBuilder.ifNoneMatch("*");
+    } else {
+      putBuilder.ifMatch(probe.eTag);
+    }
     applySSEConfiguration(putBuilder);
     s3Client.putObject(
         putBuilder.build(), software.amazon.awssdk.core.sync.RequestBody.fromString(mergedBody));
@@ -1377,16 +1385,17 @@ public class S3LogStorage implements LogStorageInterface {
   // download to JVM), new content becomes part 2 (the last part, exempt from the 5MB minimum).
   // CompleteMultipartUpload atomically replaces partial.txt with the new metadata.
   private void concatenateViaMultipartUpload(
-      String partialKey, long existingSize, byte[] newContentBytes, Map<String, String> metadata) {
+      String partialKey, PartialProbe probe, byte[] newContentBytes, Map<String, String> metadata) {
     String uploadId = createMultipartUpload(partialKey, metadata);
     try {
-      CompletedPart copiedPart = uploadExistingAsPart(partialKey, uploadId, existingSize);
+      CompletedPart copiedPart = uploadExistingAsPart(partialKey, uploadId, probe);
       CompletedPart newPart = uploadNewContentAsPart(partialKey, uploadId, newContentBytes);
       s3Client.completeMultipartUpload(
           CompleteMultipartUploadRequest.builder()
               .bucket(bucketName)
               .key(partialKey)
               .uploadId(uploadId)
+              .ifMatch(probe.eTag)
               .multipartUpload(
                   CompletedMultipartUpload.builder().parts(copiedPart, newPart).build())
               .build());
@@ -1409,7 +1418,7 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private CompletedPart uploadExistingAsPart(
-      String partialKey, String uploadId, long existingSize) {
+      String partialKey, String uploadId, PartialProbe probe) {
     UploadPartCopyResponse response =
         s3Client.uploadPartCopy(
             UploadPartCopyRequest.builder()
@@ -1419,7 +1428,8 @@ public class S3LogStorage implements LogStorageInterface {
                 .destinationKey(partialKey)
                 .uploadId(uploadId)
                 .partNumber(1)
-                .copySourceRange("bytes=0-" + (existingSize - 1))
+                .copySourceRange("bytes=0-" + (probe.size - 1))
+                .copySourceIfMatch(probe.eTag)
                 .build());
     return CompletedPart.builder().partNumber(1).eTag(response.copyPartResult().eTag()).build();
   }
@@ -1456,22 +1466,13 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
-  private static final class PartialProbe {
-    final long size;
-    final long priorFlushedLine;
-    final String existingBody;
-    final boolean useMpu;
-    final String generation;
-
-    PartialProbe(
-        long size, long priorFlushedLine, String existingBody, boolean useMpu, String generation) {
-      this.size = size;
-      this.priorFlushedLine = priorFlushedLine;
-      this.existingBody = existingBody;
-      this.useMpu = useMpu;
-      this.generation = generation;
-    }
-  }
+  private record PartialProbe(
+      long size,
+      long priorFlushedLine,
+      String existingBody,
+      boolean useMpu,
+      String generation,
+      String eTag) {}
 
   private void restorePendingFlush(String streamKey, List<String> snapshot) {
     List<String> queue = pendingFlush.computeIfAbsent(streamKey, k -> new ArrayList<>());
