@@ -25,6 +25,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEvent;
 import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEventType;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.LogStreamRun;
+import org.openmetadata.service.logstorage.stream.IngestionLogTailer.WindowStart;
 import org.openmetadata.service.sse.SseConnectionRegistry;
 
 /**
@@ -140,7 +141,7 @@ public final class IngestionLogStreamManager {
       if (candidate == null) {
         break;
       }
-      if (candidate.tailer().attach(subscriber, request.run().startCursor())) {
+      if (candidate.tailer().attach(subscriber, request.run().startCursor(), request.window())) {
         candidate.start(scheduler, settings.pollSeconds());
         acquired = candidate;
       } else {
@@ -189,7 +190,12 @@ public final class IngestionLogStreamManager {
   }
 
   /** What a client asked to stream. */
-  public record LogStreamRequest(String key, LogStreamRun run) {}
+  public record LogStreamRequest(String key, LogStreamRun run, WindowStart window) {
+
+    public LogStreamRequest(String key, LogStreamRun run) {
+      this(key, run, null);
+    }
+  }
 
   /** A tailer plus the scheduled poll that drives it. */
   private static final class TailedRun {

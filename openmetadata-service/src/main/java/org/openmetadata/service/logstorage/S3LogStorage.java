@@ -650,6 +650,153 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
+  public enum WindowDirection {
+    TAIL,
+    BEFORE,
+    AFTER
+  }
+
+  /** Byte position in a chunk's original log or in a partial log that reopened after close. */
+  public record LogPosition(long offset, boolean reopened) {
+    public LogPosition {
+      if (offset < 0) {
+        throw new IllegalArgumentException("Log offsets must be non-negative");
+      }
+    }
+  }
+
+  public record LogWindow(String logs, LogPosition start, LogPosition end, long totalBytes) {}
+
+  public static final class StaleLogPositionException extends IOException {
+    public StaleLogPositionException() {
+      super("The log cursor has expired. Request the latest logs to continue.");
+    }
+  }
+
+  /**
+   * Read a window of complete lines without walking the earlier history. Offsets include the
+   * pending UTF-8 bytes exactly as they will be written by the next partial flush.
+   */
+  public LogWindow getLogWindow(
+      String pipelineFQN, UUID runId, WindowDirection direction, LogPosition position, int limit)
+      throws IOException {
+    if (limit <= 0 || (direction == WindowDirection.TAIL) != (position == null)) {
+      throw new IllegalArgumentException("An invalid log window was requested");
+    }
+    Timer.Sample sample = metrics == null ? null : metrics.startS3Operation();
+    try {
+      // A different server may replace partial.txt after HEAD. Retry against a fresh snapshot.
+      for (int attempt = 0; ; attempt++) {
+        try {
+          LogSnapshot snapshot = snapshotLogs(pipelineFQN, runId);
+          LogWindow window =
+              S3LogWindowReader.read(
+                  (start, end) -> readLogRange(snapshot, start, end),
+                  snapshot.size(),
+                  snapshot.reopened(),
+                  direction,
+                  position,
+                  limit);
+          if (metrics != null) {
+            metrics.recordS3Read();
+          }
+          return window;
+        } catch (S3Exception e) {
+          if (attempt > 0 || (e.statusCode() != 404 && e.statusCode() != 412)) {
+            throw e;
+          }
+        }
+      }
+    } catch (S3Exception e) {
+      if (metrics != null) {
+        metrics.recordS3Error();
+      }
+      throw new IOException("Failed to read the log window from S3", e);
+    } finally {
+      if (metrics != null) {
+        metrics.recordS3Operation(sample);
+      }
+    }
+  }
+
+  private LogSnapshot snapshotLogs(String pipelineFQN, UUID runId) {
+    String streamKey = pipelineFQN + "/" + runId;
+    String partialKey = buildPartialS3Key(pipelineFQN, runId);
+    String archiveKey = buildS3Key(pipelineFQN, runId);
+    Lock lock = acquireStreamLock(streamKey);
+    try {
+      HeadObjectResponse partial = headLogObject(partialKey);
+      HeadObjectResponse archive = headLogObject(archiveKey);
+      List<String> pending = pendingFlush.get(streamKey);
+      byte[] unflushed =
+          pending == null || pending.isEmpty()
+              ? new byte[0]
+              : (String.join("\n", pending) + "\n").getBytes(StandardCharsets.UTF_8);
+      // A partial created after finalization contains a different sequence of bytes. The two
+      // objects can also briefly coexist during normal finalization, when the archive is newer.
+      boolean reopened =
+          archive != null
+              && (partial == null
+                  ? unflushed.length > 0
+                  : partial.lastModified().isAfter(archive.lastModified()));
+      boolean usePartial = archive == null || reopened;
+      return new LogSnapshot(
+          usePartial ? partialKey : archiveKey,
+          usePartial ? partial : archive,
+          unflushed,
+          reopened);
+    } finally {
+      releaseStreamLock(streamKey, lock);
+    }
+  }
+
+  private HeadObjectResponse headLogObject(String key) {
+    try {
+      return s3Client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
+    } catch (S3Exception e) {
+      if (e.statusCode() == 404 || e instanceof NoSuchKeyException) {
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  private byte[] readLogRange(LogSnapshot snapshot, long start, long end) throws IOException {
+    long storedBytes = snapshot.storedBytes();
+    byte[] result = new byte[Math.toIntExact(end - start)];
+    int stored = (int) Math.max(0, Math.min(storedBytes, end) - start);
+    if (stored > 0) {
+      GetObjectRequest request =
+          GetObjectRequest.builder()
+              .bucket(bucketName)
+              .key(snapshot.key())
+              .ifMatch(snapshot.object().eTag())
+              .range("bytes=" + start + "-" + (start + stored - 1))
+              .build();
+      try (InputStream input = s3Client.getObject(request)) {
+        if (input.readNBytes(result, 0, stored) != stored) {
+          throw new IOException("Incomplete log range received from S3");
+        }
+      }
+    }
+    if (stored < result.length) {
+      int pendingStart = Math.toIntExact(Math.max(0, start - storedBytes));
+      System.arraycopy(snapshot.unflushed(), pendingStart, result, stored, result.length - stored);
+    }
+    return result;
+  }
+
+  private record LogSnapshot(
+      String key, HeadObjectResponse object, byte[] unflushed, boolean reopened) {
+    long storedBytes() {
+      return object == null ? 0 : object.contentLength();
+    }
+
+    long size() {
+      return storedBytes() + unflushed.length;
+    }
+  }
+
   @Override
   public UUID getLatestRunId(String pipelineFQN) throws IOException {
     List<UUID> runs = listRuns(pipelineFQN, 1);

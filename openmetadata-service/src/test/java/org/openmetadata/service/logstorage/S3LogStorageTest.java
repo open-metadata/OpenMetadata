@@ -39,6 +39,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Lock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,9 +57,12 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
 import org.openmetadata.schema.security.credentials.AWSCredentials;
+import org.openmetadata.service.logstorage.S3LogStorage.LogWindow;
+import org.openmetadata.service.logstorage.S3LogStorage.WindowDirection;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3AsyncClientBuilder;
@@ -467,6 +472,107 @@ public class S3LogStorageTest {
     assertEquals("Line 1\nLine 2", result.get("logs"));
     assertEquals("2", result.get("after"));
     assertEquals((long) logContent.length(), result.get("total"));
+  }
+
+  @Test
+  void pagesBackFromTheLatestS3LinesWithoutReadingTheOldPrefix() throws IOException {
+    String newest = "\n新しい行\r\nlast line without newline";
+    String previous = "older one\nolder two\n";
+    byte[] stored =
+        ("x".repeat(70_000) + "\n" + previous + newest).getBytes(StandardCharsets.UTF_8);
+    mockWindowObject("/logs.txt", new AtomicReference<>(stored));
+
+    LogWindow tail =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.TAIL, null, 3);
+
+    assertEquals(newest, tail.logs());
+    assertEquals(stored.length, tail.end().offset());
+    verify(mockS3Client)
+        .getObject(
+            argThat(
+                (GetObjectRequest req) ->
+                    ("bytes=" + (stored.length - 65536) + "-" + (stored.length - 1))
+                            .equals(req.range())
+                        && "snapshot".equals(req.ifMatch())));
+
+    LogWindow older =
+        s3LogStorage.getLogWindow(
+            testPipelineFQN, testRunId, WindowDirection.BEFORE, tail.start(), 2);
+
+    assertEquals(previous, older.logs());
+    assertEquals(tail.start(), older.end());
+    LogWindow first =
+        s3LogStorage.getLogWindow(
+            testPipelineFQN, testRunId, WindowDirection.BEFORE, older.start(), 2);
+    assertEquals("x".repeat(70_000) + "\n", first.logs());
+    assertEquals(0, first.start().offset());
+  }
+
+  @Test
+  void resumesFromTheSameByteCursorAfterPendingLogsFlushToS3() throws Exception {
+    AtomicReference<byte[]> stored =
+        new AtomicReference<>("flushed\n".getBytes(StandardCharsets.UTF_8));
+    mockWindowObject("/partial.txt", stored);
+    when(mockS3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+        .thenAnswer(
+            invocation -> {
+              RequestBody body = invocation.getArgument(1);
+              try (InputStream input = body.contentStreamProvider().newStream()) {
+                stored.set(input.readAllBytes());
+              }
+              return PutObjectResponse.builder().build();
+            });
+    mockAsyncPutObject();
+    s3LogStorage.appendLogs(testPipelineFQN, testRunId, "保留中\n");
+
+    LogWindow tail =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.TAIL, null, 2);
+    assertEquals("flushed\n保留中\n", tail.logs());
+
+    var flush = S3LogStorage.class.getDeclaredMethod("writePartialLogsForStream", String.class);
+    flush.setAccessible(true);
+    flush.invoke(s3LogStorage, testPipelineFQN + "/" + testRunId);
+    assertEquals(tail.logs(), new String(stored.get(), StandardCharsets.UTF_8));
+    s3LogStorage.appendLogs(testPipelineFQN, testRunId, "\nnew after the flush\n");
+
+    LogWindow next =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, tail.end(), 1);
+    assertEquals("\n", next.logs());
+    LogWindow last =
+        s3LogStorage.getLogWindow(testPipelineFQN, testRunId, WindowDirection.AFTER, next.end(), 5);
+    assertEquals("new after the flush\n", last.logs());
+    assertEquals(last.totalBytes(), last.end().offset());
+  }
+
+  private void mockWindowObject(String keySuffix, AtomicReference<byte[]> stored) {
+    when(mockS3Client.headObject(any(HeadObjectRequest.class)))
+        .thenAnswer(
+            invocation -> {
+              HeadObjectRequest req = invocation.getArgument(0);
+              if (!req.key().endsWith(keySuffix)) {
+                throw S3Exception.builder().statusCode(404).build();
+              }
+              return HeadObjectResponse.builder()
+                  .contentLength((long) stored.get().length)
+                  .eTag("snapshot")
+                  .build();
+            });
+    when(mockS3Client.getObject(any(GetObjectRequest.class)))
+        .thenAnswer(
+            invocation -> {
+              GetObjectRequest req = invocation.getArgument(0);
+              assertTrue(req.key().endsWith(keySuffix));
+              byte[] bytes = stored.get();
+              if (req.range() != null) {
+                String[] endpoints = req.range().substring("bytes=".length()).split("-");
+                bytes =
+                    Arrays.copyOfRange(
+                        bytes, Integer.parseInt(endpoints[0]), Integer.parseInt(endpoints[1]) + 1);
+              }
+              return new ResponseInputStream<>(
+                  GetObjectResponse.builder().contentLength((long) bytes.length).build(),
+                  new ByteArrayInputStream(bytes));
+            });
   }
 
   @Test
