@@ -17,7 +17,6 @@ import org.openmetadata.service.util.AwsCredentialsUtil;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.core.exception.SdkClientException;
-import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
@@ -203,12 +202,7 @@ public final class BedrockEmbeddingClient extends EmbeddingClient implements Aut
     this.family = familyFor(modelId);
     validateDimension(family, dimension);
 
-    this.bedrockClient =
-        BedrockRuntimeClient.builder()
-            .credentialsProvider(AwsCredentialsUtil.buildCredentialsProvider(awsConfig))
-            .region(Region.of(awsConfig.getRegion()))
-            .overrideConfiguration(AwsCredentialsUtil.throttleResilientOverrideConfiguration())
-            .build();
+    this.bedrockClient = AwsCredentialsUtil.buildBedrockRuntimeClient(awsConfig);
 
     LOG.info(
         "Initialized BedrockEmbeddingClient with model={}, family={}, dimension={}, region={}",

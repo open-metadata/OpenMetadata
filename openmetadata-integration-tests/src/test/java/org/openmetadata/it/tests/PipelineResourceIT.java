@@ -1883,6 +1883,58 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     return patchEntity(pipeline.getId().toString(), pipeline);
   }
 
+  /** A task status keeps a run with a task in that status and narrows its tasks to those. */
+  @Test
+  void list_pipelineStatuses_byTaskStatus_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_task_status_filter"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(List.of(new Task().withName("extract"), new Task().withName("load")));
+    String fqn = createEntity(request).getFullyQualifiedName();
+    long baseTime = System.currentTimeMillis() - 3600000;
+    client
+        .pipelines()
+        .addBulkPipelineStatus(
+            fqn,
+            List.of(
+                taskRun(baseTime, StatusType.Successful, StatusType.Failed),
+                taskRun(baseTime + 1000, StatusType.Successful, StatusType.Successful),
+                taskRun(baseTime + 2000, StatusType.Skipped, StatusType.Successful)));
+    long startTs = baseTime - 1;
+    long endTs = baseTime + 3000;
+
+    ResultList<PipelineStatus> failed =
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed");
+    assertEquals(1, failed.getPaging().getTotal());
+    assertEquals(baseTime, failed.getData().getFirst().getTimestamp());
+    assertEquals(
+        List.of("load"),
+        failed.getData().getFirst().getTaskStatus().stream().map(Status::getName).toList());
+    assertEquals(
+        List.of(baseTime + 2000, baseTime),
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed,Skipped")
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList());
+    assertEquals(
+        0,
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed&search=extract")
+            .getPaging()
+            .getTotal());
+  }
+
+  private static PipelineStatus taskRun(
+      long timestamp, StatusType extractStatus, StatusType loadStatus) {
+    return successfulStatus(timestamp)
+        .withTaskStatus(
+            List.of(
+                new Status().withName("extract").withExecutionStatus(extractStatus),
+                new Status().withName("load").withExecutionStatus(loadStatus)));
+  }
+
   private static PipelineStatus successfulStatus(long timestamp) {
     return new PipelineStatus().withExecutionStatus(StatusType.Successful).withTimestamp(timestamp);
   }
