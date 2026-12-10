@@ -108,6 +108,7 @@ import org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth
 import org.openmetadata.schema.services.connections.metadata.AlationConnection;
 import org.openmetadata.schema.services.connections.metadata.AlationSinkConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.services.connections.mlmodel.VertexAIConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirbyteConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -115,6 +116,7 @@ import org.openmetadata.schema.services.connections.pipeline.AirflowRestApiConne
 import org.openmetadata.schema.services.connections.pipeline.DatabricksPipelineConnection;
 import org.openmetadata.schema.services.connections.pipeline.FivetranConnection;
 import org.openmetadata.schema.services.connections.pipeline.FlinkConnection;
+import org.openmetadata.schema.services.connections.pipeline.LobsterConnection;
 import org.openmetadata.schema.services.connections.pipeline.MatillionConnection;
 import org.openmetadata.schema.services.connections.pipeline.MulesoftConnection;
 import org.openmetadata.schema.services.connections.pipeline.NifiConnection;
@@ -129,6 +131,7 @@ import org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBro
 import org.openmetadata.schema.services.connections.search.ElasticSearchConnection;
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
+import org.openmetadata.schema.services.connections.storage.ADLSConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
 import org.openmetadata.schema.services.connections.storage.S3Connection;
 
@@ -235,6 +238,13 @@ public final class ClassConverterFactory {
                   Map.of(
                       "consumerConfigSSL", List.of(ValidateSSLClientConfig.class),
                       "schemaRegistrySSL", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              LobsterConnection.class,
+              new NestedConfigClassConverter(
+                  LobsterConnection.class,
+                  Map.of(
+                      "exportConnection",
+                      List.of(S3Connection.class, ADLSConnection.class, String.class)))),
           Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(
@@ -417,6 +427,7 @@ public final class ClassConverterFactory {
                     new TestSparkEngineConnectionRequestClassConverter()),
                 Map.entry(TrinoConnection.class, new TrinoConnectionClassConverter()),
                 Map.entry(Workflow.class, new WorkflowClassConverter()),
+                Map.entry(PurviewConnection.class, new PurviewConnectionClassConverter()),
                 Map.entry(CockroachConnection.class, new CockroachConnectionClassConverter()),
                 Map.entry(ClickzettaConnection.class, new ClickzettaConnectionClassConverter()),
                 Map.entry(NifiConnection.class, new NifiConnectionClassConverter()),

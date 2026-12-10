@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Run against a Cloudberry instance initialized with cloudberry_catalog.sql."""
 
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock
@@ -31,6 +32,8 @@ from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 from metadata.generated.schema.entity.services.serviceType import ServiceType
+from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.connections import create_connection
 from metadata.ingestion.source.database.cloudberry.lineage import CloudberryLineageSource
@@ -38,9 +41,12 @@ from metadata.ingestion.source.database.cloudberry.metadata import (
     GET_COMPRESSION,
     GET_DISTRIBUTION_KEYS,
     GET_PARTITION_KEYS,
+    GET_TABLES,
     CloudberrySource,
 )
 from metadata.ingestion.source.models import TableView
+from metadata.utils import fqn
+from metadata.utils.filters import InvalidPatternException
 from metadata.utils.service_spec.service_spec import import_source_class
 from metadata.workflow.metadata import MetadataWorkflow
 
@@ -96,6 +102,124 @@ def test_catalog_failure_preserves_discovered_table(cloudberry_source, monkeypat
     [result] = list(source.yield_table(("base", TableType.Regular)))
     assert result.left is not None
     assert "cloudberry_test.om_cloudberry.warehouse.base" in source.database_source_state
+    source.schema_entity_source_state.add("cloudberry_test.om_cloudberry.warehouse")
+    assert not [result.left for result in source.yield_table_compression() if result.left]
+
+
+@pytest.mark.parametrize(
+    ("failure", "protected_name"), [("tables", "base"), ("views", "plain_view"), ("matviews", "mat_view")]
+)
+@pytest.mark.parametrize("schemas", [("physical.metadata", "warehouse"), ("warehouse", "physical.metadata")])
+def test_incomplete_schema_inventory_does_not_delete_live_tables(
+    cloudberry_source, metadata_client, monkeypatch, failure, protected_name, schemas
+):
+    source = cloudberry_source
+    source.source_config.markDeletedTables = True
+    failed_schema = "cloudberry_test.om_cloudberry.warehouse"
+    healthy_schema = 'cloudberry_test.om_cloudberry."physical.metadata"'
+    protected = Table(
+        id=uuid4(), name=protected_name, fullyQualifiedName=f"{failed_schema}.{protected_name}", columns=[]
+    )
+    stale = Table(id=uuid4(), name="removed", fullyQualifiedName=f"{healthy_schema}.removed", columns=[])
+    metadata_client.delete_stale_entities.return_value = None
+    metadata_client.list_all_entities.side_effect = lambda *, entity, params: {
+        failed_schema: [protected],
+        healthy_schema: [stale],
+    }.get(params["databaseSchema"], [])
+
+    def fail_tables(connection, cursor, statement, parameters, context, executemany):
+        if (
+            context.compiled is not None
+            and context.compiled.statement is GET_TABLES
+            and context.compiled_parameters[0]["schema"] == "warehouse"
+        ):
+            return "SELECT 1 / 0", ()
+        return statement, parameters
+
+    if failure != "tables":
+        method = "get_view_names" if failure == "views" else "get_materialized_view_names"
+        original = getattr(source.inspector, method)
+
+        def fail_views(schema):
+            if schema == "warehouse":
+                raise SQLAlchemyError("view catalog unavailable")
+            return original(schema)
+
+        monkeypatch.setattr(source.inspector, method, fail_views)
+
+    if failure == "tables":
+        event.listen(source.engine, "before_cursor_execute", fail_tables, retval=True)
+    try:
+        for schema in schemas:
+            source.context.get().upsert("database_schema", schema)
+            with suppress(SQLAlchemyError):
+                for name, _ in source.get_tables_name_and_type():
+                    source.database_source_state.add(
+                        fqn.build(
+                            source.metadata,
+                            entity_type=Table,
+                            service_name="cloudberry_test",
+                            database_name="om_cloudberry",
+                            schema_name=schema,
+                            table_name=name,
+                            skip_es_search=True,
+                        )
+                    )
+        results = list(source.mark_tables_as_deleted())
+    finally:
+        if failure == "tables":
+            event.remove(source.engine, "before_cursor_execute", fail_tables)
+    assert not [result.left for result in results if result.left]
+    assert [result.right.entity for result in results if isinstance(result.right, DeleteEntity)] == [stale]
+
+
+@pytest.mark.parametrize(("include_tables", "include_views"), [(True, False), (False, True), (False, False)])
+def test_partial_table_type_inventory_does_not_delete_other_types(
+    cloudberry_source, metadata_client, include_tables, include_views
+):
+    source = cloudberry_source
+    source.source_config.markDeletedTables = True
+    source.source_config.includeTables = include_tables
+    source.source_config.includeViews = include_views
+    source.database_source_state.add("cloudberry_test.om_cloudberry.other_schema.seen")
+    metadata_client.delete_stale_entities.return_value = None
+    metadata_client.list_all_entities.return_value = [
+        Table(
+            id=uuid4(),
+            name="unlisted",
+            fullyQualifiedName="cloudberry_test.om_cloudberry.warehouse.unlisted",
+            columns=[],
+        )
+    ]
+    list(source.get_tables_name_and_type())
+    assert list(source.mark_tables_as_deleted()) == []
+
+
+def test_table_cleanup_ignores_inventory_from_another_database(cloudberry_source, metadata_client):
+    source = cloudberry_source
+    source.source_config.markDeletedTables = True
+    list(source.get_tables_name_and_type())
+    source.context.get().upsert("database", "om_cloudberry_second")
+    source.database_source_state.add("cloudberry_test.om_cloudberry_second.data_quality.checks")
+    metadata_client.delete_stale_entities.return_value = None
+    metadata_client.list_all_entities.return_value = [
+        Table(id=uuid4(), name="base", fullyQualifiedName="cloudberry_test.om_cloudberry.warehouse.base", columns=[])
+    ]
+    assert list(source.mark_tables_as_deleted()) == []
+
+
+def test_invalid_table_filter_does_not_authorize_cleanup(cloudberry_source, metadata_client):
+    source = cloudberry_source
+    source.source_config.markDeletedTables = True
+    source.source_config.tableFilterPattern = FilterPattern(includes=["["])
+    source.database_source_state.add("cloudberry_test.om_cloudberry.other_schema.seen")
+    metadata_client.delete_stale_entities.return_value = None
+    metadata_client.list_all_entities.return_value = [
+        Table(id=uuid4(), name="base", fullyQualifiedName="cloudberry_test.om_cloudberry.warehouse.base", columns=[])
+    ]
+    with pytest.raises(InvalidPatternException):
+        list(source.get_tables_name_and_type())
+    assert list(source.mark_tables_as_deleted()) == []
 
 
 def test_catalog_includes_database_without_connect_permission(cloudberry_source):

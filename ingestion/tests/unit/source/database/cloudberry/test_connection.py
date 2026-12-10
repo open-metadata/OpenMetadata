@@ -10,7 +10,9 @@
 #  limitations under the License.
 """Tests for Cloudberry connection discovery."""
 
+import tempfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import psycopg2
 import pytest
@@ -20,6 +22,7 @@ from metadata.generated.schema.entity.services.connections.database.cloudberryCo
 )
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.ingestion.source.connections import create_connection
+from metadata.ingestion.source.database.cloudberry.metadata import CloudberrySource
 from metadata.utils.filters import filter_by_schema
 from metadata.utils.ssl_manager import check_ssl_and_init, get_ssl_connection
 
@@ -80,6 +83,44 @@ def test_verify_full_without_ca_prevents_connection(cloudberry_config):
     config = CloudberryConnection.model_validate({**cloudberry_config.model_dump(), "sslMode": "verify-full"})
     with pytest.raises(ValueError, match="CA certificate is required"):
         get_ssl_connection(config)
+
+
+@pytest.mark.parametrize("mode", ["verify-ca", "verify-full"])
+@pytest.mark.parametrize("entrypoint", ["connection", "ssl_manager", "metadata"])
+def test_rejected_tls_creates_no_files(cloudberry_config, monkeypatch, tmp_path, mode, entrypoint):
+    config = CloudberryConnection.model_validate(
+        {
+            **cloudberry_config.model_dump(),
+            "sslMode": mode,
+            "sslConfig": {"sslCertificate": "certificate", "sslKey": "key"},
+        }
+    )
+    created = []
+    mkstemp = tempfile.mkstemp
+
+    def record_temp_file(*args, **kwargs):
+        result = mkstemp(*args, **{**kwargs, "dir": tmp_path})
+        created.append(result[1])
+        return result
+
+    monkeypatch.setattr(tempfile, "mkstemp", record_temp_file)
+    with pytest.raises(ValueError, match="CA certificate is required"):
+        if entrypoint == "connection":
+            get_ssl_connection(config)
+        elif entrypoint == "ssl_manager":
+            check_ssl_and_init(config)
+        else:
+            CloudberrySource.create(
+                {
+                    "type": "cloudberry",
+                    "serviceName": "test",
+                    "serviceConnection": {"config": config.model_dump()},
+                    "sourceConfig": {"config": {"type": "DatabaseMetadata"}},
+                },
+                Mock(),
+            )
+    assert list(tmp_path.iterdir()) == []
+    assert created == []
 
 
 @pytest.mark.parametrize("mode", [None, "disable"])

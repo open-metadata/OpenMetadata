@@ -15,6 +15,7 @@ import { Box, Tabs } from '@openmetadata/ui-core-components';
 import { Code01, Suggestions } from '@openmetadata/ui-core-components/icons';
 import { Key, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
 import {
   ServiceAgentSubTabs,
   ServiceCategory,
@@ -57,6 +58,7 @@ const ServiceAgentsTab = ({
     agentCounts,
     autoPilotAction,
     collateAgentPagingInfo,
+    ingestionPagingInfo,
     collateAgentsList,
     ingestionPipelines,
     isCollateAgentLoading,
@@ -65,6 +67,7 @@ const ServiceAgentsTab = ({
     metadataAgents,
     refreshAgentsList,
   } = agentsState;
+  const { handlePageChange: handleIngestionPageChange } = ingestionPagingInfo;
 
   const [AiAgentsWidget] = extensionRegistry
     .getContributions<AiAgentsWidgetContribution>(
@@ -92,6 +95,16 @@ const ServiceAgentsTab = ({
           : ServiceAgentSubTabs.METADATA
       ),
     [refreshAgentsList, isAiSubTabSelected]
+  );
+
+  // Both lists' pagers read the page from the same URL parameter, so a sub-tab switch starts the
+  // other list on its first page instead of the one the Metadata pager was left on.
+  const handleSubTabChange = useCallback(
+    (key: Key) => {
+      setSubTab(key as ServiceAgentSubTabs);
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
+    },
+    [handleIngestionPageChange]
   );
 
   const renderRunAction: RenderRunAction | undefined = runActions.length
@@ -133,7 +146,7 @@ const ServiceAgentsTab = ({
         )}
       />
       <Box data-testid="connection-agents-tab" direction="col" gap={4}>
-        {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
+        {/* `agents` is the service's whole list, read across every page, plus stream-discovered agents.
             Held back until that list is real — its counts read as "0 agents" otherwise. */}
         {!isIngestionPipelineFirstLoad && (
           <DeploymentSummaryCard
@@ -147,9 +160,7 @@ const ServiceAgentsTab = ({
             className="tw:w-full"
             data-testid="agents-sub-tabs-switch"
             selectedKey={subTab}
-            onSelectionChange={(key: Key) =>
-              setSubTab(key as ServiceAgentSubTabs)
-            }>
+            onSelectionChange={handleSubTabChange}>
             <Tabs.List type="underline">{subTabItems}</Tabs.List>
           </Tabs>
         )}
@@ -181,6 +192,7 @@ const ServiceAgentsTab = ({
             ingestionPipelineList={ingestionPipelines}
             isLoading={isIngestionPipelineFirstLoad}
             isRefreshing={isIngestionPipelineLoading}
+            pagingInfo={ingestionPagingInfo}
             renderRunAction={renderRunAction}
             serviceCategory={serviceCategory}
             serviceDetails={serviceDetails}

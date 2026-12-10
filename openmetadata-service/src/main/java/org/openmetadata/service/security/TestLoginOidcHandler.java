@@ -61,8 +61,6 @@ import org.pac4j.oidc.credentials.OidcCredentials;
  */
 @Slf4j
 public final class TestLoginOidcHandler {
-  private static final String PROMPT_NONE = "none";
-
   /** Where to send the admin, and what the callback must verify when they come back. */
   public record Authorization(String authorizationUrl, TestLoginHandshake.Oidc handshake) {}
 
@@ -307,15 +305,14 @@ public final class TestLoginOidcHandler {
   }
 
   /**
-   * A test popup is a fresh, interactive sign-in, so prompt=none could only come back as
-   * login_required — the same reasoning the live handler applies to the MCP flow. Every other
-   * prompt value is deliberate admin policy and is kept. Both values are read as the live login
-   * reads them, so a max_age=0 the live login ignores does not force a fresh login here either.
+   * Both values are read exactly as the live login reads them, so a test passes or fails on what
+   * users will actually send: the prompt=none and max_age=0 the live login ignores are ignored here
+   * too, and every other value is deliberate admin policy and is kept.
    */
   private static void addInteractivePromptAndMaxAge(
       OidcClientConfig candidate, Map<String, String> params) {
     String prompt = AuthenticationCodeFlowHandler.normalizePrompt(candidate.getPrompt());
-    if (prompt != null && !PROMPT_NONE.equalsIgnoreCase(prompt)) {
+    if (prompt != null) {
       params.put(OidcConfiguration.PROMPT, prompt);
     }
     String maxAge = AuthenticationCodeFlowHandler.normalizeMaxAge(candidate.getMaxAge());

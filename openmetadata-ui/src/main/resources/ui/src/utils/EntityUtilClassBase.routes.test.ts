@@ -78,3 +78,14 @@ describe('EntityUtilClassBase data contract routes', () => {
     ).toBe('/dataContract/svc.db.schema.dataContract_Schema%20Contract');
   });
 });
+
+describe('EntityUtilClassBase Context Center file routes', () => {
+  it('links to the documents list when only a file FQN is available', () => {
+    expect(
+      new EntityUtilClassBase().getEntityLink(
+        EntityType.CONTEXT_FILE,
+        'guide.pdf'
+      )
+    ).toBe('/context-center/documents');
+  });
+});

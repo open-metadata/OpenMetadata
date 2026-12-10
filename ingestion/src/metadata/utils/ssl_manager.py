@@ -537,7 +537,6 @@ def _(connection, *args, **kwargs):
 @check_ssl_and_init.register(PostgresConnection)
 @check_ssl_and_init.register(RedshiftConnection)
 @check_ssl_and_init.register(GreenplumConnection)
-@check_ssl_and_init.register(CloudberryConnection)
 def _(connection):
     connection = cast(
         PostgresConnection | RedshiftConnection | GreenplumConnection | CloudberryConnection,  # noqa: TC006
@@ -554,6 +553,14 @@ def _(connection):
             key=ssl.root.sslKey if ssl else None,
         )
     return None
+
+
+@check_ssl_and_init.register(CloudberryConnection)
+def _(connection):
+    from metadata.ingestion.source.database.cloudberry.connection import validate_ssl_config
+
+    validate_ssl_config(connection)
+    return check_ssl_and_init.dispatch(PostgresConnection)(connection)
 
 
 @check_ssl_and_init.register(CassandraConnection)

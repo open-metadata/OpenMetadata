@@ -12,7 +12,7 @@
 """Metadata ingestion for Apache Cloudberry."""
 
 import traceback
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from typing import Any
 
 from sqlalchemy import text
@@ -20,6 +20,7 @@ from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
+from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.table import (
     Column,
     CompressionStrategy,
@@ -37,9 +38,12 @@ from metadata.generated.schema.entity.services.connections.database.cloudberryCo
 )
 from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
 from metadata.generated.schema.metadataIngestion.workflow import Source as WorkflowSource
+from metadata.ingestion.api.delete import delete_entity_from_source
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.api.topology_runner import PerSourceState
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.cloudberry.connection import SYSTEM_SCHEMAS
 from metadata.ingestion.source.database.common_db_source import (
@@ -49,10 +53,10 @@ from metadata.ingestion.source.database.common_db_source import (
 from metadata.ingestion.source.database.common_pg_mappings import (
     INTERVAL_TYPE_MAP,
     RELKIND_MAP,
-    PgMatviewMixin,
 )
 from metadata.ingestion.source.database.database_service import DatabaseServiceTopology
 from metadata.utils import fqn
+from metadata.utils.filters import validate_regex
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -133,9 +137,11 @@ CLOUDBERRY_TOPOLOGY.databaseSchema.post_process = [
 ]
 
 
-class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
+class CloudberrySource(CommonDbSourceService):
     service_connection: CloudberryConnection
     topology = CLOUDBERRY_TOPOLOGY
+    _complete_table_schemas = PerSourceState(set)
+    _failed_table_extractions = PerSourceState(set)
 
     @classmethod
     def create(cls, config_dict: dict[str, Any], metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -180,6 +186,48 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         for name, kind, external in self.connection.execute(GET_TABLES, {"schema": schema_name}):
             yield TableNameAndType(name=name, type_=TableType.External if external else RELKIND_MAP[kind])
 
+    def query_view_names_and_types(self, schema_name: str) -> Iterable[TableNameAndType]:
+        # Propagate listing failures so a partial view inventory cannot authorize cleanup.
+        yield from super().query_view_names_and_types(schema_name)
+        for name in self.inspector.get_materialized_view_names(schema_name) or []:
+            yield TableNameAndType(name=name, type_=TableType.MaterializedView)
+
+    def get_tables_name_and_type(self) -> Iterable[tuple[str, TableType]]:
+        context = vars(self.context.get())
+        schema_fqn = fqn.build(
+            self.metadata,
+            entity_type=DatabaseSchema,
+            service_name=context["database_service"],
+            database_name=context["database"],
+            schema_name=context["database_schema"],
+            skip_es_search=True,
+        )
+        self._complete_table_schemas.discard(schema_fqn)
+        table_filter = self.source_config.tableFilterPattern
+        if table_filter:
+            validate_regex(table_filter.includes)
+            validate_regex(table_filter.excludes)
+        yield from super().get_tables_name_and_type() or []
+        # Tables and views share the deletion scope, so both inventories must be complete.
+        if self.source_config.includeTables and self.source_config.includeViews:
+            self._complete_table_schemas.add(schema_fqn)
+
+    def mark_tables_as_deleted(self) -> Generator[Either[DeleteEntity], None, None]:
+        context = vars(self.context.get())
+        if not context.get("database"):
+            raise ValueError("No Database found in the context. We cannot run the table deletion.")
+        if self.source_config.markDeletedTables:
+            for schema_fqn in self._complete_table_schemas:
+                service, database, _ = map(fqn.unquote_name, fqn.split(schema_fqn))
+                if (service, database) == (context["database_service"], context["database"]):
+                    yield from delete_entity_from_source(
+                        metadata=self.metadata,
+                        entity_type=Table,
+                        entity_source_state=self.database_source_state,
+                        recursive=True,
+                        params={"databaseSchema": schema_fqn},
+                    )
+
     def yield_table(self, table_name_and_type: tuple[str, TableType]) -> Iterable[Either[CreateTableRequest]]:
         table_name, _ = table_name_and_type
         context = vars(self.context.get())
@@ -194,7 +242,11 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         )
         # A failed physical-metadata lookup does not mean the discovered table was dropped.
         self.database_source_state.add(table_fqn)
-        yield from super().yield_table(table_name_and_type)
+        self._failed_table_extractions.add(table_fqn)
+        for result in super().yield_table(table_name_and_type):
+            if result.right is not None:
+                self._failed_table_extractions.discard(table_fqn)
+            yield result
 
     def update_table_constraints(
         self,
@@ -269,6 +321,8 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
     def _patch_table_compression(self, table_fqn: str, codec: str | None, level: int | None) -> None:
         table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
         if table is None:
+            if table_fqn in self._failed_table_extractions:
+                return
             raise ValueError(f"Cloudberry table {table_fqn} was not persisted before compression metadata")
         updated = table.model_copy(deep=True)
         updated.compressionEnabled = bool(codec and codec != "none")

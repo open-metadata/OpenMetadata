@@ -1,7 +1,7 @@
 # Cloudberry has a distinct database service type and catalog adapter
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-07 (catalog existence, database selection, and TLS failures); v3 2026-12-08 (compression read isolation)
+- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-07 (catalog existence, database selection, and TLS failures); v3 2026-12-08 (compression read isolation); v4 2026-12-10 (schema inventory completeness and TLS prevalidation)
 - **Deciders:** gpby
 - **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, `test_profiler.py`, and `test_data_quality.py` in the same integration directory; cross-language registration is guarded by reviewer
 - **Related:** [#38743](https://github.com/open-metadata/OpenMetadata/issues/38743), [PR #38744](https://github.com/open-metadata/OpenMetadata/pull/38744)
@@ -89,3 +89,19 @@ and release the connection before making OpenMetadata HTTP requests. Closing the
 rolls back a failed catalog query, so the next schema can still be read when the connection
 uses a transaction rather than the default `AUTOCOMMIT`. The catalog integration test induces
 a real SQL error and checks continuation under both `AUTOCOMMIT` and `READ COMMITTED`.
+
+## Amendment v4 — schema inventory completeness and TLS prevalidation
+
+Only schemas whose table, view, and materialized-view listings all completed in this run may
+participate in stale-table cleanup. Track completion per source instance and schema FQN so
+inventory from another schema or database cannot authorize deletion after a listing failure.
+Because all these relation types share the `Table` deletion scope, disabling `includeTables`
+or `includeViews` also disables stale-table cleanup. Propagate materialized-view listing errors
+rather than treating a failed listing as empty.
+
+If extraction emitted no table request, a missing table during compression is already explained
+by the extraction failure. Preserve the missing-table diagnostic when a request was emitted.
+
+Validate the requested Cloudberry SSL mode and required CA before materializing any certificate
+or key. Perform this check in the Cloudberry SSL dispatch path, which is also used directly by
+metadata-source initialization, before the connection owner is constructed.

@@ -21,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Alert,
-  Database01,
+  Database,
   ShieldTick,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
@@ -83,7 +83,7 @@ const TestCaseCell = ({ incident }: { incident: TestCaseResolutionStatus }) => {
           : fqn}
       </Link>
       <Box align="center" className="tw:text-tertiary" gap={1}>
-        <Database01 className="tw:shrink-0 tw:text-fg-quaternary" size={12} />
+        <Database className="tw:shrink-0 tw:text-fg-quaternary" size={12} />
         <Typography as="span" data-testid="incident-table" size="text-xs">
           {getPartialNameFromTableFQN(fqn, [FqnPart.Table])}
         </Typography>

@@ -33,6 +33,18 @@ from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 SYSTEM_SCHEMAS = PostgresChecks.SYSTEM_SCHEMAS | {"gp_toolkit", "pg_aoseg", "pg_bitmapindex"}
 
 
+def validate_ssl_config(connection: CloudberryConnectionConfig) -> None:
+    ssl = connection.sslConfig
+    if (
+        ssl
+        and any((ssl.root.caCertificate, ssl.root.sslCertificate, ssl.root.sslKey))
+        and connection.sslMode in (None, SslMode.disable)
+    ):
+        raise ValueError("Cloudberry sslConfig requires an enabled sslMode")
+    if connection.sslMode in (SslMode.verify_ca, SslMode.verify_full) and not (ssl and ssl.root.caCertificate):
+        raise ValueError("CA certificate is required for SSL mode verify-ca or verify-full")
+
+
 class CloudberryChecks(PostgresChecks):
     SYSTEM_SCHEMAS = SYSTEM_SCHEMAS
 
@@ -40,13 +52,6 @@ class CloudberryChecks(PostgresChecks):
 class CloudberryConnection(BaseConnection[CloudberryConnectionConfig, Engine]):
     def _get_client(self) -> Engine:
         connection = self.service_connection.model_copy(deep=True)
-        ssl = connection.sslConfig
-        if (
-            ssl
-            and any((ssl.root.caCertificate, ssl.root.sslCertificate, ssl.root.sslKey))
-            and connection.sslMode in (None, SslMode.disable)
-        ):
-            raise ValueError("Cloudberry sslConfig requires an enabled sslMode")
         ssl_manager = cast("SSLManager | None", check_ssl_and_init(connection))
         if ssl_manager:
             self._on_close(ssl_manager.cleanup_temp_files)
