@@ -2585,7 +2585,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     // if we end up here it means we are importing test cases from the obs page
-    return new TestCaseCsv(user, null).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, null).importTestCases(csv, dryRun);
   }
 
   @Override
@@ -2598,7 +2598,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       String targetEntityType)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importTestCases(csv, dryRun);
   }
 
   @Override
@@ -2612,7 +2612,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importTestCases(csv, dryRun);
   }
 
   /**
@@ -2680,6 +2680,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     public static final CsvDocumentation DOCUMENTATION = getCsvDocumentation(TEST_CASE, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
     private final TestSuite targetBundleSuite;
+    private boolean hasBatchedIndexUpdates;
     private final List<UUID> importedTestCaseIds = new ArrayList<>();
     private final Map<String, UUID> importedTestSuiteIds = new HashMap<>();
     private final EntityRepository<EntityInterface<?>> versioningRepo =
@@ -2690,6 +2691,29 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       super(TEST_CASE, HEADERS, user);
       this.targetBundleSuite = targetBundleSuite;
       this.subjectContext = SubjectContext.getSubjectContext(user);
+    }
+
+    private CsvImportResult importTestCases(final String csv, final boolean dryRun)
+        throws IOException {
+      final CsvImportResult result = importCsv(csv, dryRun);
+      if (hasBatchedIndexUpdates) {
+        // The Data Quality tab reads search once as soon as the import finishes.
+        final SearchRepository search = Entity.getSearchRepository();
+        try {
+          search.getSearchClient().refreshIndex(search.getIndexOrAliasName(TEST_CASE));
+        } catch (IOException | RuntimeException e) {
+          LOG.warn(
+              "Test case edits were written but may not be visible until the next search refresh",
+              e);
+        }
+      }
+      return result;
+    }
+
+    private void collectSearchUpdates(final CsvSearchBatch batch) {
+      if (pendingSearchIndexUpdates.addAll(batch.close())) {
+        hasBatchedIndexUpdates = true;
+      }
     }
 
     @Override
@@ -2829,7 +2853,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               }
               writesInBatch++;
               if (writesInBatch >= DEFAULT_BATCH_SIZE) {
-                pendingSearchIndexUpdates.addAll(searchBatch.close());
+                collectSearchUpdates(searchBatch);
                 flushPendingSearchIndexUpdates();
                 searchBatch = CsvSearchBatch.open(TEST_CASE);
                 writesInBatch = 0;
@@ -2843,7 +2867,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         }
       } finally {
         if (searchBatch != null) {
-          pendingSearchIndexUpdates.addAll(searchBatch.close());
+          collectSearchUpdates(searchBatch);
         }
       }
 
