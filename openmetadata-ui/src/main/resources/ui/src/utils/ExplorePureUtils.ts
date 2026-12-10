@@ -96,6 +96,19 @@ export const getParseValueFromLocation = (
   return result;
 };
 
+/** The values a `must` clause can offer the chips: its `should` options, or itself when it is a plain `term`. */
+const getChipCandidates = (
+  clause: QueryFieldInterface
+): QueryFieldInterface[] => {
+  if (clause.bool?.should) {
+    return castArray(
+      clause.bool.should as QueryFieldInterface | QueryFieldInterface[]
+    );
+  }
+
+  return clause.term ? [clause] : [];
+};
+
 export const getSelectedValuesFromQuickFilter = (
   dropdownItems: SearchDropdownOption[],
   queryFilter?: QueryFilterInterface
@@ -106,10 +119,7 @@ export const getSelectedValuesFromQuickFilter = (
 
   const mustFilters: Array<QueryFieldInterface> = (
     get(queryFilter, 'query.bool.must', []) as QueryFieldInterface[]
-  ).flatMap(
-    (item: QueryFieldInterface) =>
-      (item.bool?.should || []) as QueryFieldInterface[]
-  );
+  ).flatMap(getChipCandidates);
   const combinedData: Record<string, SearchDropdownOption[]> = {};
 
   dropdownItems.forEach((item) => {
@@ -581,26 +591,18 @@ export const getQuickFilterMust = (
 /**
  * The part of a quickFilter that no filter chip represents. Links into Explore
  * send clauses the chips cannot show (a `must_not`, a nested owner query, a
- * plain `term`); rebuilding the filter from the chips alone dropped them. A
- * `must` clause belongs to the chips once it yields a chip value — the parse
- * `getSelectedValuesFromQuickFilter` runs — so a removed chip cannot come back
- * from a kept clause.
+ * plain `term` on a field with no dropdown); rebuilding the filter from the
+ * chips alone dropped them. A `must` clause belongs to the chips once it yields
+ * a chip value — the parse `getSelectedValuesFromQuickFilter` runs, which also
+ * reads a plain `term` on a dropdown field, as the curated-assets link sends —
+ * so a removed chip cannot come back from a kept clause.
  */
 export const getNonChipQuickFilter = (
   dropdownItems: SearchDropdownOption[],
   quickFilter?: QueryFilterInterface
 ): QueryFilterInterface | undefined => {
   const nonChipMust = getQueryFilterMust(quickFilter).filter((clause) =>
-    isEmpty(
-      getParseValueFromLocation(
-        castArray(
-          (clause.bool?.should ?? []) as
-            | QueryFieldInterface
-            | QueryFieldInterface[]
-        ),
-        dropdownItems
-      )
-    )
+    isEmpty(getParseValueFromLocation(getChipCandidates(clause), dropdownItems))
   );
   const otherBool = omit(quickFilter?.query?.bool, 'must');
   const bool = isEmpty(nonChipMust)

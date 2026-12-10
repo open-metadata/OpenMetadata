@@ -15,6 +15,7 @@ import {
   SearchHitCounts,
 } from '../components/Explore/ExplorePage.interface';
 import { ExploreTreeNode } from '../components/Explore/ExploreTree/ExploreTree.interface';
+import { DATA_ASSET_DROPDOWN_ITEMS } from '../constants/AdvancedSearch.constants';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
@@ -22,6 +23,7 @@ import {
   QueryFieldInterface,
   TabsInfoData,
 } from '../pages/ExplorePage/ExplorePage.interface';
+import { buildCuratedQueryFilter, DEFAULT_CURATED_RULE } from './curatedRule';
 import {
   buildQuickFilterWithChips,
   buildTreeCountQueryFilter,
@@ -35,6 +37,7 @@ import {
   getExploreResetFiltersSearchParams,
   getNonChipQuickFilter,
   getQuickFilterMust,
+  getSelectedValuesFromQuickFilter,
   hasServiceDrillDownFilter,
   isEntityTypeBucketSelected,
   isSelectionWithinBrowsePath,
@@ -190,6 +193,38 @@ describe('getNonChipQuickFilter', () => {
         query: { bool: { must: [noTierClause, partlyChipClause] } },
       })
     ).toBeUndefined();
+  });
+
+  it('reads a plain term on a dropdown field as a chip, as the curated-assets link sends it', () => {
+    const curatedFilter = buildCuratedQueryFilter(DEFAULT_CURATED_RULE);
+
+    expect(
+      getSelectedValuesFromQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, curatedFilter)
+    ).toEqual(
+      expect.objectContaining({
+        'label.tier': [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+        'label.certification': [
+          { key: 'Certification.Gold', label: 'Certification.Gold' },
+        ],
+      })
+    );
+    expect(
+      getNonChipQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, curatedFilter)
+    ).toBeUndefined();
+  });
+
+  it('keeps a plain term on a field with no dropdown', () => {
+    const notDeleted: QueryFieldInterface = { term: { deleted: false } };
+
+    expect(
+      getNonChipQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, {
+        query: {
+          bool: {
+            must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }, notDeleted],
+          },
+        },
+      })
+    ).toEqual({ query: { bool: { must: [notDeleted] } } });
   });
 });
 

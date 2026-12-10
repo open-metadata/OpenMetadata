@@ -764,6 +764,30 @@ describe('ExploreV1', () => {
       });
     });
 
+    it('shows a plain term on a dropdown field as a chip the user can remove', () => {
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{
+            query: {
+              bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+            },
+          }}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      expect(
+        screen.queryByTestId('query-chip-non-chip-filter')
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('remove-chip-tier.tagFQN-Tier.Tier1'));
+
+      expect(onChangeAdvancedSearchQuickFilters).toHaveBeenCalledWith(
+        undefined
+      );
+    });
+
     it('keeps them when a tree selection replaces the chips', () => {
       render(
         <ExploreV1
