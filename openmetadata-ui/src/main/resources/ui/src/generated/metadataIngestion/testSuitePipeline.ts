@@ -2423,12 +2423,13 @@ export interface AirflowConnectionObject {
      */
     identityLimit?: number;
     /**
-     * Migrate Purview custom attributes as custom properties on existing assets.
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
      */
     includeCustomProperties?: boolean;
     /**
-     * Migrate Purview descriptions onto existing assets, columns, glossary terms, domains and
-     * data products.
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
      */
     includeDescriptions?: boolean;
     /**
