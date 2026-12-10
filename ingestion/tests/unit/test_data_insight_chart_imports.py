@@ -74,3 +74,4 @@ def test_module_imports_cold(entry_point):
             delattr(parent, leaf)
 
     assert importlib.import_module(entry_point) is not None
+    assert sys.modules[entry_point].__name__ == entry_point

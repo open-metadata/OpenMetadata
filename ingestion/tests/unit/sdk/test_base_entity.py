@@ -123,11 +123,14 @@ class TestBaseEntity(unittest.TestCase):
         self.mock_ometa.patch.return_value = table_to_update
 
         # Act
-        result = Tables.update(table_to_update)  # noqa: F841
+        result = Tables.update(table_to_update)
         # Verify get_by_id was called to fetch current state
         self.mock_ometa.get_by_id.assert_called_once()
         # Verify patch was called with source and destination
         self.mock_ometa.patch.assert_called_once()
+        self.assertEqual(result.name, "updated_table")
+        self.assertIs(self.mock_ometa.patch.call_args[1]["source"], current_entity)
+        self.assertIs(self.mock_ometa.patch.call_args[1]["destination"], table_to_update)
 
     def test_update_with_no_id(self):
         """Test updating an entity without ID raises error"""

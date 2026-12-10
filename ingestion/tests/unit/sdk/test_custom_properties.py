@@ -155,12 +155,14 @@ class TestCustomPropertyUpdater:
         # Execute update by FQN
         updater = CustomPropertyUpdater(Table, "service.database.schema.table", is_fqn=True)
         updater.with_property("key", "value")
-        result = updater.execute()  # noqa: F841
+        result = updater.execute()
 
         # Verify get_by_name was called
         mock_client.get_by_name.assert_called_once_with(
             entity=Table, fqn="service.database.schema.table", fields=["extension"]
         )
+        assert result is updated_table
+        assert mock_client.patch.call_args[1]["destination"].extension.root == {"key": "value"}
 
 
 class TestCustomProperties:
