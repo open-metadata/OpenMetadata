@@ -54,12 +54,14 @@ from metadata.generated.schema.type.basic import (
     FullyQualifiedEntityName,
     Markdown,
     SourceUrl,
+    Timestamp,
 )
 from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.generated.schema.type.lifeCycle import AccessDetails, LifeCycle
 from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -952,13 +954,16 @@ class PowerbiSource(DashboardServiceSource):
             return
         for dataset in datasets:
             try:
+                life_cycle = None
                 if isinstance(dataset, Dataset):
                     data_model_type = DataModelType.PowerBIDataModel.value
                     datamodel_columns = self._get_column_info(dataset)
-                    source_url = self._get_dataset_url(
-                        workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
-                        dataset_id=dataset.id,
+                    source_url = self._get_dataset_url(workspace_id=dashboard_details.id, dataset_id=dataset.id)
+                    last_refresh = self.client.api_client.fetch_dataset_last_successful_refresh(
+                        dashboard_details.id, dataset.id
                     )
+                    if last_refresh is not None:
+                        life_cycle = LifeCycle(updated=AccessDetails(timestamp=Timestamp(last_refresh)))
                 elif isinstance(dataset, Dataflow):
                     data_model_type = DataModelType.PowerBIDataFlow.value
                     datamodel_columns = []
@@ -998,6 +1003,7 @@ class PowerbiSource(DashboardServiceSource):
                     project=self.get_project_name(dashboard_details=dataset),
                     owners=self.get_owner_ref(dashboard_details=dataset),
                     sourceUrl=SourceUrl(source_url),
+                    lifeCycle=life_cycle,
                 )
                 yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_datamodel(datamodel_request=data_model_request)

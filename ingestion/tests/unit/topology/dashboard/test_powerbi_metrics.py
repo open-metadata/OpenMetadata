@@ -139,7 +139,7 @@ def make_source():
     @patch("metadata.ingestion.source.dashboard.dashboard_service.DashboardServiceSource.test_connection")
     @patch("metadata.ingestion.source.dashboard.dashboard_service.create_connection")
     def build(create_connection, test_connection, **source_config):
-        create_connection.return_value.client = False
+        create_connection.return_value.client.api_client.fetch_dataset_last_successful_refresh.return_value = None
         test_connection.return_value = False
         config = copy.deepcopy(CONFIG)
         config["source"]["sourceConfig"]["config"].update(source_config)

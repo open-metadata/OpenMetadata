@@ -6,6 +6,14 @@ In this section, we provide guides and references to use the PowerBI connector.
 
 To access the PowerBI APIs and import dashboards, charts, and datasets from PowerBI into OpenMetadata, a **PowerBI Pro** license is necessary.
 
+### Last successful semantic model refresh
+
+When data model ingestion is enabled, the Power BI cloud connector checks up to 60 recent refresh history entries per semantic model. It records the latest valid completion time with status `Completed` in `lifeCycle.updated.timestamp` as UTC epoch milliseconds. The model shows this timestamp under **Updated at source**. It records a completed refresh of the source data separately from the configured refresh schedule, the time OpenMetadata updated the catalog entry, and any profiling run.
+
+Newer failed or running attempts leave the last successful refresh intact. Unavailable or unsupported history leaves any previously recorded timestamp in place and other metadata ingestion continues. A newly ingested model without an available successful completion has no source update timestamp. Power BI excludes OneDrive refresh history from this endpoint.
+
+The ingestion identity needs **Write** permission on each semantic model to read its refresh history. For delegated access, Microsoft also lists the `Dataset.Read.All` or `Dataset.ReadWrite.All` scope. Admin API access for discovery is separate from semantic model access. See [Get Refresh History In Group](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/get-refresh-history-in-group).
+
 ## PowerBI Account Setup and Permissions
 
 ### Step 1: Create an Azure AD app and configure the PowerBI Admin console
