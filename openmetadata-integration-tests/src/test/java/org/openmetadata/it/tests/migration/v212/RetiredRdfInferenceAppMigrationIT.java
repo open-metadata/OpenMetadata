@@ -35,6 +35,7 @@ class RetiredRdfInferenceAppMigrationIT {
   private static final String RETIRED_MANUAL_JOB = RETIRED_APP + "-OnDemandJob";
   private static final String OTHER_APP = "rdfinferenceapp";
   private static final String OTHER_JOB = RETIRED_MANUAL_JOB + "-other-app";
+  private static final String OTHER_CRON_JOB = RETIRED_APP + "-AnotherSchedule";
   private static final String OTHER_JOB_CLASS =
       "org.openmetadata.service.apps.bundles.rdf.RdfIndexApp";
   private static final String OWNER_ID = "00000000-0000-0000-0000-000000000001";
@@ -63,17 +64,19 @@ class RetiredRdfInferenceAppMigrationIT {
     final String appTables = nativeSql("1.2.0", dialect, "schemaChanges.sql");
     final String driver =
         MYSQL.equals(dialect) ? "com.mysql.cj.jdbc.Driver" : "org.postgresql.Driver";
-    final String relationshipTables =
+    final String baseTables =
         Files.readString(
             MIGRATIONS.resolve("flyway/" + driver + "/v001__create_db_connection_info.sql"));
-    createTable(handle, appTables, INSTALLED);
-    createTable(handle, appTables, MARKETPLACE);
-    createTable(handle, relationshipTables, "entity_relationship");
-    final String jsonType = MYSQL.equals(dialect) ? "JSON" : "JSONB";
-    handle.execute("CREATE TABLE ingestion_pipeline_entity (json " + jsonType + ")");
-    for (String table : List.of("policy_entity", "role_entity")) {
-      handle.execute("CREATE TABLE " + table + " (name VARCHAR(256), json " + jsonType + ")");
+    for (String table : List.of(INSTALLED, MARKETPLACE)) {
+      executeStatement(handle, appTables, "CREATE TABLE IF NOT EXISTS " + table + " (");
     }
+    for (String table :
+        List.of(
+            "entity_relationship", "ingestion_pipeline_entity", "policy_entity", "role_entity")) {
+      executeStatement(handle, baseTables, "CREATE TABLE IF NOT EXISTS " + table + " (");
+    }
+    executeStatement(
+        handle, nativeSql("1.1.0", dialect, "schemaChanges.sql"), "ALTER TABLE policy_entity ");
     handle.createScript(nativeSql("1.3.1", dialect, "schemaChanges.sql")).execute();
   }
 
@@ -83,8 +86,8 @@ class RetiredRdfInferenceAppMigrationIT {
         MIGRATIONS.resolve("native").resolve(version).resolve(dialect).resolve(file));
   }
 
-  private static void createTable(final Handle handle, final String ddl, final String table) {
-    final int start = ddl.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
+  private static void executeStatement(final Handle handle, final String ddl, final String prefix) {
+    final int start = ddl.indexOf(prefix);
     handle.execute(ddl.substring(start, ddl.indexOf(';', start)));
   }
 
@@ -125,23 +128,34 @@ class RetiredRdfInferenceAppMigrationIT {
   }
 
   private static void seedQuartz(final Handle handle) {
-    insertJobAndTrigger(handle, RETIRED_APP, RETIRED_JOB_CLASS, "CRON");
+    insertCronJob(handle, RETIRED_APP, RETIRED_JOB_CLASS);
+    insertCronJob(handle, OTHER_CRON_JOB, OTHER_JOB_CLASS);
+    insertManualJob(handle, RETIRED_MANUAL_JOB, RETIRED_JOB_CLASS);
+    insertManualJob(handle, OTHER_JOB, OTHER_JOB_CLASS);
+    insertFiredTrigger(handle, RETIRED_MANUAL_JOB);
+    insertFiredTrigger(handle, OTHER_JOB);
+  }
+
+  private static void insertCronJob(final Handle handle, final String job, final String jobClass) {
+    insertJobAndTrigger(handle, job, jobClass, "CRON");
     handle.execute(
         """
         INSERT INTO QRTZ_CRON_TRIGGERS (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, CRON_EXPRESSION)
         VALUES ('test', ?, 'OMAppsJobGroup', '0 0 * * * ?')
         """,
-        RETIRED_APP);
-    insertManualJob(handle, RETIRED_MANUAL_JOB, RETIRED_JOB_CLASS);
-    insertManualJob(handle, OTHER_JOB, OTHER_JOB_CLASS);
+        job);
+  }
+
+  private static void insertFiredTrigger(final Handle handle, final String job) {
     handle.execute(
         """
         INSERT INTO QRTZ_FIRED_TRIGGERS
             (SCHED_NAME, ENTRY_ID, TRIGGER_NAME, TRIGGER_GROUP, INSTANCE_NAME, FIRED_TIME,
              SCHED_TIME, PRIORITY, STATE)
-        VALUES ('test', 'fired', ?, 'OMAppsJobGroup', 'test-instance', 0, 0, 0, 'ACQUIRED')
+        VALUES ('test', ?, ?, 'OMAppsJobGroup', 'test-instance', 0, 0, 0, 'ACQUIRED')
         """,
-        RETIRED_MANUAL_JOB);
+        job,
+        job);
   }
 
   private static void insertManualJob(
@@ -184,12 +198,18 @@ class RetiredRdfInferenceAppMigrationIT {
     assertEquals(List.of(OTHER_APP), values(handle, "SELECT name FROM apps_marketplace"));
     assertEquals(
         4, handle.createQuery("SELECT COUNT(*) FROM entity_relationship").mapTo(int.class).one());
-    assertEquals(List.of(OTHER_JOB), values(handle, "SELECT JOB_NAME FROM QRTZ_JOB_DETAILS"));
-    assertEquals(List.of(OTHER_JOB), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_TRIGGERS"));
+    final List<String> expectedJobs = List.of(OTHER_CRON_JOB, OTHER_JOB);
+    assertEquals(
+        expectedJobs, values(handle, "SELECT JOB_NAME FROM QRTZ_JOB_DETAILS ORDER BY JOB_NAME"));
+    assertEquals(
+        expectedJobs,
+        values(handle, "SELECT TRIGGER_NAME FROM QRTZ_TRIGGERS ORDER BY TRIGGER_NAME"));
     assertEquals(
         List.of(OTHER_JOB), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_SIMPLE_TRIGGERS"));
-    assertEquals(List.of(), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_CRON_TRIGGERS"));
-    assertEquals(List.of(), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_FIRED_TRIGGERS"));
+    assertEquals(
+        List.of(OTHER_CRON_JOB), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_CRON_TRIGGERS"));
+    assertEquals(
+        List.of(OTHER_JOB), values(handle, "SELECT TRIGGER_NAME FROM QRTZ_FIRED_TRIGGERS"));
   }
 
   private static List<String> values(final Handle handle, final String sql) {
