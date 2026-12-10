@@ -56,6 +56,7 @@ which every uncached propagation script was refused and dropped after its own re
   limit refills. OpenSearch reports it as `circuit_breaking_exception`, Elasticsearch as
   `general_script_exception` caused by `circuit_breaking_exception`, so the chain is classified by
   error type, not by message text or HTTP status.
-- On Elasticsearch a sliced update-by-query whose script fails to compile never reports
-  `completed`, so the check reaches its 15-minute deadline and logs the outcome as unknown; it is
-  not replayed either way.
+- A sliced update-by-query whose script fails to compile may never report `completed` (both
+  engines, intermittent, more than one slice); the check then reaches its 15-minute deadline and
+  logs the outcome as unknown. When it does complete, it is classified as a script error and not
+  replayed.
