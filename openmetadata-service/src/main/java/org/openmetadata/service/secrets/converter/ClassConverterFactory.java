@@ -115,6 +115,7 @@ import org.openmetadata.schema.services.connections.pipeline.AirflowRestApiConne
 import org.openmetadata.schema.services.connections.pipeline.DatabricksPipelineConnection;
 import org.openmetadata.schema.services.connections.pipeline.FivetranConnection;
 import org.openmetadata.schema.services.connections.pipeline.FlinkConnection;
+import org.openmetadata.schema.services.connections.pipeline.LobsterConnection;
 import org.openmetadata.schema.services.connections.pipeline.MatillionConnection;
 import org.openmetadata.schema.services.connections.pipeline.MulesoftConnection;
 import org.openmetadata.schema.services.connections.pipeline.NifiConnection;
@@ -130,6 +131,7 @@ import org.openmetadata.schema.services.connections.search.ElasticSearchConnecti
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
 import org.openmetadata.schema.services.connections.search.SolrConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
+import org.openmetadata.schema.services.connections.storage.ADLSConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
 import org.openmetadata.schema.services.connections.storage.S3Connection;
 
@@ -231,6 +233,13 @@ public final class ClassConverterFactory {
                   Map.of(
                       "consumerConfigSSL", List.of(ValidateSSLClientConfig.class),
                       "schemaRegistrySSL", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              LobsterConnection.class,
+              new NestedConfigClassConverter(
+                  LobsterConnection.class,
+                  Map.of(
+                      "exportConnection",
+                      List.of(S3Connection.class, ADLSConnection.class, String.class)))),
           Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(
