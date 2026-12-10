@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** Charly Clairmont, ulixius9
-- **Guard:** `test_client.py` and `test_metadata.py` in `ingestion/tests/unit/source/database/dremio/`; the limits are `reviewer`
+- **Guard:** `test_client.py` and `test_metadata.py` in `ingestion/tests/unit/ingestion/source/database/dremio/`; the limits are `reviewer`
 - **Related:** [#34366](https://github.com/open-metadata/OpenMetadata/issues/34366), [PR #36163](https://github.com/open-metadata/OpenMetadata/pull/36163)
 
 ## Context

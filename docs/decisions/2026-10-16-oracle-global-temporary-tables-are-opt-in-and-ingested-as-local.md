@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-16 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `TestOracleTemporaryTables` in `ingestion/tests/unit/topology/database/test_oracle.py`;
+- **Guard:** `TestOracleTemporaryTables` in `ingestion/tests/unit/ingestion/source/database/oracle/test_oracle.py`;
   `ingestion/tests/integration/oracle/test_temporary_tables.py`
 - **Related:** issue #25600; PR #27528
 
