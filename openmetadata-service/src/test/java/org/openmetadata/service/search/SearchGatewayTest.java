@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -31,11 +32,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
@@ -230,6 +234,75 @@ class SearchGatewayTest {
     assertEquals(200, response.getStatus());
     assertSame(engine.emptyResponse, response);
     assertTrue(engine.operations.isEmpty());
+  }
+
+  @Test
+  void aSnapshotChartIsRefusedWhenThePolicyCannotBeJudgedOnTheCopy() {
+    when(evaluator.compileSnapshotRewrite(any()))
+        .thenReturn(DataInsightSnapshotPolicy.Rewrite.NO_ROWS.withExact(false));
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      SearchException error =
+          assertThrows(
+              SearchException.class,
+              () -> gateway.buildDIChart(snapshotChart(), 0, 1, false, userScope()));
+
+      assertEquals(403, error.getResponse().getStatus());
+      assertTrue(engine.operations.isEmpty());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  @Test
+  void aSystemSnapshotChartIsServedCatalogWide() throws IOException {
+    when(evaluator.compileSnapshotRewrite(any()))
+        .thenReturn(DataInsightSnapshotPolicy.Rewrite.NO_ROWS.withExact(false));
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      gateway.execute(snapshotRead(), AccessScope.system(SystemReason.KPI_EVALUATION));
+
+      assertTrue(engine.policies.getFirst().snapshot().unrestricted());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  @Test
+  void aSnapshotChartReachesTheEngineWithTheCallersRewrite() throws IOException {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        DataInsightSnapshotPolicy.rewrite(RowPredicate.FALSE);
+    when(evaluator.compileSnapshotRewrite(any())).thenReturn(rewrite);
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      gateway.execute(snapshotRead(), userScope());
+
+      assertSame(rewrite, engine.policies.getFirst().snapshot());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  private static AccessScope userScope() {
+    return AccessScope.forUser(plainUser());
+  }
+
+  private static ReadOperation.DataInsightChart snapshotRead() {
+    return new ReadOperation.DataInsightChart(
+        DataInsightChartQuery.of(snapshotChart(), 0, 1, false));
+  }
+
+  private static DataInsightCustomChart snapshotChart() {
+    return new DataInsightCustomChart().withName("snapshot_chart");
+  }
+
+  private static SearchRepository withSnapshotIndex() {
+    SearchRepository previous = Entity.getSearchRepository();
+    SearchRepository repository = mock(SearchRepository.class);
+    when(repository.getClusterAlias()).thenReturn("");
+    when(repository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    Entity.setSearchRepository(repository);
+    return previous;
   }
 
   @Test

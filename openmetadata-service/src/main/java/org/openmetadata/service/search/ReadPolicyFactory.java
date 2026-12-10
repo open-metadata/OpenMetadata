@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.search;
 
+import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,7 +20,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.sdk.exception.SearchException;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.DataInsightCopyIndexes;
+import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
@@ -59,16 +64,69 @@ public final class ReadPolicyFactory {
     return new ReadPolicyFactory(rbacConditionEvaluator, FieldVisibility.defaults());
   }
 
-  /** Builds the policy {@code operation} reads under for {@code scope}. */
+  /**
+   * Builds the policy {@code operation} reads under for {@code scope}. A read of the Data Insights
+   * snapshot copy gets the copy's own rendering; a filtered read whose indexes mix the copy with
+   * live indexes is refused, since no single rendering fits both.
+   */
   public ReadPolicy forRead(AccessScope scope, ReadOperation<?> operation) {
     SearchAccessDecision decision =
         operation instanceof ReadOperation.Search search ? search.searchAccessDecision() : null;
-    return forRead(
-        scope,
-        operation.index(),
-        operation.memoryStatuses(),
-        operation.pinnedMemoryAnchors(),
-        decision);
+    ReadPolicy policy =
+        forRead(
+            scope,
+            operation.index(),
+            operation.memoryStatuses(),
+            operation.pinnedMemoryAnchors(),
+            decision);
+    return switch (DataInsightCopyIndexes.reach(operation.index(), clusterAlias())) {
+      case NONE -> policy;
+      case COPY_ONLY -> forSnapshot(scope, policy, decision);
+      case MIXED -> requireUnfiltered(scope, policy, decision, operation.index());
+    };
+  }
+
+  private static String clusterAlias() {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    return searchRepository == null ? null : searchRepository.getClusterAlias();
+  }
+
+  /**
+   * The caller's policy rewritten for the snapshot copy. The audit-report and context-memory leaves
+   * are left out: the copy holds neither kind of document.
+   */
+  private ReadPolicy forSnapshot(
+      AccessScope scope, ReadPolicy livePolicy, SearchAccessDecision decision) {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        isFiltered(scope, decision)
+            ? snapshotRewrite(((AccessScope.User) scope).subject())
+            : DataInsightSnapshotPolicy.Rewrite.UNRESTRICTED;
+    return new ReadPolicy(livePolicy.rows(), livePolicy.hiddenFields(), rewrite.exact(), rewrite);
+  }
+
+  private ReadPolicy requireUnfiltered(
+      AccessScope scope, ReadPolicy policy, SearchAccessDecision decision, String index) {
+    if (isFiltered(scope, decision)) {
+      throw SearchException.withStatus(
+          Response.Status.FORBIDDEN,
+          "Index '"
+              + index
+              + "' reaches both the Data Insights snapshot indexes and live indexes, which are"
+              + " filtered differently; read them separately");
+    }
+    return policy;
+  }
+
+  private boolean isFiltered(AccessScope scope, SearchAccessDecision decision) {
+    return scope instanceof AccessScope.User user && appliesRbac(user.subject(), decision);
+  }
+
+  private DataInsightSnapshotPolicy.Rewrite snapshotRewrite(SubjectContext subject) {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        rbacConditionEvaluator == null
+            ? null
+            : rbacConditionEvaluator.compileSnapshotRewrite(subject);
+    return rewrite != null ? rewrite : DataInsightSnapshotPolicy.Rewrite.NO_ROWS;
   }
 
   /** Builds a {@link ReadPolicy} for {@code scope} reading {@code index}. */
@@ -109,10 +167,7 @@ public final class ReadPolicyFactory {
     List<RowPredicate> clauses = new ArrayList<>();
     boolean exact = true;
 
-    if (!subject.isAdmin()
-        && (decision == null
-            ? accessControlEnabled.getAsBoolean()
-            : decision == SearchAccessDecision.ENFORCED)) {
+    if (appliesRbac(subject, decision)) {
       CompiledPredicate rbac = evaluateRbac(subject);
       clauses.add(rbac.predicate());
       exact = rbac.exact();
@@ -120,6 +175,13 @@ public final class ReadPolicyFactory {
     clauses.add(auditReportLeaf(subject));
     clauses.add(new ContextMemoryVisibleTo(subject, memoryStatuses, pinnedAnchors, null));
     return new ReadPolicy(RowPredicate.and(clauses), hiddenFields, exact);
+  }
+
+  private boolean appliesRbac(SubjectContext subject, SearchAccessDecision decision) {
+    return !subject.isAdmin()
+        && (decision == null
+            ? accessControlEnabled.getAsBoolean()
+            : decision == SearchAccessDecision.ENFORCED);
   }
 
   private CompiledPredicate evaluateRbac(SubjectContext subject) {

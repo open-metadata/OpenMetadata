@@ -1,0 +1,170 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.service.search.opensearch;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
+import org.openmetadata.schema.dataInsight.custom.SummaryCard;
+import org.openmetadata.schema.dataInsight.custom.SummaryChartMetric;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
+import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
+import org.openmetadata.service.security.listaccess.RowPredicate.OwnedBy;
+import os.org.opensearch.client.json.JsonData;
+import os.org.opensearch.client.opensearch.OpenSearchClient;
+import os.org.opensearch.client.opensearch._types.ShardStatistics;
+import os.org.opensearch.client.opensearch._types.query_dsl.Query;
+import os.org.opensearch.client.opensearch.core.SearchRequest;
+import os.org.opensearch.client.opensearch.core.SearchResponse;
+
+/** A Data Insights chart on OpenSearch reads the snapshot copy under the caller's policy. */
+class OpenSearchDataInsightChartPolicyTest {
+  private static final RowPredicate DENY_UNOWNED_TABLES =
+      RowPredicate.not(
+          RowPredicate.and(
+              new InResources(Set.of(Entity.TABLE)),
+              RowPredicate.not(new OwnedBy(Set.of(UUID.randomUUID())))));
+
+  private SearchRepository previousSearchRepository;
+
+  @BeforeEach
+  void setUp() {
+    previousSearchRepository = Entity.getSearchRepository();
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getClusterAlias()).thenReturn("");
+    when(searchRepository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    Entity.setSearchRepository(searchRepository);
+  }
+
+  @AfterEach
+  void tearDown() {
+    Entity.setSearchRepository(previousSearchRepository);
+  }
+
+  @Test
+  void aSnapshotChartCarriesTheCallersPolicyAsAFilter() {
+    SearchRequest unrestricted = request();
+
+    SearchRequest restricted =
+        OpenSearchDataInsightAggregatorManager.applyChartPolicy(unrestricted, restrictedPolicy());
+
+    String query = restricted.query().toJsonString();
+    assertTrue(query.contains("filter"), query);
+    assertTrue(query.contains("entityType.keyword"), query);
+    assertTrue(query.contains("owners.id"), query);
+    assertEquals(unrestricted.index(), restricted.index());
+    assertEquals(unrestricted.size(), restricted.size());
+    assertEquals(unrestricted.aggregations().keySet(), restricted.aggregations().keySet());
+  }
+
+  @Test
+  void aSystemReadAddsNoFilter() {
+    SearchRequest unrestricted = request();
+
+    assertSame(
+        unrestricted,
+        OpenSearchDataInsightAggregatorManager.applyChartPolicy(unrestricted, systemPolicy()));
+  }
+
+  @Test
+  void aFilteredChartWithFailedShardsIsRefused() throws IOException {
+    OpenSearchClient client = mock(OpenSearchClient.class);
+    SearchResponse<JsonData> response = responseWithFailedShards(1);
+    when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(response);
+    OpenSearchDataInsightAggregatorManager manager =
+        new OpenSearchDataInsightAggregatorManager(client);
+
+    SearchException error =
+        assertThrows(
+            SearchException.class,
+            () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
+
+    assertEquals(403, error.getResponse().getStatus());
+  }
+
+  @Test
+  void anUnfilteredChartIsServedDespiteFailedShards() throws IOException {
+    OpenSearchClient client = mock(OpenSearchClient.class);
+    SearchResponse<JsonData> response = responseWithFailedShards(1);
+    when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(response);
+    OpenSearchDataInsightAggregatorManager manager =
+        new OpenSearchDataInsightAggregatorManager(client);
+
+    assertNotNull(manager.executeBuildDIChart(snapshotChart(), systemPolicy()));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static SearchResponse<JsonData> responseWithFailedShards(int failed) {
+    SearchResponse<JsonData> response = mock(SearchResponse.class);
+    when(response.shards())
+        .thenReturn(ShardStatistics.of(s -> s.failed(failed).successful(0).total(failed)));
+    return response;
+  }
+
+  private static ReadPolicy restrictedPolicy() {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        DataInsightSnapshotPolicy.rewrite(DENY_UNOWNED_TABLES);
+    return new ReadPolicy(DENY_UNOWNED_TABLES, Set.of(), rewrite.exact(), rewrite);
+  }
+
+  private static ReadPolicy systemPolicy() {
+    return new ReadPolicy(
+        RowPredicate.TRUE, Set.of(), true, DataInsightSnapshotPolicy.Rewrite.UNRESTRICTED);
+  }
+
+  private static ReadOperation.DataInsightChart snapshotChart() {
+    DataInsightCustomChart chart =
+        new DataInsightCustomChart()
+            .withName("total_data_assets_summary_card")
+            .withChartDetails(
+                JsonUtils.getMap(
+                    new SummaryCard()
+                        .withMetrics(
+                            List.of(
+                                new SummaryChartMetric().withFormula("count(k='id.keyword')")))));
+    return new ReadOperation.DataInsightChart(DataInsightChartQuery.of(chart, 0, 1, false));
+  }
+
+  private static SearchRequest request() {
+    return SearchRequest.of(
+        b ->
+            b.index("di-data-assets-*")
+                .size(0)
+                .query(Query.of(q -> q.matchAll(m -> m)))
+                .aggregations("count", a -> a.valueCount(v -> v.field("id.keyword"))));
+  }
+}
