@@ -113,6 +113,7 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.rdf.RdfRepository", 3),
           Map.entry("org.openmetadata.service.rdf.RdfSparqlService", 2),
           Map.entry("org.openmetadata.service.rdf.storage.JenaFusekiStorage", 1),
+          Map.entry("org.openmetadata.service.search.DefaultInheritedFieldEntitySearch", 1),
           Map.entry("org.openmetadata.service.search.SearchRepository", 8),
           Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 1));
 
@@ -120,6 +121,22 @@ class SearchClientAccessBoundaryTest {
   void enforceBytecodeAccessBoundaryRatchetsAcrossOpenMetadataService() throws IOException {
     Path classesDir = Path.of("target/classes");
     JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
+
+    List<String> decisionExceedances =
+        SearchAccessBoundaryRules.findCountExceedances(
+            SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(classes),
+            Map.of(
+                SearchAccessDecision.class.getName() + ".capture() -> NOT_ENFORCED",
+                1,
+                // javac collects the enum constants here for values().
+                SearchAccessDecision.class.getName() + ".$values() -> NOT_ENFORCED",
+                1,
+                "org.openmetadata.service.search.vector.VectorSearchParameters.skipsSearchPolicy()"
+                    + " -> NOT_ENFORCED",
+                1));
+    assertTrue(
+        decisionExceedances.isEmpty(),
+        "Only the allowlisted Search decision accesses are permitted: " + decisionExceedances);
 
     Map<String, Integer> rawDeps =
         SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
@@ -175,6 +192,18 @@ class SearchClientAccessBoundaryTest {
   void bytecodeRulesCatchCompiledBypassesAndAllowScopedReads() throws IOException {
     JavaClasses bypassClasses = new ClassFileImporter().importClasses(SampleBypassFixture.class);
     JavaClasses scopedClasses = new ClassFileImporter().importClasses(SampleScopedFixture.class);
+
+    String fixture = SampleBypassFixture.class.getName();
+    assertEquals(
+        Map.of(
+            fixture + ".hardcodedSearchDecision() -> NOT_ENFORCED", 1,
+            fixture + ".searchDecisionByName(java.lang.String) -> valueOf", 1,
+            fixture + ".availableSearchDecisions() -> values", 1,
+            fixture + ".searchDecisionLookup() -> valueOf", 1,
+            fixture + ".searchDecisionEnumerator() -> values", 1),
+        SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(bypassClasses));
+    assertTrue(
+        SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(scopedClasses).isEmpty());
 
     Map<String, Integer> bypassEscapes =
         SearchAccessBoundaryRules.countLowLevelEscapeCalls(bypassClasses);
@@ -311,6 +340,26 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleBypassFixture {
+    SearchAccessDecision hardcodedSearchDecision() {
+      return SearchAccessDecision.NOT_ENFORCED;
+    }
+
+    SearchAccessDecision searchDecisionByName(String name) {
+      return SearchAccessDecision.valueOf(name);
+    }
+
+    SearchAccessDecision[] availableSearchDecisions() {
+      return SearchAccessDecision.values();
+    }
+
+    Function<String, SearchAccessDecision> searchDecisionLookup() {
+      return SearchAccessDecision::valueOf;
+    }
+
+    Supplier<SearchAccessDecision[]> searchDecisionEnumerator() {
+      return SearchAccessDecision::values;
+    }
+
     void nullAcrossBranch(OpenSearchClient client, SearchRequest request, boolean debug)
         throws IOException {
       AccessScope scope = null;
@@ -346,6 +395,10 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleScopedFixture {
+    SearchAccessDecision capturedSearchDecision() {
+      return SearchAccessDecision.capture();
+    }
+
     void validScopedCalls(
         SearchClient client,
         SearchGateway gateway,

@@ -240,6 +240,7 @@ test.describe(
   'Workflow run approval outcome',
   { tag: ['@workflow', '@Governance'] },
   () => {
+    // Stays in Playwright: needs the real Flowable engine to run the workflow and record each run's approval outcome
     test('execution history says who decided each approval', async ({
       page,
       dataConsumerPage,
@@ -330,6 +331,7 @@ test.describe(
       }
     });
 
+    // Stays in Playwright: needs the real Flowable engine to run the approval and record who decided it
     test('the status badge says who approved the status', async ({
       page,
       dataConsumerPage,

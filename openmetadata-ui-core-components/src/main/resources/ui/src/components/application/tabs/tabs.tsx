@@ -384,6 +384,22 @@ export const TabPanel = (props: ComponentPropsWithRef<typeof AriaTabPanel>) => {
   );
 };
 
+/**
+ * **What it is:** switches between views of the same page: `Tabs` > `Tabs.List` > `Tabs.Item`,
+ * and `Tabs.Panel`.
+ *
+ * **Use for** sections of one page or one object. **Don't use** for navigating between pages or for
+ * filters that combine (`FilterSelect`).
+ *
+ * **Types:** `underline` for page-level tabs (in AI mode, in the `PageHeader` footer);
+ * `button-border` for in-content view switches; `button-gray` vertical for settings side
+ * navigation.
+ *
+ * **In AI mode:** `size="sm"` always. Counts go in the item's `badge`.
+ *
+ * **Typography:** `size="sm"` 14/500. The selected tab currently renders 600 — a known gap, don't
+ * copy it into other components.
+ */
 export const Tabs = ({
   className,
   ...props

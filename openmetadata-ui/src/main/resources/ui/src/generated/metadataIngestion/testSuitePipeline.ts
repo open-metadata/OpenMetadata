@@ -223,6 +223,8 @@ export interface ServiceConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -350,6 +352,9 @@ export interface ServiceConnection {
  *
  * Collibra Connection Config
  *
+ * Microsoft Purview curated-metadata migration connection. Only governance objects and
+ * curated fields on existing OpenMetadata assets are processed.
+ *
  * Airflow Metadata Database Connection Config
  *
  * Wherescape Metadata Database Connection Config
@@ -402,6 +407,10 @@ export interface ServiceConnection {
  * SAP BW/4HANA Pipeline Connection Config for Process Chain extraction.
  *
  * Tableau Pipeline Connection Config
+ *
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
  *
  * MlFlow Connection Config
  *
@@ -761,6 +770,10 @@ export interface AirflowConnectionObject {
      * https://eu1.anypoint.mulesoft.com for EU cloud, or your on-premises URL.
      *
      * Tableau Server URL.
+     *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
      *
      * Host and port of the ElasticSearch service.
      *
@@ -1427,6 +1440,9 @@ export interface AirflowConnectionObject {
      *
      * ClickZetta workspace to ingest.
      *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
+     *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
      * select which Glue database to ingest.
@@ -1529,6 +1545,9 @@ export interface AirflowConnectionObject {
      * Optional Databend database to ingest. It is also used as the initial database of the
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
+     *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
      *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
@@ -1633,6 +1652,11 @@ export interface AirflowConnectionObject {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      *
@@ -1868,6 +1892,14 @@ export interface AirflowConnectionObject {
      * Ingest Snowflake streams as data assets.
      */
     includeStreams?: boolean;
+    /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
     /**
      * Ingest transient tables alongside permanent ones.
      */
@@ -2367,6 +2399,39 @@ export interface AirflowConnectionObject {
      * Regex to only include/exclude glossaries that match the pattern.
      */
     glossaryFilterPattern?: FilterPattern;
+    accountName?:           string;
+    assetMappings?:         AssetMapping[];
+    /**
+     * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
+     */
+    authorityUri?: string;
+    /**
+     * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
+     */
+    dataMapEndpoint?: string;
+    /**
+     * Inventory and validate mappings without writing to OpenMetadata.
+     */
+    dryRun?:               boolean;
+    enableClassicCatalog?: boolean;
+    enableUnifiedCatalog?: boolean;
+    /**
+     * Maximum existing users plus teams indexed for deterministic SCIM identity resolution.
+     */
+    identityLimit?: number;
+    /**
+     * Use classic description when userDescription is absent. Disabled by default because scans
+     * can populate description.
+     */
+    includeLegacyDescriptions?: boolean;
+    maxRetries?:                number;
+    /**
+     * Replace existing curated descriptions when true. Existing owners and labels are retained
+     * and merged.
+     */
+    overwriteMetadata?:      boolean;
+    requestTimeoutSeconds?:  number;
+    unifiedCatalogEndpoint?: string;
     /**
      * Pipeline Service Number Of Status
      *
@@ -2523,10 +2588,6 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
-     * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
-     */
-    authorityUri?: string;
-    /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
     workspaceId?: string;
@@ -2552,6 +2613,15 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
+    /**
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     */
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -2800,6 +2870,9 @@ export interface UsernamePasswordAuthentication {
  *
  * Regex exclude or include pipelines that match the pattern.
  *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
+ *
  * Regex to only fetch MlModels with names matching the pattern.
  *
  * Regex to only fetch search indexes that matches the pattern.
@@ -2827,6 +2900,54 @@ export interface FilterPattern {
      * List of strings/regex patterns to match and include only database entities that match.
      */
     includes?: string[];
+}
+
+/**
+ * Maps a Purview qualified name to an existing OpenMetadata asset. Captures from
+ * qualifiedNamePattern and the service name are available to targetFqnTemplate.
+ */
+export interface AssetMapping {
+    /**
+     * Optional named regex group containing an existing column name. When set, only curated
+     * column descriptions and labels are patched.
+     */
+    columnNameGroup?: string;
+    /**
+     * Purview Data Map entityType or Unified Catalog source.assetType.
+     */
+    purviewType: string;
+    /**
+     * Python regular expression matched against the complete Purview qualifiedName. Use Python
+     * named groups such as (?P<database>...) for targetFqnTemplate values; the source validates
+     * the pattern.
+     */
+    qualifiedNamePattern: string;
+    /**
+     * Existing OpenMetadata service name used by the target asset.
+     */
+    serviceName:  string;
+    targetEntity: TargetEntity;
+    /**
+     * Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used
+     * for lookup, never for asset creation.
+     */
+    targetFqnTemplate: string;
+}
+
+export enum TargetEntity {
+    APIEndpoint = "APIEndpoint",
+    Chart = "Chart",
+    Container = "Container",
+    Dashboard = "Dashboard",
+    DashboardDataModel = "DashboardDataModel",
+    Database = "Database",
+    DatabaseSchema = "DatabaseSchema",
+    MlModel = "MlModel",
+    Pipeline = "Pipeline",
+    SearchIndex = "SearchIndex",
+    StoredProcedure = "StoredProcedure",
+    Table = "Table",
+    Topic = "Topic",
 }
 
 /**
@@ -4770,6 +4891,55 @@ export interface ElasticsSearch {
 }
 
 /**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface S3ConnectionClass {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
+}
+
+/**
  * FHIR specification version (R4, STU3, DSTU2)
  */
 export enum FHIRVersion {
@@ -5065,55 +5235,6 @@ export interface OracleConnectionType {
 }
 
 /**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
-}
-
-/**
  * Source to get the .pbit files to extract lineage information
  *
  * Local config source where no extra information needs to be sent.
@@ -5248,6 +5369,7 @@ export enum AirflowConnectionScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -5651,6 +5773,7 @@ export enum AirflowConnectionType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     ElasticSearch = "ElasticSearch",
     Epic = "Epic",
@@ -5673,6 +5796,7 @@ export enum AirflowConnectionType {
     Kinesis = "Kinesis",
     KinesisFirehose = "KinesisFirehose",
     Lightdash = "Lightdash",
+    Lobster = "Lobster",
     Looker = "Looker",
     MCP = "Mcp",
     MariaDB = "MariaDB",
@@ -5704,6 +5828,7 @@ export enum AirflowConnectionType {
     Prefect = "Prefect",
     Presto = "Presto",
     PubSub = "PubSub",
+    Purview = "Purview",
     QlikCloud = "QlikCloud",
     QlikSense = "QlikSense",
     QuestDB = "QuestDB",

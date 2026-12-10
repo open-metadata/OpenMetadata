@@ -33,7 +33,6 @@ import {
 import { MouseEvent, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchFieldMatchType as MatchType } from '../../../generated/configuration/searchSettings';
-import './field-configuration.less';
 import { FieldConfigurationProps } from './fieldConfiguration.interface';
 
 const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
@@ -64,6 +63,15 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
   // and rejects a save that targets a flattened or non-indexed path, so offering the toggle here
   // would only produce a 400 the admin cannot act on.
   const isHighlightAllowed = Boolean(entityFieldConfig?.highlight);
+
+  // Restore defaults replaces the field from outside; show its new values.
+  useEffect(() => {
+    setFieldWeight(field.weight);
+  }, [field.weight]);
+
+  useEffect(() => {
+    setFieldMatchType(field.matchType || MatchType.Standard);
+  }, [field.matchType]);
 
   useEffect(() => {
     // If initialOpen is true, open this panel automatically
@@ -120,7 +128,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
               showChevron={false}>
               <Box className="tw:w-full">
                 <div
-                  className="field-container-header"
+                  className="field-container-header tw:p-5"
                   data-testid="field-container-header">
                   <div className="d-flex items-center justify-between">
                     <div className="d-flex items-center gap-2">
@@ -144,7 +152,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
                       {fieldDescription ?? t('label.no-description')}
                     </span>
                     <span
-                      className="p-x-xs font-semibold d-flex items-center field-weightage"
+                      className="p-x-xs font-semibold d-flex items-center field-weightage tw:gap-1.5 tw:rounded-md tw:bg-utility-brand-50 tw:text-utility-brand-700"
                       data-testid="field-weight">
                       <SettingsSliders
                         className="tw:shrink-0 tw:text-utility-blue-700"
@@ -212,7 +220,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
             <div className="m-y-md m-b-lg d-flex items-center justify-between">
               <Typography>{t('label.weight')}</Typography>
               <Typography
-                className="font-semibold field-weightage-text"
+                className="font-semibold field-weightage-text tw:text-utility-brand-700"
                 data-testid="field-weight-value">
                 {fieldWeight}
               </Typography>

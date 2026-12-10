@@ -231,7 +231,7 @@ public final class ContainerizedServer implements AutoCloseable {
   }
 
   private static OpenSearchContainer<?> newOpenSearch(final Network network) {
-    return new OpenSearchContainer<>("opensearchproject/opensearch:3.4.0")
+    return new OpenSearchContainer<>("opensearchproject/opensearch:3.10.1")
         .withNetwork(network)
         .withNetworkAliases(SEARCH_ALIAS)
         .withEnv("discovery.type", "single-node")

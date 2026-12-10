@@ -68,15 +68,20 @@ class TlaSpecificationsTest {
 
   private static ProcessBuilder tlcCommand(
       final Path spec, final Path config, final Path metaDirectory) {
+    // One worker and a capped heap: TLC runs beside the surefire forks, and "-workers auto" with
+    // the default heap took every core and over a GB, starving 4-vCPU CI runners until GitHub lost
+    // them. TLC spills its state queue and fingerprint set to disk, so a larger model slows down
+    // instead of failing.
     return new ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Xmx512m",
             "-XX:+UseParallelGC",
             "-cp",
             tlaJar.toString(),
             "tlc2.TLC",
             "-deadlock",
             "-workers",
-            "auto",
+            "1",
             "-metadir",
             metaDirectory.toString(),
             "-config",

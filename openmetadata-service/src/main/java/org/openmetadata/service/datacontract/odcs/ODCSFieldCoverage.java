@@ -85,6 +85,13 @@ public final class ODCSFieldCoverage {
 
   private static final Map<Section, Map<String, FieldRule>> CATALOGUE = catalogue();
 
+  /**
+   * Root fields every export writes itself: an import never stores them and an export never
+   * restores a stored value, so a report calls them not imported.
+   */
+  static final Set<String> EXPORT_OWNED_ROOT_FIELDS =
+      Set.of("version", "contractCreatedTs", "domain", "dataProduct");
+
   private ODCSFieldCoverage() {}
 
   static boolean isMapped(Section section, String key) {
@@ -182,7 +189,7 @@ public final class ODCSFieldCoverage {
 
   private static void reportPreserved(
       String key, String location, String reason, ODCSImportIssues issues) {
-    if (Set.of("version", "contractCreatedTs").contains(key) && !location.contains(".")) {
+    if (EXPORT_OWNED_ROOT_FIELDS.contains(key) && !location.contains(".")) {
       issues.warning(
           ODCSPaths.category(location),
           key,
@@ -299,10 +306,11 @@ public final class ODCSFieldCoverage {
         entry("authoritativeDefinitions", FieldRule.stored()),
         entry("version", FieldRule.dropped("OpenMetadata versions the contract itself.")),
         entry("tenant", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
-        entry("domain", FieldRule.dropped("The contract takes its domain from the table.")),
+        entry(
+            "domain", FieldRule.dropped("The export takes it from the governed asset's domains.")),
         entry(
             "dataProduct",
-            FieldRule.dropped("The contract takes its data product from the table.")),
+            FieldRule.dropped("The export takes it from the governed asset's data products.")),
         entry("tags", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
         entry("support", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
         entry("price", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
