@@ -170,6 +170,31 @@ public class EntityListDisplayNameSortIT {
     assertEquals(Set.copyOf(variants), Set.copyOf(walked));
   }
 
+  /**
+   * A display name has no character pattern, so an ingested title may hold a line break. A page that
+   * ends or starts on it must still hand out a cursor the next request can read.
+   */
+  @Test
+  void pagesAcrossALabelWithALineBreak(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<String> expected =
+        List.of(
+            "a " + ns.prefix("t"), "b line one\nline two " + ns.prefix("t"), "c " + ns.prefix("t"));
+    for (int i = 0; i < expected.size(); i++) {
+      createTable(schema, ns.prefix("z" + (9 - i)), expected.get(i));
+    }
+
+    assertEquals(expected, walkForward(schema, "asc", 1));
+
+    ListResponse<Table> first = listTables(sortedTables(schema, "asc", 1));
+    ListResponse<Table> middle =
+        listTables(sortedTables(schema, "asc", 1).setAfter(first.getPaging().getAfter()));
+    assertEquals(expected.subList(1, 2), labels(middle));
+    ListResponse<Table> backToFirst =
+        listTables(sortedTables(schema, "asc", 1).setBefore(middle.getPaging().getBefore()));
+    assertEquals(expected.subList(0, 1), labels(backToFirst));
+  }
+
   /** The key keeps 256 characters, so long labels sharing that prefix tie and page by id. */
   @Test
   void pagesThroughLabelsLongerThanTheSortKey(TestNamespace ns) {
