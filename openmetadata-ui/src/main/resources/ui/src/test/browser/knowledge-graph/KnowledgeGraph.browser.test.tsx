@@ -1055,6 +1055,9 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
     await expect
       .poll(() => document.querySelectorAll('.kg-node-group').length)
       .toBe(4);
+    // G6 mounts each card into its own React root, so the four bundles can be
+    // in the DOM before the individual cards: wait for all of them.
+    await expect.poll(nodes).toBe(12);
 
     for (const name of ['Glossary Terms', 'Tags', 'People', 'Data Assets']) {
       expect(bundle(name).elements()).toHaveLength(1);
@@ -1066,7 +1069,6 @@ describe('A table’s Knowledge Graph', suiteTimeout(180_000), () => {
       .toHaveTextContent('Pere Miquel Brull');
     // Tier is a distinguished tag and keeps its own card.
     expect(node('Tier 4').elements()).toHaveLength(1);
-    expect(nodes()).toBe(12);
     expect(edges()).toBe(33);
     await expect
       .element(page.getByTestId('graph-footer'))
