@@ -132,6 +132,7 @@ import {
   withSavedEdgeDetails,
 } from '../../../utils/Lineage/edgeDetailsUpdate.utils';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
+import { getLoadMoreDepth } from '../../../utils/Lineage/LineagePureUtils';
 import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -1496,10 +1497,17 @@ export const Lineage = ({
       }
 
       try {
+        const parentDepth = parentNode.data.node.nodeDepth ?? 0;
+        const depth = getLoadMoreDepth(
+          !isEmpty(queryFilter),
+          direction === LineageDirection.Upstream
+            ? lineageConfig.upstreamDepth
+            : lineageConfig.downstreamDepth,
+          parentDepth
+        );
         const config: LineageConfig = {
           ...lineageConfig,
-          upstreamDepth: direction === LineageDirection.Upstream ? 1 : 0,
-          downstreamDepth: direction === LineageDirection.Downstream ? 1 : 0,
+          ...getDirectionalDepthConfig(direction, depth),
         };
 
         const res = await getLineageDataByFQN({
@@ -1516,7 +1524,7 @@ export const Lineage = ({
         const concatenatedLineageData = {
           nodes: {
             ...lineageData?.nodes,
-            ...res.nodes,
+            ...addBaseNodeDepthToNodes(parentDepth, res.nodes),
           },
           downstreamEdges: {
             ...lineageData?.downstreamEdges,

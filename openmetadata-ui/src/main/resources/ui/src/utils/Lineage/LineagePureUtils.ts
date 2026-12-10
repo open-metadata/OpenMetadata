@@ -185,3 +185,15 @@ export const getSearchNameEsQuery = (
     },
   };
 };
+
+/**
+ * How many levels a "Load more" asks for below a parent. A filtered graph keeps a
+ * child when it matches or leads to a match within the graph's depth, so the next
+ * page of children is asked with the depth left below the parent; that keeps it
+ * the same set the parent's count was taken from. Unfiltered, one level.
+ */
+export const getLoadMoreDepth = (
+  isFiltered: boolean,
+  graphDepth: number,
+  parentDepth = 0
+): number => (isFiltered ? Math.max(1, graphDepth - Math.abs(parentDepth)) : 1);

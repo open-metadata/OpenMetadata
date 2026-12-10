@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useTranslation } from 'react-i18next';
 import { Handle, HandleProps, NodeProps, Position } from 'reactflow';
 import './load-more-node.less';
 
@@ -38,13 +39,16 @@ const getHandle = (
 };
 
 const LoadMoreNode = (props: NodeProps) => {
+  const { t } = useTranslation();
   const { data } = props;
-  const { node } = data;
+  const remaining: number = data.node.pagination_data?.childrenLength ?? 0;
 
   return (
     <div className="load-more-node w-76" data-testid="node-label">
       {getHandle(false)}
-      {node.displayName ?? node.name}
+      {remaining > 0
+        ? t('label.load-more-count', { count: remaining })
+        : t('label.load-more')}
     </div>
   );
 };

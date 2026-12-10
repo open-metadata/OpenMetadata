@@ -14,26 +14,40 @@ import { render } from '@testing-library/react';
 import { ReactFlowProvider } from 'reactflow';
 import LoadMoreNode from './LoadMoreNode';
 
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { count?: number }) =>
+      options?.count === undefined ? key : `${key}:${options.count}`,
+  }),
+}));
+
+const renderNode = (paginationData?: { childrenLength?: number }) =>
+  render(
+    <ReactFlowProvider>
+      <LoadMoreNode
+        data={{ node: { name: 'load_more', pagination_data: paginationData } }}
+        dragging={false}
+        id=""
+        isConnectable={false}
+        selected={false}
+        type="load-more"
+        xPos={0}
+        yPos={0}
+        zIndex={0}
+      />
+    </ReactFlowProvider>
+  );
+
 describe('LoadMoreNode', () => {
-  const mockData = {
-    data: { node: { displayName: 'Test Node', name: 'test-node' } },
-    id: '',
-    type: 'load-more',
-    zIndex: 0,
-    isConnectable: false,
-    selected: false,
-    xPos: 0,
-    yPos: 0,
-    dragging: false,
-  };
+  it('says how many children are still to load', () => {
+    const { getByText } = renderNode({ childrenLength: 1427 });
 
-  it('renders load more node', () => {
-    const { getByText } = render(
-      <ReactFlowProvider>
-        <LoadMoreNode {...mockData} />
-      </ReactFlowProvider>
-    );
+    expect(getByText('label.load-more-count:1427')).toBeInTheDocument();
+  });
 
-    expect(getByText('Test Node')).toBeInTheDocument();
+  it('falls back to a plain label without a remaining count', () => {
+    const { getByText } = renderNode();
+
+    expect(getByText('label.load-more')).toBeInTheDocument();
   });
 });

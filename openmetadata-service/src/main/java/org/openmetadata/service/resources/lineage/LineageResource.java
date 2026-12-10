@@ -58,6 +58,7 @@ import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageResponse;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineageLens;
@@ -65,6 +66,7 @@ import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.LineageScene;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
@@ -83,6 +85,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -1158,6 +1161,41 @@ public class LineageResource {
       @Context SecurityContext securityContext,
       @Valid HydrateLineageRequest request) {
     return hydrator.hydrate(uriInfo, securityContext, request);
+  }
+
+  @POST
+  @Path("/aggregate")
+  @Operation(
+      operationId = "aggregateLineage",
+      summary = "Aggregate a field over an entity's lineage",
+      description =
+          "Runs a field aggregation over every entity in the lineage of `fqn` within the given "
+              + "depths, not only the entities a lineage page has loaded. The lineage graph uses it "
+              + "to list the values its filters can take. The response has the shape of "
+              + "`POST /v1/search/aggregate`.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Aggregation over the lineage's entities",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = SearchResponse.class)))
+      })
+  public Response aggregateLineage(
+      @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)
+      throws IOException {
+    authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
+    validateTemporalBounds(request.getStartTime(), request.getEndTime());
+    SubjectContext subjectContext = getSubjectContext(securityContext);
+    AggregationRequest aggregation =
+        Entity.getSearchRepository()
+            .scopeAggregationToLineage(request, isConnectedVia(request.getType()), subjectContext);
+    return TestCaseSearchMasker.maskAggregation(
+        aggregation,
+        authorizer,
+        securityContext,
+        new TestCaseSearchMasker.AggregationContext(Entity.getSearchRepository(), subjectContext));
   }
 
   @GET

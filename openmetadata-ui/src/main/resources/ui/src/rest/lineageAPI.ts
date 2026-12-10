@@ -15,13 +15,16 @@ import { EntityType } from '../enums/entity.enum';
 import { AddLineage } from '../generated/api/lineage/addLineage';
 import { HydrateLineageRequest } from '../generated/api/lineage/hydrateLineageRequest';
 import { HydrateLineageResponse } from '../generated/api/lineage/hydrateLineageResponse';
+import { LineageAggregationRequest } from '../generated/api/lineage/lineageAggregationRequest';
 import {
   LineageBand,
   LineageLens,
   LineageScene,
 } from '../generated/api/lineage/lineageScene';
 import { LineageDirection } from '../generated/api/lineage/searchLineageRequest';
+import { AggregationRequest } from '../generated/search/aggregationRequest';
 import { LineageDetails } from '../generated/type/entityLineage';
+import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
 import { CSVExportResponse } from '../interface/entity/csv.interface';
 import {
   EdgeDetails,
@@ -31,7 +34,9 @@ import {
   LineageNodeData,
   LineagePagingInfo,
 } from '../interface/lineage.interface';
+import { SearchResponse } from '../interface/search.interface';
 import APIClient from './axiosClient';
+import { getWildcardAggregationRequest } from './miscAPI';
 
 export const updateLineageEdge = async (edge: AddLineage) => {
   const response = await APIClient.put<AddLineage>(`/lineage`, edge);
@@ -65,6 +70,25 @@ export const exportLineageAsync = async (
   );
 
   return response.data;
+};
+
+/**
+ * A filter's options over the whole lineage within the given depths, rather than
+ * over the nodes already drawn. Same response shape as `/search/aggregate`.
+ */
+export const postLineageAggregateFieldOptions = (
+  scope: Omit<LineageAggregationRequest, 'aggregation'>,
+  aggregation: AggregationRequest
+) => {
+  const body: LineageAggregationRequest = {
+    ...scope,
+    aggregation: getWildcardAggregationRequest(aggregation),
+  };
+
+  return APIClient.post<SearchResponse<ExploreSearchIndex>>(
+    '/lineage/aggregate',
+    body
+  );
 };
 
 export const getLineageDataByFQN = async ({

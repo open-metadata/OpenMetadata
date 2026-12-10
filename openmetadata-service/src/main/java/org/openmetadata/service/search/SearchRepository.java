@@ -13,6 +13,7 @@ import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_EXPERTS;
 import static org.openmetadata.service.Entity.FIELD_FOLLOWERS;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.Entity.FIELD_NAME;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_REVIEWERS;
@@ -67,6 +68,7 @@ import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescri
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.collect.Lists;
@@ -74,6 +76,7 @@ import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import jakarta.json.JsonObject;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -118,6 +121,7 @@ import org.openmetadata.schema.analytics.ReportData;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -175,6 +179,7 @@ import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
@@ -5353,6 +5358,53 @@ public class SearchRepository {
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageWithDirection(lineageRequest);
     return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+  }
+
+  /**
+   * The request's aggregation, narrowed to the entities of the lineage: every entity the lineage
+   * graph reaches within the request's depths, as the caller may see it, not one page of it.
+   */
+  public AggregationRequest scopeAggregationToLineage(
+      LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
+      throws IOException {
+    SearchLineageResult lineage =
+        searchLineage(
+            new SearchLineageRequest()
+                .withFqn(request.getFqn())
+                .withUpstreamDepth(request.getUpstreamDepth())
+                .withDownstreamDepth(request.getDownstreamDepth())
+                .withIncludeDeleted(request.getIncludeDeleted())
+                .withIsConnectedVia(isConnectedVia)
+                .withLayerFrom(0)
+                .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+                .withIncludeSourceFields(
+                    new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
+                .withStartTime(request.getStartTime())
+                .withEndTime(request.getEndTime()),
+            subjectContext);
+    List<String> fqnHashes =
+        lineage.getNodes().keySet().stream().map(FullyQualifiedName::buildHash).toList();
+    AggregationRequest aggregation =
+        JsonUtils.deepCopy(request.getAggregation(), AggregationRequest.class);
+    return aggregation.withQuery(withinFqnHashes(aggregation.getQuery(), fqnHashes));
+  }
+
+  private static String withinFqnHashes(String query, List<String> fqnHashes) {
+    ObjectNode root = JsonUtils.getObjectNode();
+    ArrayNode must = root.putObject("query").putObject("bool").putArray("must");
+    ArrayNode hashes =
+        must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
+    fqnHashes.forEach(hashes::add);
+    if (!nullOrEmpty(query)) {
+      JsonNode parsed = JsonUtils.readTree(query);
+      if (parsed.has("query")) {
+        must.add(parsed.get("query"));
+      } else if (!parsed.isEmpty()) {
+        throw new BadRequestException(
+            "aggregation.query must be a search query object, such as {\"query\": {...}}");
+      }
+    }
+    return root.toString();
   }
 
   public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {

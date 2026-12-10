@@ -32,6 +32,7 @@ import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -41,6 +42,7 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -66,12 +68,24 @@ import org.openmetadata.sdk.network.RequestOptions;
  *                               ├─→ pgLeaf    (postgres table)
  *                               └─→ topicLeaf (kafka topic)
  * </pre>
+ *
+ * <p>A second graph checks that a filter finds a match outside the first page of a level, which a
+ * filter applied to the loaded page alone misses. Its Snowflake child is created last, after six
+ * Postgres siblings, and pages are two nodes:
+ *
+ * <pre>
+ *   farUp (snowflake) ─→ nearUp (postgres) ─→ wideRoot (postgres) ─→ 6 postgres children
+ *                                                                 └─→ wideSnow (snowflake)
+ * </pre>
  */
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class LineageFilterIT {
 
   private static final String GET_LINEAGE_PATH = "/v1/lineage/getLineage";
+  private static final String AGGREGATE_PATH = "/v1/lineage/aggregate";
+  private static final int WIDE_POSTGRES_CHILDREN = 6;
+  private static final String PAGE_SIZE = "2";
   private static final String ENTITY_COUNT_PATH = "/v1/lineage/getLineageByEntityCount";
   private static final String MID_ONLY_COLUMN = "mid_only";
   private static final String SNOW_ONLY_COLUMN = "snow_only";
@@ -90,6 +104,10 @@ public class LineageFilterIT {
   private Domain snowDomain;
   private DataProduct snowProduct;
   private GlossaryTerm snowTerm;
+  private Table wideRoot;
+  private Table wideSnow;
+  private Table nearUp;
+  private Table farUp;
 
   @BeforeAll
   void setUp() {
@@ -120,7 +138,60 @@ public class LineageFilterIT {
     topicLeaf = TopicTestFactory.createSimple(ns);
     addEdge(root, mid);
     List.of(snowLeaf, pgLeaf, topicLeaf).forEach(leaf -> addEdge(mid, leaf));
+    setUpWideGraph(ns);
     awaitIndexedGraph();
+  }
+
+  private void setUpWideGraph(TestNamespace ns) {
+    DatabaseService postgres = DatabaseServiceTestFactory.createPostgres(ns);
+    wideRoot = createTable(ns, postgres, "wide_root", "id");
+    for (int i = 0; i < WIDE_POSTGRES_CHILDREN; i++) {
+      addEdge(wideRoot, createTable(ns, postgres, "wide_pg_" + i, "id"));
+    }
+    wideSnow = createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "wide_snow", "id");
+    addEdge(wideRoot, wideSnow);
+    nearUp = createTable(ns, postgres, "near_up", "id");
+    farUp = createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "far_up", "id");
+    addEdge(farUp, nearUp);
+    addEdge(nearUp, wideRoot);
+  }
+
+  @Test
+  void getLineage_filter_findsMatchOutsideTheFirstPage() {
+    JsonNode lineage = wideLineage("0", "1", termFilter("serviceType", "Snowflake"));
+
+    assertEquals(fqns(wideRoot, wideSnow), nodeFqns(lineage));
+    assertEquals(1, downstreamCount(lineage, wideRoot));
+  }
+
+  @Test
+  void getLineage_withoutFilter_rootCountsEveryChildBeyondThePage() {
+    JsonNode lineage = wideLineage("0", "1", null);
+
+    assertEquals(3, nodeFqns(lineage).size());
+    assertEquals(WIDE_POSTGRES_CHILDREN + 1, downstreamCount(lineage, wideRoot));
+  }
+
+  @Test
+  void getLineage_upstreamFilter_keepsTheNodeBetweenMatchAndRoot() {
+    JsonNode lineage = wideLineage("2", "0", termFilter("serviceType", "Snowflake"));
+
+    assertEquals(fqns(wideRoot, nearUp, farUp), nodeFqns(lineage));
+    assertEquals(
+        Set.of(farUp.getFullyQualifiedName() + "->" + nearUp.getFullyQualifiedName()),
+        edgesInto(lineage, "upstreamEdges", nearUp));
+  }
+
+  @Test
+  void aggregate_countsEveryEntityOfTheLineageNotOnlyAPage() {
+    assertEquals(
+        Map.of("postgres", WIDE_POSTGRES_CHILDREN + 1, "snowflake", 1), serviceTypeBuckets(""));
+  }
+
+  @Test
+  void aggregate_narrowsToTheOtherSelectedFilters() {
+    assertEquals(
+        Map.of("snowflake", 1), serviceTypeBuckets(termFilter("serviceType", "Snowflake")));
   }
 
   @Test
@@ -335,7 +406,84 @@ public class LineageFilterIT {
         .atMost(Duration.ofSeconds(90))
         .pollInterval(Duration.ofSeconds(2))
         .ignoreExceptions()
-        .until(() -> everyNode.equals(canvasNodes(null)));
+        .until(
+            () ->
+                everyNode.equals(canvasNodes(null))
+                    && nodeFqns(wideLineage("2", "1", null, "100")).size()
+                        == WIDE_POSTGRES_CHILDREN + 4);
+  }
+
+  private JsonNode wideLineage(String upstreamDepth, String downstreamDepth, String queryFilter) {
+    return wideLineage(upstreamDepth, downstreamDepth, queryFilter, PAGE_SIZE);
+  }
+
+  private JsonNode wideLineage(
+      String upstreamDepth, String downstreamDepth, String queryFilter, String size) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", wideRoot.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", upstreamDepth)
+            .queryParam("downstreamDepth", downstreamDepth)
+            .queryParam("includeDeleted", "false")
+            .queryParam("size", size);
+    if (queryFilter != null) {
+      options.queryParam("query_filter", queryFilter);
+    }
+    return get(GET_LINEAGE_PATH, options.build());
+  }
+
+  private static int downstreamCount(JsonNode lineage, EntityInterface<?> entity) {
+    return lineage
+        .path("nodes")
+        .path(entity.getFullyQualifiedName())
+        .path("paging")
+        .path("entityDownstreamCount")
+        .asInt(-1);
+  }
+
+  private static Set<String> edgesInto(
+      JsonNode lineage, String edgesField, EntityInterface<?> entity) {
+    Set<String> edges = new HashSet<>();
+    for (JsonNode edge : lineage.path(edgesField)) {
+      String to = edge.path("toEntity").path("fullyQualifiedName").asText();
+      if (to.equals(entity.getFullyQualifiedName())) {
+        edges.add(edge.path("fromEntity").path("fullyQualifiedName").asText() + "->" + to);
+      }
+    }
+    return edges;
+  }
+
+  private Map<String, Integer> serviceTypeBuckets(String query) {
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn(wideRoot.getFullyQualifiedName())
+            .withType("table")
+            .withUpstreamDepth(0)
+            .withDownstreamDepth(1)
+            .withAggregation(
+                new AggregationRequest()
+                    .withIndex("all")
+                    .withFieldName("serviceType")
+                    .withFieldValue(".*")
+                    .withQuery(query)
+                    .withSize(10));
+    String response =
+        client.getHttpClient().executeForString(HttpMethod.POST, AGGREGATE_PATH, request);
+    Map<String, Integer> buckets = new HashMap<>();
+    JsonUtils.readTree(response)
+        .path("aggregations")
+        .forEach(
+            aggregation ->
+                aggregation
+                    .path("buckets")
+                    .forEach(
+                        bucket ->
+                            buckets.merge(
+                                bucket.path("key").asText(),
+                                bucket.path("doc_count").asInt(),
+                                Integer::sum)));
+    return buckets;
   }
 
   private Set<String> canvasNodes(String queryFilter) {

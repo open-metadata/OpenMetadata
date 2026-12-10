@@ -1,0 +1,141 @@
+package org.openmetadata.service.search.lineage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.lineage.NodeInformation;
+
+class FilteredLineagePageTest {
+
+  private static final String ROOT = "svc.db.schema.root";
+
+  @Test
+  void matchBeyondTheFirstPageOfChildrenIsShown() {
+    Walk walk = new Walk();
+    List<String> children = names("child", 60);
+    children.forEach(child -> walk.downstream(ROOT, child, 1));
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("child55"));
+
+    assertEquals(Map.of(ROOT, 0, "child55", 1), page.select(0, 50));
+    assertEquals(1, page.downstreamCount(ROOT));
+  }
+
+  @Test
+  void matchBehindANonMatchingNodeKeepsThePath() {
+    Walk walk = new Walk().downstream(ROOT, "mid", 1).downstream("mid", "leaf", 2);
+    walk.downstream(ROOT, "other", 1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("leaf"));
+
+    assertEquals(Map.of(ROOT, 0, "mid", 1, "leaf", 2), page.select(0, 50));
+    assertEquals(1, page.downstreamCount(ROOT));
+    assertEquals(1, page.downstreamCount("mid"));
+  }
+
+  @Test
+  void upstreamMatchKeepsTheNodesBetweenItAndTheRoot() {
+    Walk walk = new Walk().upstream("near", ROOT, -1).upstream("far", "near", -2);
+    walk.upstream("unrelated", ROOT, -1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("far"));
+
+    assertEquals(Map.of(ROOT, 0, "near", -1, "far", -2), page.select(0, 50));
+    assertEquals(1, page.upstreamCount(ROOT));
+    assertEquals(1, page.upstreamCount("near"));
+  }
+
+  @Test
+  void rootChildrenArePagedInNameOrderAndCountedInFull() {
+    Walk walk = new Walk();
+    List<String> children = names("match", 60);
+    children.forEach(child -> walk.downstream(ROOT, child, 1));
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.copyOf(children));
+
+    assertEquals(children.subList(0, 50), shownChildren(page.select(0, 50)));
+    assertEquals(children.subList(50, 60), shownChildren(page.select(50, 50)));
+    assertEquals(60, page.downstreamCount(ROOT));
+  }
+
+  @Test
+  void deeperLevelShowsAtMostSizeChildrenAndEachParentCountsAllOfIts() {
+    Walk walk = new Walk().downstream(ROOT, "p1", 1).downstream(ROOT, "p2", 1);
+    for (String child : List.of("x1", "x2", "x3")) {
+      walk.downstream("p1", child, 2);
+    }
+    walk.downstream("p2", "y1", 2);
+
+    FilteredLineagePage page =
+        FilteredLineagePage.of(walk.result, ROOT, Set.of("x1", "x2", "x3", "y1"));
+
+    assertEquals(List.of("p1", "p2", "x1", "x2"), shownChildren(page.select(0, 2)));
+    assertEquals(3, page.downstreamCount("p1"));
+    assertEquals(1, page.downstreamCount("p2"));
+  }
+
+  @Test
+  void edgeBetweenNodesOfTheSameLevelDoesNotKeepANonMatchingNode() {
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "b", 1);
+    walk.downstream("a", "b", 1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("b"));
+
+    assertEquals(Map.of(ROOT, 0, "b", 1), page.select(0, 50));
+    assertEquals(0, page.downstreamCount("a"));
+  }
+
+  @Test
+  void noMatchShowsOnlyTheRoot() {
+    Walk walk = new Walk().downstream(ROOT, "a", 1).upstream("b", ROOT, -1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of());
+
+    assertEquals(Map.of(ROOT, 0), page.select(0, 50));
+    assertEquals(0, page.downstreamCount(ROOT));
+    assertEquals(0, page.upstreamCount(ROOT));
+  }
+
+  private static List<String> names(String prefix, int count) {
+    return IntStream.range(0, count).mapToObj(i -> prefix + String.format("%02d", i)).toList();
+  }
+
+  private static List<String> shownChildren(Map<String, Integer> shown) {
+    return shown.keySet().stream().filter(fqn -> !fqn.equals(ROOT)).toList();
+  }
+
+  /** A walk result: nodes with their depth, and the edges the walk found between them. */
+  private static final class Walk {
+    private final SearchLineageResult result =
+        new SearchLineageResult()
+            .withNodes(new HashMap<>(Map.of(ROOT, new NodeInformation().withNodeDepth(0))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(new HashMap<>());
+
+    Walk downstream(String from, String to, int toDepth) {
+      result.getNodes().putIfAbsent(to, new NodeInformation().withNodeDepth(toDepth));
+      result.getDownstreamEdges().put(from + "->" + to, edge(from, to));
+      return this;
+    }
+
+    Walk upstream(String from, String to, int fromDepth) {
+      result.getNodes().putIfAbsent(from, new NodeInformation().withNodeDepth(fromDepth));
+      result.getUpstreamEdges().put(from + "->" + to, edge(from, to));
+      return this;
+    }
+
+    private static EsLineageData edge(String from, String to) {
+      return new EsLineageData()
+          .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+          .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
+    }
+  }
+}

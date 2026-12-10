@@ -1,0 +1,201 @@
+package org.openmetadata.service.search.lineage;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.lineage.NodeInformation;
+
+/**
+ * The page of a filtered lineage graph, cut from a walk of the whole graph.
+ *
+ * <p>A node is kept when it matches the filter or lies on a path from the root to a match. A
+ * node's children are its kept neighbours one level further from the root, in name order. The
+ * root's children are paged by {@code from} and {@code size}; every deeper level shows at most
+ * {@code size} children of the nodes shown above it. Each node reports how many kept children it
+ * has, so a client pages the rest of them with {@code from} set to the children it already shows.
+ */
+public final class FilteredLineagePage {
+
+  private final String rootFqn;
+  private final Map<String, Integer> depthByFqn;
+  private final Map<String, SortedSet<String>> downstreamChildren;
+  private final Map<String, SortedSet<String>> upstreamChildren;
+
+  private FilteredLineagePage(
+      String rootFqn,
+      Map<String, Integer> depthByFqn,
+      Map<String, SortedSet<String>> downstreamChildren,
+      Map<String, SortedSet<String>> upstreamChildren) {
+    this.rootFqn = rootFqn;
+    this.depthByFqn = depthByFqn;
+    this.downstreamChildren = downstreamChildren;
+    this.upstreamChildren = upstreamChildren;
+  }
+
+  /**
+   * Builds the kept graph from a walk. Downstream nodes have positive depths and upstream nodes
+   * negative ones; an edge counts as a parent-child link only when it moves one level away from
+   * the root, so edges between nodes of the same level never make a node its own ancestor.
+   */
+  public static FilteredLineagePage of(
+      SearchLineageResult walk, String rootFqn, Set<String> matchingFqns) {
+    Map<String, Integer> depthByFqn = depths(walk, rootFqn);
+    Map<String, SortedSet<String>> downstream = new HashMap<>();
+    Map<String, SortedSet<String>> upstream = new HashMap<>();
+    for (EsLineageData edge : edges(walk.getDownstreamEdges())) {
+      link(downstream, depthByFqn, fromFqn(edge), toFqn(edge), 1);
+    }
+    for (EsLineageData edge : edges(walk.getUpstreamEdges())) {
+      link(upstream, depthByFqn, toFqn(edge), fromFqn(edge), -1);
+    }
+    Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream);
+    retainKept(downstream, kept);
+    retainKept(upstream, kept);
+    return new FilteredLineagePage(rootFqn, depthByFqn, downstream, upstream);
+  }
+
+  /** The nodes to show, root first, each with its depth. */
+  public Map<String, Integer> select(int from, int size) {
+    Map<String, Integer> shown = new LinkedHashMap<>();
+    shown.put(rootFqn, 0);
+    addLevels(shown, downstreamChildren, from, size);
+    addLevels(shown, upstreamChildren, from, size);
+    return shown;
+  }
+
+  public int downstreamCount(String fqn) {
+    return downstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+  }
+
+  public int upstreamCount(String fqn) {
+    return upstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+  }
+
+  private void addLevels(
+      Map<String, Integer> shown,
+      Map<String, SortedSet<String>> childrenByParent,
+      int from,
+      int size) {
+    List<String> level = page(childrenOf(childrenByParent, rootFqn), from, size);
+    while (!level.isEmpty()) {
+      level.forEach(fqn -> shown.putIfAbsent(fqn, depthByFqn.get(fqn)));
+      level = nextLevel(level, childrenByParent, shown, size);
+    }
+  }
+
+  private static List<String> nextLevel(
+      List<String> level,
+      Map<String, SortedSet<String>> childrenByParent,
+      Map<String, Integer> shown,
+      int size) {
+    Set<String> next = new LinkedHashSet<>();
+    for (String parent : level) {
+      for (String child : childrenOf(childrenByParent, parent)) {
+        if (next.size() >= size) {
+          return new ArrayList<>(next);
+        }
+        if (!shown.containsKey(child)) {
+          next.add(child);
+        }
+      }
+    }
+    return new ArrayList<>(next);
+  }
+
+  private static List<String> page(SortedSet<String> children, int from, int size) {
+    return children.stream().skip(from).limit(size).toList();
+  }
+
+  private static SortedSet<String> childrenOf(
+      Map<String, SortedSet<String>> childrenByParent, String parent) {
+    return childrenByParent.getOrDefault(parent, new TreeSet<>());
+  }
+
+  private static Map<String, Integer> depths(SearchLineageResult walk, String rootFqn) {
+    Map<String, Integer> depthByFqn = new HashMap<>();
+    if (walk.getNodes() != null) {
+      for (Map.Entry<String, NodeInformation> entry : walk.getNodes().entrySet()) {
+        Integer depth = entry.getValue().getNodeDepth();
+        depthByFqn.put(entry.getKey(), depth == null ? 0 : depth);
+      }
+    }
+    depthByFqn.put(rootFqn, 0);
+    return depthByFqn;
+  }
+
+  private static void link(
+      Map<String, SortedSet<String>> childrenByParent,
+      Map<String, Integer> depthByFqn,
+      String parent,
+      String child,
+      int step) {
+    Integer parentDepth = depthByFqn.get(parent);
+    Integer childDepth = depthByFqn.get(child);
+    boolean awayFromRoot =
+        parentDepth != null
+            && childDepth != null
+            && childDepth == parentDepth + step
+            && Integer.signum(childDepth) == step;
+    if (awayFromRoot) {
+      childrenByParent.computeIfAbsent(parent, k -> new TreeSet<>()).add(child);
+    }
+  }
+
+  private static Set<String> kept(
+      String rootFqn,
+      Set<String> matchingFqns,
+      Map<String, SortedSet<String>> downstream,
+      Map<String, SortedSet<String>> upstream) {
+    Map<String, Set<String>> parentsByChild = new HashMap<>();
+    invert(downstream, parentsByChild);
+    invert(upstream, parentsByChild);
+    Set<String> kept = new HashSet<>();
+    kept.add(rootFqn);
+    Deque<String> pending = new ArrayDeque<>(matchingFqns);
+    while (!pending.isEmpty()) {
+      String fqn = pending.pop();
+      if (kept.add(fqn)) {
+        pending.addAll(parentsByChild.getOrDefault(fqn, Set.of()));
+      }
+    }
+    return kept;
+  }
+
+  private static void invert(
+      Map<String, SortedSet<String>> childrenByParent, Map<String, Set<String>> parentsByChild) {
+    childrenByParent.forEach(
+        (parent, children) ->
+            children.forEach(
+                child -> parentsByChild.computeIfAbsent(child, k -> new HashSet<>()).add(parent)));
+  }
+
+  private static void retainKept(
+      Map<String, SortedSet<String>> childrenByParent, Set<String> kept) {
+    childrenByParent.values().forEach(children -> children.retainAll(kept));
+    childrenByParent.values().removeIf(Set::isEmpty);
+    childrenByParent.keySet().retainAll(kept);
+  }
+
+  private static List<EsLineageData> edges(Map<String, EsLineageData> edges) {
+    return edges == null ? List.of() : new ArrayList<>(edges.values());
+  }
+
+  private static String fromFqn(EsLineageData edge) {
+    return edge.getFromEntity() == null ? null : edge.getFromEntity().getFullyQualifiedName();
+  }
+
+  private static String toFqn(EsLineageData edge) {
+    return edge.getToEntity() == null ? null : edge.getToEntity().getFullyQualifiedName();
+  }
+}

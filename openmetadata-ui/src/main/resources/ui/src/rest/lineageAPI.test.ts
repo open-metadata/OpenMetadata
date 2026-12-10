@@ -26,13 +26,16 @@ import {
   getLineageEdgeDetails,
   getLineagePagingData,
   getLineageScene,
+  postLineageAggregateFieldOptions,
 } from './lineageAPI';
 
 jest.mock('./axiosClient', () => ({
   get: jest.fn().mockResolvedValue({ data: {} }),
+  post: jest.fn().mockResolvedValue({ data: {} }),
 }));
 
 const mockGet = APIClient.get as jest.MockedFunction<typeof APIClient.get>;
+const mockPost = APIClient.post as jest.MockedFunction<typeof APIClient.post>;
 
 describe('lineageAPI', () => {
   beforeEach(() => {
@@ -182,5 +185,30 @@ describe('lineageAPI', () => {
     expect(mockGet).toHaveBeenCalledWith(
       'lineage/getLineageEdge/source%2Fid%3Fversion%3D1/target%23id'
     );
+  });
+
+  it('postLineageAggregateFieldOptions scopes the aggregation to the lineage', async () => {
+    await postLineageAggregateFieldOptions(
+      {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+      },
+      { index: 'all', fieldName: 'serviceType', fieldValue: 'look', size: 10 }
+    );
+
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      fqn: 'service.db.schema.table',
+      type: EntityType.TABLE,
+      upstreamDepth: 2,
+      downstreamDepth: 3,
+      aggregation: {
+        index: 'all',
+        fieldName: 'serviceType',
+        fieldValue: '.*look.*',
+        size: 10,
+      },
+    });
   });
 });

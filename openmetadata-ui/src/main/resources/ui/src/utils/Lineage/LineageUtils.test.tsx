@@ -18,6 +18,7 @@ import { LabelType, State, TagSource } from '../../generated/type/tagLabel';
 import { NodeData } from '../../interface/lineage.interface';
 import { TableSearchSource } from '../../interface/search.interface';
 import {
+  getLoadMoreDepth,
   getSearchNameEsQuery,
   prepareColumnLevelNodesFromEdges,
   prepareDownstreamColumnLevelNodesFromDownstreamEdges,
@@ -1040,5 +1041,22 @@ describe('LineageUtils', () => {
 
       expect(result).toStrictEqual({});
     });
+  });
+});
+
+describe('getLoadMoreDepth', () => {
+  it('asks one level below the parent when the graph is not filtered', () => {
+    expect(getLoadMoreDepth(false, 3, 1)).toBe(1);
+  });
+
+  it('asks the depth left below the parent when the graph is filtered', () => {
+    expect(getLoadMoreDepth(true, 3, 0)).toBe(3);
+    expect(getLoadMoreDepth(true, 3, 1)).toBe(2);
+    expect(getLoadMoreDepth(true, 3, -2)).toBe(1);
+  });
+
+  it('asks at least one level for a parent at or past the graph depth', () => {
+    expect(getLoadMoreDepth(true, 3, 3)).toBe(1);
+    expect(getLoadMoreDepth(true, 2, -4)).toBe(1);
   });
 });
