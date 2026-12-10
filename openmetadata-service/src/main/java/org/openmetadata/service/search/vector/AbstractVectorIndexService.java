@@ -39,6 +39,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
@@ -171,7 +172,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Override
   public String knnQueryClause(float[] vector, VectorSearchParameters parameters) {
     return buildKnnQueryClause(
-        vector, parameters, readableAnchors.apply(parameters), rbacFilter.apply(parameters));
+        vector, parameters, readableAnchors.apply(parameters), compileRbacFilter(parameters));
+  }
+
+  private String compileRbacFilter(VectorSearchParameters parameters) {
+    return parameters.skipsSearchPolicy() ? null : rbacFilter.apply(parameters);
   }
 
   /**
@@ -702,10 +707,22 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Override
   public List<ChunkHit> requireChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) throws IOException {
+    return requireChunkHitsByParent(parentId, query, k, subjectContext, null);
+  }
+
+  @Override
+  public List<ChunkHit> requireChunkHitsByParent(
+      String parentId,
+      String query,
+      int k,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException {
     final Map<String, List<String>> filters = Map.of(PARENT_ID_FIELD, List.of(parentId));
     final VectorSearchParameters parameters =
-        new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
-    final String rbacFilterJson = rbacFilter.apply(parameters);
+        new VectorSearchParameters(
+            null, filters, k, 0, k, 0.0, null, subjectContext, null, searchAccessDecision);
+    final String rbacFilterJson = compileRbacFilter(parameters);
     return VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)
         ? List.of()
         : fetchChunkHits(query, parameters, rbacFilterJson);
@@ -1980,7 +1997,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     long start = System.currentTimeMillis();
     try {
       VectorSearchResponse searchResponse;
-      String rbacFilterJson = rbacFilter.apply(parameters);
+      String rbacFilterJson = compileRbacFilter(parameters);
       if (VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
         searchResponse =
             new VectorSearchResponse(System.currentTimeMillis() - start, List.of(), 0L, false);
