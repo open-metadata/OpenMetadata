@@ -21,13 +21,15 @@ import { Task } from '../../rest/tasksAPI';
 import {
   canDecideProposal,
   collectAiDraftIds,
-  collectPendingReviewIds,
+  chunkPendingReviewIds,
+  findTermsDecidedElsewhere,
   getConfidencePercent,
   getDeciders,
   getProposalAuthor,
   getProposalSource,
   groupApprovalTasksByTerm,
   toProposals,
+  withTermStatuses,
 } from './GlossaryReview.utils';
 
 const reviewer = { id: 'reviewer-id', name: 'karan', type: 'user' };
@@ -175,22 +177,124 @@ describe('GlossaryReview utils', () => {
   });
 });
 
-describe('collectPendingReviewIds', () => {
-  it('collects the draft and in-review rows, nested ones included', () => {
+describe('chunkPendingReviewIds', () => {
+  const pending = (id: string, children?: unknown[]) => ({
+    id,
+    entityStatus: EntityStatus.InReview,
+    children,
+  });
+
+  it('keeps the draft and in-review rows, one page per sibling list, nested ones included', () => {
     expect(
-      collectPendingReviewIds([
-        {
-          id: 'in-review',
-          entityStatus: EntityStatus.InReview,
-          children: [
-            { id: 'nested-draft', entityStatus: EntityStatus.Draft },
-            { id: 'nested-approved', entityStatus: EntityStatus.Approved },
-          ],
-        },
+      chunkPendingReviewIds([
+        pending('in-review', [
+          { id: 'nested-draft', entityStatus: EntityStatus.Draft },
+          { id: 'nested-approved', entityStatus: EntityStatus.Approved },
+        ]),
         { id: 'approved', entityStatus: EntityStatus.Approved },
         { id: 'no-status' },
       ])
-    ).toEqual(['in-review', 'nested-draft']);
+    ).toEqual([['in-review'], ['nested-draft']]);
+  });
+
+  it('cuts a long sibling list into pages of 50', () => {
+    const rows = Array.from({ length: 51 }, (_, i) => pending(`t${i}`));
+
+    expect(chunkPendingReviewIds(rows).map((page) => page.length)).toEqual([
+      50, 1,
+    ]);
+  });
+
+  it('leaves the earlier pages as they were when a term is expanded or more rows load', () => {
+    const rows = Array.from({ length: 50 }, (_, i) => pending(`t${i}`));
+    const before = chunkPendingReviewIds(rows);
+    const expanded = chunkPendingReviewIds([
+      { ...rows[0], children: [pending('child')] },
+      ...rows.slice(1),
+    ]);
+    const loadedMore = chunkPendingReviewIds([...rows, pending('t50')]);
+
+    expect(expanded).toEqual([...before, ['child']]);
+    expect(loadedMore).toEqual([...before, ['t50']]);
+  });
+});
+
+describe('findTermsDecidedElsewhere', () => {
+  const link = (fqn: string) => `<#E::glossaryTerm::${fqn}>`;
+  const row = (
+    id: string,
+    entityStatus: EntityStatus,
+    children?: unknown[]
+  ) => ({
+    id,
+    entityStatus,
+    fullyQualifiedName: `G.${id}`,
+    children,
+  });
+  const task = { id: 'task' } as Task;
+
+  it('finds rows still shown in review whose open request dropped out', () => {
+    expect(
+      findTermsDecidedElsewhere(
+        new Set([link('G.gone'), link('G.kept'), link('G.nested')]),
+        { [link('G.kept')]: [task] },
+        [
+          row('gone', EntityStatus.InReview),
+          row('kept', EntityStatus.InReview),
+          row('parent', EntityStatus.Approved, [
+            row('nested', EntityStatus.InReview),
+          ]),
+        ]
+      )
+    ).toEqual(['gone', 'nested']);
+  });
+
+  it('skips rows already decided here and rows that never had a request', () => {
+    expect(
+      findTermsDecidedElsewhere(new Set([link('G.decided')]), {}, [
+        row('decided', EntityStatus.Approved),
+        row('never', EntityStatus.InReview),
+      ])
+    ).toEqual([]);
+  });
+});
+
+describe('withTermStatuses', () => {
+  const terms = [
+    {
+      fullyQualifiedName: 'G.a',
+      entityStatus: EntityStatus.InReview,
+      children: [
+        { fullyQualifiedName: 'G.a.b', entityStatus: EntityStatus.InReview },
+      ],
+    },
+    { fullyQualifiedName: 'G.c', entityStatus: EntityStatus.InReview },
+  ];
+
+  it('applies each status wherever the term sits', () => {
+    const updated = withTermStatuses(
+      terms,
+      [
+        ['G.a.b', EntityStatus.Approved],
+        ['G.c', EntityStatus.Rejected],
+      ],
+      ['all']
+    );
+
+    expect(updated[0].children?.[0]).toEqual(
+      expect.objectContaining({ entityStatus: EntityStatus.Approved })
+    );
+    expect(updated[1].entityStatus).toBe(EntityStatus.Rejected);
+  });
+
+  it('drops a top-level term whose new status the filter excludes', () => {
+    expect(
+      withTermStatuses(
+        terms,
+        [['G.c', EntityStatus.Approved]],
+        [EntityStatus.InReview]
+      ).map((term) => term.fullyQualifiedName)
+    ).toEqual(['G.a']);
   });
 });
 

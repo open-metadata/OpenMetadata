@@ -1821,6 +1821,56 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testListBatchedFieldsMatchGetForSharedPeopleFieldSubsetsAndNoAssignees(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    List<String> user1 = List.of(shared.USER1.getFullyQualifiedName());
+    Task first =
+        SdkClients.user1Client()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "shared-people-1", table).withAssignees(user1));
+    Task second =
+        SdkClients.user1Client()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "shared-people-2", table).withAssignees(user1));
+    Task unassigned =
+        SdkClients.adminClient()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "no-assignees", table));
+    String allFields = "about,assignees,createdBy";
+
+    ListResponse<Task> listed =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", allFields));
+
+    for (Task created : List.of(first, second)) {
+      Task listedTask = taskIn(listed, created);
+      assertEquals(
+          List.of(shared.USER1.getId()),
+          listedTask.getAssignees().stream().map(EntityReference::getId).toList());
+      assertEquals(shared.USER1.getId(), listedTask.getCreatedBy().getId());
+    }
+    Task unassignedById =
+        SdkClients.adminClient().tasks().get(unassigned.getId().toString(), allFields);
+    assertEquals(unassignedById.getAssignees(), taskIn(listed, unassigned).getAssignees());
+
+    ListResponse<Task> assigneesOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", "assignees"));
+    Task subset = taskIn(assigneesOnly, first);
+    Task subsetById = SdkClients.adminClient().tasks().get(first.getId().toString(), "assignees");
+    assertEquals(namesOf(subsetById.getAssignees()), namesOf(subset.getAssignees()));
+    assertNull(subset.getAbout());
+    assertNull(subset.getCreatedBy());
+    assertEquals(subsetById.getAbout(), subset.getAbout());
+    assertEquals(subsetById.getCreatedBy(), subset.getCreatedBy());
+  }
+
+  @Test
   void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
     String assignee = shared.USER1.getFullyQualifiedName();

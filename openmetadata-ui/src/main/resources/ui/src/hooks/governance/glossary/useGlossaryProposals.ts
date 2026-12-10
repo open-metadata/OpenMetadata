@@ -12,10 +12,13 @@
  */
 import {
   keepPreviousData,
+  QueryKey,
+  useQueries,
   useQuery,
   useQueryClient,
+  UseQueryResult,
 } from '@tanstack/react-query';
-import { chunk } from 'lodash';
+import { chunk, uniqBy } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { PAGE_SIZE_LARGE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
@@ -172,25 +175,89 @@ export const useTermDerivations = (termIds: string[]) => {
   return data ?? NO_DERIVATIONS;
 };
 
+const APPROVAL_TASKS_SEGMENT = 'approvalTasks';
+
+export const APPROVAL_TASKS_QUERY_KEY = [
+  ...GLOSSARY_PROPOSALS_QUERY_KEY,
+  APPROVAL_TASKS_SEGMENT,
+];
+
+/** Whether a query is one of the terms table's pages of approval requests. */
+export const isApprovalTasksQuery = (queryKey: QueryKey) =>
+  queryKey[GLOSSARY_PROPOSALS_QUERY_KEY.length] === APPROVAL_TASKS_SEGMENT;
+
+// A table with many loaded pages must not open one request per page at once.
+const MAX_PARALLEL_TASK_READS = 4;
+let activeTaskReads = 0;
+const queuedTaskReads: Array<() => void> = [];
+
+const acquireTaskReadSlot = () => {
+  if (activeTaskReads < MAX_PARALLEL_TASK_READS) {
+    activeTaskReads += 1;
+
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve) => queuedTaskReads.push(resolve));
+};
+
+// A freed slot passes straight to the next queued read, so the count never goes over the cap.
+const releaseTaskReadSlot = () => {
+  const next = queuedTaskReads.shift();
+  if (next) {
+    next();
+  } else {
+    activeTaskReads -= 1;
+  }
+};
+
+export const withTaskReadSlot = async <T>(read: () => Promise<T>) => {
+  await acquireTaskReadSlot();
+  try {
+    return await read();
+  } finally {
+    releaseTaskReadSlot();
+  }
+};
+
+export interface TermApprovalTasks {
+  tasks: Task[];
+  error: Error | null;
+  /** True while a page still shows the requests of the rows it held before. */
+  isPlaceholderData: boolean;
+}
+
+const combineApprovalTaskReads = (
+  results: UseQueryResult<Task[]>[]
+): TermApprovalTasks => ({
+  tasks: uniqBy(
+    results.flatMap((result) => result.data ?? NO_TASKS),
+    'id'
+  ),
+  error: results.find((result) => result.error)?.error ?? null,
+  isPlaceholderData: results.some((result) => result.isPlaceholderData),
+});
+
 /**
- * The open approval requests of these terms, for the rows a table shows. Under the proposals key,
- * so a decision, an edit or a new term anywhere refetches them; refetched on focus so a request
+ * The open approval requests of the rows a table shows, one query per page of ids, so rows added by
+ * expanding a term or loading more are read without reading the earlier pages again. Under the
+ * proposals key, so a new or edited term anywhere refetches them; refetched on focus so a request
  * the workflow or another reviewer settled meanwhile drops out.
  */
-export const useTermApprovalTasks = (termIds: string[]) => {
-  const ids = useMemo(() => [...termIds].sort(), [termIds]);
-  const queryKey = useMemo(
-    () => [...GLOSSARY_PROPOSALS_QUERY_KEY, 'approvalTasks', ids],
-    [ids]
-  );
-  const { data, error } = useQuery({
-    enabled: ids.length > 0,
-    queryFn: () => listTermApprovalTasks(ids, TERM_TABLE_TASK_FIELDS),
-    queryKey,
-    // Rows expanding or a page loading must not blank the approve and reject actions meanwhile.
-    placeholderData: keepPreviousData,
-    refetchOnWindowFocus: true,
+export const useTermApprovalTasks = (idPages: string[][]): TermApprovalTasks =>
+  useQueries({
+    queries: idPages.map((ids) => ({
+      queryKey: [...APPROVAL_TASKS_QUERY_KEY, ids],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        withTaskReadSlot(() =>
+          listOpenApprovalTasks(
+            { aboutEntityIds: ids.join(','), fields: TERM_TABLE_TASK_FIELDS },
+            signal
+          )
+        ),
+      // A page whose rows changed keeps its actions on screen until its new read lands.
+      placeholderData: keepPreviousData,
+      refetchOnWindowFocus: true,
+    })),
+    combine: combineApprovalTaskReads,
   });
-
-  return { tasks: (ids.length > 0 && data) || NO_TASKS, queryKey, error };
-};

@@ -86,7 +86,9 @@ import {
 } from '../../../generated/entity/data/glossaryTerm';
 import { User } from '../../../generated/entity/teams/user';
 import {
+  APPROVAL_TASKS_QUERY_KEY,
   GLOSSARY_PROPOSALS_QUERY_KEY,
+  isApprovalTasksQuery,
   useTermApprovalTasks,
   useTermDerivations,
 } from '../../../hooks/governance/glossary/useGlossaryProposals';
@@ -96,6 +98,7 @@ import {
   getFirstLevelGlossaryTermsPaginated,
   getGlossaryTermChildrenLazy,
   getGlossaryTerms,
+  getGlossaryTermsByIds,
   patchGlossaryTerm,
   searchGlossaryTermsPaginated,
 } from '../../../rest/glossaryAPI';
@@ -114,14 +117,15 @@ import {
   getGlossaryEntityLink,
   glossaryTermTableColumnsWidth,
   permissionForApproveOrReject,
-  updateGlossaryTermStatus,
 } from '../../../utils/GlossaryPureUtils';
 import {
   collectAiDraftIds,
-  collectPendingReviewIds,
+  chunkPendingReviewIds,
+  findTermsDecidedElsewhere,
   getProposalSource,
   getRequestAuthor,
   groupApprovalTasksByTerm,
+  withTermStatuses,
 } from '../../../utils/GlossaryReview/GlossaryReview.utils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -625,29 +629,36 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   );
 
   // The approval requests of the loaded rows awaiting review, behind their approve and reject actions.
-  const pendingReviewIds = useMemo(
-    () => Array.from(new Set(collectPendingReviewIds(glossaryTerms))),
+  const pendingReviewIdPages = useMemo(
+    () => chunkPendingReviewIds(glossaryTerms),
     [glossaryTerms]
   );
   const {
     tasks: approvalTasks,
-    queryKey: approvalTasksKey,
     error: approvalTasksError,
-  } = useTermApprovalTasks(pendingReviewIds);
-  useEffect(() => {
-    if (approvalTasksError) {
-      showErrorToast(approvalTasksError as AxiosError);
-    }
-  }, [approvalTasksError]);
+    isPlaceholderData: isApprovalTasksPlaceholder,
+  } = useTermApprovalTasks(pendingReviewIdPages);
   const termTaskThreads = useMemo(
     () => groupApprovalTasksByTerm(approvalTasks),
     [approvalTasks]
   );
   const updateApprovalTasks = (update: (tasks: Task[]) => Task[]) =>
-    queryClient.setQueryData<Task[]>(
-      approvalTasksKey,
+    queryClient.setQueriesData<Task[]>(
+      { queryKey: APPROVAL_TASKS_QUERY_KEY },
       (tasks) => tasks && update(tasks)
     );
+
+  // Once per glossary until the reads recover: a failing refetch on every refocus must not repeat it.
+  const approvalErrorToastedForRef = useRef<string>();
+  useEffect(() => {
+    const glossaryFqn = activeGlossary?.fullyQualifiedName ?? '';
+    if (!approvalTasksError) {
+      approvalErrorToastedForRef.current = undefined;
+    } else if (approvalErrorToastedForRef.current !== glossaryFqn) {
+      approvalErrorToastedForRef.current = glossaryFqn;
+      showErrorToast(approvalTasksError as AxiosError);
+    }
+  }, [approvalTasksError, activeGlossary?.fullyQualifiedName]);
 
   // Precompute each term's loaded-descendant count once per data change (the
   // API's childrenCount is the whole subtree size, so this must be recursive).
@@ -683,6 +694,42 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
   ]);
   const selectedStatusRef = useRef(selectedStatus);
   selectedStatusRef.current = selectedStatus;
+
+  // A request that drops out of a refetch was decided elsewhere; re-read those rows' status so they
+  // do not stay "in review" with no actions until a reload.
+  const previousTaskLinksRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (isApprovalTasksPlaceholder) {
+      return;
+    }
+    const decidedIds = findTermsDecidedElsewhere(
+      previousTaskLinksRef.current,
+      termTaskThreads,
+      glossaryTerms
+    );
+    previousTaskLinksRef.current = new Set(Object.keys(termTaskThreads));
+    if (decidedIds.length > 0) {
+      getGlossaryTermsByIds(decidedIds)
+        .then((terms) => {
+          const statuses = terms.flatMap(
+            (term): Array<[string, EntityStatus]> =>
+              term.entityStatus && term.entityStatus !== EntityStatus.InReview
+                ? [[term.fullyQualifiedName ?? '', term.entityStatus]]
+                : []
+          );
+          if (statuses.length > 0) {
+            setGlossaryChildTerms(
+              withTermStatuses(
+                useGlossaryStore.getState().glossaryChildTerms,
+                statuses,
+                selectedStatusRef.current
+              )
+            );
+          }
+        })
+        .catch((error: AxiosError) => showErrorToast(error));
+    }
+  }, [termTaskThreads, isApprovalTasksPlaceholder]);
   const [confirmCheckboxChecked, setConfirmCheckboxChecked] = useState(false);
   const [totalTermsCount, setTotalTermsCount] = useState<number>(0);
 
@@ -1040,24 +1087,13 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     newStatus: EntityStatus,
     taskId: string | number
   ) => {
-    const updatedTerms = updateGlossaryTermStatus(
-      glossaryChildTerms,
-      glossaryTermFqn,
-      newStatus
+    setGlossaryChildTerms(
+      withTermStatuses(
+        glossaryChildTerms,
+        [[glossaryTermFqn, newStatus]],
+        selectedStatus
+      )
     );
-
-    if (
-      !selectedStatus.includes('all') &&
-      !selectedStatus.includes(newStatus)
-    ) {
-      setGlossaryChildTerms(
-        updatedTerms.filter(
-          (term) => term.fullyQualifiedName !== glossaryTermFqn
-        )
-      );
-    } else {
-      setGlossaryChildTerms(updatedTerms);
-    }
 
     updateApprovalTasks((tasks) =>
       tasks.filter((task) => String(task.id) !== String(taskId))
@@ -1082,8 +1118,11 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         });
         const isPendingFurtherApproval =
           isTaskPendingFurtherApproval(updatedTask);
+        // The table's own task pages are left out: the decided row leaves its page, which re-reads
+        // only that page, and a vote that keeps the request open was applied to the cache above.
         void queryClient.invalidateQueries({
           queryKey: GLOSSARY_PROPOSALS_QUERY_KEY,
+          predicate: (query) => !isApprovalTasksQuery(query.queryKey),
         });
 
         showSuccessToast(
@@ -1118,7 +1157,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         return false;
       }
     },
-    [expandedRowKeys, glossaryChildTerms, selectedStatus, approvalTasksKey]
+    [expandedRowKeys, glossaryChildTerms, selectedStatus]
   );
 
   const handleApproveGlossaryTerm = useCallback(

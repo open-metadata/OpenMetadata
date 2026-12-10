@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { chunk } from 'lodash';
 import { PAGE_SIZE_LARGE } from '../../constants/constants';
 import { EntityType } from '../../enums/entity.enum';
 import { MemoryDerivation } from '../../generated/entity/context/memoryDerivation';
@@ -31,6 +32,7 @@ import {
   getGlossaryEntityLink,
   isAiGeneratedDraft,
   permissionForApproveOrReject,
+  updateGlossaryTermStatus,
 } from '../GlossaryPureUtils';
 import { GlossaryProposal, ProposalSource } from './GlossaryReview.types';
 
@@ -41,19 +43,23 @@ export const PENDING_REVIEW_STATUSES = [
 
 /** Every open approval request matching the filter, across all pages. */
 export const listOpenApprovalTasks = async (
-  filter: Pick<ListTasksParams, 'aboutEntity' | 'aboutEntityIds' | 'fields'>
+  filter: Pick<ListTasksParams, 'aboutEntity' | 'aboutEntityIds' | 'fields'>,
+  signal?: AbortSignal
 ): Promise<Task[]> => {
   const tasks: Task[] = [];
   let after: string | undefined;
   do {
-    const { data, paging } = await listTasks({
-      ...filter,
-      status: TaskEntityStatus.Open,
-      category: TaskCategory.Approval,
-      type: TaskEntityType.RequestApproval,
-      limit: PAGE_SIZE_LARGE,
-      after,
-    });
+    const { data, paging } = await listTasks(
+      {
+        ...filter,
+        status: TaskEntityStatus.Open,
+        category: TaskCategory.Approval,
+        type: TaskEntityType.RequestApproval,
+        limit: PAGE_SIZE_LARGE,
+        after,
+      },
+      signal
+    );
     tasks.push(...data);
     after = paging?.after;
   } while (after);
@@ -116,9 +122,17 @@ export const toProposals = (
 };
 
 /** A loaded row of the terms table: a term, whose children are rows too. */
-type TermRow = Pick<GlossaryTerm, 'id' | 'entityStatus' | 'provider'> & {
+type TermRow = Pick<
+  GlossaryTerm,
+  'id' | 'entityStatus' | 'provider' | 'fullyQualifiedName'
+> & {
   children?: unknown[];
 };
+
+const isPendingReview = (row: TermRow) =>
+  Boolean(
+    row.entityStatus && PENDING_REVIEW_STATUSES.includes(row.entityStatus)
+  );
 
 /** The ids of the AI drafts among the terms a table has loaded, nested ones included. */
 export const collectAiDraftIds = (rows: TermRow[]): string[] =>
@@ -127,14 +141,47 @@ export const collectAiDraftIds = (rows: TermRow[]): string[] =>
     ...collectAiDraftIds((row.children ?? []) as TermRow[]),
   ]);
 
-/** The ids of the terms awaiting review among the rows a table has loaded, nested ones included. */
-export const collectPendingReviewIds = (rows: TermRow[]): string[] =>
+/**
+ * The ids of the loaded rows awaiting review, in pages of at most 50 cut per sibling list in table
+ * order. Expanding a term or loading more rows adds pages and leaves the earlier ones as they were,
+ * so the requests already made for them are not repeated.
+ */
+export const chunkPendingReviewIds = (rows: TermRow[]): string[][] => [
+  ...chunk(
+    rows.filter(isPendingReview).map((row) => row.id),
+    PAGE_SIZE_LARGE
+  ),
+  ...rows.flatMap((row) =>
+    chunkPendingReviewIds((row.children ?? []) as TermRow[])
+  ),
+];
+
+const flattenRows = (rows: TermRow[]): TermRow[] =>
   rows.flatMap((row) => [
-    ...(row.entityStatus && PENDING_REVIEW_STATUSES.includes(row.entityStatus)
-      ? [row.id]
-      : []),
-    ...collectPendingReviewIds((row.children ?? []) as TermRow[]),
+    row,
+    ...flattenRows((row.children ?? []) as TermRow[]),
   ]);
+
+/**
+ * The ids of the loaded rows still shown as in review whose approval request was open before and
+ * is not any more: someone else or the workflow decided them, so their status needs a fresh read.
+ */
+export const findTermsDecidedElsewhere = (
+  previousTaskLinks: ReadonlySet<string>,
+  tasksByTerm: Record<string, Task[]>,
+  rows: TermRow[]
+): string[] =>
+  flattenRows(rows)
+    .filter((row) => {
+      const link = getGlossaryEntityLink(row.fullyQualifiedName ?? '');
+
+      return (
+        row.entityStatus === EntityStatus.InReview &&
+        previousTaskLinks.has(link) &&
+        !tasksByTerm[link]
+      );
+    })
+    .map((row) => row.id);
 
 /** Approval requests keyed by the entity link of the term each is about; others are dropped. */
 export const groupApprovalTasksByTerm = (
@@ -149,6 +196,37 @@ export const groupApprovalTasksByTerm = (
 
     return acc;
   }, {});
+
+/**
+ * The terms with these statuses applied. A top-level term whose new status the status filter
+ * excludes leaves the list, as when it is decided from the table.
+ */
+export const withTermStatuses = <
+  T extends Pick<GlossaryTerm, 'fullyQualifiedName' | 'entityStatus'> & {
+    children?: unknown[];
+  }
+>(
+  terms: T[],
+  statuses: Array<[string, EntityStatus]>,
+  selectedStatus: string[]
+): T[] => {
+  const updated = statuses.reduce(
+    (acc, [fqn, status]) => updateGlossaryTermStatus(acc, fqn, status),
+    terms
+  );
+  const hidden = new Set(
+    statuses
+      .filter(
+        ([, status]) =>
+          !selectedStatus.includes('all') && !selectedStatus.includes(status)
+      )
+      .map(([fqn]) => fqn)
+  );
+
+  return hidden.size
+    ? updated.filter((term) => !hidden.has(term.fullyQualifiedName ?? ''))
+    : updated;
+};
 
 /** The agent's confidence as a whole percentage, when it recorded one. */
 export const getConfidencePercent = (derivation?: MemoryDerivation) => {

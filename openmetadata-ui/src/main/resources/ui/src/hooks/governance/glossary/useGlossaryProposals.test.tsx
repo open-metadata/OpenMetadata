@@ -123,7 +123,8 @@ describe('useGlossaryProposals', () => {
       fields: 'reviewers,parent',
     });
     expect(listTasks).toHaveBeenCalledWith(
-      expect.objectContaining({ aboutEntityIds: 'ai-id' })
+      expect.objectContaining({ aboutEntityIds: 'ai-id' }),
+      undefined
     );
   });
 
@@ -312,35 +313,91 @@ describe('useGlossaryProposals', () => {
   });
 
   describe('useTermApprovalTasks', () => {
-    it('reads the open approval requests of the rows in pages of at most 50 terms', async () => {
-      const termIds = Array.from({ length: 51 }, (_, index) => `term-${index}`);
-      (listTasks as jest.Mock).mockImplementation(
-        async ({ aboutEntityIds }: { aboutEntityIds: string }) => ({
-          data: aboutEntityIds.split(',').map((id) => ({ id: `task-${id}` })),
-        })
+    const tasksFor = async ({
+      aboutEntityIds,
+    }: {
+      aboutEntityIds: string;
+    }) => ({
+      data: aboutEntityIds.split(',').map((id) => ({ id: `task-${id}` })),
+    });
+    const idsRequested = () =>
+      (listTasks as jest.Mock).mock.calls.map(
+        ([params]) => params.aboutEntityIds
       );
 
-      const { result } = renderHook(() => useTermApprovalTasks(termIds), {
+    it('reads each page of ids once, with the table fields and a limit of 50', async () => {
+      (listTasks as jest.Mock).mockImplementation(tasksFor);
+      const pages = [
+        Array.from({ length: 50 }, (_, index) => `term-${index}`),
+        ['term-50'],
+      ];
+
+      const { result } = renderHook(() => useTermApprovalTasks(pages), {
         wrapper,
       });
 
       await waitFor(() => expect(result.current.tasks).toHaveLength(51));
 
-      const requests = (listTasks as jest.Mock).mock.calls.map(
-        ([params]) => params
-      );
-
-      expect(requests).toHaveLength(2);
       expect(
-        requests.map(({ aboutEntityIds }) => aboutEntityIds.split(',').length)
+        idsRequested().map((ids: string) => ids.split(',').length)
       ).toEqual([50, 1]);
-      expect(requests[0]).toEqual(
+      expect((listTasks as jest.Mock).mock.calls[0][0]).toEqual(
         expect.objectContaining({
           status: TaskEntityStatus.Open,
           limit: 50,
           fields: 'about,assignees,createdBy',
         })
       );
+      expect((listTasks as jest.Mock).mock.calls[0][1]).toBeInstanceOf(
+        AbortSignal
+      );
+    });
+
+    it('reads only the new page when a term is expanded or more rows load', async () => {
+      (listTasks as jest.Mock).mockImplementation(tasksFor);
+      const { result, rerender } = renderHook(
+        ({ pages }: { pages: string[][] }) => useTermApprovalTasks(pages),
+        { initialProps: { pages: [['a', 'b']] }, wrapper }
+      );
+      await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+
+      rerender({ pages: [['a', 'b'], ['child']] });
+      await waitFor(() => expect(result.current.tasks).toHaveLength(3));
+
+      expect(idsRequested()).toEqual(['a,b', 'child']);
+    });
+
+    it('keeps at most four reads in flight', async () => {
+      let inFlight = 0;
+      let peak = 0;
+      const releases: Array<() => void> = [];
+      (listTasks as jest.Mock).mockImplementation(
+        (params: { aboutEntityIds: string }) => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+
+          return new Promise((resolve) =>
+            releases.push(() => {
+              inFlight -= 1;
+              resolve(tasksFor(params));
+            })
+          );
+        }
+      );
+      const pages = Array.from({ length: 10 }, (_, index) => [`term-${index}`]);
+
+      const { result } = renderHook(() => useTermApprovalTasks(pages), {
+        wrapper,
+      });
+
+      await waitFor(() => expect(releases).toHaveLength(4));
+      for (let released = 0; released < pages.length; released += 1) {
+        await waitFor(() => expect(releases.length).toBeGreaterThan(0));
+        await act(async () => releases.shift()?.());
+      }
+      await waitFor(() => expect(result.current.tasks).toHaveLength(10));
+
+      expect(peak).toBe(4);
     });
 
     it('asks for nothing while no row awaits review', () => {
@@ -352,15 +409,20 @@ describe('useGlossaryProposals', () => {
       expect(listTasks).not.toHaveBeenCalled();
     });
 
-    it('rereads the requests once a decision refreshes the proposals', async () => {
+    it('rereads the requests when the proposals are refreshed', async () => {
       const client = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       });
-      const { result } = renderHook(() => useTermApprovalTasks(['person-id']), {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        ),
-      });
+      const { result } = renderHook(
+        () => useTermApprovalTasks([['person-id']]),
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={client}>
+              {children}
+            </QueryClientProvider>
+          ),
+        }
+      );
 
       await waitFor(() => expect(result.current.tasks).toHaveLength(2));
 
@@ -372,6 +434,18 @@ describe('useGlossaryProposals', () => {
       );
 
       await waitFor(() => expect(result.current.tasks).toEqual([aiTask]));
+    });
+
+    it('reports a failed read', async () => {
+      (listTasks as jest.Mock).mockRejectedValue(new Error('Tasks error'));
+
+      const { result } = renderHook(() => useTermApprovalTasks([['a']]), {
+        wrapper,
+      });
+
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe('Tasks error')
+      );
     });
   });
 });
