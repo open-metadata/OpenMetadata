@@ -18,7 +18,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { last, orderBy, uniqBy } from 'lodash';
+import { inRange, orderBy, takeRightWhile, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -56,6 +56,7 @@ export const FEED_TASKS_QUERY_KEY = 'feedTasks';
 export const FEED_CONVERSATIONS_QUERY_KEY = 'feedConversations';
 export const FEED_ACTIVITY_QUERY_KEY = 'feedActivity';
 export const ACTIVITY_PAGE_SIZE = 50;
+export const MAX_EMPTY_PAGES_READ_ON = 3;
 
 export const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
 
@@ -207,13 +208,24 @@ const useFeedList = <T extends FeedListItem>({
     () => uniqBy(data?.pages.flatMap((page) => page.data) ?? [], 'id'),
     [data]
   );
-  const isLastPageEmpty = last(data?.pages)?.data.length === 0;
+  const emptyPagesAtEnd = takeRightWhile(
+    data?.pages,
+    (page) => page.data.length === 0
+  ).length;
+  const endsInFewEmptyPages = inRange(
+    emptyPagesAtEnd,
+    1,
+    MAX_EMPTY_PAGES_READ_ON + 1
+  );
+  const isReadingOn =
+    enabled && Boolean(hasNextPage) && !error && endsInFewEmptyPages;
+  const isFetchingMore = isFetchingNextPage || isReadingOn;
 
   useEffect(() => {
-    if (isLastPageEmpty && hasNextPage && !isFetchingNextPage && !error) {
+    if (isReadingOn && !isFetchingNextPage) {
       void fetchNextPage();
     }
-  }, [isLastPageEmpty, hasNextPage, isFetchingNextPage, error, fetchNextPage]);
+  }, [isReadingOn, isFetchingNextPage, emptyPagesAtEnd, fetchNextPage]);
 
   const loadMore = useCallback(() => {
     void fetchNextPage();
@@ -241,8 +253,8 @@ const useFeedList = <T extends FeedListItem>({
   return {
     items,
     isLoading,
-    isFetchingMore: isFetchingNextPage,
-    isBusy: isLoading || isFetchingNextPage,
+    isFetchingMore,
+    isBusy: isLoading || isFetchingMore,
     error: (error as AxiosError | null) ?? undefined,
     hasMore: Boolean(hasNextPage),
     loadMore,

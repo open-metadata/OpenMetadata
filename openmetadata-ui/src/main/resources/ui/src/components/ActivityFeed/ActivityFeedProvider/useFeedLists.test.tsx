@@ -37,6 +37,7 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import {
   ACTIVITY_PAGE_SIZE,
   FeedActivityScope,
+  MAX_EMPTY_PAGES_READ_ON,
   FeedList,
   FeedTaskListScope,
   getFeedConversationParams,
@@ -95,6 +96,7 @@ const ListState = <T extends { id: string }>({
     </output>
     <output data-testid="loading">{String(list.isLoading)}</output>
     <output data-testid="has-more">{String(list.hasMore)}</output>
+    <output data-testid="fetching-more">{String(list.isFetchingMore)}</output>
     <output data-testid="error">
       {list.error?.response?.status ?? 'none'}
     </output>
@@ -563,6 +565,75 @@ describe('useFeedActivity', () => {
       expect.objectContaining({ endTs: newest })
     );
     expect(screen.getByTestId('has-more')).toHaveTextContent('false');
+  });
+
+  it('reads past only a few empty pages by itself, then waits for Load more', async () => {
+    (getUserActivity as jest.Mock).mockImplementation(
+      async (_userId: string, { endTs = 1000 }: { endTs?: number }) => ({
+        data: [],
+        paging: { after: String(endTs - 1) },
+      })
+    );
+    const readsWhenIdle: number[] = [];
+    const IdleProbe = () => {
+      const list = useFeedActivity({
+        entityType: EntityType.USER,
+        fqn: 'jane',
+        startTs,
+        userId: 'user-1',
+      });
+      if (!list.isBusy && list.hasMore) {
+        readsWhenIdle.push((getUserActivity as jest.Mock).mock.calls.length);
+      }
+
+      return <ListState list={list} />;
+    };
+
+    renderWithQueryClient(<IdleProbe />);
+
+    await waitFor(() => expect(readsWhenIdle.length).toBeGreaterThan(0));
+
+    expect(readsWhenIdle[0]).toBe(MAX_EMPTY_PAGES_READ_ON + 1);
+
+    fireEvent.click(screen.getByText('more'));
+
+    await waitFor(() =>
+      expect(readsWhenIdle.at(-1)).toBe(MAX_EMPTY_PAGES_READ_ON + 2)
+    );
+
+    expect(getUserActivity).toHaveBeenCalledTimes(MAX_EMPTY_PAGES_READ_ON + 2);
+  });
+
+  it('stops reading on past empty pages once the list is disabled', async () => {
+    let resolveSecond!: (value: unknown) => void;
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: '200' } })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        })
+      );
+    const scope = {
+      entityType: EntityType.USER,
+      fqn: 'jane',
+      startTs,
+      userId: 'user-1',
+    };
+
+    const { rerender } = renderWithQueryClient(<ActivityList {...scope} />);
+
+    await waitFor(() => expect(getUserActivity).toHaveBeenCalledTimes(2));
+
+    rerender(<ActivityList {...scope} enabled={false} />);
+    await act(async () => {
+      resolveSecond({ data: [], paging: { after: '100' } });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('fetching-more')).toHaveTextContent('false')
+    );
+
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
   });
 
   it('stops reading on past an emptied page once the next read fails', async () => {
