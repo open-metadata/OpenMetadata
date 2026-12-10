@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -160,6 +161,7 @@ class DomainAuthContextTwoProcessIT {
       Table newTable;
       long restored;
       long subscribedBefore = subscribers();
+      Throwable failure = null;
       try {
         FernetStoreScan.redis(
             "redis-cli ACL SETUSER default -subscribe && redis-cli CLIENT KILL TYPE pubsub");
@@ -175,6 +177,9 @@ class DomainAuthContextTwoProcessIT {
         Domain newDomain = createDomain(admin, domainName, cleanup);
         newTable = createTable(admin, p + "_t_new", schema, newDomain, cleanup);
         assertEquals(200, readOnB(newTable, token), "B missed the delete and kept the old context");
+      } catch (RuntimeException | Error e) {
+        failure = e;
+        throw e;
       } finally {
         // A refused re-subscribe leaves the connection open but unsubscribed, so drop every
         // client whose last command was a subscribe to make it reconnect and subscribe again.
@@ -183,11 +188,7 @@ class DomainAuthContextTwoProcessIT {
                 + " | grep 'cmd=subscribe' | sed 's/^id=\\([0-9]*\\).*/\\1/'); do"
                 + " redis-cli CLIENT KILL ID $id; done");
         restored = System.nanoTime();
-        // Every server shares this Redis, so later tests need all of them subscribed again.
-        Awaitility.await("every server subscribed again")
-            .atMost(RESUBSCRIBE.toMillis(), TimeUnit.MILLISECONDS)
-            .pollInterval(100, TimeUnit.MILLISECONDS)
-            .until(() -> subscribers() >= subscribedBefore);
+        awaitResubscribed(subscribedBefore, failure);
       }
 
       awaitStatusOnB(newTable, token, 403);
@@ -196,6 +197,22 @@ class DomainAuthContextTwoProcessIT {
           Duration.ofNanos(System.nanoTime() - restored).toMillis());
     } finally {
       drain(cleanup);
+    }
+  }
+
+  // Every server shares this Redis, so later tests need all of them subscribed again. A timeout
+  // here is attached to the test's own failure instead of replacing it.
+  private static void awaitResubscribed(long expected, Throwable failure) {
+    try {
+      Awaitility.await("every server subscribed again")
+          .atMost(RESUBSCRIBE.toMillis(), TimeUnit.MILLISECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> subscribers() >= expected);
+    } catch (ConditionTimeoutException e) {
+      if (failure == null) {
+        throw e;
+      }
+      failure.addSuppressed(e);
     }
   }
 
