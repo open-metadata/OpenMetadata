@@ -10,9 +10,12 @@
 #  limitations under the License.
 """Database context reuse between sampler setup and ORM construction."""
 
+import gc
 import json
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+from weakref import ref
 
 import pytest
 from requests import Response
@@ -37,13 +40,21 @@ from metadata.sampler.entity_adapters import TableAdapter
 from metadata.utils.profiler_utils import _get_database_cached, database_entities_cache
 
 
+class EqualClient(OpenMetadata):
+    def __eq__(self, other):
+        return isinstance(other, OpenMetadata)
+
+    def __hash__(self):
+        return 1
+
+
 @pytest.fixture
 def catalog_client(monkeypatch):
     clients = []
     database_entities_cache.clear()
 
-    def create(databases, database_status=200):
-        client = OpenMetadata(
+    def create(databases, database_status=200, client_type=OpenMetadata):
+        client = client_type(
             OpenMetadataConnection(
                 hostPort="http://catalog.invalid/api",
                 authProvider="openmetadata",
@@ -90,12 +101,14 @@ def catalog_client(monkeypatch):
             return response
 
         monkeypatch.setattr(client.client._session, "request", request)
-        clients.append(client)
+        clients.append(ref(client))
         return client, tables, requests
 
     yield create
-    for client in clients:
-        client.close()
+    for client_ref in clients:
+        client = client_ref()
+        if client is not None:
+            client.close()
     database_entities_cache.clear()
 
 
@@ -155,7 +168,7 @@ def test_database_cache_miss_uses_strict_request_without_populating(catalog_clie
     assert get_orm_database(table, client) == "Catalog.A"
 
     assert [query for _, _, query in requests] == [{}, {}]
-    assert len(client.database_cache) == 0
+    assert len(database_entities_cache) == 0
 
 
 def test_database_context_is_reused_by_later_sampler_setup(catalog_client):
@@ -178,7 +191,7 @@ def test_missing_database_context_is_not_cached(catalog_client):
 
     assert failure.value.code == 404
     assert [query for _, _, query in requests] == [{"fields": ["databaseProfilerConfig"]}, {}]
-    assert len(client.database_cache) == 0
+    assert len(database_entities_cache) == 0
 
 
 @pytest.mark.parametrize("status", [403, 404])
@@ -190,13 +203,16 @@ def test_database_cache_miss_preserves_strict_api_failure(catalog_client, status
 
     assert failure.value.code == status
     assert [query for _, _, query in requests] == [{}]
-    assert len(client.database_cache) == 0
+    assert len(database_entities_cache) == 0
 
 
-def test_database_context_is_isolated_between_clients(catalog_client):
+@pytest.mark.parametrize("client_type", [OpenMetadata, EqualClient])
+def test_database_context_is_isolated_between_clients(catalog_client, client_type):
     database_id = uuid4()
-    first, (first_table,), first_requests = catalog_client([(database_id, "First Catalog")])
-    second, (second_table,), second_requests = catalog_client([(database_id, "Second Catalog")])
+    first, (first_table,), first_requests = catalog_client([(database_id, "First Catalog")], client_type=client_type)
+    second, (second_table,), second_requests = catalog_client(
+        [(database_id, "Second Catalog")], client_type=client_type
+    )
     _get_database_cached(first_table.database.id, first)
 
     assert get_orm_database(second_table, second) == "Second Catalog"
@@ -219,32 +235,60 @@ def test_unusable_database_cache_entry_falls_back_to_strict_get(catalog_client, 
         "different_id": database.model_copy(update={"id": database.id.model_copy(update={"root": uuid4()})}),
         "wrong_type": "Catalog.A",
     }[invalid_entry]
-    client.database_cache.put(table.database.id.root, invalid)
+    database_entities_cache.put((id(client), ref(client), table.database.id.root), invalid)
 
     assert get_orm_database(table, client) == "Catalog.A"
     assert [query for _, _, query in requests] == [{}]
 
 
-def test_evicted_database_falls_back_to_strict_get(catalog_client):
+def test_evicted_database_falls_back_to_strict_get(catalog_client, monkeypatch):
     client, tables, requests = catalog_client([(uuid4(), "Catalog.A"), (uuid4(), "Catalog B")])
-    client.database_cache.capacity = 1
+    monkeypatch.setattr(database_entities_cache, "capacity", 1)
     for table in tables:
         _get_database_cached(table.database.id, client)
     requests.clear()
 
     assert get_orm_database(tables[0], client) == "Catalog.A"
     assert [query for _, _, query in requests] == [{}]
-    assert len(client.database_cache) == 1
+    assert len(database_entities_cache) == 1
 
 
-def test_client_close_releases_database_context(catalog_client):
+def test_database_cache_does_not_retain_the_client(catalog_client):
     client, (table,), _ = catalog_client([(uuid4(), "Catalog.A")])
     _get_database_cached(table.database.id, client)
-    assert len(client.database_cache) == 1
+    client_ref = ref(client)
+    assert len(database_entities_cache) == 1
 
     client.close()
+    del client
+    gc.collect()
 
-    assert len(client.database_cache) == 0
+    assert client_ref() is None
+    assert len(database_entities_cache) == 1
+
+
+def test_lightweight_client_without_weak_references_uses_strict_lookup(catalog_client):
+    real_client, (table,), requests = catalog_client([(uuid4(), "Catalog.A")])
+    client = SimpleNamespace(get_by_id=real_client.get_by_id)
+
+    assert _get_database_cached(table.database.id, client).name.root == "Catalog.A"
+    assert get_orm_database(table, client) == "Catalog.A"
+    assert [query for _, _, query in requests] == [{"fields": ["databaseProfilerConfig"]}, {}]
+    assert len(database_entities_cache) == 0
+
+
+def test_retired_client_cannot_match_a_recycled_identity(catalog_client):
+    client, (table,), requests = catalog_client([(uuid4(), "Catalog.A")], client_type=EqualClient)
+    retired = EqualClient.__new__(EqualClient)
+    retired_ref = ref(retired)
+    stale = Database(id=table.database.id, name="Retired Catalog", service=table.service)
+    database_entities_cache.put((id(client), retired_ref, table.database.id.root), stale)
+    del retired
+    gc.collect()
+    assert retired_ref() is None
+
+    assert get_orm_database(table, client) == "Catalog.A"
+    assert [query for _, _, query in requests] == [{}]
 
 
 @pytest.mark.parametrize("missing_reference", [False, True])

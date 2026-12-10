@@ -13,8 +13,10 @@
 
 import re
 from collections import defaultdict
+from contextlib import suppress
 from datetime import datetime
 from functools import reduce
+from weakref import ref
 
 import sqlparse
 from pydantic import BaseModel
@@ -119,20 +121,30 @@ def _get_schema_cached(entity_id: Uuid, metadata: OpenMetadata) -> DatabaseSchem
     )
 
 
-def _get_database_cached(entity_id: Uuid, metadata: OpenMetadata) -> Database | None:
-    """Cache database lookups by id"""
+def get_cached_database(entity_id: Uuid, metadata: OpenMetadata) -> Database | None:
+    """Reuse a resolved database only for the same live client and parent id."""
     try:
-        database = metadata.database_cache.get(entity_id.root)
-    except KeyError:
-        database = None
-    if not isinstance(database, Database) or database.id != entity_id:
+        database = database_entities_cache.get((id(metadata), ref(metadata), entity_id.root))
+    except (KeyError, TypeError):
+        return None
+    if isinstance(database, Database) and database.id == entity_id and database.name.root:
+        return database
+    return None
+
+
+def _get_database_cached(entity_id: Uuid, metadata: OpenMetadata) -> Database | None:
+    """Cache database lookups by client and id without retaining the client."""
+    database = get_cached_database(entity_id, metadata)
+    if database is None:
         database = metadata.get_by_id(
             entity=Database,
             entity_id=entity_id,
             fields=["databaseProfilerConfig"],
         )
         if database is not None:
-            metadata.database_cache.put(entity_id.root, database)
+            # Lightweight clients may not support weak references or hashing.
+            with suppress(TypeError):
+                database_entities_cache.put((id(metadata), ref(metadata), entity_id.root), database)
     return database
 
 

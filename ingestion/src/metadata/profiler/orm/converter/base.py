@@ -30,7 +30,7 @@ from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KE
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.utils.entity_reference import require_entity_reference_id
 from metadata.utils.logger import profiler_logger
-from metadata.utils.lru_cache import LRUCache
+from metadata.utils.profiler_utils import get_cached_database
 
 logger = profiler_logger()
 
@@ -271,14 +271,9 @@ def get_orm_database(table: Table, metadata: OpenMetadata) -> str:
     if table.database is None:
         raise ValueError("Table database must be set")
     database_id = require_entity_reference_id(table.database, "Table database")
-    cache = getattr(metadata, "database_cache", None)
-    if isinstance(cache, LRUCache):
-        try:
-            database = cache.get(database_id.root)
-        except KeyError:
-            database = None
-        if isinstance(database, Database) and database.id == database_id and database.name.root:
-            return str(database.name.root)
+    database = get_cached_database(database_id, metadata)
+    if database is not None:
+        return str(database.name.root)
     database = cast(
         "Database",
         metadata.get_by_id(entity=Database, entity_id=database_id, nullable=False),
