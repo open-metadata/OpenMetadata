@@ -9,7 +9,9 @@
   re-render when the selection changes" (React `<Profiler>` render counts), and the rest of that
   file; `FeedPanelBodyV1New.test.tsx`: "re-renders only the cards whose selection changed when
   another card is selected"; `ActivityFeedTab.component.test.tsx`: "keeps the list click handlers
-  when the selection changes"
+  when the selection changes"; `TaskFeedCardFromTask.component.test.tsx`: "does not re-render when
+  its list re-renders with the same props"; `TestCaseIncidentTab.test.tsx`: "hands the task list the
+  provider setter, which no selection changes"
 - **Related:** openmetadata-collate#9243 (step 4 of 4)
 
 ## Context
