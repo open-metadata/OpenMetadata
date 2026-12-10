@@ -790,6 +790,38 @@
     "openmetadata-ui/src/main/resources/ui/vite.config.ts",
     "openmetadata-ui/src/main/resources/ui/vite/**"
   ],
+  "ignored": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.browser.test.tsx",
+    "**/src/test/**",
+    "**/__mocks__/**",
+    "**/*Test.java",
+    "**/src/test/java/**",
+    "**/*.md",
+    "docs/**",
+    "openmetadata-docs/**"
+  ],
+  "generatedTypeAreas": {
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/services/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/api/services/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/applications/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/metadataIngestion/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/data/": "data-assets",
+    "openmetadata-ui/src/main/resources/ui/src/generated/tests/": "data-quality-observability",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/domains/": "domains-data-products",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/classification/": "glossary-classification",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/teams/": "access-users-teams",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/policies/": "access-users-teams",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/events/": "alerts-notifications",
+    "openmetadata-ui/src/main/resources/ui/src/generated/governance/": "governance-workflows",
+    "openmetadata-ui/src/main/resources/ui/src/generated/configuration/": "platform-settings-shell",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/feed/": "tasks-activity",
+    "openmetadata-ui/src/main/resources/ui/src/generated/dataInsight/": "data-insights",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/datacontract/": "data-contracts",
+    "openmetadata-ui/src/main/resources/ui/src/generated/security/": "auth-sso",
+    "openmetadata-ui/src/main/resources/ui/src/generated/auth/": "auth-sso"
+  },
   "core": [
     "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/EntityRepository.java",
     "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CollectionDAO.java",
@@ -1099,7 +1131,9 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/AirflowMessageBanner/**",
         "openmetadata-ui/src/main/resources/ui/src/context/AirflowStatusProvider/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts"
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.test.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/applicationAPI.test.ts"
       ],
       "projects": ["chromium"],
       "specs": [

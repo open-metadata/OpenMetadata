@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -63,6 +65,28 @@ class VectorDocBuilderChunkTest {
 
     assertEquals(MemoryVisibility.SHARED.value(), chunk.get("visibility"));
     assertEquals(List.of(reader.toString()), chunk.get("sharedWithIds"));
+  }
+
+  @Test
+  void fileFingerprintReadsCanonicalTextOnceAndMatchesChunkFingerprint() {
+    final String type = "contextFileOnce_" + UUID.randomUUID();
+    final AtomicInteger reads = new AtomicInteger();
+    final ContextFile file = spy(passageFile());
+    doReturn(file.getEntityReference().withType(type)).when(file).getEntityReference();
+    VectorDocBuilder.registerBodyTextExtractor(
+        type,
+        entity -> {
+          reads.incrementAndGet();
+          return "Canonical recovery plan";
+        });
+    final String fingerprint = VectorDocBuilder.computeFingerprintForEntity(file);
+
+    assertEquals(1, reads.get());
+    assertEquals(
+        fingerprint,
+        VectorDocBuilder.buildChunkFields(file, new MockEmbeddingClient())
+            .getFirst()
+            .get("fingerprint"));
   }
 
   @Test

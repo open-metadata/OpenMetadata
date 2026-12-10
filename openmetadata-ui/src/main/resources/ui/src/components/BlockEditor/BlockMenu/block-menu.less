@@ -10,50 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-@import (reference) '../../../styles/variables.less';
 
 .tippy-box {
   max-width: 400px !important;
-}
-
-.block-menu {
-  max-height: 300px;
-  padding: var(--om-space-12) 0;
-  background-color: var(--tw-color-bg-primary);
-  border: @global-border;
-  border-radius: @border-rad-base;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--om-space-4);
-
-  .action {
-    background: none;
-    display: flex;
-    align-items: center;
-    gap: var(--om-space-8);
-    border: none;
-    padding: var(--om-space-4) var(--om-space-12);
-    cursor: pointer;
-    transition: all var(--om-duration-200);
-
-    &:disabled {
-      cursor: not-allowed;
-    }
-
-    &:hover {
-      background-color: @grey-2;
-    }
-
-    .action-icon-container {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .action-name {
-      font-family: inherit;
-      font-size: var(--om-font-size-15_2);
-    }
-  }
 }
