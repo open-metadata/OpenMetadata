@@ -20,12 +20,14 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
@@ -62,6 +64,7 @@ import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCo
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderFile;
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.ContextFileVisibility;
+import org.openmetadata.service.search.vector.ContextFileBodyTextContributor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -75,6 +78,10 @@ import org.openmetadata.service.util.RestUtil;
 @Repository(name = "ContextFileRepository")
 public class ContextFileRepository extends EntityRepository<ContextFile> {
   public static final String CONTEXT_FILE_ENTITY = "contextFile";
+
+  static {
+    ContextFileBodyTextContributor.INSTANCE.register();
+  }
 
   /**
    * The data assets a file is about, stored as asset --RELATED_TO--> file
@@ -641,6 +648,24 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
   }
 
+  // Listing totals are cached per filter and dropped only on create or delete, but a link change
+  // moves the file in or out of an asset's relatedEntityId listing.
+  @Override
+  protected void postUpdate(ContextFile original, ContextFile updated) {
+    super.postUpdate(original, updated);
+    if (changesRelatedEntities(updated.getIncrementalChangeDescription())) {
+      ListCountCache.invalidate(entityType);
+    }
+  }
+
+  private static boolean changesRelatedEntities(ChangeDescription change) {
+    return change != null
+        && Stream.concat(
+                listOrEmpty(change.getFieldsAdded()).stream(),
+                listOrEmpty(change.getFieldsDeleted()).stream())
+            .anyMatch(field -> FIELD_RELATED_ENTITIES.equals(field.getName()));
+  }
+
   @Override
   public void storeEntity(ContextFile file, boolean update) {
     EntityReference folder = file.getFolder();
@@ -942,6 +967,22 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
   public ContextFileContent getContentById(String id) {
     UUID contentId = parseUuid(id);
     return contentId == null ? null : contentRepository.getById(contentId);
+  }
+
+  /** Reads the current extracted text shared by indexing and authorized passage reads. */
+  public String getCanonicalText(ContextFile file) {
+    String text = file.getExtractedText();
+    try {
+      final ContextFileContent content = getContentById(file.getHeadContentId());
+      if (content != null
+          && content.getContextFile() != null
+          && file.getId().equals(content.getContextFile().getId())) {
+        text = content.getExtractedText();
+      }
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Context file {} has no current content snapshot", file.getId(), e);
+    }
+    return Objects.toString(text, "");
   }
 
   /**

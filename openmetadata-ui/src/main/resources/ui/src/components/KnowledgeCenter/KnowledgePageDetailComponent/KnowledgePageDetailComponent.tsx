@@ -93,7 +93,7 @@ import {
   addToKnowledgeCenterRecentViewed,
   updateKnowledgeCenterRecentViewed,
 } from '../../../utils/KnowledgePageUtils';
-import { getTagsWithoutTier } from '../../../utils/TablePureUtils';
+import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -637,7 +637,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       return;
     }
 
-    const updatedTags: TagLabel[] = createTagObject(selectedTags);
+    // The tag pickers are handed the tags without the tier, so add it back or the save drops it.
+    const tier = getTierTags(knowledgePage.tags ?? []);
+    const updatedTags: TagLabel[] = [
+      ...(tier ? [tier] : []),
+      ...createTagObject(selectedTags),
+    ];
     const currentKnowledgePage = cloneDeep(knowledgePage);
     try {
       const updatedKnowledgePage: KnowledgePage = {

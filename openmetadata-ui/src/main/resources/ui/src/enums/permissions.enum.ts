@@ -86,4 +86,5 @@ export enum ResourceEntity {
   ONTOLOGY_AXIOM = 'ontologyAxiom',
   ONTOLOGY_RELEASE = 'ontologyRelease',
   RELATIONSHIP_TYPE = 'relationshipType',
+  WORKFLOW_DEFINITION = 'workflowDefinition',
 }

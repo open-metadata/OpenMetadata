@@ -47,6 +47,20 @@ describe('getNodeLineageData', () => {
     expect(result.lineageSqlQueries).toEqual(lineageSqlQueries);
   });
 
+  it('should keep tags on the node so architecture layers can match them', () => {
+    const tags = [{ tagFQN: 'dbtTags.layer_mart' }];
+    const node = {
+      id: 'n1',
+      name: 'revenue_finance_mart',
+      fullyQualifiedName: 'svc.db.reporting.revenue_finance_mart',
+      tags,
+    } as unknown as EntityReference;
+
+    const result = getNodeLineageData(node) as { tags?: typeof tags };
+
+    expect(result.tags).toEqual(tags);
+  });
+
   // A lineage node is a search document; one without a `columns` array used
   // to throw inside the layout and blank the whole canvas.
   it.each(['table', 'dashboardDataModel'])(
