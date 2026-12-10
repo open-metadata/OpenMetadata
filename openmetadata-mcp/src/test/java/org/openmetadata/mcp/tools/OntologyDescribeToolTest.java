@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -48,11 +49,13 @@ import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 class OntologyDescribeToolTest {
 
   private static final Authorizer AUTHORIZER = mock(Authorizer.class);
-  private static final CatalogSecurityContext SECURITY_CONTEXT = mock(CatalogSecurityContext.class);
+  private static final CatalogSecurityContext SECURITY_CONTEXT =
+      RdfToolAuthorization.caller("graph-reader");
   private static final Map<String, Object> DESCRIBE_PARAMS =
       Map.of("resource", "https://open-metadata.org/entity/table/abc");
 
@@ -106,7 +109,8 @@ class OntologyDescribeToolTest {
             projectionTool(repository, RdfProjectionState.REBUILDING)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, DESCRIBE_PARAMS));
 
-    verify(repository, never()).executeSparqlQueryDirect(anyString(), anyString());
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -121,7 +125,8 @@ class OntologyDescribeToolTest {
             projectionTool(repository, RdfProjectionState.DEGRADED)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, DESCRIBE_PARAMS));
 
-    verify(repository, never()).executeSparqlQueryDirect(anyString(), anyString());
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -158,7 +163,8 @@ class OntologyDescribeToolTest {
   private static RdfRepository describingRepository() {
     final RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
-    when(repository.executeSparqlQueryDirect(anyString(), anyString())).thenReturn("");
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("");
     return repository;
   }
 
@@ -213,7 +219,8 @@ class OntologyDescribeToolTest {
   void returnsTypedDescription() throws IOException {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
-    when(repository.executeSparqlQueryDirect(anyString(), eq("text/turtle")))
+    when(repository.executeSparqlQueryDirect(
+            anyString(), eq("text/turtle"), any(AccessScope.class)))
         .thenReturn("@prefix om: <https://open-metadata.org/ontology/> .");
 
     OntologyDescribeTool.Result result =
