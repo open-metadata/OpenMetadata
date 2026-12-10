@@ -1206,6 +1206,16 @@ class LookerSource(DashboardServiceSource):
                 )
             )
 
+    def _lineage_for_subquery(self, view: LookMlView, sql_query: str) -> Iterable[Either[AddLineageRequest]]:
+        """Build lineage from a subquery `sql_table_name`, as for a derived table's SQL"""
+        sql_query = self.replace_derived_references(sql_query)
+        if view_references := find_derived_references(sql_query):
+            logger.warning(
+                "View [%s] reads views %s that are not parsed yet. Skipping its lineage.", view.name, view_references
+            )
+        else:
+            yield from self._build_lineage_for_view(view.name, sql_query, view)
+
     def _add_dependency_edge(self, view_name: str, view_references: list[str]):
         """
         Add a dependency edge between the view and the derived reference
@@ -1376,6 +1386,11 @@ class LookerSource(DashboardServiceSource):
             if view.sql_table_name:
                 sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
 
+                # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
+                if sql_table_name.startswith("(") and sql_table_name.endswith(")"):
+                    yield from self._lineage_for_subquery(view, sql_table_name)
+                    return
+
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
 
@@ -1502,6 +1517,11 @@ class LookerSource(DashboardServiceSource):
                     explore_name=explore.name,
                     view_name=view.name,
                 )
+
+                # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
+                if sql_table_name.startswith("(") and sql_table_name.endswith(")"):
+                    yield from self._lineage_for_subquery(view, sql_table_name)
+                    return
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)

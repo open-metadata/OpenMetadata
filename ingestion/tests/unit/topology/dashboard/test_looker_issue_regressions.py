@@ -203,6 +203,27 @@ def _explore_lineage(source: LookerSource, view: LookMlView, model_name: str = "
     return list(source.add_view_lineage(view, ExploreRef(model_name, "usage_explore")))
 
 
+@pytest.mark.parametrize(
+    "sql_table_name",
+    [
+        "(\n  select id,\n    case id when 5 then 1 end as kind\n  from @{schema}.table_name\n)",
+        "(select id from @{schema}.table_name) union all (select id from @{schema}.table_name)",
+        "(select id from ${base.SQL_TABLE_NAME})",
+    ],
+    ids=["subquery", "union_of_subqueries", "reads_a_parsed_view"],
+)
+def test_subquery_sql_table_name_is_parsed_as_sql(sql_table_name: str) -> None:
+    """`sql_table_name: ( select ... ) ;;` is SQL; looking it up as a table name raised `Invalid name (`."""
+    source = _view_lineage_source()
+    source._lookml_constants_map = {"schema": "schema_prod"}
+    source._parsed_views = {"base": "select id from schema_prod.table_name"}
+    view = LookMlView(name="table_details", sql_table_name=sql_table_name)
+    with _stubbed_db_services(source) as catalog:
+        results = list(source.add_view_lineage(view, ExploreRef("finance_reports", "table_details_explore")))
+    assert len(results) == 1 and results[0].left is None
+    assert results[0].right.edge.fromEntity.id == catalog.tables["trino_service"].id
+
+
 def test_view_lineage_skips_unresolved_lineage_request() -> None:
     source = _view_lineage_source()
     view = LookMlView(name="table_details", sql_table_name=MODEL_CONDITIONAL_TABLE)
