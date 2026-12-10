@@ -298,6 +298,15 @@ const IncidentManagerDetailPage = withPageSuspenseFallback(
   )
 );
 
+const DataContractVersionPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/data-contract/DataContractVersionPage/DataContractVersionPage'
+      )
+  )
+);
+
 const TestCaseVersionPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/TestCaseVersionPage/TestCaseVersionPage')
@@ -633,6 +642,11 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
           path={route}
         />
       ))}
+
+      <Route
+        element={<DataContractVersionPage />}
+        path={ROUTES.DATA_CONTRACT_VERSION}
+      />
 
       <Route
         element={<TestCaseVersionPage />}
