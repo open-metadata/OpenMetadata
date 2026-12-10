@@ -161,8 +161,10 @@ jest.mock('../../common/DataProductsSection/DataProductsSection', () =>
   )
 );
 
-jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
-  jest.fn(
+jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () => {
+  const { useState } = jest.requireActual('react');
+
+  return jest.fn(
     ({
       hasPermission,
       queryFilter,
@@ -175,22 +177,30 @@ jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
       onRelatedDataAssetsUpdate: (
         assets: { id: string; type: string }[]
       ) => Promise<void>;
-    }) => (
-      <button
-        data-can-edit={String(hasPermission)}
-        data-ids={relatedDataAssets?.map((asset) => asset.id).join(',')}
-        data-query-filter={JSON.stringify(queryFilter)}
-        data-testid="related-data-assets"
-        onClick={() => {
-          mockRelatedAssetsResult = onRelatedDataAssetsUpdate(
-            mockNextRelatedAssets
-          );
-        }}>
-        data assets
-      </button>
-    )
-  )
-);
+    }) => {
+      // Like the real form, it reads its selection once, when it is created.
+      const [formIds] = useState(
+        relatedDataAssets?.map((asset) => asset.id).join(',')
+      );
+
+      return (
+        <button
+          data-can-edit={String(hasPermission)}
+          data-form-ids={formIds}
+          data-ids={relatedDataAssets?.map((asset) => asset.id).join(',')}
+          data-query-filter={JSON.stringify(queryFilter)}
+          data-testid="related-data-assets"
+          onClick={() => {
+            mockRelatedAssetsResult = onRelatedDataAssetsUpdate(
+              mockNextRelatedAssets
+            );
+          }}>
+          data assets
+        </button>
+      );
+    }
+  );
+});
 
 jest.mock('../../common/DomainsSection/DomainsSection', () =>
   jest.fn(
@@ -976,6 +986,32 @@ describe('DocumentPreviewPanel — governance', () => {
 
     expect(onFileUpdated).toHaveBeenCalledWith(unlinked);
     expect(showSuccessToast).not.toHaveBeenCalled();
+  });
+
+  it('starts the data assets form over when the panel moves to another document', () => {
+    mockPermissions(true);
+    const orders = { id: 'table-orders', type: 'table', name: 'orders' };
+    const invoices = { id: 'table-invoices', type: 'table', name: 'invoices' };
+    const { rerender } = renderWithQueryClient(
+      <DocumentPreviewPanel
+        file={{ ...governedFile, relatedEntities: [orders] }}
+        url="http://x"
+        onClose={jest.fn()}
+      />
+    );
+
+    rerender(
+      <DocumentPreviewPanel
+        file={{ ...governedFile, id: 'file-2', relatedEntities: [invoices] }}
+        url="http://x"
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('related-data-assets')).toHaveAttribute(
+      'data-form-ids',
+      'table-invoices'
+    );
   });
 
   it('keeps governance read-only and hides linked assets until the full document is read', () => {
