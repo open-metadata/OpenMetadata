@@ -19,7 +19,8 @@ colour.
 ## Decision
 - An `assets/svg` file or a core icon export is removed only when no code in OpenMetadata,
   collate-ui or collate-local-webserver imports it, counting every path form above. Svgs loaded
-  by name at runtime (`*Application.svg` globs, Collate onboarding icons) are never removed this way.
+  by name at runtime (Collate onboarding icons) are never removed this way; `*Application.svg`
+  is no longer loaded by name (see Amendment v2).
 - Collate moves off an icon or svg in a PR that merges no later than the OpenMetadata PR that
   deletes it. A Collate PR built against an unmerged OpenMetadata branch points its `OpenMetadata`
   submodule `branch` at that branch and resets it to `main` before merging.
