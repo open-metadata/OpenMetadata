@@ -58,11 +58,15 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
       respond(request)
     ),
     http.get('/api/v1/tables/name/:fqn/columns/search', ({ request }) => {
-      const q = new URL(request.url).searchParams.get('q') ?? '';
+      const params = new URL(request.url).searchParams;
+      const q = params.get('q') ?? '';
+      const missingDescription = params.get('missingDescription') === 'true';
 
       return respond(
         request,
-        columns.filter((c) => c.name.includes(q))
+        columns.filter(
+          (c) => c.name.includes(q) && (!missingDescription || !c.description)
+        )
       );
     })
   );
@@ -238,6 +242,39 @@ describe('Table page › Schema tab (UI integration)', () => {
         page.getByTestId('entity-table').getByTestId('search-error-placeholder')
       )
       .toBeVisible();
+  });
+
+  test('the Description filter asks the search endpoint for columns with no description', async () => {
+    // order_col_081 sits on page 4, so only a server-side filter can return it.
+    const columns = ALL_COLUMNS.map((column) =>
+      ['order_col_003', 'order_col_081'].includes(column.name)
+        ? { ...column, description: undefined }
+        : column
+    );
+    const calls = mockColumnsApi(columns);
+    renderSchemaTab('?pageSize=25&currentPage=2');
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+
+    await userEvent.click(
+      page
+        .getByRole('columnheader', { name: /^Description\b/ })
+        .getByTestId('filter-icon')
+    );
+    await userEvent.click(
+      page
+        .getByTestId('filter-dropdown')
+        .getByText('No description', { exact: true })
+    );
+
+    await expect.element(page.getByText('order_col_081')).toBeVisible();
+
+    const last = calls[calls.length - 1];
+
+    expect(last.path).toMatch(/\/columns\/search$/);
+    expect(last.params.get('missingDescription')).toBe('true');
+    expect(last.params.get('offset')).toBe('0');
+    expect(rows()).toHaveLength(2);
   });
 
   test('page size change re-requests with the new limit from page 1', async () => {

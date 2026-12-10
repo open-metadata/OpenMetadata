@@ -48,6 +48,7 @@ import {
 import {
   COLUMN_CONSTRAINT_TYPE_OPTIONS,
   HIGHLIGHTED_ROW_SELECTOR,
+  MISSING_DESCRIPTION_FILTER_VALUE,
   TABLE_SCROLL_VALUE,
 } from '../../../constants/Table.constants';
 import {
@@ -128,6 +129,7 @@ import TableDescription from '../TableDescription/TableDescription.component';
 import TableTags from '../TableTags/TableTags.component';
 import { getCustomPropertyColumns } from './ColumnCustomPropertyCell.utils';
 import { TableCellRendered } from './SchemaTable.interface';
+import { getColumnFilterParams, SchemaColumnFilter } from './SchemaTable.utils';
 const ModalWithMarkdownEditor = withSuspenseFallback(
   lazy(() =>
     import('../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor').then(
@@ -155,10 +157,12 @@ const SchemaTable = () => {
       : 'name'
   );
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [activeTagFilter, setActiveTagFilter] = useState<{
-    tags: string[];
-    glossaryTerms: string[];
-  }>({ tags: [], glossaryTerms: [] });
+  const [activeColumnFilter, setActiveColumnFilter] =
+    useState<SchemaColumnFilter>({
+      tags: [],
+      glossaryTerms: [],
+      missingDescription: false,
+    });
 
   const {
     currentPage,
@@ -176,9 +180,11 @@ const SchemaTable = () => {
 
   const searchText = filters.columnSearch ?? '';
 
-  const tagsParam = activeTagFilter.tags.join(',');
-  const glossaryTermsParam = activeTagFilter.glossaryTerms.join(',');
-  const hasTagFilter = Boolean(tagsParam || glossaryTermsParam);
+  const columnFilterParams = useMemo(
+    () => getColumnFilterParams(activeColumnFilter),
+    [activeColumnFilter]
+  );
+  const hasColumnFilter = !isEmpty(columnFilterParams);
 
   // Pagination state for columns
   const [tableColumns, setTableColumns] = useState<Column[]>([]);
@@ -306,8 +312,7 @@ const SchemaTable = () => {
           fields: 'tags,customMetrics,extension',
           sortBy: sortByParam,
           sortOrder: sortOrderParam,
-          ...(tagsParam ? { tags: tagsParam } : {}),
-          ...(glossaryTermsParam ? { glossaryTerms: glossaryTermsParam } : {}),
+          ...columnFilterParams,
         });
         if (!isLatest()) {
           return;
@@ -337,8 +342,7 @@ const SchemaTable = () => {
       handlePagingChange,
       sortBy,
       sortOrder,
-      tagsParam,
-      glossaryTermsParam,
+      columnFilterParams,
     ]
   );
 
@@ -410,7 +414,15 @@ const SchemaTable = () => {
       const tags = (tableFilters?.[TABLE_COLUMNS_KEYS.TAGS] as string[]) ?? [];
       const glossaryTerms =
         (tableFilters?.[TABLE_COLUMNS_KEYS.GLOSSARY] as string[]) ?? [];
-      setActiveTagFilter({ tags, glossaryTerms });
+      const descriptionFilter =
+        (tableFilters?.[TABLE_COLUMNS_KEYS.DESCRIPTION] as string[]) ?? [];
+      setActiveColumnFilter({
+        tags,
+        glossaryTerms,
+        missingDescription: descriptionFilter.includes(
+          MISSING_DESCRIPTION_FILTER_VALUE
+        ),
+      });
       handlePageChange(INITIAL_PAGING_VALUE, {
         cursorType: null,
         cursorValue: undefined,
@@ -441,12 +453,12 @@ const SchemaTable = () => {
   }, [testSuiteId]);
 
   useEffect(() => {
-    if (searchText || hasTagFilter) {
+    if (searchText || hasColumnFilter) {
       void searchTableColumns(searchText, currentPage, sortBy, sortOrder);
     }
   }, [
     searchText,
-    hasTagFilter,
+    hasColumnFilter,
     currentPage,
     searchTableColumns,
     sortBy,
@@ -476,7 +488,7 @@ const SchemaTable = () => {
       !deepLinkPage ||
       fqn === handledDeepLinkRef.current ||
       searchText ||
-      hasTagFilter
+      hasColumnFilter
     ) {
       return;
     }
@@ -489,13 +501,13 @@ const SchemaTable = () => {
     deepLinkPage,
     fqn,
     searchText,
-    hasTagFilter,
+    hasColumnFilter,
     currentPage,
     handlePageChange,
   ]);
 
   useEffect(() => {
-    if (searchText || hasTagFilter) {
+    if (searchText || hasColumnFilter) {
       return;
     }
     // The page-1 fetch would race the deep-link page and, landing last, overwrite it.
@@ -511,7 +523,7 @@ const SchemaTable = () => {
     pageSize,
     currentPage,
     searchText,
-    hasTagFilter,
+    hasColumnFilter,
     fetchTableColumns,
     sortBy,
     sortOrder,
@@ -949,6 +961,18 @@ const SchemaTable = () => {
         key: TABLE_COLUMNS_KEYS.DESCRIPTION,
         width: 300,
         render: renderDescription,
+        filterIcon: columnFilterIcon,
+        filters: [
+          {
+            text: t('label.no-description'),
+            value: MISSING_DESCRIPTION_FILTER_VALUE,
+            isDisplayLabel: true,
+          },
+        ],
+        filterDropdown: ColumnFilter,
+        filteredValue: activeColumnFilter.missingDescription
+          ? [MISSING_DESCRIPTION_FILTER_VALUE]
+          : null,
       },
       {
         title: t('label.tag-plural'),
@@ -971,8 +995,8 @@ const SchemaTable = () => {
         ),
         filters: tagFilter.Classification,
         filterDropdown: ColumnFilter,
-        filteredValue: activeTagFilter.tags.length
-          ? activeTagFilter.tags
+        filteredValue: activeColumnFilter.tags.length
+          ? activeColumnFilter.tags
           : null,
       },
       {
@@ -996,8 +1020,8 @@ const SchemaTable = () => {
         ),
         filters: tagFilter.Glossary,
         filterDropdown: ColumnFilter,
-        filteredValue: activeTagFilter.glossaryTerms.length
-          ? activeTagFilter.glossaryTerms
+        filteredValue: activeColumnFilter.glossaryTerms.length
+          ? activeColumnFilter.glossaryTerms
           : null,
       },
       {
@@ -1020,7 +1044,7 @@ const SchemaTable = () => {
       renderDisplayName,
       renderDataQuality,
       tagFilter,
-      activeTagFilter,
+      activeColumnFilter,
       sortBy,
       sortOrder,
       handleColumnHeaderSortToggle,
@@ -1078,12 +1102,12 @@ const SchemaTable = () => {
 
   useEffect(() => {
     setExpandedRowKeys((prev) => {
-      const depth = searchText || hasTagFilter ? Number.MAX_SAFE_INTEGER : 1;
+      const depth = searchText || hasColumnFilter ? Number.MAX_SAFE_INTEGER : 1;
       const autoKeys = getExpandAllKeysToDepth(tableColumns ?? [], depth);
 
       return [...new Set([...autoKeys, ...prev])];
     });
-  }, [tableColumns, searchText, hasTagFilter]);
+  }, [tableColumns, searchText, hasColumnFilter]);
 
   // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
   useEffect(() => {
@@ -1110,7 +1134,7 @@ const SchemaTable = () => {
       currentPage,
       showPagination,
       isLoading: columnsLoading,
-      isNumberBased: Boolean(searchText || hasTagFilter),
+      isNumberBased: Boolean(searchText || hasColumnFilter),
       pageSize,
       paging,
       pagingHandler: handleColumnsPageChange,
@@ -1121,7 +1145,7 @@ const SchemaTable = () => {
       showPagination,
       columnsLoading,
       searchText,
-      hasTagFilter,
+      hasColumnFilter,
       pageSize,
       paging,
       handleColumnsPageChange,

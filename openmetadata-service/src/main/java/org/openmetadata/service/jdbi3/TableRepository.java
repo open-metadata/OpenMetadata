@@ -3569,7 +3569,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = get(null, id, getFields(fieldsParam), include, false);
@@ -3581,7 +3581,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3618,7 +3618,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = getByName(null, fqn, getFields(fieldsParam), include, false);
@@ -3630,7 +3630,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3643,7 +3643,7 @@ public class TableRepository extends EntityRepository<Table> {
       String fieldsParam,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     if (nullOrEmpty(table.getColumns())) {
@@ -3653,12 +3653,12 @@ public class TableRepository extends EntityRepository<Table> {
     List<Column> allColumns = JsonUtils.deepCopyList(table.getColumns(), Column.class);
 
     String searchTerm = nullOrEmpty(query) ? null : query.toLowerCase().trim();
-    boolean hasTagFilter = columnTagFilter != null && !columnTagFilter.isEmpty();
+    boolean hasTagFilter = columnFilter != null && columnFilter.hasTagFilter();
     Map<String, List<TagLabel>> tagsByHash =
         hasTagFilter ? resolveColumnTagsForFilter(table) : Map.of();
 
     List<Column> matchingTree =
-        pruneColumnsToMatches(allColumns, searchTerm, columnTagFilter, tagsByHash);
+        pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
     matchingTree.sort(columnComparator(sortBy, sortOrder));
 
     int total = matchingTree.size();
@@ -3706,16 +3706,15 @@ public class TableRepository extends EntityRepository<Table> {
   private List<Column> pruneColumnsToMatches(
       List<Column> columns,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     List<Column> pruned = new ArrayList<>();
     for (Column column : columns) {
       List<Column> prunedChildren =
           nullOrEmpty(column.getChildren())
               ? new ArrayList<>()
-              : pruneColumnsToMatches(
-                  column.getChildren(), searchTerm, columnTagFilter, tagsByHash);
-      boolean matches = columnMatchesSearch(column, searchTerm, columnTagFilter, tagsByHash);
+              : pruneColumnsToMatches(column.getChildren(), searchTerm, columnFilter, tagsByHash);
+      boolean matches = columnMatchesSearch(column, searchTerm, columnFilter, tagsByHash);
       if (matches || !prunedChildren.isEmpty()) {
         column.setChildren(prunedChildren);
         pruned.add(column);
@@ -3727,14 +3726,21 @@ public class TableRepository extends EntityRepository<Table> {
   private boolean columnMatchesSearch(
       Column column,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     boolean matchesQuery = searchTerm == null || columnNameMatches(column, searchTerm);
     boolean matchesTags =
-        columnTagFilter == null
-            || columnTagFilter.isEmpty()
-            || columnMatchesTagFilter(column, columnTagFilter, tagsByHash);
-    return matchesQuery && matchesTags;
+        columnFilter == null
+            || !columnFilter.hasTagFilter()
+            || columnMatchesTagFilter(column, columnFilter, tagsByHash);
+    boolean matchesDescription =
+        columnFilter == null || !columnFilter.missingDescription() || isDescriptionMissing(column);
+    return matchesQuery && matchesTags && matchesDescription;
+  }
+
+  // Same rule as the Missing Description status of Column Bulk Operations (ColumnMetadataGrouper).
+  private static boolean isDescriptionMissing(Column column) {
+    return nullOrEmpty(column.getDescription()) || column.getDescription().isBlank();
   }
 
   private boolean columnNameMatches(Column column, String searchTerm) {
@@ -3766,13 +3772,14 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Column-level tag filter. {@code tagFQNs} and {@code glossaryTermFQNs} mirror the two
-   * independent column filters in the UI. Values within each group are OR-ed; the two groups are
-   * AND-ed when both are present (matching AntD's cross-column filter semantics).
+   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code missingDescription}
+   * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
+   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics).
    */
-  public record ColumnTagFilter(Set<String> tagFQNs, Set<String> glossaryTermFQNs) {
-    public boolean isEmpty() {
-      return nullOrEmpty(tagFQNs) && nullOrEmpty(glossaryTermFQNs);
+  public record ColumnFilter(
+      Set<String> tagFQNs, Set<String> glossaryTermFQNs, boolean missingDescription) {
+    public boolean hasTagFilter() {
+      return !nullOrEmpty(tagFQNs) || !nullOrEmpty(glossaryTermFQNs);
     }
   }
 
@@ -3806,15 +3813,15 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   private boolean columnMatchesTagFilter(
-      Column column, ColumnTagFilter columnTagFilter, Map<String, List<TagLabel>> tagsByHash) {
+      Column column, ColumnFilter columnFilter, Map<String, List<TagLabel>> tagsByHash) {
     List<TagLabel> tags =
         tagsByHash.get(FullyQualifiedName.buildHash(column.getFullyQualifiedName()));
     Set<String> columnTagFQNs =
         nullOrEmpty(tags)
             ? Set.of()
             : tags.stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
-    return matchesTagGroup(columnTagFQNs, columnTagFilter.tagFQNs())
-        && matchesTagGroup(columnTagFQNs, columnTagFilter.glossaryTermFQNs());
+    return matchesTagGroup(columnTagFQNs, columnFilter.tagFQNs())
+        && matchesTagGroup(columnTagFQNs, columnFilter.glossaryTermFQNs());
   }
 
   private boolean matchesTagGroup(Set<String> columnTagFQNs, Set<String> filterGroup) {
