@@ -325,19 +325,24 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
   })),
 }));
 
-const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockFetchUpdatedTask = jest.fn().mockResolvedValue({});
 const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: mockPostFeed,
-      updateTask: jest.fn(),
-      fetchUpdatedThread: mockFetchUpdatedThread,
-      isPostsLoading: false,
+      setActiveTask: jest.fn(),
     })),
   })
 );
+
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => ({
+    postFeed: mockPostFeed,
+    updateTask: jest.fn(),
+    fetchUpdatedTask: mockFetchUpdatedTask,
+  })),
+}));
 
 const mockAddIncidentStatuses = jest.fn();
 jest.mock('../../../../hooks/useIncidentHistory', () => ({
@@ -885,10 +890,7 @@ describe('TaskTabNew Component', () => {
       { limit: 1 }
     );
     expect(mockAddIncidentStatuses).toHaveBeenCalledWith([latest]);
-    expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-      unassignedIncident.id,
-      true
-    );
+    expect(mockFetchUpdatedTask).toHaveBeenCalledWith(unassignedIncident.id);
   });
 
   it('does not read incident history for a task that is not an incident', async () => {
@@ -2350,7 +2352,7 @@ describe('TaskTabNew Component', () => {
       const { deleteTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (lastCommentCardProps().onDelete as () => Promise<void>)();
@@ -2360,9 +2362,8 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         'comment-1'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
 
@@ -2398,7 +2399,7 @@ describe('TaskTabNew Component', () => {
       const { editTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (
@@ -2411,9 +2412,8 @@ describe('TaskTabNew Component', () => {
         'comment-1',
         'an edited comment'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
   });
