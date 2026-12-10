@@ -49,7 +49,11 @@ import {
   LogViewerModalProps,
   LogViewerScrollValues,
 } from './LogViewerModal.interface';
-import { formatLogPart } from './LogViewerModal.utils';
+import {
+  countLogLines,
+  formatLogPart,
+  SCROLL_BOTTOM_THRESHOLD_PX,
+} from './LogViewerModal.utils';
 import LogViewerToolbarToggle from './LogViewerToolbarToggle.component';
 import { useLogAutoFollow } from './useLogAutoFollow';
 
@@ -439,6 +443,9 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
     onLoadMore,
     hasMore = false,
     loadingMore = false,
+    onLoadOlder,
+    hasOlder = false,
+    loadingOlder = false,
     downloading = false,
     logs,
     mode = 'static',
@@ -529,6 +536,44 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
   // live-run concept — a static run keeps honouring the prop as before.
   const resolvedFollow = isLive ? followTail : follow;
 
+  // Line count before an older page is prepended, so the view can be moved down
+  // by exactly the lines that arrived above it instead of jumping to the top.
+  const linesBeforePrependRef = useRef<number>();
+
+  // Runs once the older page has landed (the prepend and the end of loading
+  // commit together); a failed load just clears the pending anchor.
+  useEffect(() => {
+    const before = linesBeforePrependRef.current;
+    if (before === undefined || loadingOlder) {
+      return;
+    }
+    linesBeforePrependRef.current = undefined;
+    const added = countLogLines(logs) - before;
+    const list = lazyLogRef.current?.listRef?.current;
+    if (added > 0 && list) {
+      markViewerScroll();
+      list.scrollToIndex(added);
+    }
+  }, [logs, loadingOlder, markViewerScroll]);
+
+  const loadOlderAtTop = useCallback(
+    (scrollTop: number) => {
+      const canLoadOlder =
+        scrollTop < SCROLL_BOTTOM_THRESHOLD_PX && hasOlder && !loadingOlder;
+
+      if (
+        canLoadOlder &&
+        !query &&
+        onLoadOlder &&
+        linesBeforePrependRef.current === undefined
+      ) {
+        linesBeforePrependRef.current = countLogLines(logs);
+        onLoadOlder();
+      }
+    },
+    [hasOlder, loadingOlder, query, onLoadOlder, logs]
+  );
+
   const handleScroll = useCallback(
     (scrollValues: LogViewerScrollValues) => {
       const { isBottom } = trackScroll(scrollValues);
@@ -538,8 +583,10 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
       if (canLoadMore && !query && onLoadMore) {
         onLoadMore();
       }
+
+      loadOlderAtTop(scrollValues.scrollTop);
     },
-    [trackScroll, hasMore, loadingMore, query, onLoadMore]
+    [trackScroll, hasMore, loadingMore, query, onLoadMore, loadOlderAtTop]
   );
 
   const handleJumpToEnd = useCallback(() => {

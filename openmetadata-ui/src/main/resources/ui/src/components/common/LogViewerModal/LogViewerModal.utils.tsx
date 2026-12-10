@@ -83,6 +83,9 @@ export const formatLogPart = (text: string): ReactNode => {
 /** How close to the end still counts as parked at the tail. */
 export const SCROLL_BOTTOM_THRESHOLD_PX = 40;
 
+export const countLogLines = (text: string): number =>
+  text ? text.split('\n').length : 0;
+
 /**
  * Movement below this is jitter, not the user going anywhere. Used to tell a
  * scroll the user performed (the offset moves) from the tail moving away from a
