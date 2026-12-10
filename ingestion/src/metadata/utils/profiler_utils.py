@@ -13,6 +13,7 @@
 
 import re
 from collections import defaultdict
+from collections.abc import Hashable
 from contextlib import suppress
 from datetime import datetime
 from functools import reduce
@@ -121,10 +122,15 @@ def _get_schema_cached(entity_id: Uuid, metadata: OpenMetadata) -> DatabaseSchem
     )
 
 
+def _database_cache_key(entity_id: Uuid, metadata: OpenMetadata) -> Hashable:
+    """Distinguish equal clients and recycled ids without retaining the client."""
+    return id(metadata), ref(metadata), entity_id.root
+
+
 def get_cached_database(entity_id: Uuid, metadata: OpenMetadata) -> Database | None:
     """Reuse a resolved database only for the same live client and parent id."""
     try:
-        database = database_entities_cache.get((id(metadata), ref(metadata), entity_id.root))
+        database = database_entities_cache.get(_database_cache_key(entity_id, metadata))
     except (KeyError, TypeError):
         return None
     if isinstance(database, Database) and database.id == entity_id and database.name.root:
@@ -144,7 +150,7 @@ def _get_database_cached(entity_id: Uuid, metadata: OpenMetadata) -> Database | 
         if database is not None:
             # Lightweight clients may not support weak references or hashing.
             with suppress(TypeError):
-                database_entities_cache.put((id(metadata), ref(metadata), entity_id.root), database)
+                database_entities_cache.put(_database_cache_key(entity_id, metadata), database)
     return database
 
 
