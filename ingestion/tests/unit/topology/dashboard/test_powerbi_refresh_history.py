@@ -204,14 +204,20 @@ def test_forbidden_refresh_history_logs_dataset_permission(powerbi_over_http, ca
     )
 
 
-def test_rate_limited_refresh_history_uses_a_small_retry_budget(powerbi_over_http, monkeypatch):
+def test_rate_limited_history_skips_remaining_history_reads(powerbi_over_http, monkeypatch):
     source, calls = powerbi_over_http({REFRESH_PATH: (429, {"error": {"code": "TooManyRequests"}})})
     waits = []
     monkeypatch.setattr("metadata.ingestion.ometa.client.time.sleep", waits.append)
 
-    assert ingest_models(source)[DATASET_ID].lifeCycle is None
-    assert 1 <= len(calls) <= 3
-    assert sum(waits) <= 6
+    models = ingest_models(
+        source,
+        datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
+    )
+
+    assert set(models) == {DATASET_ID, "costs"}
+    assert all(model.lifeCycle is None for model in models.values())
+    assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
+    assert waits == []
 
 
 def test_refresh_history_is_skipped_when_data_model_ingestion_is_disabled(powerbi_over_http):

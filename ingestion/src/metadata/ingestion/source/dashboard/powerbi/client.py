@@ -135,6 +135,7 @@ class PowerBiApiClient:
 
     def __init__(self, config: PowerBIConnection):
         self.config = config
+        self._refresh_history_rate_limited = False
         self.pagination_entity_per_page = min(
             MAX_PAGINATION_ENTITY_PER_PAGE,
             self.config.pagination_entity_per_page or DEFAULT_PAGINATION_ENTITY_PER_PAGE,
@@ -249,7 +250,7 @@ class PowerBiApiClient:
         group = self.fetch_all_workspaces()[0]
         return self.fetch_all_org_dashboards(group_id=group.id)
 
-    def _bounded_get(self, path: str, params: dict | None = None) -> Any:
+    def _bounded_get(self, path: str, params: dict | None = None, *, retries: int = BOUNDED_GET_MAX_RETRIES) -> Any:
         """Authenticated GET that raises PowerBiApiError on a non-success status.
 
         Power BI nests its error code under ``error``. ``get_raw`` keeps the HTTP
@@ -263,7 +264,7 @@ class PowerBiApiClient:
                 path,
                 data=params,
                 retry_wait=BOUNDED_GET_RETRY_WAIT_SECONDS,
-                retries=BOUNDED_GET_MAX_RETRIES,
+                retries=retries,
             )
         except LimitsException as limit_reached:
             raise PowerBiApiError(HTTP_TOO_MANY_REQUESTS, path, str(limit_reached)) from limit_reached
@@ -359,12 +360,17 @@ class PowerBiApiClient:
 
     def fetch_dataset_last_successful_refresh(self, group_id: str, dataset_id: str) -> int | None:
         """Read the latest successful completion in a bounded dataset refresh history window."""
+        if self._refresh_history_rate_limited:
+            return None
         path = f"/myorg/groups/{group_id}/datasets/{dataset_id}/refreshes"
         try:
-            response = self._bounded_get(path, params={"$top": REFRESH_HISTORY_LIMIT})
+            response = self._bounded_get(path, params={"$top": REFRESH_HISTORY_LIMIT}, retries=0)
         except PowerBiApiError as exc:
             advice = "Check Power BI API availability and try again."
-            if exc.status_code in (401, 403):
+            if exc.status_code == HTTP_TOO_MANY_REQUESTS:
+                self._refresh_history_rate_limited = True
+                advice = "Power BI throttled the request. Skipping remaining refresh history reads for this run."
+            elif exc.status_code in (401, 403):
                 advice = "Verify Power BI authentication and dataset Write permission for the ingestion identity."
             elif exc.status_code in (400, 404):
                 advice = "Verify the model supports refresh history and is accessible in this workspace."

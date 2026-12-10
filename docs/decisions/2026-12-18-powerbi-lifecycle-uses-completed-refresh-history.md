@@ -15,10 +15,13 @@ future intent, and downstream dashboards and charts have their own refresh behav
 ## Decision
 
 When ingesting a Power BI Service semantic model, read one refresh history window of up to 60
-entries, matching the endpoint's documented default. Allow at most two application retries with
-six seconds of total backoff so optional enrichment cannot inherit the connector's much larger
-retry budget. Use the latest valid, timezone-aware `Completed.endTime` as
-`lifeCycle.updated.timestamp` in UTC epoch milliseconds.
+entries, matching the endpoint's documented default. Use the latest valid, timezone-aware
+`Completed.endTime` as `lifeCycle.updated.timestamp` in UTC epoch milliseconds.
+
+Power BI throttles requests per identity. Give the optional history call zero application retries
+and skip remaining history reads when the API returns HTTP 429. This keeps enrichment from adding
+retry waits per dataset on a throttled run. A subsequent ingestion run can collect history again.
+[Power BI throttling](https://learn.microsoft.com/en-us/rest/api/power-bi/#throttling)
 
 If history is unavailable or has no valid successful completion, emit no update observation.
 The shared lifecycle merge preserves a newer stored observation across repeated ingestion.
