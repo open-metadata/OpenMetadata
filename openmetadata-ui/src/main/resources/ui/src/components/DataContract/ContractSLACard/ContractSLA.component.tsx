@@ -204,11 +204,13 @@ const ContractSLA: React.FC<{
             );
 
           return bold ? (
-            <strong
+            <Typography
+              as="span"
               className={status === 'unchanged' ? 'tw:text-primary' : undefined}
-              key={start}>
+              key={start}
+              weight="bold">
               {content}
-            </strong>
+            </Typography>
           ) : (
             <Fragment key={start}>{content}</Fragment>
           );

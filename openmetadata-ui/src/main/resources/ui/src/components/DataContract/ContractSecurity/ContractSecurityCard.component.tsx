@@ -109,153 +109,165 @@ const ContractSecurityCard: React.FC<{
     [isDiffView, previousSecurity, security?.policies]
   );
 
-  const renderSecurityPolicies = useMemo(() => {
-    return policyEntries.map(
-      ({ item: { key, value: policy }, previous, status }, index) => {
-        // A matched previous policy is compared even when it stored no list, so values added to
-        // it, or every value removed from it, are still marked.
-        const previousPolicy = previous?.value;
-        const identityEntries = diffNestedContractList(
-          policy.identities,
-          previousPolicy && (previousPolicy.identities ?? []),
-          status,
-          (identity) => identity
-        );
-        const rowFilterEntries = diffNestedContractList(
-          keyContractItems(policy.rowFilters, getRowFilterName),
-          previousPolicy &&
-            keyContractItems(previousPolicy.rowFilters ?? [], getRowFilterName),
-          status,
-          (entry) => entry.key
-        );
+  // Each policy carries its identity and row-filter diffs, so its card renders from one entry.
+  const policyCards = useMemo(
+    () =>
+      policyEntries.map(
+        ({ item: { key, value: policy }, previous, status }) => {
+          // A matched previous policy is compared even when it stored no list, so values added to
+          // it, or every value removed from it, are still marked.
+          const previousPolicy = previous?.value;
 
-        return (
-          <Card
-            className="contract-security-policy-card tw:mb-5 tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums"
-            key={key}>
-            <div
-              className={classNames(
-                'tw:-mb-px tw:flex tw:min-h-12 tw:items-center tw:border-b',
-                'tw:border-black/6 tw:px-3.5 tw:py-3 tw:text-base tw:leading-[1.5715]',
-                'tw:font-medium tw:text-black/85 tw:dark:border-secondary',
-                'tw:dark:text-primary'
-              )}>
-              <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap">
-                <Typography
-                  className="access-policy-label tw:text-secondary"
-                  size="text-sm"
-                  weight="medium">{`${t('label.access-policy')}: `}</Typography>
-                <Typography
-                  className="access-policy-value"
-                  data-testid={`contract-security-access-policy-${index}`}
-                  size="text-sm"
-                  weight="medium">
-                  <ContractDiffText
-                    status={status}
-                    value={policy.accessPolicy || NO_DATA_PLACEHOLDER}
-                  />
-                </Typography>
-              </div>
-            </div>
-            <div className="tw:rounded-xl tw:border-t tw:border-utility-gray-200 tw:py-3 tw:pl-3">
-              <div className="contract-security-policy-card-identity-container">
+          return {
+            key,
+            policy,
+            status,
+            identityEntries: diffNestedContractList(
+              policy.identities,
+              previousPolicy && (previousPolicy.identities ?? []),
+              status,
+              (identity) => identity
+            ),
+            rowFilterEntries: diffNestedContractList(
+              keyContractItems(policy.rowFilters, getRowFilterName),
+              previousPolicy &&
+                keyContractItems(
+                  previousPolicy.rowFilters ?? [],
+                  getRowFilterName
+                ),
+              status,
+              (entry) => entry.key
+            ),
+          };
+        }
+      ),
+    [policyEntries]
+  );
+
+  const renderSecurityPolicies = useMemo(() => {
+    return policyCards.map((card, index) => (
+      <Card
+        className="contract-security-policy-card tw:mb-5 tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums"
+        key={card.key}>
+        <div
+          className={classNames(
+            'tw:-mb-px tw:flex tw:min-h-12 tw:items-center tw:border-b',
+            'tw:border-black/6 tw:px-3.5 tw:py-3 tw:text-base tw:leading-[1.5715]',
+            'tw:font-medium tw:text-black/85 tw:dark:border-secondary',
+            'tw:dark:text-primary'
+          )}>
+          <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap">
+            <Typography
+              className="access-policy-label tw:text-secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.access-policy')}: `}</Typography>
+            <Typography
+              className="access-policy-value"
+              data-testid={`contract-security-access-policy-${index}`}
+              size="text-sm"
+              weight="medium">
+              <ContractDiffText
+                status={card.status}
+                value={card.policy.accessPolicy || NO_DATA_PLACEHOLDER}
+              />
+            </Typography>
+          </div>
+        </div>
+        <div className="tw:rounded-xl tw:border-t tw:border-utility-gray-200 tw:py-3 tw:pl-3">
+          <div className="contract-security-policy-card-identity-container">
+            <Typography
+              className="contract-security-policy-subtitle-label tw:mb-1.25 tw:block tw:text-secondary"
+              size="text-sm"
+              weight="medium">
+              {t('label.identities')}
+            </Typography>
+
+            {isEmpty(card.identityEntries)
+              ? NO_DATA_PLACEHOLDER
+              : card.identityEntries.map(
+                  ({ item: identity, status: identityStatus }) => (
+                    <Badge
+                      bordered={false}
+                      className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
+                      color="gray"
+                      data-testid={`contract-security-identities-${index}-${identity}`}
+                      key={identity}
+                      size="sm"
+                      type="color">
+                      <ContractDiffText
+                        status={identityStatus}
+                        value={identity}
+                      />
+                    </Badge>
+                  )
+                )}
+          </div>
+
+          {!isEmpty(card.rowFilterEntries) && (
+            <>
+              <Divider dashed className="contract-dash-separator tw:my-3" />
+
+              <div className="contract-security-policy-card-row-filter-container">
                 <Typography
                   className="contract-security-policy-subtitle-label tw:mb-1.25 tw:block tw:text-secondary"
                   size="text-sm"
                   weight="medium">
-                  {t('label.identities')}
+                  {t('label.row-filter-plural')}
                 </Typography>
 
-                {isEmpty(identityEntries)
-                  ? NO_DATA_PLACEHOLDER
-                  : identityEntries.map(
-                      ({ item: identity, status: identityStatus }) => (
-                        <Badge
-                          bordered={false}
-                          className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
-                          color="gray"
-                          data-testid={`contract-security-identities-${index}-${identity}`}
-                          key={identity}
-                          size="sm"
-                          type="color">
+                {card.rowFilterEntries.map(
+                  (
+                    {
+                      item: { key: filterKey, value: filter },
+                      previous: previousEntry,
+                      status: filterStatus,
+                    },
+                    filterIndex
+                  ) => {
+                    const previousFilter = previousEntry?.value;
+                    const columnLabel = `${
+                      tableColumnNameMap?.get(filter.columnName ?? '') ??
+                      filter.columnName ??
+                      NO_DATA_PLACEHOLDER
+                    } = `;
+
+                    return (
+                      <Badge
+                        bordered={false}
+                        className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
+                        color="gray"
+                        data-testid={`contract-security-rowFilter-${index}-${filterIndex}`}
+                        key={filterKey}
+                        size="sm"
+                        type="color">
+                        {isDiffView ? (
                           <ContractDiffText
-                            status={identityStatus}
-                            value={identity}
+                            previousValue={
+                              previousFilter &&
+                              `${columnLabel}${previousFilter.values?.join(
+                                ', '
+                              )}`
+                            }
+                            status={filterStatus}
+                            value={`${columnLabel}${filter.values?.join(', ')}`}
                           />
-                        </Badge>
-                      )
-                    )}
+                        ) : (
+                          <>
+                            {columnLabel}
+                            {renderRowFilterValues(filter)}
+                          </>
+                        )}
+                      </Badge>
+                    );
+                  }
+                )}
               </div>
-
-              {!isEmpty(rowFilterEntries) && (
-                <>
-                  <Divider dashed className="contract-dash-separator tw:my-3" />
-
-                  <div className="contract-security-policy-card-row-filter-container">
-                    <Typography
-                      className="contract-security-policy-subtitle-label tw:mb-1.25 tw:block tw:text-secondary"
-                      size="text-sm"
-                      weight="medium">
-                      {t('label.row-filter-plural')}
-                    </Typography>
-
-                    {rowFilterEntries.map(
-                      (
-                        {
-                          item: { key: filterKey, value: filter },
-                          previous: previousEntry,
-                          status: filterStatus,
-                        },
-                        filterIndex
-                      ) => {
-                        const previousFilter = previousEntry?.value;
-                        const columnLabel = `${
-                          tableColumnNameMap?.get(filter.columnName ?? '') ??
-                          filter.columnName ??
-                          NO_DATA_PLACEHOLDER
-                        } = `;
-
-                        return (
-                          <Badge
-                            bordered={false}
-                            className="tw:mr-2.5 tw:mb-2.5 tw:inline-flex tw:max-w-full tw:whitespace-normal tw:font-medium"
-                            color="gray"
-                            data-testid={`contract-security-rowFilter-${index}-${filterIndex}`}
-                            key={filterKey}
-                            size="sm"
-                            type="color">
-                            {isDiffView ? (
-                              <ContractDiffText
-                                previousValue={
-                                  previousFilter &&
-                                  `${columnLabel}${previousFilter.values?.join(
-                                    ', '
-                                  )}`
-                                }
-                                status={filterStatus}
-                                value={`${columnLabel}${filter.values?.join(
-                                  ', '
-                                )}`}
-                              />
-                            ) : (
-                              <>
-                                {columnLabel}
-                                {renderRowFilterValues(filter)}
-                              </>
-                            )}
-                          </Badge>
-                        );
-                      }
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </Card>
-        );
-      }
-    );
-  }, [policyEntries, isDiffView, tableColumnNameMap, t]);
+            </>
+          )}
+        </div>
+      </Card>
+    ));
+  }, [policyCards, isDiffView, tableColumnNameMap, t]);
 
   return (
     <Grid

@@ -462,9 +462,9 @@ describe('ContractSLA Component', () => {
       const added = screen.getByTestId('diff-added');
 
       expect(added).toHaveTextContent('08:00');
-      expect(added.closest('strong')).not.toBeNull();
+      expect(added.closest('.tw\\:font-bold')).not.toBeNull();
       expect(screen.getByTestId('diff-removed')).toHaveTextContent('09:00');
-      expect(screen.getByText('Completeness').tagName).toBe('STRONG');
+      expect(screen.getByText('Completeness')).toHaveClass('tw:font-bold');
     });
 
     it('strikes through an SLA line the new version removed', async () => {

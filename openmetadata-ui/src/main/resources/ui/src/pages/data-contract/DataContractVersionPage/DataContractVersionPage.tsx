@@ -58,9 +58,7 @@ import {
 } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-
-// Width of EntityVersionTimeLine (`.versions-list-container`).
-const VERSION_TIMELINE_WIDTH = 330;
+import { VERSION_TIMELINE_WIDTH } from './DataContractVersionPage.constants';
 
 const DataContractVersionPage = () => {
   const { t } = useTranslation();
@@ -171,7 +169,7 @@ const DataContractVersionPage = () => {
     current?.entityStatus
   );
 
-  const renderContent = () => {
+  const versionContent = useMemo(() => {
     if (!current) {
       return (
         <div className="tw:relative tw:min-h-90 tw:w-full">
@@ -280,9 +278,20 @@ const DataContractVersionPage = () => {
         </Card.Content>
       </Card>
     );
-  };
+  }, [
+    current,
+    previous,
+    hasLoadError,
+    handleReload,
+    isValidationOnly,
+    mode,
+    statusColor,
+    statusIcon,
+    version,
+    t,
+  ]);
 
-  const renderPage = () => {
+  const pageContent = useMemo(() => {
     if (isPermissionLoading || (hasViewAccess && isVersionListLoading)) {
       return (
         <PageLayout.Content>
@@ -311,7 +320,7 @@ const DataContractVersionPage = () => {
         <PageLayout.Header>
           <HeaderBreadcrumb items={breadcrumbItems} />
         </PageLayout.Header>
-        <PageLayout.Content>{renderContent()}</PageLayout.Content>
+        <PageLayout.Content>{versionContent}</PageLayout.Content>
         {/* The timeline is fixed to the viewport edge; the panel keeps the content clear of it. */}
         <PageLayout.RightPanel
           aria-label={t('label.version-plural-history')}
@@ -327,7 +336,18 @@ const DataContractVersionPage = () => {
         </PageLayout.RightPanel>
       </>
     );
-  };
+  }, [
+    isPermissionLoading,
+    hasViewAccess,
+    isVersionListLoading,
+    breadcrumbItems,
+    versionContent,
+    version,
+    versionList,
+    handleVersionChange,
+    handleBack,
+    t,
+  ]);
 
   return (
     <PageLayout data-testid="data-contract-version-page">
@@ -336,7 +356,7 @@ const DataContractVersionPage = () => {
           entity: getEntityName(contract),
         })}
       />
-      {renderPage()}
+      {pageContent}
     </PageLayout>
   );
 };
