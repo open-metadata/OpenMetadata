@@ -47,7 +47,6 @@ import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
-import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
@@ -4423,14 +4422,23 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                     .withName(ns.prefix("pipe_status_tgt"))
                     .withDatabaseSchema(schema.getFullyQualifiedName())
                     .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    // A short pipeline FQN keeps the cross-index reference lookup independent of the long
+    // namespaced names other tests in this class index.
+    String pipelineServiceName = "airflow_" + UUID.randomUUID().toString().substring(0, 8);
+    ns.trackRoot(
+        Entity.PIPELINE_SERVICE,
+        client
+            .pipelineServices()
+            .create(
+                new org.openmetadata.schema.api.services.CreatePipelineService()
+                    .withName(pipelineServiceName)
+                    .withServiceType(
+                        org.openmetadata.schema.api.services.CreatePipelineService
+                            .PipelineServiceType.Airflow)));
     Pipeline pipeline =
         client
             .pipelines()
-            .create(
-                new CreatePipeline()
-                    .withName(ns.prefix("pipe_status"))
-                    .withService(
-                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+            .create(new CreatePipeline().withName("pipe_status").withService(pipelineServiceName));
     addLineage(
         client,
         sourceTable,
