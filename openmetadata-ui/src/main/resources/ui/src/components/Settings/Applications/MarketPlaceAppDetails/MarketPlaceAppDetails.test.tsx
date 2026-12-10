@@ -151,6 +151,26 @@ describe('MarketPlaceAppDetails component', () => {
     expect(screen.getByTestId('appName')).toBeInTheDocument();
   });
 
+  it('should not link developer or privacy URLs that are not http(s)', async () => {
+    mockGetApplicationByName = jest.fn().mockReturnValue([]);
+    mockGetMarketPlaceApplicationByFqn = jest.fn().mockReturnValue({
+      description: 'marketplace description',
+      fullyQualifiedName: 'marketplace fqn',
+      developerUrl: 'javascript:alert(1)',
+      privacyPolicyUrl: 'data:text/html,<script>alert(1)</script>',
+      enabled: true,
+    });
+
+    render(<MarketPlaceAppDetails />);
+
+    await waitForElementToBeRemoved(() => screen.getByText('Loader'));
+
+    expect(
+      screen.queryByText('label.visit-developer-website')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('label.privacy-policy')).not.toBeInTheDocument();
+  });
+
   it('should show cache service message for disabled cache warmup app', async () => {
     mockGetApplicationByName = jest.fn().mockReturnValue([]);
     mockGetMarketPlaceApplicationByFqn = jest.fn().mockReturnValue({
