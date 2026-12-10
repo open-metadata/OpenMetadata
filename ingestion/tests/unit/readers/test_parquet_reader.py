@@ -162,17 +162,25 @@ class TestParquetReader(unittest.TestCase):
         self.assertTrue(len(chunks) > 0)
 
     @patch("s3fs.S3FileSystem")
-    def test_s3_file_size_error_falls_back_to_chunking(self, mock_s3fs):
+    @patch("pyarrow.parquet.ParquetFile")
+    def test_s3_file_size_error_falls_back_to_chunking(self, mock_parquet_file_cls, mock_s3fs):
         """Test that file size check failure falls back to chunked reading."""
         reader, _ = self._create_s3_reader()
 
         mock_fs = MagicMock()
         mock_s3fs.return_value = mock_fs
         mock_fs.info.side_effect = Exception("HeadObject failed")
+        batch_data = pd.DataFrame({"id": [1], "name": ["Test"]})
+        mock_pf = Mock()
+        mock_pf.iter_batches.return_value = iter([Mock(to_pandas=Mock(return_value=batch_data))])
+        mock_parquet_file_cls.return_value = mock_pf
 
         result = reader._read(key="test.parquet", bucket_name="test-bucket")
 
         self.assertIsNotNone(result.dataframes)
+        chunks = list(result.dataframes())
+        self.assertEqual([chunk.to_dict("records") for chunk in chunks], [[{"id": 1, "name": "Test"}]])
+        mock_pf.read.assert_not_called()
 
     @patch("gcsfs.GCSFileSystem")
     @patch("pyarrow.parquet.ParquetFile")

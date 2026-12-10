@@ -199,7 +199,7 @@ class TestQueryLineageProcessor(unittest.TestCase):
         with patch(
             "metadata.ingestion.source.database.lineage_processors.get_lineage_by_query",
             return_value=[],
-        ):
+        ) as mock_get_lineage:
             # Process with cross-database enabled
             query_lineage_processor(
                 table_queries=[query],
@@ -216,6 +216,12 @@ class TestQueryLineageProcessor(unittest.TestCase):
 
             # Verify service names were extended
             # This would be checked in the get_lineage_by_query call
+            self.assertEqual(
+                mock_get_lineage.call_args.kwargs["service_names"],
+                ["service1", "service2", "service3"],
+            )
+            # No lineage was found, so the query itself is not ingested either
+            self.assertEqual(list(self.mock_queue.process()), [])
 
 
 COPY_QUERY = "INSERT INTO target SELECT * FROM source"
@@ -862,6 +868,8 @@ class TestChunkProcessing(unittest.TestCase):
         result = process_chunk_in_subprocess(chunk, failing_processor, mock_queue)
 
         self.assertFalse(result)
+        self.assertIs(result, False)
+        self.assertEqual(list(mock_queue.process()), [])
 
 
 class TestMemoryEfficiency(unittest.TestCase):

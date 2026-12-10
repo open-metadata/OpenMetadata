@@ -27,6 +27,7 @@ from metadata.generated.schema.api.data.createQuery import CreateQueryRequest
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import Dialect
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.ingestion.source.models import TableView
 
@@ -536,6 +537,8 @@ class TestProcessingMethods(unittest.TestCase):
         # Should handle timeout gracefully
         # Results may be empty due to timeout
         self.assertIsNotNone(results)
+        # The processor outlives the timeout, so what it puts afterwards is dropped
+        self.assertEqual(results, [])
 
 
 class TestMemoryEfficiency(unittest.TestCase):
@@ -549,29 +552,36 @@ class TestMemoryEfficiency(unittest.TestCase):
         mock_config.sourceConfig.config.queryLogFilePath = None
 
         lineage_source = TestableLineageSource(mock_config, Mock())
+        logged_query = TableQuery(query="SELECT 1", serviceName="test_service")
 
-        # query_lineage_producer should return an iterator
-        producer = lineage_source.query_lineage_producer()
-        self.assertIsInstance(producer, Iterator)
+        with patch.object(lineage_source, "yield_table_query", return_value=iter([logged_query])):
+            # query_lineage_producer should return an iterator
+            producer = lineage_source.query_lineage_producer()
+            self.assertIsInstance(producer, Iterator)
 
-        # get_table_query should return an iterator
-        table_query = lineage_source.get_table_query()
-        self.assertIsInstance(table_query, Iterator)
+            # get_table_query should return an iterator
+            table_query = lineage_source.get_table_query()
+            self.assertIsInstance(table_query, Iterator)
+
+            self.assertEqual(list(producer), [logged_query])
 
     def test_view_producer_is_generator(self):
         """Ensure view producer is a generator"""
         mock_config = Mock()
         mock_config.serviceName = "test_service"
-        mock_config.sourceConfig.config = Mock()
+        mock_config.sourceConfig.config = Mock(
+            databaseFilterPattern=None, schemaFilterPattern=None, tableFilterPattern=None
+        )
+        view = TableView(table_name="view1", schema_name="schema1", db_name="db1", view_definition="SELECT 1")
 
         lineage_source = TestableLineageSource(mock_config, Mock())
-        lineage_source.metadata.yield_es_view_def = Mock(return_value=iter([]))
+        lineage_source.metadata.yield_es_view_def = Mock(return_value=iter([view]))
 
         # view_lineage_producer should return an iterator
         producer = lineage_source.view_lineage_producer()
+        self.assertIsInstance(producer, Iterator)
         # Consume the generator to ensure it's valid
-        list(producer)
-        # If no exception, it's a valid generator
+        self.assertEqual(list(producer), [view])
 
 
 class TestIntegrationAndEdgeCases(unittest.TestCase):
@@ -601,27 +611,35 @@ class TestIntegrationAndEdgeCases(unittest.TestCase):
         )
 
         # Mock the query producer
-        with patch.object(  # noqa: SIM117
+        with patch.object(
             self.lineage_source,
             "query_lineage_producer",
             return_value=iter([mock_table_query]),
         ):
-            # Mock the lineage processor
-            with patch(
-                "metadata.ingestion.source.database.lineage_processors.query_lineage_processor"
-            ) as mock_processor:
-                mock_processor.return_value = None
+            # Stand in for the lineage processor: one query request per table query, for the service it is given
+            def fake_processor(table_queries, queue, *args):
+                for table_query in table_queries:
+                    queue.put(Either(right=CreateQueryRequest(query=table_query.query, service=args[-2])))
 
-                # Mock generate_lineage_with_processes to return empty
-                with patch.object(
+            with (
+                patch(
+                    "metadata.ingestion.source.database.lineage_source.query_lineage_processor",
+                    side_effect=fake_processor,
+                ),
+                patch.object(
                     LineageSource,
                     "generate_lineage_with_processes",
-                    return_value=iter([]),
-                ):
-                    results = list(self.lineage_source.yield_query_lineage())  # noqa: F841
+                    wraps=LineageSource.generate_lineage_with_processes,
+                ),
+            ):
+                results = list(self.lineage_source.yield_query_lineage())
 
-                    # Verify generate_lineage_with_processes was called
-                    LineageSource.generate_lineage_with_processes.assert_called_once()
+                # Verify generate_lineage_with_processes was called
+                LineageSource.generate_lineage_with_processes.assert_called_once()
+                self.assertEqual(
+                    [(model_str(r.right.query), model_str(r.right.service)) for r in results],
+                    [("INSERT INTO target SELECT * FROM source", "test_service")],
+                )
 
     def test_get_table_query_method_existence(self):
         """Test that get_table_query method exists and works correctly"""

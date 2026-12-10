@@ -79,6 +79,8 @@ def test_compute_sqa_fn_accepts_parent_args(child_cls):
     col = MagicMock()
     result = instance._compute_sqa_fn(col, "test_table", 0.5, dimension_col="dim_col")
     assert result is not None
+    assert "dim_col" in str(result)
+    assert "0.50" in str(result)
 
 
 @pytest.mark.parametrize(

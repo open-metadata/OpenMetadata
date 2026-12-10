@@ -776,27 +776,34 @@ class TestDatabaseSpecificParameterBinding:
         ],
     )
     @pytest.mark.parametrize(
-        ("data_type", "raw_value", "expected_param_cls"),
+        ("data_type", "raw_value", "expected_param_cls", "expected_value"),
         [
-            pytest.param(TestDataType.FLOAT, "3.14", DoubleParameter, id="databricks-float"),
-            pytest.param(TestDataType.DOUBLE, "10", DoubleParameter, id="databricks-double"),
-            pytest.param(TestDataType.INT, "42", IntegerParameter, id="databricks-int"),
-            pytest.param(TestDataType.DECIMAL, "99.95", DecimalParameter, id="databricks-decimal"),
-            pytest.param(TestDataType.BOOLEAN, "true", BooleanParameter, id="databricks-boolean"),
-            pytest.param(TestDataType.DATE, "2025-01-15", DateParameter, id="databricks-date"),
-            pytest.param(TestDataType.TIMESTAMP, "2025-01-15T10:30:00Z", TimestampParameter, id="databricks-timestamp"),
-            pytest.param(TestDataType.TIME, "10:30:00", StringParameter, id="databricks-time-stays-string"),
-            pytest.param(TestDataType.STRING, "3.14", StringParameter, id="databricks-string"),
+            pytest.param(TestDataType.FLOAT, "3.14", DoubleParameter, 3.14, id="databricks-float"),
+            pytest.param(TestDataType.DOUBLE, "10", DoubleParameter, 10.0, id="databricks-double"),
+            pytest.param(TestDataType.INT, "42", IntegerParameter, 42, id="databricks-int"),
+            pytest.param(TestDataType.DECIMAL, "99.95", DecimalParameter, Decimal("99.95"), id="databricks-decimal"),
+            pytest.param(TestDataType.BOOLEAN, "true", BooleanParameter, True, id="databricks-boolean"),
+            pytest.param(TestDataType.DATE, "2025-01-15", DateParameter, date(2025, 1, 15), id="databricks-date"),
+            pytest.param(
+                TestDataType.TIMESTAMP,
+                "2025-01-15T10:30:00Z",
+                TimestampParameter,
+                datetime(2025, 1, 15, 10, 30, tzinfo=timezone.utc),
+                id="databricks-timestamp",
+            ),
+            pytest.param(TestDataType.TIME, "10:30:00", StringParameter, "10:30:00", id="databricks-time-stays-string"),
+            pytest.param(TestDataType.STRING, "3.14", StringParameter, "3.14", id="databricks-string"),
         ],
     )
     def test_databricks_native_parameter_types(
-        self, validator_class, entity_type, data_type, raw_value, expected_param_cls
+        self, validator_class, entity_type, data_type, raw_value, expected_param_cls, expected_value
     ):
         dialect = DatabricksDialect()
         _, processed = _compile_and_process_for_dialect(validator_class, entity_type, data_type, raw_value, dialect)
         param = dbsql_parameter_from_primitive(processed, name="threshold_val")
 
         assert isinstance(param, expected_param_cls)
+        assert param.value == expected_value
 
     @pytest.mark.parametrize(
         ("data_type", "raw_value", "expected_pg_quoted"),
@@ -861,3 +868,4 @@ class TestDatabaseSpecificParameterBinding:
         )
         assert not isinstance(processed, str), f"{dialect_name} bound {data_type.value} as str: {processed!r}"
         assert isinstance(processed, (int, float, Decimal))
+        assert float(processed) == float(raw_value)

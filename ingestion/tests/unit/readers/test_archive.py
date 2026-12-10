@@ -298,7 +298,7 @@ class TestGCSBlobAdapter:
         bucket, blob = self._make_bucket(blob_size=None)
         blob.reload.side_effect = lambda: setattr(blob, "size", 200)
         adapter = GCSBlobAdapter(bucket, "path/to/file.zip")
-        adapter.get_size()
+        assert adapter.get_size() == 200
         blob.reload.assert_called_once()
 
     def test_get_size_returns_zero_after_reload_when_still_none(self):
@@ -428,7 +428,7 @@ class TestArchiveEntryLazyLoading:
     def test_loader_called_on_first_data_access(self):
         loader = MagicMock(return_value=BytesIO(b"hello"))
         entry = ArchiveEntry(name="f.csv", size=5, loader=loader)
-        _ = entry.data
+        assert entry.data.read() == b"hello"
         loader.assert_called_once()
 
     def test_loader_called_only_once_for_repeated_accesses(self):
@@ -907,9 +907,15 @@ class TestZipRangeReader:
 class TestZipReader:
     def test_uses_range_reader_for_valid_blob(self):
         zip_bytes = _make_zip({"data.csv": _CSV_CONTENT})
-        blob = _MockBlob(zip_bytes)
+
+        class _NoFullDownloadBlob(_MockBlob):
+            def read_all(self) -> bytes:
+                raise AssertionError("a valid ZIP must not be downloaded in full")
+
+        blob = _NoFullDownloadBlob(zip_bytes)
         with ZipReader(blob) as reader:
             assert isinstance(reader._reader, ZipRangeReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("data.csv", _CSV_CONTENT)]
 
     def test_falls_back_when_range_reader_raises(self):
         zip_bytes = _make_zip({"data.csv": _CSV_CONTENT})
@@ -1164,21 +1170,25 @@ class TestGetArchiveReader:
         tar_bytes = _make_tar({"f.csv": _CSV_CONTENT})
         with get_archive_reader("tar.gz", tar_bytes) as reader:
             assert isinstance(reader, TarArchiveReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_tgz_returns_tar_reader(self):
         tar_bytes = _make_tar({"f.csv": _CSV_CONTENT})
         with get_archive_reader("tgz", tar_bytes) as reader:
             assert isinstance(reader, TarArchiveReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_plain_tar_returns_tar_reader(self):
         tar_bytes = _make_tar({"f.csv": _CSV_CONTENT}, mode="w:")
         with get_archive_reader("tar", tar_bytes) as reader:
             assert isinstance(reader, TarArchiveReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_case_insensitive_tar(self):
         tar_bytes = _make_tar({"f.csv": _CSV_CONTENT})
         with get_archive_reader("TAR.GZ", tar_bytes) as reader:
             assert isinstance(reader, TarArchiveReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_7z_returns_seven_zip_reader(self):
         if importlib.util.find_spec("py7zr") is None:
@@ -1188,6 +1198,7 @@ class TestGetArchiveReader:
         seven_z_bytes = _make_seven_z({"f.csv": _CSV_CONTENT})
         with get_archive_reader("7z", seven_z_bytes) as reader:
             assert isinstance(reader, SevenZipArchiveReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_rar_returns_rar_reader(self):
         if importlib.util.find_spec("rarfile") is None:
@@ -1195,10 +1206,13 @@ class TestGetArchiveReader:
         from metadata.readers.archive import RarArchiveReader
 
         mock_rar = MagicMock()
-        mock_rar.infolist.return_value = []
+        info = MagicMock(filename="f.csv", file_size=len(_CSV_CONTENT))
+        info.is_dir.return_value = False
+        mock_rar.infolist.return_value = [info]
         with patch("rarfile.RarFile", return_value=mock_rar):
             reader = get_archive_reader("rar", b"fake_rar")
         assert isinstance(reader, RarArchiveReader)
+        assert [(e.name, e.size) for e in reader.entries()] == [("f.csv", len(_CSV_CONTENT))]
         reader.close()
 
     def test_unknown_format_raises(self):
@@ -1217,12 +1231,14 @@ class TestOpenArchiveReader:
         blob = _MockBlob(zip_bytes)
         with open_archive_reader(blob, "zip") as reader:
             assert isinstance(reader, ZipReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_zip_case_insensitive(self):
         zip_bytes = _make_zip({"f.csv": _CSV_CONTENT})
         blob = _MockBlob(zip_bytes)
         with open_archive_reader(blob, "ZIP") as reader:
             assert isinstance(reader, ZipReader)
+            assert [(e.name, e.data.read()) for e in reader.entries()] == [("f.csv", _CSV_CONTENT)]
 
     def test_tar_gz_full_download(self):
         tar_bytes = _make_tar({"f.csv": _CSV_CONTENT})
@@ -1533,15 +1549,17 @@ class TestIterArchiveEntriesWithSchema:
 
     def test_schema_inferred_exactly_once(self):
         zip_bytes = _make_zip({"a.csv": _CSV_CONTENT, "b.csv": _CSV2_CONTENT})
+        inferred = [MagicMock()]
         with (
             patch(
                 "metadata.readers.archive.infer_columns_from_archive_entry",
-                return_value=[MagicMock()],
+                return_value=inferred,
             ) as mock_infer,
             ZipArchiveReader(zip_bytes) as reader,
         ):
-            list(iter_archive_entries_with_schema(reader))
+            results = list(iter_archive_entries_with_schema(reader))
         mock_infer.assert_called_once()
+        assert [(entry.name, columns) for entry, columns, _ in results] == [("a.csv", inferred), ("b.csv", inferred)]
 
     def test_second_entry_gets_same_columns_object(self):
         zip_bytes = _make_zip({"a.csv": _CSV_CONTENT, "b.csv": _CSV2_CONTENT})
