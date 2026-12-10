@@ -55,7 +55,7 @@ import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
-import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { getTaskCounts, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
   getEntityFeedLink,
@@ -786,44 +786,18 @@ const ClassicActivityFeedTab = ({
 
   const handleFeedClick = useCallback(
     (feed: Conversation) => {
-      if (!feed && (isTaskActiveTab || isMentionTabSelected)) {
-        setIsFullWidth(false);
-      }
-      if (selectedActivity || selectedThread?.id !== feed?.id) {
-        setActiveActivity(undefined);
-        setActiveThread(feed);
-      }
+      setActiveActivity(undefined);
+      setActiveThread(feed);
     },
-    [
-      setActiveActivity,
-      setActiveThread,
-      isTaskActiveTab,
-      isMentionTabSelected,
-      selectedActivity,
-      selectedThread,
-    ]
-  );
-
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (!task && isTaskActiveTab) {
-        setIsFullWidth(false);
-      }
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, isTaskActiveTab, selectedTask]
+    [setActiveActivity, setActiveThread]
   );
 
   const handleActivityClick = useCallback(
     (activity: ActivityEvent) => {
-      if (selectedActivity?.id !== activity?.id) {
-        setActiveActivity(activity);
-        setActiveThread(undefined);
-      }
+      setActiveActivity(activity);
+      setActiveThread(undefined);
     },
-    [setActiveActivity, setActiveThread, selectedActivity]
+    [setActiveActivity, setActiveThread]
   );
 
   const loader = useMemo(
@@ -1122,7 +1096,7 @@ const ClassicActivityFeedTab = ({
             onAfterClose={handleAfterTaskClose}
             onFeedClick={handleFeedClick}
             onPanelResize={handlePanelResize}
-            onTaskClick={handleTaskClick}
+            onTaskClick={setActiveTask}
           />
         )}
         {!isFirstLoad && loader}

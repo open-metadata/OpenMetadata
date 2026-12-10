@@ -23,6 +23,7 @@ import tagClassBase from '../../../../utils/TagClassBase';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import {
   buildTagLabelFromResult,
+  getTagClassificationLabel,
   getTagDisplayLabel,
   RawTagResult,
 } from '../../../Tag/TagSelector/TagSelector.utils';
@@ -42,6 +43,8 @@ export const useClassificationTreeData =
         const nodes: TreeSelectNode<TagLabel>[] = results.map((result) => ({
           id: result.value,
           label: getTagDisplayLabel(result),
+          description: getTagClassificationLabel(result),
+          title: result.value,
           value: result.value,
           data: buildTagLabelFromResult(result),
           isLeaf: true,
