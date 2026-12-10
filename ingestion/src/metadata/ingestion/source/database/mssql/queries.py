@@ -117,8 +117,9 @@ MSSQL_SQL_STATEMENT_FROM_QUERY_STORE = textwrap.dedent(
 """
 )
 
-# Reads a user-supplied query history table or view. The CROSS APPLY exposes the
-# query as t.text so the lineage and usage {filters} apply unchanged.
+# Reads a user-supplied query history table or view
+# (ADR:2026-12-10-mssql-query-history-table-reads-normalized-columns). The CROSS APPLY
+# exposes the query as t.text so the lineage and usage {filters} apply unchanged.
 MSSQL_SQL_STATEMENT_FROM_TABLE = textwrap.dedent(
     """
       SELECT TOP {result_limit}
@@ -245,9 +246,21 @@ MSSQL_TEST_GET_QUERIES = textwrap.dedent(
 """
 )
 
-MSSQL_TEST_GET_QUERIES_FROM_TABLE = """
-SELECT TOP 1 query_text FROM {query_history_table}
+MSSQL_TEST_GET_QUERIES_FROM_TABLE = textwrap.dedent(
+    """
+      SELECT TOP 1
+        database_name,
+        query_text,
+        start_time,
+        end_time,
+        duration,
+        schema_name,
+        query_type,
+        user_name,
+        aborted
+      FROM {query_history_table}
 """
+)
 
 MSSQL_TEST_GET_QUERIES_FROM_QUERY_STORE = textwrap.dedent(
     """

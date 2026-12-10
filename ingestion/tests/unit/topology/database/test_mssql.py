@@ -12,6 +12,7 @@
 Test Mssql using the topology
 """
 
+import re
 import types
 from collections import namedtuple
 from datetime import datetime
@@ -66,6 +67,8 @@ from metadata.ingestion.source.database.mssql.queries import (
     MSSQL_SQL_STATEMENT,
     MSSQL_SQL_STATEMENT_CURRENT_DB,
     MSSQL_SQL_STATEMENT_FROM_QUERY_STORE,
+    MSSQL_SQL_STATEMENT_FROM_TABLE,
+    MSSQL_TEST_GET_QUERIES_FROM_TABLE,
 )
 from metadata.ingestion.source.database.mssql.usage import MssqlUsageSource
 from metadata.ingestion.source.database.stored_procedures_mixin import (
@@ -1161,6 +1164,13 @@ class TestMssqlPerDatabaseQueryStore:
         assert "TOP 10" in statements[0]
         assert "lower(t.text) LIKE '%%select%%into%%'" in statements[0]
         assert "sys.query_store" not in statements[0]
+
+    def test_test_connection_probes_every_column_the_run_reads(self):
+        run_columns = re.findall(r"^\s+h\.(\w+),?$", MSSQL_SQL_STATEMENT_FROM_TABLE, re.MULTILINE)
+        select_list = MSSQL_TEST_GET_QUERIES_FROM_TABLE.split("TOP 1")[1].split("FROM")[0]
+
+        assert len(run_columns) == 9
+        assert [column.strip() for column in select_list.split(",")] == run_columns
 
     def test_query_history_table_keeps_stored_procedures_per_database(self):
         source = self._source(query_store_enabled=True, ingest_all_databases=True, query_history_table="dbo.qh")
