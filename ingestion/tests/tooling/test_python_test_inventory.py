@@ -282,6 +282,22 @@ def test_shared_root_connector_module_used_as_a_fixture_does_not_own_the_test(in
     assert rows_by_path(ingestion)["unit/observability/test_profiler_types.py"]["owner"] == "profiler"
 
 
+def test_directory_naming_an_imported_package_keeps_the_test_over_a_higher_import(ingestion):
+    write_test(
+        ingestion,
+        "unit/profiler/test_profiler_workflow.py",
+        """
+        from metadata.profiler.api.models import ProfilerProcessorConfig
+        from metadata.workflow.profiler import ProfilerWorkflow
+
+        def test_config():
+            assert ProfilerWorkflow(ProfilerProcessorConfig()).steps == []
+        """,
+    )
+    row = rows_by_path(ingestion)["unit/profiler/test_profiler_workflow.py"]
+    assert (row["owner"], row["status"]) == ("profiler", "placed")
+
+
 def test_file_without_metadata_imports_is_unclassified(ingestion):
     write_test(
         ingestion,

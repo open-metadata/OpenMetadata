@@ -37,6 +37,8 @@ Rules that keep ownership honest (each has a test in `ingestion/tests/tooling/te
   (or below the legacy `metadata/` directory) counts, so a nested `data_quality/source/` is not `ingestion.source`.
 - A root module of `ingestion.source` (`sqa_types`, `models`, `connections`) is a fixture for other layers. It owns
   a test only when the test imports nothing else but generated models.
+- A test already in the directory of a package it imports (from the suite root, or the legacy `metadata/`
+  directory) stays with that package, even when it also imports a higher layer (`unit/bulksink` driving a workflow).
 - Two sibling packages in one layer make a test **ambiguous**, unless it already sits in one sibling's directory.
   In that case the others are recorded in `also`.
 
@@ -60,13 +62,13 @@ The smells are a review queue, not a verdict.
 
 | Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Entrypoints | 90 | 53 | 37 | 845 | 15 | 39 | 15 | 1 |
-| Connectors | 599 | 0 | 599 | 8,584 | 41 | 172 | 146 | 57 |
-| Framework | 156 | 64 | 92 | 2,127 | 10 | 15 | 54 | 20 |
-| Entity resolution | 1 | 0 | 1 | 15 | 0 | 0 | 1 | 0 |
-| Primitives | 132 | 30 | 102 | 1,404 | 26 | 8 | 39 | 1 |
+| Entrypoints | 84 | 53 | 31 | 814 | 14 | 38 | 15 | 1 |
+| Connectors | 582 | 0 | 582 | 8,400 | 37 | 168 | 139 | 52 |
+| Framework | 162 | 71 | 91 | 2,110 | 11 | 19 | 54 | 25 |
+| Entity resolution | 2 | 1 | 1 | 82 | 0 | 0 | 1 | 0 |
+| Primitives | 145 | 36 | 109 | 1,562 | 28 | 8 | 43 | 1 |
 | Generated | 10 | 0 | 10 | 106 | 11 | 0 | 34 | 0 |
-| Ambiguous | 84 | — | — | 1,240 | 4 | 8 | 15 | 8 |
+| Ambiguous | 87 | — | — | 1,247 | 6 | 9 | 18 | 8 |
 | Unclassified | 24 | — | — | 155 | 0 | 0 | 6 | 0 |
 
 Most of the misplacement is connector tests split across `unit/topology/` (241 files) and `unit/source/` (175),
