@@ -255,8 +255,9 @@ jobs:
         with:
           name: browser-selection
           path: ${{ env.UI_DIR }}
-      # Coverage feeds the impact map, which only runs on code that reaches main write. A pull
-      # request skips it (about 30% faster) (ADR:2026-12-10-pull-request-browser-tests-run-without-coverage).
+      # Coverage feeds the impact map, which only runs on code that reaches main write, so a pull
+      # request skips it and runs about 30% faster
+      # (ADR:2026-12-10-pull-request-browser-tests-run-without-coverage).
       - name: Run browser tests
         id: tests
         working-directory: ${{ env.UI_DIR }}
