@@ -80,8 +80,6 @@ class PostgresQueryParserSource(QueryParserSource, ABC):
         try:
             if self.config.sourceConfig.config.queryLogFilePath:  # pyright: ignore[reportAttributeAccessIssue]
                 yield from super().yield_table_queries_from_logs()
-            elif self.reads_query_history_table():
-                yield from super().get_table_query()
             else:
                 database = self.config.serviceConnection.root.config.database  # pyright: ignore[reportAttributeAccessIssue]
                 if database:

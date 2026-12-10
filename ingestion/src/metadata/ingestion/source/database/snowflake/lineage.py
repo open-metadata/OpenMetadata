@@ -178,9 +178,6 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         to the legacy QUERY_HISTORY parser if the probe fails, so a missing grant
         never zeroes out lineage.
         """
-        if getattr(self.source_config, "queryHistoryTable", None):
-            logger.info("Query History Table is set: reading lineage from it instead of ACCESS_HISTORY.")
-            return False
         configured = getattr(self.service_connection, "useAccessHistory", True)
         if configured is None:
             configured = True

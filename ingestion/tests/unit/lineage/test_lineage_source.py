@@ -81,7 +81,6 @@ class TestLineageSourceCore(unittest.TestCase):
         self.mock_config.serviceName = "test_service"
         self.mock_config.sourceConfig.config = Mock()
         self.mock_config.sourceConfig.config.queryLogFilePath = None
-        self.mock_config.sourceConfig.config.queryHistoryTable = None
         self.mock_config.sourceConfig.config.processViewLineage = True
         self.mock_config.sourceConfig.config.processQueryLineage = True
         self.mock_config.sourceConfig.config.processStoredProcedureLineage = False
@@ -136,7 +135,6 @@ class TestQueryLineage(unittest.TestCase):
         self.mock_config.serviceName = "test_service"
         self.mock_config.sourceConfig.config = Mock()
         self.mock_config.sourceConfig.config.queryLogFilePath = None
-        self.mock_config.sourceConfig.config.queryHistoryTable = None
         self.mock_config.sourceConfig.config.processQueryLineage = True
         self.mock_config.sourceConfig.config.parsingTimeoutLimit = 10
         self.mock_config.sourceConfig.config.threads = 5
@@ -586,7 +584,6 @@ class TestIntegrationAndEdgeCases(unittest.TestCase):
         self.mock_config.serviceName = "test_service"
         self.mock_config.sourceConfig.config = Mock()
         self.mock_config.sourceConfig.config.queryLogFilePath = None
-        self.mock_config.sourceConfig.config.queryHistoryTable = None
         self.mock_config.sourceConfig.config.processViewLineage = True
         self.mock_config.sourceConfig.config.processQueryLineage = True
         self.mock_config.sourceConfig.config.threads = 5

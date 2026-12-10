@@ -307,7 +307,6 @@ def _source_with_connection(**service_connection_attrs) -> SnowflakeLineageSourc
         accountUsageSchema="SNOWFLAKE.ACCOUNT_USAGE",
         **service_connection_attrs,
     )
-    src.source_config = SimpleNamespace(queryHistoryTable=None)
     src.engine = MagicMock()
     return src
 
@@ -345,15 +344,6 @@ def test_use_access_history_probe_failure_falls_back_to_legacy():
     src = _source_with_connection(useAccessHistory=True)
     with patch(_PROBE_TARGET, return_value=False):
         assert src._resolve_use_access_history() is False
-
-
-def test_use_access_history_disabled_when_query_history_table_set():
-    """A user-supplied query history table replaces ACCESS_HISTORY, which is the read it avoids."""
-    src = _source_with_connection(useAccessHistory=True)
-    src.source_config = SimpleNamespace(queryHistoryTable="ANALYTICS.OPS.QUERY_HISTORY")
-    with patch(_PROBE_TARGET) as probe:
-        assert src._resolve_use_access_history() is False
-        probe.assert_not_called()
 
 
 def test_use_access_history_skips_probe_when_engine_unavailable():
