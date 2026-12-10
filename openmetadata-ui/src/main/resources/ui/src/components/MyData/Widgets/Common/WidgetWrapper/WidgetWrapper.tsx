@@ -15,7 +15,6 @@ import { Card } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { ReactNode } from 'react';
 import EntityListSkeleton from '../../../../common/Skeleton/MyData/EntityListSkeleton/EntityListSkeleton.component';
-import './widget-wrapper.less';
 
 export interface WidgetWrapperProps {
   children: ReactNode;
