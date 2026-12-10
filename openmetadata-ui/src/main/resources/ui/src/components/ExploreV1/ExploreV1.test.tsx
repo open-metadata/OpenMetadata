@@ -357,6 +357,7 @@ jest.mock(
   '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
   () => ({
     useAdvanceSearch: jest.fn().mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -482,6 +483,7 @@ describe('ExploreV1', () => {
       search: '',
     }));
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -593,6 +595,7 @@ describe('ExploreV1', () => {
   it('shows query-panel empty text for an advanced-search-only filter', () => {
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -614,6 +617,7 @@ describe('ExploreV1', () => {
     const onResetQueryFilter = jest.fn();
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -790,6 +794,7 @@ describe('ExploreV1', () => {
 
   it('passes showResultCount=false to SearchedData when no filters are active', () => {
     (useAdvanceSearch as jest.Mock).mockReturnValueOnce({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -810,6 +815,7 @@ describe('ExploreV1', () => {
 
   it('passes showResultCount=true to SearchedData when advanced search queryFilter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: {
@@ -832,6 +838,7 @@ describe('ExploreV1', () => {
 
   it('passes showResultCount=true to SearchedData when only the custom property filter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,

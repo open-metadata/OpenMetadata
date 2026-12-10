@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Qs from 'qs';
+import { useState } from 'react';
 import { getCustomPropertySubfields } from '../../../../test/unit/queryBuilderHarness';
 import CustomPropertyQuickFilter from './CustomPropertyQuickFilter';
 
@@ -19,19 +19,8 @@ jest.mock('../../../../utils/AdvancedSearchClassBase', () =>
   jest.requireActual('../../../../utils/AdvancedSearchClassBase')
 );
 
-const mockNavigate = jest.fn();
-const mockLocation = { pathname: '/explore/tables', search: '' };
 const mockConfig = { fields: {} as Record<string, unknown> };
-
-jest.mock('react-router-dom', () => ({
-  ...jest.requireActual('react-router-dom'),
-  useNavigate: () => mockNavigate,
-}));
-
-jest.mock('../../../../hooks/useCustomLocation/useCustomLocation', () => ({
-  __esModule: true,
-  default: () => mockLocation,
-}));
+const onApply = jest.fn();
 
 jest.mock(
   '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
@@ -82,15 +71,12 @@ const APPLIED_FILTER = JSON.stringify({
   },
 });
 
-const lastSearch = () =>
-  Qs.parse(mockNavigate.mock.calls.at(-1)[0].search as string);
-
 const openFilter = () =>
   fireEvent.click(screen.getByTestId('search-dropdown-extension'));
 
 describe('CustomPropertyQuickFilter', () => {
   beforeEach(() => {
-    mockLocation.search = '?currentPage=3&search=orders';
+    onApply.mockClear();
     mockConfig.fields = {
       extension: {
         label: 'Custom Properties',
@@ -101,7 +87,7 @@ describe('CustomPropertyQuickFilter', () => {
   });
 
   it('renders the trigger with the same label as the other quick filters', () => {
-    render(<CustomPropertyQuickFilter />);
+    render(<CustomPropertyQuickFilter value="" onApply={onApply} />);
 
     expect(screen.getByTestId('search-dropdown-extension')).toHaveTextContent(
       'label.custom-property-plural'
@@ -110,7 +96,7 @@ describe('CustomPropertyQuickFilter', () => {
 
   it('renders nothing when no custom property is defined', () => {
     mockConfig.fields = { extension: { type: '!group', subfields: {} } };
-    render(<CustomPropertyQuickFilter />);
+    render(<CustomPropertyQuickFilter value="" onApply={onApply} />);
 
     expect(
       screen.queryByTestId('search-dropdown-extension')
@@ -119,21 +105,19 @@ describe('CustomPropertyQuickFilter', () => {
 
   it('keeps an applied filter clearable when no custom property loads', () => {
     mockConfig.fields = { extension: { type: '!group', subfields: {} } };
-    mockLocation.search = `?search=orders&customPropertyFilter=${encodeURIComponent(
-      APPLIED_FILTER
-    )}`;
-    render(<CustomPropertyQuickFilter />);
+    render(
+      <CustomPropertyQuickFilter value={APPLIED_FILTER} onApply={onApply} />
+    );
     openFilter();
     fireEvent.click(screen.getByTestId('clear-filter-btn'));
 
-    expect(lastSearch()).toEqual({ currentPage: '1', search: 'orders' });
+    expect(onApply).toHaveBeenCalledWith('');
   });
 
   it('counts the applied conditions when reopened', () => {
-    mockLocation.search = `?customPropertyFilter=${encodeURIComponent(
-      APPLIED_FILTER
-    )}`;
-    render(<CustomPropertyQuickFilter />);
+    render(
+      <CustomPropertyQuickFilter value={APPLIED_FILTER} onApply={onApply} />
+    );
     openFilter();
 
     expect(screen.getByTestId('update-btn')).toHaveTextContent(
@@ -142,7 +126,7 @@ describe('CustomPropertyQuickFilter', () => {
   });
 
   it('disables Apply while a condition is unfinished', async () => {
-    render(<CustomPropertyQuickFilter />);
+    render(<CustomPropertyQuickFilter value="" onApply={onApply} />);
     openFilter();
 
     await waitFor(() =>
@@ -151,10 +135,9 @@ describe('CustomPropertyQuickFilter', () => {
   });
 
   it('opens the builder on entity type and property, without a Custom Properties field control', () => {
-    mockLocation.search = `?customPropertyFilter=${encodeURIComponent(
-      APPLIED_FILTER
-    )}`;
-    render(<CustomPropertyQuickFilter />);
+    render(
+      <CustomPropertyQuickFilter value={APPLIED_FILTER} onApply={onApply} />
+    );
     openFilter();
 
     expect(screen.getByDisplayValue('Table')).toBeInTheDocument();
@@ -162,49 +145,70 @@ describe('CustomPropertyQuickFilter', () => {
     expect(screen.queryByDisplayValue('Custom Properties')).toBeNull();
   });
 
-  it('applies the filter to the URL and returns to the first page', () => {
-    mockLocation.search = `?currentPage=3&customPropertyFilter=${encodeURIComponent(
-      APPLIED_FILTER
-    )}`;
-    render(<CustomPropertyQuickFilter />);
+  it('applies the drafted filter unchanged when nothing was edited', () => {
+    render(
+      <CustomPropertyQuickFilter value={APPLIED_FILTER} onApply={onApply} />
+    );
     openFilter();
     fireEvent.click(screen.getByTestId('update-btn'));
 
-    expect(mockNavigate).toHaveBeenCalledWith(
-      expect.objectContaining({ pathname: '/explore/tables' })
-    );
-    expect(lastSearch()).toEqual({
-      currentPage: '1',
-      customPropertyFilter: APPLIED_FILTER,
-    });
+    expect(onApply).toHaveBeenCalledWith(APPLIED_FILTER);
   });
 
-  it('removes the filter from the URL on Clear all and keeps the other params', () => {
-    mockLocation.search = `?search=orders&customPropertyFilter=${encodeURIComponent(
-      APPLIED_FILTER
-    )}`;
-    render(<CustomPropertyQuickFilter />);
+  it('clears an applied filter on Clear all', () => {
+    render(
+      <CustomPropertyQuickFilter value={APPLIED_FILTER} onApply={onApply} />
+    );
     openFilter();
     fireEvent.click(screen.getByTestId('clear-filter-btn'));
 
-    expect(lastSearch()).toEqual({ currentPage: '1', search: 'orders' });
+    expect(onApply).toHaveBeenCalledWith('');
   });
 
-  it('leaves the URL alone on Cancel', () => {
-    render(<CustomPropertyQuickFilter />);
+  it('applies nothing on Cancel', () => {
+    render(<CustomPropertyQuickFilter value="" onApply={onApply} />);
     openFilter();
     fireEvent.click(screen.getByTestId('close-btn'));
 
-    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onApply).not.toHaveBeenCalled();
     expect(
       screen.queryByTestId('custom-property-quick-filter')
     ).not.toBeInTheDocument();
   });
 
   it('disables Clear all while no filter is applied or drafted', () => {
-    render(<CustomPropertyQuickFilter />);
+    render(<CustomPropertyQuickFilter value="" onApply={onApply} />);
     openFilter();
 
     expect(screen.getByTestId('clear-filter-btn')).toBeDisabled();
+  });
+
+  it('opens from outside with the applied filter, so Apply keeps it', () => {
+    const OpenedFromEdit = () => {
+      const [isOpen, setIsOpen] = useState(false);
+
+      return (
+        <>
+          <button data-testid="edit" onClick={() => setIsOpen(true)} />
+          <CustomPropertyQuickFilter
+            isOpen={isOpen}
+            value={APPLIED_FILTER}
+            onApply={onApply}
+            onOpenChange={setIsOpen}
+          />
+        </>
+      );
+    };
+    render(<OpenedFromEdit />);
+    fireEvent.click(screen.getByTestId('edit'));
+
+    expect(screen.getByDisplayValue('strCP')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('update-btn'));
+
+    expect(onApply).toHaveBeenCalledWith(APPLIED_FILTER);
+    expect(
+      screen.queryByTestId('custom-property-quick-filter')
+    ).not.toBeInTheDocument();
   });
 });

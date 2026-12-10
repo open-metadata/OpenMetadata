@@ -35,3 +35,24 @@ export const countFilterConditions = (
         QbUtils.getTree(QbUtils.loadTree(tree as JsonTree)) as QueryBuilderNode
       );
 };
+
+/** The applied filter as the SQL-like text the advanced search shows, or '' when it holds no condition. */
+export const getCustomPropertyFilterText = (
+  value: string,
+  config: Config
+): string => {
+  const { queryFilter } = parseExploreQueryFilterParam(value);
+  const tree =
+    queryFilter && getJsonTreeFromQueryFilter(queryFilter, config.fields);
+
+  if (isEmpty(tree)) {
+    return '';
+  }
+
+  try {
+    return QbUtils.sqlFormat(QbUtils.loadTree(tree as JsonTree), config) ?? '';
+  } catch {
+    // The value comes from the URL; one the config cannot read shows no text rather than breaking Explore.
+    return '';
+  }
+};

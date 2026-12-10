@@ -548,6 +548,39 @@ describe(
       await expectResults(TABLES);
     });
 
+    test('shows the applied filter below the filters, edits it in the popover and clears it', async () => {
+      const explore = serve();
+      await openExplore('/explore/tables');
+      await openFilter();
+      await fillCondition(0, {
+        property: 'region',
+        operator: 'Contains',
+        value: 'emea',
+      });
+      await apply(explore);
+      const strip = page.getByTestId('custom-property-filter-container');
+
+      await expect.element(strip).toHaveTextContent('Custom Properties');
+      await expect
+        .element(page.getByTestId('custom-property-filter-text'))
+        .toHaveTextContent(/region.*emea/);
+
+      await userEvent.click(page.getByTestId('custom-property-filter-btn'));
+
+      await expect.element(panel()).toBeVisible();
+      await expect
+        .element(rule(0).getByTestId('advanced-search-value-text'))
+        .toHaveValue('emea');
+
+      await userEvent.click(page.getByTestId('close-btn'));
+      await userEvent.click(page.getByTestId('custom-property-clear-btn'));
+
+      await expect.poll(urlFilter).toBeNull();
+      await expect.element(strip).not.toBeInTheDocument();
+
+      await expectResults(TABLES);
+    });
+
     test('Cancel discards the draft and leaves the results alone', async () => {
       const explore = serve();
       await openExplore('/explore/tables');

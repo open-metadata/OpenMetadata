@@ -18,37 +18,40 @@ import {
   TriggerButton,
 } from '@openmetadata/ui-core-components';
 import type { Config, JsonTree } from '@react-awesome-query-builder/ui';
-import { isEmpty, isString } from 'lodash';
-import Qs from 'qs';
+import { isEmpty } from 'lodash';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../../../enums/entity.enum';
-import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import QueryBuilder from '../../../common/QueryBuilder/QueryBuilder';
-import { CONDITION_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
+import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.constants';
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
 import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import { countFilterConditions } from './CustomPropertyQuickFilter.utils';
 
-const CustomPropertyQuickFilter = () => {
-  const { t } = useTranslation();
-  const location = useCustomLocation();
-  const navigate = useNavigate();
-  const { config } = useAdvanceSearch();
-  const [isOpen, setIsOpen] = useState(false);
-  const [draft, setDraft] = useState({ value: '', count: 0, isValid: true });
+export interface CustomPropertyQuickFilterProps {
+  /** The applied filter: the serialised Elasticsearch query, or '' for none. */
+  value: string;
+  onApply: (value: string) => void;
+  /** Pass both to open the popover from elsewhere, e.g. the applied filter's edit button. */
+  isOpen?: boolean;
+  onOpenChange?: (isOpen: boolean) => void;
+}
 
-  const parsedSearch = useMemo(
-    () => Qs.parse(location.search, { ignoreQueryPrefix: true }),
-    [location.search]
-  );
-  const appliedValue = isString(parsedSearch.customPropertyFilter)
-    ? parsedSearch.customPropertyFilter
-    : '';
+const CustomPropertyQuickFilter = ({
+  value: appliedValue,
+  onApply,
+  isOpen: controlledIsOpen,
+  onOpenChange,
+}: CustomPropertyQuickFilterProps) => {
+  const { t } = useTranslation();
+  const { config } = useAdvanceSearch();
+  const [localIsOpen, setLocalIsOpen] = useState(false);
+  const isOpen = controlledIsOpen ?? localIsOpen;
+  const setIsOpen = onOpenChange ?? setLocalIsOpen;
+  const [draft, setDraft] = useState({ value: '', count: 0, isValid: true });
 
   const extensionField = config.fields[EntityReferenceFields.EXTENSION];
   const fields = useMemo(
@@ -67,23 +70,18 @@ const CustomPropertyQuickFilter = () => {
   );
 
   const applyFilter = (value: string) => {
-    navigate({
-      pathname: location.pathname,
-      search: Qs.stringify({
-        ...parsedSearch,
-        currentPage: '1',
-        customPropertyFilter: value || undefined,
-      }),
-    });
+    onApply(value);
     setIsOpen(false);
   };
 
-  const handleOpenChange = (open: boolean) => {
-    if (open) {
+  // Seeded on every open, including one requested from outside, so Apply without edits keeps the applied filter.
+  const [seededFor, setSeededFor] = useState(false);
+  if (isOpen !== seededFor) {
+    setSeededFor(isOpen);
+    if (isOpen) {
       setDraft({ value: appliedValue, count: appliedCount, isValid: true });
     }
-    setIsOpen(open);
-  };
+  }
 
   const handleChange = (value: string, tree?: JsonTree) => {
     const count = countFilterConditions(value, fields);
@@ -101,7 +99,7 @@ const CustomPropertyQuickFilter = () => {
   }
 
   return (
-    <PopoverTrigger isOpen={isOpen} onOpenChange={handleOpenChange}>
+    <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
       <TriggerButton
         hasSelection={Boolean(appliedValue)}
         isOpen={isOpen}
@@ -119,7 +117,7 @@ const CustomPropertyQuickFilter = () => {
           data-testid="custom-property-quick-filter"
           direction="col">
           <QueryBuilder
-            buttonPreset={CONDITION_BUTTON_PRESET}
+            buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
             entityType={EntityType.ALL}
             fields={fields}
             rootField={EntityReferenceFields.EXTENSION}

@@ -43,6 +43,7 @@ import { isEmpty, isString, isUndefined, lowerCase, noop, omit } from 'lodash';
 import Qs from 'qs';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { useAdvanceSearch } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import AppliedFilterText from '../../components/Explore/AppliedFilterText/AppliedFilterText';
 import ExploreQueryFilterChips from '../../components/Explore/ExploreQueryFilterChips/ExploreQueryFilterChips.component';
@@ -88,6 +89,7 @@ import {
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
 import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
+import { getCustomPropertyFilterText } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -371,6 +373,9 @@ interface ExploreFilterStatusRowProps {
   sqlQuery?: string;
   onResetQueryFilter: () => void;
   onEditQueryFilter: () => void;
+  customPropertyFilterText?: string;
+  onClearCustomPropertyFilter: () => void;
+  onEditCustomPropertyFilter: () => void;
   t: (key: string) => string;
 }
 
@@ -387,6 +392,9 @@ const ExploreFilterStatusRow = ({
   sqlQuery,
   onResetQueryFilter,
   onEditQueryFilter,
+  customPropertyFilterText,
+  onClearCustomPropertyFilter,
+  onEditCustomPropertyFilter,
   t,
 }: ExploreFilterStatusRowProps) => {
   const isAiMode = useIsAiMode();
@@ -424,6 +432,17 @@ const ExploreFilterStatusRow = ({
             filterText={sqlQuery}
             onClear={onResetQueryFilter}
             onEdit={onEditQueryFilter}
+          />
+        </div>
+      )}
+      {customPropertyFilterText && (
+        <div className="tw:relative tw:max-w-full tw:min-h-px tw:flex-[0_0_100%]">
+          <AppliedFilterText
+            filterText={customPropertyFilterText}
+            label={t('label.custom-property-plural')}
+            testIdPrefix="custom-property"
+            onClear={onClearCustomPropertyFilter}
+            onEdit={onEditCustomPropertyFilter}
           />
         </div>
       )}
@@ -683,7 +702,9 @@ const ExploreV1: React.FC<ExploreProps> = ({
     [currentPage, totalPages]
   );
 
+  const navigate = useNavigate();
   const {
+    config,
     toggleModal,
     sqlQuery,
     queryFilter,
@@ -703,7 +724,27 @@ const ExploreV1: React.FC<ExploreProps> = ({
     () => Boolean(searchQueryParam),
     [searchQueryParam]
   );
-  const customPropertyFilter = parsedSearch.customPropertyFilter;
+  const customPropertyFilter = isString(parsedSearch.customPropertyFilter)
+    ? parsedSearch.customPropertyFilter
+    : '';
+  const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
+    useState(false);
+  const customPropertyFilterText = useMemo(
+    () => getCustomPropertyFilterText(customPropertyFilter, config),
+    [customPropertyFilter, config]
+  );
+  const applyCustomPropertyFilter = useCallback(
+    (value: string) =>
+      navigate({
+        pathname: location.pathname,
+        search: Qs.stringify({
+          ...parsedSearch,
+          currentPage: '1',
+          customPropertyFilter: value || undefined,
+        }),
+      }),
+    [navigate, location.pathname, parsedSearch]
+  );
   // The browse tree counts within everything the results are filtered by.
   const treeQueryFilter = useMemo(
     () =>
@@ -1273,7 +1314,14 @@ const ExploreV1: React.FC<ExploreProps> = ({
             <ExploreQuickFilters
               immediateApply
               showSelectedCounts
-              additionalActions={<CustomPropertyQuickFilter />}
+              additionalActions={
+                <CustomPropertyQuickFilter
+                  isOpen={isCustomPropertyFilterOpen}
+                  value={customPropertyFilter}
+                  onApply={applyCustomPropertyFilter}
+                  onOpenChange={setIsCustomPropertyFilterOpen}
+                />
+              }
               aggregations={aggregations}
               defaultQueryFilter={
                 browseQueryFilter as unknown as Record<string, unknown>
@@ -1370,6 +1418,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
           <ExploreFilterStatusRow
             browseFields={browseFields}
             clearFilters={clearFilters}
+            customPropertyFilterText={customPropertyFilterText}
             handleRemoveBrowseLevel={handleRemoveBrowseLevel}
             handleRemoveQuickFilterValue={handleRemoveQuickFilterValue}
             isElasticSearchIssue={isElasticSearchIssue}
@@ -1378,6 +1427,10 @@ const ExploreV1: React.FC<ExploreProps> = ({
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
             t={t}
+            onClearCustomPropertyFilter={() => applyCustomPropertyFilter('')}
+            onEditCustomPropertyFilter={() =>
+              setIsCustomPropertyFilterOpen(true)
+            }
             onEditQueryFilter={() => toggleModal(true)}
             onResetQueryFilter={() => onResetQueryFilter()}
           />

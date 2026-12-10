@@ -11,8 +11,15 @@
  *  limitations under the License.
  */
 import type { Config } from '@react-awesome-query-builder/ui';
-import { getCustomPropertySubfields } from '../../../../test/unit/queryBuilderHarness';
-import { countFilterConditions } from './CustomPropertyQuickFilter.utils';
+import { SearchIndex } from '../../../../enums/search.enum';
+import {
+  getCustomPropertySubfields,
+  getExploreConfigs,
+} from '../../../../test/unit/queryBuilderHarness';
+import {
+  countFilterConditions,
+  getCustomPropertyFilterText,
+} from './CustomPropertyQuickFilter.utils';
 
 jest.mock('../../../../utils/AdvancedSearchClassBase', () =>
   jest.requireActual('../../../../utils/AdvancedSearchClassBase')
@@ -74,5 +81,36 @@ describe('countFilterConditions', () => {
 
     expect(countFilterConditions(JSON.stringify(and), fields)).toBe(2);
     expect(countFilterConditions(JSON.stringify(or), fields)).toBe(2);
+  });
+});
+
+describe('getCustomPropertyFilterText', () => {
+  const { provider } = getExploreConfigs(SearchIndex.DATA_ASSET);
+
+  it('is empty for no filter or an unreadable one', () => {
+    expect(getCustomPropertyFilterText('', provider)).toBe('');
+    expect(getCustomPropertyFilterText('{not json', provider)).toBe('');
+  });
+
+  it('is empty, not an error, for a filter the config cannot format', () => {
+    const value = JSON.stringify({ query: { term: { entityType: 'table' } } });
+
+    expect(
+      getCustomPropertyFilterText(value, { fields: {} } as unknown as Config)
+    ).toBe('');
+  });
+
+  it('reads every condition back as text, joined by the filter conjunction', () => {
+    const or = {
+      query: {
+        bool: {
+          must: [{ bool: { should: [stringRule('a'), stringRule('b')] } }],
+        },
+      },
+    };
+
+    expect(getCustomPropertyFilterText(JSON.stringify(or), provider)).toBe(
+      "(extension.table.strCP.keyword = 'a' OR extension.table.strCP.keyword = 'b')"
+    );
   });
 });
