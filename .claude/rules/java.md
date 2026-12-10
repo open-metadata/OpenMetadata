@@ -173,7 +173,9 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
 ## Testing (backend)
 
 - Unit-test pure validation, parsing, normalization, query-building, and serialization directly.
-  Mock only the repository or external-system boundary, injected through the constructor.
+  Use the real class or a fake of a narrow interface we own, injected through the constructor;
+  wrap a third-party type behind such an interface, and mock only as a last resort (U1 in
+  `java-tests.md`).
 - Assert typed fields and observable state — not map keys, static singleton wiring, or internal call
   choreography.
 - Production-ready code, not tutorial code. **Never `Thread.sleep()` in tests** — use condition-based

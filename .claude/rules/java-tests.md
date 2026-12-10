@@ -15,25 +15,38 @@ Before writing any test, run the `test-plan` skill, and write only the tests the
 | Unit | one class or a few, in memory, with fakes | `src/test` of the module that owns the code, same package | `*Test` |
 | IT | the product through its public API, from the resource to the database and search | `openmetadata-integration-tests`, `org.openmetadata.it.<context>[.<area>]` (`java-it.md` I9) | `*IT` |
 
-There is no third kind; choose with E2. "Migration" and "contract" are purposes, not kinds.
+There is no third kind; choose with E2. "Migration", "contract" and "store" are purposes, not
+kinds. A store test is an IT whose subject is one adapter (a JDBI store or DAO): `java-it.md`, "Store
+tests". A fitness function (an architecture rule or a ratchet) is a unit test that checks code
+structure; E1 and E3 do not apply to it, and it names the decision it guards.
 
 - Unit tests run on every PR. The merge queue runs every IT; no test leaves it for what it costs
   (E10). One temporary exception: `search-it` (`tests/search/*IT`) runs in its nightly workflow.
 - A lane is not a kind: a class-level `TestTags` constant (`SERIAL`, `RDF`, `MULTI_NODE`) picks an
   IT's lane, never a method tag (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
-- A benchmark, scale or load test is a measurement in its own module (`openmetadata-benchmarks`),
-  run on demand, never gating. Until that module exists it carries `TestTags.BENCHMARK`, `SCALE`
-  or `LOAD` on the class, and no merge-queue lane runs it.
+- A benchmark, scale or load test is a measurement in its own module (`openmetadata-benchmarks`).
+  It never gates; it runs on demand or on a schedule. Until that module exists it carries
+  `TestTags.BENCHMARK`, `SCALE` or `LOAD` on the class, and no merge-queue lane runs it.
 
 ## Unit test rules
 
-- U1. Real, then fake, then mock. No `mockStatic`, `mockConstruction`, `setAccessible` or
-  `lenient()`. Mock only an interface at a boundary we do not own.
-- U2. No containers, no static writes, no sleeps; under 100 ms.
+- U1. Real, then fake, then mock. For our own collaborators, use the real class, or a fake of a
+  narrow interface we own. Wrap a third-party type behind an interface we own and fake that; the
+  wrapper gets a store or adapter test. A mock is the last resort, for a third-party interface too
+  costly to wrap (for example Flowable's `DelegateExecution`), and its assertions are on results,
+  not calls. No `mockStatic`, `mockConstruction`, `setAccessible` or `lenient()`. Interim, until
+  the interface for the static `Entity` lookups exists: `mockStatic(Entity)` may stay in a legacy
+  class that does not grow; never in a new class.
+- U2. No containers, no static writes, no sleeps; under 100 ms per test method on a warm JVM
+  (class setup a JVM pays once is exempt). Interim: a static written through a public API, because
+  the production design requires it, is reset in `@AfterEach`, and the test names the production
+  static that forces it.
 - U3. No new file under `org.openmetadata.it.tests`, and no test file under
   `org.openmetadata.service..` in a test module. Do not grow a legacy test file by 100 lines or
   more in one PR. Interim exception: a class or helper split out of an existing legacy class, to
   take isolation off it, stays in that class's package; it moves with its context or is rebuilt.
+  A file renamed under `org.openmetadata.it.tests` moves to its context's package in the same
+  change.
 - U4. Every test runs. A skipped or disabled test states its reason and an issue.
 - U5. Production code is never changed only for a test, with one exception: a private member may
   become package-private and carry @VisibleForTesting, so that a unit test in the same package can
@@ -43,7 +56,10 @@ There is no third kind; choose with E2. "Migration" and "contract" are purposes,
   Entity, no check for a test environment. Test through the public behaviour instead (E3). The only
   other production changes made for testability are the additive test-support seams (test-profile
   endpoints under `/v1/test-support/`, SQL instrumentation per request, an interface for the static
-  `Entity` lookups); any other seam needs a decision record first.
+  `Entity` lookups; for example a test-profile endpoint that wakes a consumer); any other seam
+  needs a decision record first. A collaborator that production passes through a constructor or
+  factory is not a test seam (a `MeterRegistry`, a `Clock`, a sleeper, a queue). Banned: overloads,
+  setters, members or branches only tests reach.
 
 ## A test earns its place
 
@@ -72,6 +88,8 @@ intent; use it only to decide a case the instruction does not cover.
   behaviour that already has a test is a new row of that test's parameterized cases, not a new
   method. Delete, in the same PR, every test that the new one makes redundant. (Source: Fowler's
   site, "Every single test in your test suite is additional baggage and doesn't come for free.")
+  A fake that stands in for an adapter runs the adapter's contract suite; that is required, not
+  redundant. Self-tests of test-only example code are redundant.
 - E6. One regression test per bug, at the lowest kind. A bug fix adds exactly one regression test,
   at the lowest kind that fails on main without the fix. The PR says that the test failed on main.
   (Source: Fowler's site, "If a higher-level test spots an error and there's no lower-level test
@@ -85,6 +103,8 @@ intent; use it only to decide a case the instruction does not cover.
   around the code under test (use assertThrows). Write expected values as literals, never computed
   by logic that mirrors the code under test. Every failing assertion says what was expected and
   what was found. (Source: Google, "Don't put logic in tests." "Write clear failure messages.")
+  A contract suite asserts properties of the outcome (ordered, idempotent, nothing past the lease);
+  the literal rule applies to tests of one concrete class.
 - E9. Coverage finds gaps; it is not a target. Do not add tests to raise a coverage number. For each
   changed line or branch that no test runs, add a test that meets E1 to E8, or state in the plan why
   it needs none. (Source: Microsoft, "A high code coverage percentage isn't an indicator of success,
