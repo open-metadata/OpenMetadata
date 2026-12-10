@@ -522,7 +522,7 @@ ensure_node() {
       pkg_install "node@$NODE_VERSION"
       local prefix
       prefix="$(brew --prefix "node@$NODE_VERSION" 2>/dev/null || true)"
-      # node@22 is keg-only while it is not the current major.
+      # A versioned node@N is keg-only unless it is the current major (then an alias of `node`).
       [ -n "$prefix" ] && [ -d "$prefix/bin" ] && export PATH="$prefix/bin:$PATH"
       ;;
     pacman) pkg_install nodejs npm ;;

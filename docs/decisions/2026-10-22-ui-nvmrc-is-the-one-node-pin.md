@@ -66,7 +66,9 @@ From Node 25 the Node.js distribution no longer bundles corepack, and the offici
 images no longer include Yarn. Every place that gets Yarn installs Yarn 1 with
 `npm install -g yarn@1.22.22`, which then hands off to the Yarn 4 release `.yarnrc.yml` pins: CI
 steps, `docker/storybook/Dockerfile`, `docker/olivaw/Dockerfile` and `scripts/dev_setup.sh`.
-`corepack enable` is not used, because it fails on Node 26.
+`corepack enable` is not used, because it fails on Node 26. The sandboxed `yarn install` in
+`reusable-playwright-e2e.yml` runs in a read-only `node:<.nvmrc>` container that cannot install
+anything globally, so it runs the pinned release directly: `node <yarnPath from .yarnrc.yml>`.
 
 Yarn 4 checks only the project's own `engines.node` (see the v2 amendment), so a dependency whose
 `engines` stops at an older Node, such as `@windmillcode/quill-emoji` (`18.x || 20.x || 22.x`),
