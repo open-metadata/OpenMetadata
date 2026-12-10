@@ -315,9 +315,7 @@ public class OSLineageGraphBuilder
 
   public SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException {
     // Check cache first (if no path preservation or column filters)
-    boolean needsPathPreservation =
-        Boolean.TRUE.equals(lineageRequest.getPreservePaths())
-            && hasNodeLevelFilters(lineageRequest.getQueryFilter());
+    boolean needsPathPreservation = pagesFromWholeLineage(lineageRequest);
     boolean hasColumnFilter = !nullOrEmpty(lineageRequest.getColumnFilter());
 
     // Only use cache if no complex post-processing needed
@@ -421,9 +419,7 @@ public class OSLineageGraphBuilder
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
     // Check cache first (if no path preservation or column filters)
-    boolean needsPathPreservation =
-        Boolean.TRUE.equals(lineageRequest.getPreservePaths())
-            && hasNodeLevelFilters(lineageRequest.getQueryFilter());
+    boolean needsPathPreservation = pagesFromWholeLineage(lineageRequest);
     boolean hasColumnFilter = !nullOrEmpty(lineageRequest.getColumnFilter());
 
     // Only use cache if no complex post-processing needed

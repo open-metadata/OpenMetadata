@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** Adrià Manero
 - **Guard:** `LineageFilterIT` (`getLineage_filter_findsMatchOutsideTheFirstPage`,
-  `getLineage_upstreamFilter_keepsTheNodeBetweenMatchAndRoot`, `aggregate_*`),
+  `getLineage_upstreamFilter_keepsTheNodeBetweenMatchAndRoot`,
+  `getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised`, `aggregate_*`),
   `SubResourceAuthorizationIT#lineageAggregate_leavesOutNeighboursTheCallerCannotView`,
   `FilteredLineagePageTest`, `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
@@ -25,11 +26,16 @@ whole lineage first.
   then cut the page. Whole documents are loaded for the returned page only.
 - A node's children are its kept neighbours one level further from the root, in FQN order. The
   root's children are paged by `from` and `size`; each deeper level shows at most `size` children
-  of the nodes shown above it. Each node's `paging` count is its number of kept children, so a
-  client pages the rest by asking for that node with the same filter, `from` set to the children
-  it shows, and the depth left below that node. For that count to hold, a filtered page draws
-  only the edge from each parent to each child shown under it, always its first children in name
-  order; an edge between two shown nodes of the same level is not drawn.
+  of the nodes shown above it. Each node's `paging` count is its number of kept children. A client
+  pages the rest by asking `/getLineage/{direction}` for the root, with the same filter and depth,
+  `parent_fqn` set to that node and `from` to the children it shows. The page comes from the same
+  walk from the root, so it holds exactly the children the count promised, at their depth from the
+  root. Asking for the node itself instead would walk from it: on a diamond, a node the root
+  reaches directly would become its child, and the page would repeat or move nodes. A request
+  naming a parent takes this path with or without a filter.
+- For the count to hold, a filtered page draws only the edge from each parent to each child shown
+  under it, always its first children in name order. An edge between two shown nodes of the same
+  level, or back toward the root, is not drawn.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -46,7 +52,10 @@ whole lineage first.
 - A walk reads at most 10,000 documents per level, the search engine's default result window.
 
 ## Consequences
-A filter finds every match within the depth, so the graph and Impact Analysis agree. A filtered
+A filter finds every match within the depth, so the graph and Impact Analysis agree. Every API
+caller of a filtered `/getLineage` gets the same parent-to-child edges, the MCP root cause tool
+included: it still gets every node, but not an edge between two nodes of the same level, which
+the path preserver this replaces returned. A filtered
 request costs a whole-lineage walk of slim documents plus two searches; results of filtered
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.

@@ -45,10 +45,10 @@ import { EntityIconSize } from '../../../../utils/EntityIconUtils';
 import { getEntityChildrenAndLabel } from '../../../../utils/EntityLineageNodeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
-  getLineageDomainScope,
   getLineageQueryFilter,
   LINEAGE_SEARCH_MIN_LENGTH,
 } from '../../../../utils/Lineage/LineagePureUtils';
+import { getLineageDomainScope } from '../../../../utils/Lineage/LineageUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
 import { useLineageHandlers } from '../../../Lineage/Lineage/LineageHandlersContext';
@@ -386,9 +386,14 @@ const LineageSearchSelect = () => {
         });
       } else if (remoteOptions.some((option) => option.id === value)) {
         // Not drawn yet: draw it with its path; the effect below selects it
-        // once it is in the store.
+        // once it is in the store. If it is not drawn, nothing is pending, so
+        // a later Load more that draws it does not open it unasked.
         pendingRevealRef.current = value;
-        revealNode(value ?? '');
+        revealNode(value ?? '').then((drawn) => {
+          if (!drawn && pendingRevealRef.current === value) {
+            pendingRevealRef.current = undefined;
+          }
+        });
       } else {
         setSelectedColumn(value ?? '');
       }

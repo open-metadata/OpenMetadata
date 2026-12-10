@@ -228,7 +228,9 @@ const createLoadMoreNode = (
     columns: [],
     type: EntityLineageNodeType.LOAD_MORE,
     name: `load_more_${uniqueNodeId}_${parentNode.id}`,
-    displayName: 'Load More',
+    displayName: t('label.load-more-count', {
+      count: totalCount - currentCount,
+    }),
     fullyQualifiedName: `load_more_${uniqueNodeId}_${parentNode.id}`,
     pagination_data: {
       index: currentCount,

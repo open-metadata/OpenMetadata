@@ -60,6 +60,12 @@ export interface SearchLineageRequest {
      */
     layerSize?: number;
     /**
+     * The node whose children `layerFrom` and `layerSize` page. The lineage is still walked
+     * from `fqn`, so these are the children that walk counts for the node and paging through
+     * them agrees with its paging count. Unset pages the children of `fqn`.
+     */
+    parentFqn?: string;
+    /**
      * When true, preserves all nodes in the path to filtered results. When false, only returns
      * nodes matching the filter.
      */

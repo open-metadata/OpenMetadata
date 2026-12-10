@@ -136,6 +136,7 @@ export const getLineageDataByFQN = async ({
   queryFilter,
   columnFilter,
   from,
+  parentFqn,
   direction,
   startTime,
   endTime,
@@ -146,6 +147,8 @@ export const getLineageDataByFQN = async ({
   queryFilter?: string;
   columnFilter?: string;
   from?: number;
+  /** Pages this node's children, out of the lineage walked from `fqn`. */
+  parentFqn?: string;
   direction?: LineageDirection;
   startTime?: number;
   endTime?: number;
@@ -167,6 +170,7 @@ export const getLineageDataByFQN = async ({
       includeDeleted: false,
       size: config?.nodesPerLayer,
       from,
+      parent_fqn: parentFqn,
       startTime,
       endTime,
     },

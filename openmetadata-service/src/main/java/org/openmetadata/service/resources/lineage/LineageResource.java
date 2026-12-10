@@ -593,6 +593,11 @@ public class LineageResource {
           int size,
       @Parameter(
               description =
+                  "The node of the lineage of `fqn` whose children `from` and `size` page. The lineage is still walked from `fqn`, so the children are the ones counted for that node. Defaults to `fqn`.")
+          @QueryParam("parent_fqn")
+          String parentFqn,
+      @Parameter(
+              description =
                   "Column-level lineage filter. Supports filtering by column names, tags, or glossary terms (e.g., 'columnName:customer_id', 'tag:PII', 'glossary:BusinessTerm')")
           @QueryParam("column_filter")
           String columnFilter,
@@ -629,6 +634,7 @@ public class LineageResource {
                     .withDirection(direction)
                     .withLayerFrom(from)
                     .withLayerSize(size)
+                    .withParentFqn(parentFqn)
                     .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
                     .withColumnFilter(columnFilter)
                     .withPreservePaths(preservePaths)

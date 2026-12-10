@@ -25,7 +25,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("child55"));
 
-    assertEquals(Map.of(ROOT, 0, "child55", 1), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "child55", 1), page.select(ROOT, 0, 50).shown());
     assertEquals(1, page.downstreamCount(ROOT));
   }
 
@@ -36,7 +36,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("leaf"));
 
-    assertEquals(Map.of(ROOT, 0, "mid", 1, "leaf", 2), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "mid", 1, "leaf", 2), page.select(ROOT, 0, 50).shown());
     assertEquals(1, page.downstreamCount(ROOT));
     assertEquals(1, page.downstreamCount("mid"));
   }
@@ -48,7 +48,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("far"));
 
-    assertEquals(Map.of(ROOT, 0, "near", -1, "far", -2), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "near", -1, "far", -2), page.select(ROOT, 0, 50).shown());
     assertEquals(1, page.upstreamCount(ROOT));
     assertEquals(1, page.upstreamCount("near"));
   }
@@ -61,8 +61,8 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.copyOf(children));
 
-    assertEquals(children.subList(0, 50), shownChildren(page.select(0, 50).shown()));
-    assertEquals(children.subList(50, 60), shownChildren(page.select(50, 50).shown()));
+    assertEquals(children.subList(0, 50), shownChildren(page.select(ROOT, 0, 50).shown()));
+    assertEquals(children.subList(50, 60), shownChildren(page.select(ROOT, 50, 50).shown()));
     assertEquals(60, page.downstreamCount(ROOT));
   }
 
@@ -77,7 +77,7 @@ class FilteredLineagePageTest {
     FilteredLineagePage page =
         FilteredLineagePage.of(walk.result, ROOT, Set.of("x1", "x2", "x3", "y1"));
 
-    assertEquals(List.of("p1", "p2", "x1", "x2"), shownChildren(page.select(0, 2).shown()));
+    assertEquals(List.of("p1", "p2", "x1", "x2"), shownChildren(page.select(ROOT, 0, 2).shown()));
     assertEquals(3, page.downstreamCount("p1"));
     assertEquals(1, page.downstreamCount("p2"));
   }
@@ -89,7 +89,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("b"));
 
-    assertEquals(Map.of(ROOT, 0, "b", 1), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "b", 1), page.select(ROOT, 0, 50).shown());
     assertEquals(0, page.downstreamCount("a"));
   }
 
@@ -102,7 +102,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("input"));
 
-    assertEquals(Map.of(ROOT, 0, "output", 0, "input", -1), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "output", 0, "input", -1), page.select(ROOT, 0, 50).shown());
     assertEquals(1, page.upstreamCount(ROOT));
   }
 
@@ -112,7 +112,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("written"));
 
-    assertEquals(Map.of(ROOT, 0, "written", 1), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "written", 1), page.select(ROOT, 0, 50).shown());
   }
 
   @Test
@@ -125,7 +125,7 @@ class FilteredLineagePageTest {
 
     FilteredLineagePage page =
         FilteredLineagePage.of(walk.result, ROOT, Set.of("a", "b", "x1", "x2", "x3"));
-    FilteredLineagePage.Selection selection = page.select(0, 2);
+    FilteredLineagePage.Selection selection = page.select(ROOT, 0, 2);
 
     // a shows two of its three children and links only those, so its next page starts at 2.
     assertEquals(3, page.downstreamCount("a"));
@@ -144,7 +144,7 @@ class FilteredLineagePageTest {
     walk.downstream("p1", "c", 2).downstream("p2", "c", 2).downstream("p2", "d", 2);
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("c", "d"));
-    FilteredLineagePage.Selection selection = page.select(0, 5);
+    FilteredLineagePage.Selection selection = page.select(ROOT, 0, 5);
 
     assertEquals(
         List.of(true, true, true),
@@ -153,12 +153,42 @@ class FilteredLineagePageTest {
   }
 
   @Test
+  void nextPageOfANodeIsTheRestOfTheChildrenTheRootsWalkCountedForIt() {
+    // A diamond: x is a direct child of the root and also a neighbour of a. Walked from the root,
+    // x sits on a's level, so it is not one of a's children; walked from a it would be.
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "x", 1);
+    walk.downstream("a", "x", 1);
+    for (String child : List.of("y1", "y2", "y3")) {
+      walk.downstream("a", child, 2);
+    }
+    FilteredLineagePage page =
+        FilteredLineagePage.of(walk.result, ROOT, Set.of("x", "y1", "y2", "y3"));
+
+    FilteredLineagePage.Selection first = page.select(ROOT, 0, 2);
+    FilteredLineagePage.Selection rest = page.select("a", 2, 2);
+
+    assertEquals(List.of("a", "x", "y1", "y2"), shownChildren(first.shown()));
+    assertEquals(3, page.downstreamCount("a"));
+    assertEquals(Map.of("a", 1, "y3", 2), rest.shown());
+    assertEquals(List.of(true, false), List.of(rest.isLink("a", "y3"), rest.isLink("a", "x")));
+  }
+
+  @Test
+  void aNodeTheFilterDidNotKeepHasNoPage() {
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "b", 1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("b"));
+
+    assertEquals(Map.of(), page.select("a", 0, 50).shown());
+  }
+
+  @Test
   void noMatchShowsOnlyTheRoot() {
     Walk walk = new Walk().downstream(ROOT, "a", 1).upstream("b", ROOT, -1);
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of());
 
-    assertEquals(Map.of(ROOT, 0), page.select(0, 50).shown());
+    assertEquals(Map.of(ROOT, 0), page.select(ROOT, 0, 50).shown());
     assertEquals(0, page.downstreamCount(ROOT));
     assertEquals(0, page.upstreamCount(ROOT));
   }

@@ -721,9 +721,9 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
-   * The lineage filter options must leave out what the lineage graph leaves out: a neighbour the
-   * caller cannot view, and an asset reachable only through it. A root the caller cannot view is a
-   * 403, as on the graph.
+   * The lineage filter options must name what the lineage graph shows and leave out what it leaves
+   * out: a neighbour the caller cannot view, and an asset reachable only through it. A root the
+   * caller cannot view is a 403, as on the graph.
    */
   @Test
   void lineageAggregate_leavesOutNeighboursTheCallerCannotView(TestNamespace ns) {
@@ -731,8 +731,10 @@ public class SubResourceAuthorizationIT {
     Table open = createTable(ns, schema, "agg_open", List.of());
     Table sensitive = createTable(ns, schema, "agg_sensitive", List.of(piiSensitiveTag()));
     Table behind = createTable(ns, schema, "agg_behind", List.of());
+    Table visible = createTable(ns, schema, "agg_visible", List.of());
     addLineage(behind, sensitive);
     addLineage(sensitive, open);
+    addLineage(visible, open);
     OpenMetadataClient denied =
         DenyPolicyPrincipals.clientDeniedWhen(
             ns.shortPrefix("aggregate"),
@@ -740,21 +742,21 @@ public class SubResourceAuthorizationIT {
             MetadataOperation.VIEW_BASIC,
             "matchAnyTag('" + PII_SENSITIVE + "')");
     LineageAggregationRequest request = fqnAggregation(open);
-    Set<String> everyNode = lowerFqns(open, sensitive, behind);
+    Set<String> everyNode = lowerFqns(open, sensitive, behind, visible);
     Awaitility.await("the admin aggregate names every node of the lineage")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> bucketKeys(SdkClients.adminClient(), request).containsAll(everyNode));
 
-    assertEquals(lowerFqns(open), bucketKeys(denied, request));
+    assertEquals(lowerFqns(open, visible), bucketKeys(denied, request));
     assertHttpStatusFor(
         denied, 403, HttpMethod.POST, "/v1/lineage/aggregate", fqnAggregation(sensitive));
   }
 
   /**
-   * A user limited to their domains gets filter options only from the assets of the lineage they
-   * can reach in it: not an asset of another domain, nor one reachable only through it.
+   * A user limited to their domains gets filter options from the assets of the lineage they can
+   * reach in it, and only those: not an asset of another domain, nor one reachable only through it.
    */
   @Test
   void lineageAggregate_leavesOutAssetsOutsideTheCallersDomains(TestNamespace ns) {
@@ -764,8 +766,10 @@ public class SubResourceAuthorizationIT {
     Table root = createTableInDomain(ns, schema, "dom_root", allowed);
     Table outside = createTableInDomain(ns, schema, "dom_outside", foreign);
     Table behind = createTableInDomain(ns, schema, "dom_behind", allowed);
+    Table inside = createTableInDomain(ns, schema, "dom_inside", allowed);
     addLineage(behind, outside);
     addLineage(outside, root);
+    addLineage(inside, root);
     String email = ns.shortPrefix("domonly") + "@test.openmetadata.org";
     SdkClients.adminClient()
         .users()
@@ -789,9 +793,9 @@ public class SubResourceAuthorizationIT {
         .until(
             () ->
                 bucketKeys(SdkClients.adminClient(), request)
-                    .containsAll(lowerFqns(root, outside, behind)));
+                    .containsAll(lowerFqns(root, outside, behind, inside)));
 
-    assertEquals(lowerFqns(root), bucketKeys(restricted, request));
+    assertEquals(lowerFqns(root, inside), bucketKeys(restricted, request));
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

@@ -133,6 +133,7 @@ describe('LineageSearchSelect', () => {
       advanceTimers: jest.advanceTimersByTime,
       delay: null,
     });
+    mockRevealNode.mockResolvedValue(true);
     (useLineageHandlers as jest.Mock).mockImplementation(() => ({
       onNodeClick: mockNodeClick,
       revealNode: mockRevealNode,
@@ -284,6 +285,33 @@ describe('LineageSearchSelect', () => {
     setStoreState({ nodes: [...mockedNodes, farNode] });
 
     expect(mockNodeClick).toHaveBeenCalledWith(farNode);
+  });
+
+  it('does not open a match it failed to draw when a Load more draws it later', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      { fullyQualifiedName: 'far', name: 'far' },
+    ]);
+    mockRevealNode.mockResolvedValue(false);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'far');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+    await user.click(await screen.findByTestId('option-far'));
+    await act(async () => Promise.resolve());
+
+    setStoreState({
+      nodes: [
+        ...mockedNodes,
+        {
+          data: { node: { fullyQualifiedName: 'far', name: 'far' } },
+          position: { x: 500, y: 500 },
+        },
+      ],
+    });
+
+    expect(mockRevealNode).toHaveBeenCalledWith('far');
+    expect(mockNodeClick).not.toHaveBeenCalled();
   });
 
   it('lists a server match that is already drawn only once', async () => {

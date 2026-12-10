@@ -125,13 +125,15 @@ import {
 } from '../../../utils/Lineage/edgeDetailsUpdate.utils';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
 import {
-  getLineageDomainScope,
   getLineageQueryFilter,
-  getLoadMoreConfig,
+  getLoadMoreRequest,
   getQueryFilterWithFqn,
   getRevealAdditions,
 } from '../../../utils/Lineage/LineagePureUtils';
-import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
+import {
+  addBaseNodeDepthToNodes,
+  getLineageDomainScope,
+} from '../../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -1456,7 +1458,7 @@ export const Lineage = ({
   // Only what is not drawn is added, marked so Load more keeps its offset.
   const revealRequestRef = useRef(0);
   const revealNode = useCallback(
-    async (fqn: string) => {
+    async (fqn: string): Promise<boolean> => {
       // A refetch (new filter, time window or root) or a newer reveal while
       // this one is in flight makes its result stale: it is dropped.
       const fetchId = lineageFetchIdRef.current;
@@ -1474,7 +1476,7 @@ export const Lineage = ({
           endTime: timeFilter.endTime,
         });
         if (isStale()) {
-          return;
+          return false;
         }
         // The drawn graph, without its Load more nodes: parsing below makes
         // fresh ones from the counts, as a Load more does.
@@ -1517,6 +1519,8 @@ export const Lineage = ({
         setLineageData(merged);
         setEntityLineage(updatedEntityLineage);
         await redrawLineage(updatedEntityLineage, fqn);
+
+        return Boolean(merged.nodes[fqn]);
       } catch (error) {
         showErrorToast(
           error as AxiosError,
@@ -1524,6 +1528,8 @@ export const Lineage = ({
             entity: t('label.lineage-data-lowercase'),
           })
         );
+
+        return false;
       }
     },
     [
@@ -1554,18 +1560,23 @@ export const Lineage = ({
       }
 
       try {
-        const parentDepth = parentNode.data.node.nodeDepth ?? 0;
-        const config = getLoadMoreConfig(
+        const request = getLoadMoreRequest({
           lineageConfig,
           direction,
-          !isEmpty(queryFilter),
-          parentDepth
-        );
+          isFiltered: !isEmpty(queryFilter),
+          root: { fqn: entityFqn, entityType: entityType ?? '' },
+          parent: {
+            fqn: parentNode.data.node.fullyQualifiedName,
+            entityType: parentNode.data.node.entityType,
+          },
+          parentDepth: parentNode.data.node.nodeDepth ?? 0,
+        });
 
         const res = await getLineageDataByFQN({
-          fqn: parentNode.data.node.fullyQualifiedName,
-          entityType: parentNode.data.node.entityType,
-          config,
+          fqn: request.fqn,
+          entityType: request.entityType,
+          parentFqn: request.parentFqn,
+          config: request.config,
           queryFilter,
           from,
           direction,
@@ -1576,7 +1587,7 @@ export const Lineage = ({
         const concatenatedLineageData = {
           nodes: {
             ...lineageData?.nodes,
-            ...addBaseNodeDepthToNodes(parentDepth, res.nodes),
+            ...addBaseNodeDepthToNodes(request.baseDepth, res.nodes),
           },
           downstreamEdges: {
             ...lineageData?.downstreamEdges,
@@ -1629,6 +1640,7 @@ export const Lineage = ({
     },
     [
       entityFqn,
+      entityType,
       entityLineage,
       lineageConfig,
       lineageData?.downstreamEdges,

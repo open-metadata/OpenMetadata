@@ -26,6 +26,11 @@ jest.mock('../rest/miscAPI', () => ({
   deleteLineageEdge: jest.fn(),
 }));
 
+jest.mock('./i18next/LocalUtil', () => ({
+  t: (key: string, options?: { count?: number }) =>
+    options?.count === undefined ? key : `${key}:${options.count}`,
+}));
+
 const ROOT = 'svc.db.schema.root';
 
 const tableNode = (
@@ -200,6 +205,7 @@ describe('parseLineageData', () => {
       parentId: `id-${ROOT}`,
       childrenLength: 2,
     });
+    expect(loadMoreNodes[0].displayName).toBe('label.load-more-count:2');
     expect(
       edges.some(
         (e) =>

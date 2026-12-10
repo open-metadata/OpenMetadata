@@ -14,7 +14,6 @@
 import { get, omit, pick } from 'lodash';
 import type { ExploreQuickFilterField } from '../../components/Explore/ExplorePage.interface';
 import type { ColumnLevelLineageNode } from '../../components/Lineage/Lineage.interface';
-import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
 import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import type { Column } from '../../generated/entity/data/table';
 import type { TagLabel } from '../../generated/type/tagLabel';
@@ -197,32 +196,55 @@ export const getSearchNameEsQuery = (
   };
 };
 
+export interface LineageNodeRef {
+  fqn: string;
+  entityType: string;
+}
+
+export interface LoadMoreRequest extends LineageNodeRef {
+  /** The node whose children are paged, when the lineage is walked from the root. */
+  parentFqn?: string;
+  config: LineageConfig;
+  /** Added to the depth of each returned node to place it in the graph. */
+  baseDepth: number;
+}
+
 /**
- * The config a "Load more" asks with, below a parent in one direction. A
- * filtered graph keeps a child when it matches or leads to a match within the
- * graph's depth, so the next page of children is asked with the depth left
- * below the parent; that keeps it the same set the parent's count was taken
- * from. Unfiltered, one level.
+ * The request a "Load more" sends for the next children of a parent in one
+ * direction. A filtered graph counts a parent's children in the walk from the
+ * root, so the next page is asked from that same walk: the root, the graph's
+ * depth and the parent named. Its nodes carry their depth from the root.
+ * Unfiltered, the parent is asked for one level below it.
  */
-export const getLoadMoreConfig = (
-  lineageConfig: LineageConfig,
-  direction: LineageDirection,
-  isFiltered: boolean,
-  parentDepth = 0
-): LineageConfig => {
+export const getLoadMoreRequest = ({
+  lineageConfig,
+  direction,
+  isFiltered,
+  root,
+  parent,
+  parentDepth,
+}: {
+  lineageConfig: LineageConfig;
+  direction: LineageDirection;
+  isFiltered: boolean;
+  root: LineageNodeRef;
+  parent: LineageNodeRef;
+  parentDepth: number;
+}): LoadMoreRequest => {
   const isUpstream = direction === LineageDirection.Upstream;
   const graphDepth = isUpstream
     ? lineageConfig.upstreamDepth
     : lineageConfig.downstreamDepth;
-  const depth = isFiltered
-    ? Math.max(1, graphDepth - Math.abs(parentDepth))
-    : 1;
-
-  return {
+  const depth = isFiltered ? graphDepth : 1;
+  const config = {
     ...lineageConfig,
     upstreamDepth: isUpstream ? depth : 0,
     downstreamDepth: isUpstream ? 0 : depth,
   };
+
+  return isFiltered
+    ? { ...root, parentFqn: parent.fqn, config, baseDepth: 0 }
+    : { ...parent, config, baseDepth: parentDepth };
 };
 
 /**
@@ -265,18 +287,6 @@ export const getLineageSearchMatches = (
 
   return Array.from(matches.values());
 };
-
-/**
- * The domain the lineage graph is scoped to: the active domain of a
- * domain-restricted user, or none.
- */
-export const getLineageDomainScope = (
-  isDomainRestricted: boolean,
-  activeDomain: string
-): string | undefined =>
-  isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE
-    ? activeDomain
-    : undefined;
 
 const getDomainClause = (domain: string): QueryFieldInterface => ({
   bool: {

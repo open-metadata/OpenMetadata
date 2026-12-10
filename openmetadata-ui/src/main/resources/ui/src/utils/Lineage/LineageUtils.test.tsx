@@ -20,11 +20,10 @@ import { NodeData } from '../../interface/lineage.interface';
 import { TableSearchSource } from '../../interface/search.interface';
 import {
   getLineageDomainQuery,
-  getLineageDomainScope,
   getLineageQueryFilter,
   getLineageSearchMatches,
   getLineageSearchQuery,
-  getLoadMoreConfig,
+  getLoadMoreRequest,
   getQueryFilterWithFqn,
   getRevealAdditions,
   getSearchNameEsQuery,
@@ -34,6 +33,7 @@ import {
 } from './LineagePureUtils';
 import {
   addBaseNodeDepthToNodes,
+  getLineageDomainScope,
   LINEAGE_DEPENDENCY_OPTIONS,
   LINEAGE_IMPACT_OPTIONS,
 } from './LineageUtils';
@@ -1052,39 +1052,62 @@ describe('LineageUtils', () => {
   });
 });
 
-describe('getLoadMoreConfig', () => {
+describe('getLoadMoreRequest', () => {
   const graph = {
     upstreamDepth: 2,
     downstreamDepth: 3,
     nodesPerLayer: 50,
     pipelineViewMode: PipelineViewMode.Node,
   };
+  const root = { fqn: 'svc.db.schema.root', entityType: 'table' };
+  const parent = { fqn: 'svc.db.schema.parent', entityType: 'table' };
 
-  it('asks one level below the parent when the graph is not filtered', () => {
+  it('asks the parent for one level below it when the graph is not filtered', () => {
     expect(
-      getLoadMoreConfig(graph, LineageDirection.Downstream, false, 1)
-    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 1 });
+      getLoadMoreRequest({
+        lineageConfig: graph,
+        direction: LineageDirection.Downstream,
+        isFiltered: false,
+        root,
+        parent,
+        parentDepth: 1,
+      })
+    ).toEqual({
+      ...parent,
+      config: { ...graph, upstreamDepth: 0, downstreamDepth: 1 },
+      baseDepth: 1,
+    });
   });
 
-  it('asks the downstream depth left below the parent when filtered', () => {
+  it('asks the root walk for the children of the parent when filtered', () => {
     expect(
-      getLoadMoreConfig(graph, LineageDirection.Downstream, true, 1)
-    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 2 });
-    expect(getLoadMoreConfig(graph, LineageDirection.Downstream, true)).toEqual(
-      { ...graph, upstreamDepth: 0, downstreamDepth: 3 }
-    );
+      getLoadMoreRequest({
+        lineageConfig: graph,
+        direction: LineageDirection.Downstream,
+        isFiltered: true,
+        root,
+        parent,
+        parentDepth: 1,
+      })
+    ).toEqual({
+      ...root,
+      parentFqn: parent.fqn,
+      config: { ...graph, upstreamDepth: 0, downstreamDepth: 3 },
+      baseDepth: 0,
+    });
   });
 
-  it('asks the upstream depth left below an upstream parent when filtered', () => {
+  it('walks the graph upstream depth for an upstream parent when filtered', () => {
     expect(
-      getLoadMoreConfig(graph, LineageDirection.Upstream, true, -1)
-    ).toEqual({ ...graph, upstreamDepth: 1, downstreamDepth: 0 });
-  });
-
-  it('asks at least one level for a parent at or past the graph depth', () => {
-    expect(
-      getLoadMoreConfig(graph, LineageDirection.Downstream, true, 3)
-    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 1 });
+      getLoadMoreRequest({
+        lineageConfig: graph,
+        direction: LineageDirection.Upstream,
+        isFiltered: true,
+        root,
+        parent,
+        parentDepth: -1,
+      }).config
+    ).toEqual({ ...graph, upstreamDepth: 2, downstreamDepth: 0 });
   });
 });
 

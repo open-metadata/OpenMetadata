@@ -232,3 +232,138 @@ test.describe.serial(
     });
   }
 );
+
+// A diamond: the root feeds a hub and a side table, and the hub feeds the side
+// table too, plus more leaves than one level shows. The side table and the
+// leaves share a database, so filtering on it keeps the hub only as their
+// path. Walked from the root, the side table is on the hub's level and the
+// hub's children are the leaves; walked from the hub, the side table would be
+// one of them, which is what used to make the hub's Load more repeat a leaf.
+const DIAMOND_LEAVES = 7;
+const diamondDatabase = new DatabaseClass();
+const diamondRoot = new TableClass();
+const diamondHub = new TableClass();
+const diamondTables = Array.from(
+  { length: DIAMOND_LEAVES + 1 },
+  () => new TableClass({ database: diamondDatabase })
+);
+let diamondSide: TableClass;
+let diamondLeaves: TableClass[];
+
+test.describe.serial(
+  'Lineage graph Load more under a filtered parent',
+  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  () => {
+    test.beforeAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+        browser
+      );
+      await diamondDatabase.create(apiContext);
+      const root = await diamondRoot.create(apiContext);
+      const hub = await diamondHub.create(apiContext);
+      for (const table of diamondTables) {
+        await table.create(apiContext);
+      }
+      // The side table sorts before every leaf, the order that made the old
+      // Load more start one leaf early. The server orders by UTF-16 code
+      // units, as plain string comparison does here.
+      const fqnOf = (table: TableClass) =>
+        table.entityResponseData.fullyQualifiedName;
+      const byFqn = [...diamondTables].sort((a, b) =>
+        fqnOf(a) < fqnOf(b) ? -1 : 1
+      );
+      [diamondSide, ...diamondLeaves] = byFqn;
+      const edge = async (from: { id: string }, to: { id: string }) =>
+        connectEdgeBetweenNodesViaAPI(
+          apiContext,
+          { id: from.id, type: 'table' },
+          { id: to.id, type: 'table' }
+        );
+      await edge(root.entity, hub.entity);
+      await edge(root.entity, diamondSide.entityResponseData);
+      await edge(hub.entity, diamondSide.entityResponseData);
+      for (const leaf of diamondLeaves) {
+        await edge(hub.entity, leaf.entityResponseData);
+      }
+      await afterAction();
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+        browser
+      );
+      for (const table of [diamondRoot, diamondHub, ...diamondTables]) {
+        await table.delete(apiContext);
+      }
+      await diamondDatabase.delete(apiContext);
+      await afterAction();
+    });
+
+    test('Load more under a filtered parent loads each of its children once', async ({
+      page,
+    }) => {
+      await redirectToHomePage(page);
+      await diamondRoot.visitEntityPage(page);
+      await visitLineageTab(page);
+      await page.getByTestId('lineage-config').click();
+      await page
+        .getByTestId('field-nodes-per-layer')
+        .waitFor({ state: 'visible' });
+      await page.getByTestId('field-upstream').fill('0');
+      await page.getByTestId('field-downstream').fill('2');
+      await page
+        .getByTestId('field-nodes-per-layer')
+        .fill(String(NODES_PER_LAYER));
+      const configRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
+      await page.getByText('OK').click();
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      await configRes;
+      await waitForAllLoadersToDisappear(page);
+
+      await page.getByTestId('filters-button').click();
+      const optionsRes = page.waitForResponse('/api/v1/lineage/aggregate');
+      await page.getByTestId('search-dropdown-Database').click();
+      await optionsRes;
+      await page
+        .getByTestId('drop-down-menu')
+        .getByRole('menuitemcheckbox', {
+          name: diamondDatabase.entityResponseData.name,
+        })
+        .click();
+      const filterRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
+      await page.getByTestId('update-btn').click();
+      await filterRes;
+      await waitForAllLoadersToDisappear(page);
+      await fitToScreen(page);
+
+      const loadMore = page.getByText(
+        `Load more (${DIAMOND_LEAVES - NODES_PER_LAYER} more)`
+      );
+
+      await expect(loadMore).toBeVisible();
+
+      // Each click must load leaves not drawn yet; a page that repeats one
+      // keeps a Load more on screen forever.
+      const anyLoadMore = page.getByText(/^Load more \(/);
+      for (let click = 0; click < DIAMOND_LEAVES; click++) {
+        if ((await anyLoadMore.count()) === 0) {
+          break;
+        }
+        const pageRes = page.waitForResponse('/api/v1/lineage/getLineage/*');
+        await anyLoadMore.click();
+        await pageRes;
+        await waitForAllLoadersToDisappear(page);
+        await fitToScreen(page);
+      }
+
+      await expect(anyLoadMore).toHaveCount(0);
+
+      for (const leaf of diamondLeaves) {
+        await expectLineageNodeVisible(
+          page,
+          leaf.entityResponseData.fullyQualifiedName
+        );
+      }
+    });
+  }
+);

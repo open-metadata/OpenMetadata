@@ -469,10 +469,23 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     SearchLineageResult walk = lineageWalk.walk(filteredWalkRequest(request));
     Set<String> matches = matchingFqns(walk, request);
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
+    String parentFqn = request.getParentFqn() == null ? request.getFqn() : request.getParentFqn();
     FilteredLineagePage.Selection selection =
-        page.select(request.getLayerFrom(), request.getLayerSize());
+        page.select(parentFqn, request.getLayerFrom(), request.getLayerSize());
     return filteredResult(
         page, selection, shownDocuments(selection.shown().keySet(), walk, request), request);
+  }
+
+  /**
+   * Whether a request is cut from a walk of the whole lineage: it has a node-level filter, or it
+   * pages the children of a node other than the root, which must be the children the root's walk
+   * counted for that node.
+   */
+  protected boolean pagesFromWholeLineage(SearchLineageRequest request) {
+    boolean filtered =
+        Boolean.TRUE.equals(request.getPreservePaths())
+            && hasNodeLevelFilters(request.getQueryFilter());
+    return filtered || request.getParentFqn() != null;
   }
 
   private SearchLineageRequest filteredWalkRequest(SearchLineageRequest request) {
@@ -483,16 +496,19 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         .withIncludeSourceFields(new HashSet<>(GRAPH_WALK_FIELDS));
   }
 
+  /** The walked nodes the node-level filter matches; every walked node when there is none. */
   private Set<String> matchingFqns(SearchLineageResult walk, SearchLineageRequest request)
       throws IOException {
-    List<String> hashes =
-        walk.getNodes().keySet().stream()
-            .filter(fqn -> !fqn.equals(request.getFqn()))
-            .map(FullyQualifiedName::buildHash)
-            .toList();
+    List<String> walked =
+        walk.getNodes().keySet().stream().filter(fqn -> !fqn.equals(request.getFqn())).toList();
     Set<String> matches = new HashSet<>();
-    for (Set<String> batch : batches(hashes)) {
-      matches.addAll(searchFqnsByHash(batch, request.getQueryFilter()));
+    if (hasNodeLevelFilters(request.getQueryFilter())) {
+      List<String> hashes = walked.stream().map(FullyQualifiedName::buildHash).toList();
+      for (Set<String> batch : batches(hashes)) {
+        matches.addAll(searchFqnsByHash(batch, request.getQueryFilter()));
+      }
+    } else {
+      matches.addAll(walked);
     }
     return matches;
   }

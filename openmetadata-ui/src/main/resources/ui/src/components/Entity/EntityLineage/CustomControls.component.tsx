@@ -65,9 +65,9 @@ import {
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import {
   getLineageDomainQuery,
-  getLineageDomainScope,
   getSearchNameEsQuery,
 } from '../../../utils/Lineage/LineagePureUtils';
+import { getLineageDomainScope } from '../../../utils/Lineage/LineageUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';

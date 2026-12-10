@@ -117,6 +117,10 @@ public class LineageFilterIT {
   private Pipeline pipeline;
   private Table pipelineInput;
   private Table pipelineOutput;
+  private Table diamondRoot;
+  private Table diamondHub;
+  private Table diamondSide;
+  private List<Table> diamondLeaves;
 
   @BeforeAll
   void setUp() {
@@ -149,6 +153,7 @@ public class LineageFilterIT {
     List.of(snowLeaf, pgLeaf, topicLeaf).forEach(leaf -> addEdge(mid, leaf));
     setUpWideGraph(ns);
     setUpPipelineGraph(ns);
+    setUpDiamondGraph(ns);
     awaitIndexedGraph();
   }
 
@@ -164,6 +169,28 @@ public class LineageFilterIT {
     farUp = createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "far_up", "id");
     addEdge(farUp, nearUp);
     addEdge(nearUp, wideRoot);
+  }
+
+  /**
+   * A diamond: the root feeds a Postgres hub and a Snowflake side table, and the hub feeds the side
+   * table too, plus three Snowflake leaves. Walked from the root, the side table is on the hub's
+   * level, so the hub's children are the three leaves; walked from the hub, the side table would be
+   * one of them.
+   */
+  private void setUpDiamondGraph(TestNamespace ns) {
+    DatabaseService snowflake = DatabaseServiceTestFactory.createSnowflake(ns);
+    diamondRoot = createTable(ns, DatabaseServiceTestFactory.createPostgres(ns), "dia_root", "id");
+    diamondHub = createTable(ns, DatabaseServiceTestFactory.createPostgres(ns), "dia_hub", "id");
+    diamondSide = createTable(ns, snowflake, "dia_side", "id");
+    diamondLeaves =
+        List.of(
+            createTable(ns, snowflake, "dia_leaf_0", "id"),
+            createTable(ns, snowflake, "dia_leaf_1", "id"),
+            createTable(ns, snowflake, "dia_leaf_2", "id"));
+    addEdge(diamondRoot, diamondHub);
+    addEdge(diamondRoot, diamondSide);
+    addEdge(diamondHub, diamondSide);
+    diamondLeaves.forEach(leaf -> addEdge(diamondHub, leaf));
   }
 
   /** A pipeline's lineage: its edge writes a Postgres table from a Snowflake one. */
@@ -209,6 +236,42 @@ public class LineageFilterIT {
 
     assertEquals(fqns(wideRoot, wideSnow), nodeFqns(lineage));
     assertEquals(1, downstreamCount(lineage, wideRoot));
+    assertEquals(
+        Set.of(wideRoot.getFullyQualifiedName() + "->" + wideSnow.getFullyQualifiedName()),
+        edgesInto(lineage, "downstreamEdges", wideSnow));
+  }
+
+  @Test
+  void getLineage_filter_firstPageDrawsOnlyEachParentsFirstChildren() {
+    JsonNode lineage = diamondLineage(diamondRoot, "0");
+
+    assertEquals(
+        fqns(diamondRoot, diamondHub, diamondSide, diamondLeaves.get(0), diamondLeaves.get(1)),
+        nodeFqns(lineage));
+    assertEquals(diamondLeaves.size(), downstreamCount(lineage, diamondHub));
+    assertEquals(
+        Set.of(diamondRoot.getFullyQualifiedName() + "->" + diamondSide.getFullyQualifiedName()),
+        edgesInto(lineage, "downstreamEdges", diamondSide));
+  }
+
+  @Test
+  void getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised() {
+    JsonNode nextPage = diamondLineage(diamondHub, "2");
+
+    assertEquals(fqns(diamondHub, diamondLeaves.get(2)), nodeFqns(nextPage));
+    assertEquals(
+        2,
+        nextPage
+            .path("nodes")
+            .path(diamondLeaves.get(2).getFullyQualifiedName())
+            .path("nodeDepth")
+            .asInt());
+    assertEquals(
+        Set.of(
+            diamondHub.getFullyQualifiedName()
+                + "->"
+                + diamondLeaves.get(2).getFullyQualifiedName()),
+        edgesInto(nextPage, "downstreamEdges", diamondLeaves.get(2)));
   }
 
   @Test
@@ -489,7 +552,38 @@ public class LineageFilterIT {
                     && nodeFqns(wideLineage("2", "1", null, "100")).size()
                         == WIDE_POSTGRES_CHILDREN + 4
                     && nodeFqns(pipelineLineage(null))
-                        .contains(pipelineInput.getFullyQualifiedName()));
+                        .contains(pipelineInput.getFullyQualifiedName())
+                    && everyDiamondNode().size() == 6);
+  }
+
+  /** The diamond's downstream lineage under a Snowflake filter, two per level. */
+  private JsonNode diamondLineage(Table parent, String from) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", diamondRoot.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", "0")
+            .queryParam("downstreamDepth", "2")
+            .queryParam("includeDeleted", "false")
+            .queryParam("size", PAGE_SIZE)
+            .queryParam("from", from)
+            .queryParam("parent_fqn", parent.getFullyQualifiedName())
+            .queryParam("query_filter", termFilter("serviceType", "Snowflake"));
+    return get(GET_LINEAGE_PATH + "/" + DOWNSTREAM, options.build());
+  }
+
+  /** Every node of the diamond, unfiltered. */
+  private Set<String> everyDiamondNode() {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("fqn", diamondRoot.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", "0")
+            .queryParam("downstreamDepth", "2")
+            .queryParam("includeDeleted", "false")
+            .queryParam("size", "100")
+            .build();
+    return nodeFqns(get(GET_LINEAGE_PATH, options));
   }
 
   private JsonNode pipelineLineage(String queryFilter) {

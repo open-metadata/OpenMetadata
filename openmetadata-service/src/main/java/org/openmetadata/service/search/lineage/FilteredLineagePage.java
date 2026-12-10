@@ -20,30 +20,31 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
  * The page of a filtered lineage graph, cut from a walk of the whole graph.
  *
  * <p>A node is kept when it matches the filter or lies on a path from the root to a match. A
- * node's children are its kept neighbours one level further from the root, in name order. The
- * root's children are paged by {@code from} and {@code size}; every deeper level shows at most
- * {@code size} children of the nodes shown above it. Each node reports how many kept children it
- * has, so a client pages the rest of them with {@code from} set to the children it already shows.
- * For that count to hold, the page draws only the edges from each parent to the children shown
- * under it, which are always the first of its children in name order.
+ * node's children are its kept neighbours one level further from the root, in name order. A page
+ * shows the children of one node, the root for the graph's first page, by {@code from} and {@code
+ * size}; every deeper level shows at most {@code size} children of the nodes shown above it. Each
+ * node reports how many kept children it has, so a client pages the rest of them by asking for that
+ * node's children out of the same walk, with {@code from} set to the children it already shows. For
+ * that count to hold, the page draws only the edges from each parent to the children shown under
+ * it, which are always the first of its children in name order.
  * See ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
  */
 public final class FilteredLineagePage {
 
-  private final String rootFqn;
   private final Map<String, Integer> depthByFqn;
   private final Map<String, SortedSet<String>> downstreamChildren;
   private final Map<String, SortedSet<String>> upstreamChildren;
+  private final Set<String> kept;
 
   private FilteredLineagePage(
-      String rootFqn,
       Map<String, Integer> depthByFqn,
       Map<String, SortedSet<String>> downstreamChildren,
-      Map<String, SortedSet<String>> upstreamChildren) {
-    this.rootFqn = rootFqn;
+      Map<String, SortedSet<String>> upstreamChildren,
+      Set<String> kept) {
     this.depthByFqn = depthByFqn;
     this.downstreamChildren = downstreamChildren;
     this.upstreamChildren = upstreamChildren;
+    this.kept = kept;
   }
 
   /**
@@ -66,15 +67,23 @@ public final class FilteredLineagePage {
     Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream);
     retainKept(downstream, kept);
     retainKept(upstream, kept);
-    return new FilteredLineagePage(rootFqn, depthByFqn, downstream, upstream);
+    return new FilteredLineagePage(depthByFqn, downstream, upstream, kept);
   }
 
-  /** The nodes to show, root first, with their depths, and the parent-child links to draw. */
-  public Selection select(int from, int size) {
+  /**
+   * A page of {@code parentFqn}'s children, {@code from} and {@code size} over them, with the levels
+   * below them: the nodes to show, the parent first, with their depths from the root, and the
+   * parent-child links to draw. Paging the root's children gives the graph's first page; paging
+   * another node's gives the rest of the children its count promised. A node the filter did not
+   * keep has no page.
+   */
+  public Selection select(String parentFqn, int from, int size) {
     Selection selection = new Selection(new LinkedHashMap<>(), new HashSet<>());
-    selection.shown().put(rootFqn, 0);
-    addLevels(selection, downstreamChildren, from, size);
-    addLevels(selection, upstreamChildren, from, size);
+    if (kept.contains(parentFqn)) {
+      selection.shown().put(parentFqn, depthByFqn.get(parentFqn));
+      addLevels(selection, downstreamChildren, parentFqn, from, size);
+      addLevels(selection, upstreamChildren, parentFqn, from, size);
+    }
     return selection;
   }
 
@@ -102,9 +111,13 @@ public final class FilteredLineagePage {
   }
 
   private void addLevels(
-      Selection selection, Map<String, SortedSet<String>> childrenByParent, int from, int size) {
-    List<String> level = page(childrenOf(childrenByParent, rootFqn), from, size);
-    level.forEach(child -> selection.links().add(linkKey(rootFqn, child)));
+      Selection selection,
+      Map<String, SortedSet<String>> childrenByParent,
+      String parentFqn,
+      int from,
+      int size) {
+    List<String> level = page(childrenOf(childrenByParent, parentFqn), from, size);
+    level.forEach(child -> selection.links().add(linkKey(parentFqn, child)));
     while (!level.isEmpty()) {
       level.forEach(fqn -> selection.shown().putIfAbsent(fqn, depthByFqn.get(fqn)));
       level = nextLevel(level, childrenByParent, selection, size);
