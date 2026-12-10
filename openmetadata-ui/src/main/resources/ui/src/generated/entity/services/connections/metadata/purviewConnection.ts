@@ -36,11 +36,39 @@ export interface PurviewConnection {
      */
     identityLimit?: number;
     /**
+     * Migrate Purview custom attributes as custom properties on existing assets.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets, columns, glossary terms, domains and
+     * data products.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
      * Use classic description when userDescription is absent. Disabled by default because scans
      * can populate description.
      */
     includeLegacyDescriptions?: boolean;
-    maxRetries?:                number;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    /**
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
+     */
+    includeTags?: boolean;
+    maxRetries?:  number;
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
