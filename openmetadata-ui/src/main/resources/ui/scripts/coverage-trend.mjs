@@ -25,7 +25,19 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { lineHits } from './browser-tests-report.mjs';
+
+/** Per file, each line's execution count (its statements' highest). */
+export const lineHits = (coverage) =>
+  new Map(
+    Object.values(coverage).map(({ path, statementMap, s }) => {
+      const lines = new Map();
+      for (const [id, { start }] of Object.entries(statementMap)) {
+        lines.set(start.line, Math.max(lines.get(start.line) ?? 0, s[id]));
+      }
+
+      return [path.replace(/.*\/resources\/ui\//, ''), lines];
+    })
+  );
 
 const totals = (layers) => {
   const lines = new Map();
