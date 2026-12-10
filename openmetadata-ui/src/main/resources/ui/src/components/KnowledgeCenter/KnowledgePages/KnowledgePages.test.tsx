@@ -523,6 +523,25 @@ describe('KnowledgePages', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('keeps the documents and drops the article picker when articles fail to load', async () => {
+      (getListKnowledgePages as jest.Mock).mockRejectedValueOnce(
+        new Error('boom')
+      );
+      (listContextFiles as jest.Mock).mockResolvedValue({
+        data: MOCK_DOCUMENTS,
+        paging: { total: 2 },
+      });
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      expect(screen.getAllByTestId('document-entry')).toHaveLength(2);
+      expect(screen.queryByTestId('article-entry')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('edit-linked-articles')
+      ).not.toBeInTheDocument();
+    });
+
     it('shows the card for a user who can only link documents', async () => {
       mockArticlePermissions.EditAll = false;
       mockFilterWidgets.mockClear();
