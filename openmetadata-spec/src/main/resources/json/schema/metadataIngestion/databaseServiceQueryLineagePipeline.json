@@ -29,6 +29,11 @@
       "type": "string",
       "title": "Query Log File Path"
     },
+    "queryHistoryTable": {
+      "description": "Table or view to read query history from, instead of the connector's built-in query history source. Use it to point the workflow at a pre-filtered or tuned copy of the history. It must expose query_text and start_time, and may expose database_name, schema_name, user_name, end_time, duration, query_type, aborted and cost. Read through the service connection, limited to the lookback window, Result Limit and Filter Condition.",
+      "type": "string",
+      "title": "Query History Table"
+    },
     "resultLimit": {
       "description": "Configuration to set the limit for query logs",
       "type": "integer",

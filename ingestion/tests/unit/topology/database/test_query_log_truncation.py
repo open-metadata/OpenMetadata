@@ -79,6 +79,7 @@ def _source(cls, method_name: str, row_count: int, result_limit: int, engines: i
 
     source._result_limit_warned = False
     source.warn_if_query_log_truncated = QueryParserSource.warn_if_query_log_truncated.__get__(source)
+    source.table_query_from_row = UsageSource.table_query_from_row.__get__(source)
 
     method = getattr(cls, method_name)
     return method.__get__(source)

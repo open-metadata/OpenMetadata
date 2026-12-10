@@ -56,7 +56,8 @@ class VerticaQueryParserSource(QueryParserSource, ABC):
 
     def get_table_query(self) -> Iterable[TableQuery]:
         database = self.config.serviceConnection.root.config.database  # pyright: ignore[reportAttributeAccessIssue]
-        if database:
+        # One query history table covers every database, so it is read once
+        if database or self.source_config.queryHistoryTable:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
             yield from super().get_table_query()
         else:
             with self.engine.connect() as conn:

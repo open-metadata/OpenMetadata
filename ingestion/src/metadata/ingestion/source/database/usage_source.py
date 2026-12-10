@@ -90,11 +90,47 @@ class UsageSource(QueryParserSource, ABC):
         """
         if self.config.sourceConfig.config.queryLogFilePath:  # pyright: ignore[reportAttributeAccessIssue]
             yield from self.yield_table_queries_from_logs()
+        elif self.source_config.queryHistoryTable:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+            yield from self.yield_table_queries_from_history_table()  # pyright: ignore[reportReturnType]
         else:
             yield from self.yield_table_queries()
 
     def format_query(self, query: str) -> str:
         return query.replace("\\n", "\n")
+
+    def table_query_from_row(self, row: dict) -> TableQuery:
+        query_type = row.get("query_type")
+        query_text = self.format_query(row["query_text"])
+        return TableQuery(
+            query=query_text,
+            query_type=query_type,
+            exclude_usage=self.check_life_cycle_query(query_type=query_type, query_text=query_text),
+            dialect=self.dialect.value,
+            userName=row.get("user_name"),
+            startTime=str(row["start_time"]),
+            endTime=None if row.get("end_time") is None else str(row["end_time"]),
+            analysisDate=DateTime(row["start_time"]),
+            aborted=self.get_aborted_status(row),
+            databaseName=self.get_database_name(row),
+            duration=row.get("duration"),
+            serviceName=self.config.serviceName,  # pyright: ignore[reportArgumentType]
+            databaseSchema=self.get_schema_name(row),
+            cost=row.get("cost"),
+        )
+
+    def yield_table_queries_from_history_table(self) -> Iterable[TableQueries]:
+        """One batch per day of the lookback window, like the built-in query log read."""
+        for days in range((self.end - self.start).days):
+            queries = []
+            for row in self.yield_query_history_table_rows(
+                self.start + timedelta(days=days), self.start + timedelta(days=days + 1)
+            ):
+                try:
+                    queries.append(self.table_query_from_row(row))
+                except Exception as exc:
+                    logger.debug(traceback.format_exc())
+                    logger.warning(f"Unexpected exception processing row [{row}]: {exc}")
+            yield TableQueries(queries=queries)
 
     def yield_table_queries(self) -> Iterable[TableQuery]:
         """
@@ -126,28 +162,7 @@ class UsageSource(QueryParserSource, ABC):
                                 try:
                                     row.update({k.lower(): v for k, v in row.items()})
                                     logger.debug(f"Processing row: {row}")
-                                    query_type = row.get("query_type")
-                                    query_text = self.format_query(row["query_text"])
-                                    queries.append(
-                                        TableQuery(
-                                            query=query_text,
-                                            query_type=query_type,
-                                            exclude_usage=self.check_life_cycle_query(
-                                                query_type=query_type, query_text=query_text
-                                            ),
-                                            dialect=self.dialect.value,
-                                            userName=row["user_name"],
-                                            startTime=str(row["start_time"]),
-                                            endTime=str(row["end_time"]),
-                                            analysisDate=DateTime(row["start_time"]),
-                                            aborted=self.get_aborted_status(row),
-                                            databaseName=self.get_database_name(row),
-                                            duration=row.get("duration"),
-                                            serviceName=self.config.serviceName,  # pyright: ignore[reportArgumentType]
-                                            databaseSchema=self.get_schema_name(row),
-                                            cost=row.get("cost"),
-                                        )
-                                    )
+                                    queries.append(self.table_query_from_row(row))
                                 except Exception as exc:
                                     logger.debug(traceback.format_exc())
                                     logger.warning(f"Unexpected exception processing row [{row}]: {exc}")

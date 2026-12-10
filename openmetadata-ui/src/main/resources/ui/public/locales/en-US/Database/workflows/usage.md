@@ -23,6 +23,19 @@ This is the value in **days** to filter out past queries. For example, being tod
 $$
 
 $$section
+### Query History Table $(id="queryHistoryTable")
+
+Table or view to read query history from, instead of the connector's built-in query history source (system tables, DMVs, Query Store, ...). Use it when the built-in read is too slow or too broad for your instance: create a view or table that holds only the queries you want and point the workflow at it, e.g. `dba.dbo.om_query_history`.
+
+It is read through the service connection, so the service user needs `SELECT` on it. It must expose these columns:
+
+- `query_text`: the SQL statement.
+- `start_time`: when the query ran. Only rows inside the `Query Log Duration` window are read.
+
+and may expose `database_name`, `schema_name`, `user_name`, `end_time`, `duration`, `query_type`, `aborted` and `cost`. `Result Limit` and `Filter Condition` apply to it.
+$$
+
+$$section
 ### Result Limit $(id="resultLimit")
 
 Another way to limit data is by adding a maximum number of records to process. This value works as:

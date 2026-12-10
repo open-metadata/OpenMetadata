@@ -363,9 +363,25 @@ class LineageSource(QueryParserSource, ABC):
         """
         if self.config.sourceConfig.config.queryLogFilePath:  # pyright: ignore[reportAttributeAccessIssue]
             yield from self.yield_table_queries_from_logs()
+        elif self.source_config.queryHistoryTable:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+            yield from self.yield_table_query_from_history_table()
         else:
             logger.info(f"Scanning query logs for {self.start.date()} - {self.end.date()}")
             yield from self.yield_table_query()
+
+    def yield_table_query_from_history_table(self) -> Iterator[TableQuery]:
+        for row in self.yield_query_history_table_rows(self.start, self.end):
+            try:
+                yield TableQuery(
+                    dialect=self.dialect.value,
+                    query=row["query_text"],
+                    databaseName=self.get_database_name(row),
+                    serviceName=self.config.serviceName,  # pyright: ignore[reportArgumentType]
+                    databaseSchema=self.get_schema_name(row),
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning(f"Error processing query history row {row}: {exc}")
 
     def query_lineage_producer(self) -> Iterator[TableQuery]:
         """
