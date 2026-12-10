@@ -24,10 +24,13 @@ import { describe, expect, test } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
 import { Table } from '../../../generated/entity/data/table';
+import { saveDescription } from '../../../test/browser/entity-matrix/entityMatrix';
 import {
   ALL_COLUMNS,
+  makeColumn,
   makeTable,
   pageOf,
+  serveColumns,
   TABLE_FQN,
 } from '../../../test/browser/fixtures/table';
 import { worker } from '../../../test/browser/msw';
@@ -74,11 +77,14 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
   return calls;
 };
 
-const renderSchemaTab = (search = '?pageSize=25') =>
+const renderSchemaTab = (
+  search = '?pageSize=25',
+  permissions = { ...DEFAULT_ENTITY_PERMISSION, ViewAll: true }
+) =>
   renderWithApp(
     <GenericProvider<Table>
       data={makeTable()}
-      permissions={{ ...DEFAULT_ENTITY_PERMISSION, ViewAll: true }}
+      permissions={permissions}
       type={EntityType.TABLE}
       onUpdate={async () => undefined}>
       <SchemaTable />
@@ -88,6 +94,43 @@ const renderSchemaTab = (search = '?pageSize=25') =>
 
 const rows = () =>
   page.getByTestId('entity-table').getByRole('row').elements().slice(1);
+
+const showOnlyColumnsWithNoDescription = async () => {
+  await userEvent.click(
+    page
+      .getByRole('columnheader', { name: /^Description\b/ })
+      .getByTestId('filter-icon')
+  );
+  await userEvent.click(
+    page
+      .getByTestId('filter-dropdown')
+      .getByText('No description', { exact: true })
+  );
+};
+
+/** Columns order_col_001.. with no description, served like the real server. */
+const serveUndescribedColumns = (count: number) =>
+  serveColumns(
+    'tables',
+    Array.from({ length: count }, (_, i) =>
+      makeColumn(i + 1, { description: undefined })
+    )
+  );
+
+const describeColumn = (name: string) =>
+  saveDescription(
+    page
+      .getByCSS(`[data-row-key="${TABLE_FQN}.${name}"]`)
+      .getByTestId('description')
+      .getByTestId('edit-button'),
+    `Documented ${name}`
+  );
+
+const EDITOR_PERMISSIONS = {
+  ...DEFAULT_ENTITY_PERMISSION,
+  ViewAll: true,
+  EditDescription: true,
+};
 
 describe('Table page › Schema tab (UI integration)', () => {
   test('first page renders from the columns API with the page size from the URL', async () => {
@@ -256,16 +299,7 @@ describe('Table page › Schema tab (UI integration)', () => {
 
     await expect.element(page.getByText('order_col_026')).toBeVisible();
 
-    await userEvent.click(
-      page
-        .getByRole('columnheader', { name: /^Description\b/ })
-        .getByTestId('filter-icon')
-    );
-    await userEvent.click(
-      page
-        .getByTestId('filter-dropdown')
-        .getByText('No description', { exact: true })
-    );
+    await showOnlyColumnsWithNoDescription();
 
     await expect.element(page.getByText('order_col_081')).toBeVisible();
 
@@ -275,6 +309,51 @@ describe('Table page › Schema tab (UI integration)', () => {
     expect(last.params.get('missingDescription')).toBe('true');
     expect(last.params.get('offset')).toBe('0');
     expect(rows()).toHaveLength(2);
+  });
+
+  test('describing a column with the filter on refetches, so the next match is not skipped', async () => {
+    const columns = serveUndescribedColumns(60);
+    renderSchemaTab('?pageSize=25', EDITOR_PERMISSIONS);
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+
+    await expect
+      .poll(() => columns.searches.at(-1)?.get('missingDescription'))
+      .toBe('true');
+
+    await describeColumn('order_col_001');
+
+    await expect.poll(() => columns.updates).toHaveLength(1);
+    // order_col_026 moves up to page 1; without a refetch, page 2 would start
+    // at order_col_027 and order_col_026 would never be listed.
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+    await expect
+      .element(page.getByText('order_col_001'))
+      .not.toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+  });
+
+  test('describing the last match on a filtered page steps back a page', async () => {
+    const columns = serveUndescribedColumns(26);
+    renderSchemaTab('?pageSize=25', EDITOR_PERMISSIONS);
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+    await userEvent.click(page.getByTestId('next'));
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+
+    await describeColumn('order_col_026');
+
+    await expect.poll(() => columns.updates).toHaveLength(1);
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+    await expect
+      .element(page.getByTestId('page-indicator'))
+      .toHaveTextContent('1');
+    expect(columns.searches.at(-1)?.get('offset')).toBe('0');
   });
 
   test('page size change re-requests with the new limit from page 1', async () => {

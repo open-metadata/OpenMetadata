@@ -114,10 +114,15 @@ const carries = (column: ColumnLike, fqns: string[]): boolean =>
     (c.tags ?? []).some((tag) => fqns.includes(tag.tagFQN))
   );
 
+/** A column or one of its descendants has no description (null or blank). */
+const lacksDescription = (column: ColumnLike): boolean =>
+  flatten([column]).some((c) => !c.description?.trim());
+
 /**
  * TableRepository's column search: top-level columns whose name contains `q`
  * and which (or whose descendants) carry one of `tags` and one of
- * `glossaryTerms`; the total counts every match, not a page.
+ * `glossaryTerms`, and lack a description when `missingDescription=true`;
+ * the total counts every match, not a page.
  */
 const searchColumns = <C extends ColumnLike>(
   columns: C[],
@@ -127,11 +132,13 @@ const searchColumns = <C extends ColumnLike>(
   const filters = ['tags', 'glossaryTerms']
     .map((key) => params.get(key)?.split(',').filter(Boolean) ?? [])
     .filter((fqns) => fqns.length > 0);
+  const missingDescription = params.get('missingDescription') === 'true';
 
   return columns.filter(
     (column) =>
       column.name.toLowerCase().includes(q) &&
-      filters.every((fqns) => carries(column, fqns))
+      filters.every((fqns) => carries(column, fqns)) &&
+      (!missingDescription || lacksDescription(column))
   );
 };
 

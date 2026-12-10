@@ -535,6 +535,41 @@ const SchemaTable = () => {
     }
   }, [tableColumns]);
 
+  // With the missing-description filter on, a saved description drops that column
+  // from the server's matches. Refetch the page so later pages keep their offsets
+  // and the total stays right.
+  const refreshMissingDescriptionPage = useCallback(() => {
+    if (activeColumnFilter.missingDescription) {
+      void searchTableColumns(searchText, currentPage, sortBy, sortOrder);
+    }
+  }, [
+    activeColumnFilter.missingDescription,
+    searchTableColumns,
+    searchText,
+    currentPage,
+    sortBy,
+    sortOrder,
+  ]);
+
+  // That refetch can leave a filtered page past the new last page: step back
+  // rather than show an empty page.
+  useEffect(() => {
+    const isPastLastFilteredPage =
+      hasColumnFilter &&
+      !columnsLoading &&
+      currentPage > 1 &&
+      isEmpty(tableColumns);
+    if (isPastLastFilteredPage) {
+      handlePageChange(currentPage - 1);
+    }
+  }, [
+    hasColumnFilter,
+    columnsLoading,
+    currentPage,
+    tableColumns,
+    handlePageChange,
+  ]);
+
   // Propagates column edits made elsewhere (e.g. the column detail panel writes to the
   // table query cache) into the loaded page. Reference equality so the first load (and
   // unchanged refetches) skip a second setTableColumns, which re-rendered the whole table.
@@ -561,7 +596,8 @@ const SchemaTable = () => {
         return update ? { ...col, ...pruneEmptyChildren([update])[0] } : col;
       })
     );
-  }, [table?.columns, hasInitialLoad]);
+    refreshMissingDescriptionPage();
+  }, [table?.columns, hasInitialLoad, refreshMissingDescriptionPage]);
 
   const updateDescriptionTagFromSuggestions = useCallback(
     (suggestion: Suggestion) => {
@@ -602,8 +638,11 @@ const SchemaTable = () => {
     'updateDetails',
     (suggestion: Suggestion) => {
       updateDescriptionTagFromSuggestions(suggestion);
+      if (suggestion.type === SuggestionType.SuggestDescription) {
+        refreshMissingDescriptionPage();
+      }
     },
-    []
+    [updateDescriptionTagFromSuggestions, refreshMissingDescriptionPage]
   );
 
   const handleEditColumn = (column: Column): void => {
@@ -641,6 +680,7 @@ const SchemaTable = () => {
           },
           'description'
         );
+        refreshMissingDescriptionPage();
       } catch (error) {
         showErrorToast(error as AxiosError);
       } finally {

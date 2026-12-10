@@ -3697,7 +3697,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Prune the column tree to nodes that match the search term and tag filter, keeping every matched
+   * Prune the column tree to nodes that match the search term and column filters, keeping every matched
    * node at its real depth together with its ancestor path. Mirrors the UI's getFilteredTagsData so
    * the server-side filter renders the same nested view, paginated across the whole table instead of
    * the loaded page. A node is kept when it matches itself or has a kept descendant; a kept node's
@@ -3738,7 +3738,8 @@ public class TableRepository extends EntityRepository<Table> {
     return matchesQuery && matchesTags && matchesDescription;
   }
 
-  // Same rule as the Missing Description status of Column Bulk Operations (ColumnMetadataGrouper).
+  // Blank counts as missing, as in the hasDescription check of
+  // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
   private static boolean isDescriptionMissing(Column column) {
     return nullOrEmpty(column.getDescription()) || column.getDescription().isBlank();
   }
