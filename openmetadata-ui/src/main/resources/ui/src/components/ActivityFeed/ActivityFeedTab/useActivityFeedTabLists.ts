@@ -42,15 +42,17 @@ interface ActivityFeedTabListScope {
 
 type ListStatus = Omit<FeedList<unknown>, 'items' | 'prepend'>;
 
-/** The All sub-tab's two lists read and paged as one. */
-const combineLists = (lists: ListStatus[]): ListStatus => ({
+/** The All sub-tab's two lists read as one; "Load more" extends `extending`. */
+const combineLists = (
+  lists: ListStatus[],
+  extending: ListStatus[]
+): ListStatus => ({
   isLoading: lists.some((list) => list.isLoading),
   isFetchingMore: lists.some((list) => list.isFetchingMore),
   isBusy: lists.some((list) => list.isBusy),
   error: lists.find((list) => list.error)?.error,
   hasMore: lists.some((list) => list.hasMore),
-  loadMore: () =>
-    lists.forEach((list) => list.hasMore && !list.isBusy && list.loadMore()),
+  loadMore: () => extending.forEach((list) => !list.isBusy && list.loadMore()),
   refetch: () => lists.forEach((list) => list.refetch()),
 });
 
@@ -125,7 +127,12 @@ export const useActivityFeedTabLists = ({
             { items: events, hasMore: hasMoreEvents },
             { items: conversationItems, hasMore: hasMoreConversations }
           )
-        : { activity: [], conversations: conversationItems },
+        : {
+            activity: [],
+            conversations: conversationItems,
+            extendsActivity: false,
+            extendsConversations: false,
+          },
     [isAllTab, events, hasMoreEvents, conversationItems, hasMoreConversations]
   );
 
@@ -135,7 +142,13 @@ export const useActivityFeedTabLists = ({
     }
 
     return isAllTab
-      ? combineLists([activityList, conversationList])
+      ? combineLists(
+          [activityList, conversationList],
+          [
+            ...(merged.extendsActivity ? [activityList] : []),
+            ...(merged.extendsConversations ? [conversationList] : []),
+          ]
+        )
       : conversationList;
   };
 

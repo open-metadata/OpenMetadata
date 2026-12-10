@@ -61,6 +61,36 @@ describe('cutMergedFeed', () => {
       45, 35,
     ]);
   });
+
+  it('extends only the list that sets the cut', () => {
+    const result = cutMergedFeed(
+      { items: events(50, 10), hasMore: true },
+      { items: conversations(45, 35), hasMore: true }
+    );
+
+    expect(result.extendsActivity).toBe(false);
+    expect(result.extendsConversations).toBe(true);
+  });
+
+  it('extends a list that has more but no rows yet', () => {
+    const result = cutMergedFeed(
+      { items: [], hasMore: true },
+      { items: conversations(45, 35), hasMore: true }
+    );
+
+    expect(result.extendsActivity).toBe(true);
+    expect(result.extendsConversations).toBe(true);
+  });
+
+  it('extends neither list once both are whole', () => {
+    const result = cutMergedFeed(
+      { items: events(50), hasMore: false },
+      { items: conversations(45), hasMore: false }
+    );
+
+    expect(result.extendsActivity).toBe(false);
+    expect(result.extendsConversations).toBe(false);
+  });
 });
 
 describe('getConversationTimestamp', () => {
