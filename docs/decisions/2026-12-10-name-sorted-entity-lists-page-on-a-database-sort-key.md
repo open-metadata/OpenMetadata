@@ -47,5 +47,7 @@ lag after a rename, a 10,000-row paging window and a 256-character keyword field
 One migration adds the key to sixteen entity tables: on MySQL a virtual column, which adds without
 a rebuild, plus an online index build; on PostgreSQL a `CONCURRENTLY` index build, which does not
 block writes but takes longer on large tables. Nothing is backfilled and no JSON changes, so the
-order follows every rename the moment it commits. A cursor from the unsorted listing has the same shape as a sorted one and is not
-rejected; clients reset to the first page when the order changes.
+order follows every rename the moment it commits. A cursor carries its order's key (`name`, or `displayName` for the sorted order),
+but a listing does not check that the key matches the order requested: a cursor kept across an
+order change lands on an arbitrary page rather than failing. Clients reset to the first page when
+the order changes.
