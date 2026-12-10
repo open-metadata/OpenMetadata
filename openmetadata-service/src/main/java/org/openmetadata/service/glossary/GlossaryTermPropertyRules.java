@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.GlossaryTermProperty;
@@ -108,6 +109,40 @@ public final class GlossaryTermPropertyRules {
             .filter(def -> own.contains(def.getName().toLowerCase(Locale.ROOT)))
             .map(def -> clashMessage(term, def, glossary.getFullyQualifiedName()))
             .findFirst();
+  }
+
+  /** Rule 2 as names: every own property name that the scope above the term already declares. */
+  public static List<String> clashingNames(
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
+    final Set<String> aboveNames =
+        Stream.concat(
+                listOrEmpty(ancestorsNearestFirst).stream()
+                    .flatMap(ancestor -> listOrEmpty(ancestor.getPropertyDefinitions()).stream())
+                    .filter(GlossaryTermPropertyResolver::isInheritable),
+                glossary == null
+                    ? Stream.<GlossaryTermProperty>empty()
+                    : listOrEmpty(glossary.getPropertyDefinitions()).stream())
+            .map(def -> def.getName().toLowerCase(Locale.ROOT))
+            .collect(Collectors.toSet());
+    return listOrEmpty(term.getPropertyDefinitions()).stream()
+        .map(GlossaryTermProperty::getName)
+        .filter(name -> aboveNames.contains(name.toLowerCase(Locale.ROOT)))
+        .toList();
+  }
+
+  /** Rule 3 as names: the stored value keys that no effective property of the term covers. */
+  public static List<String> uncoveredKeys(
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
+    final Set<String> keys =
+        nullOrEmpty(term.getPropertyValues()) ? Set.of() : term.getPropertyValues().keySet();
+    return keys.stream()
+        .filter(key -> keyProblem(term, ancestorsNearestFirst, glossary, List.of(key)).isPresent())
+        .sorted()
+        .toList();
   }
 
   public static void validateNoAncestorClash(

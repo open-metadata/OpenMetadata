@@ -66,6 +66,7 @@ import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.GlossaryTermMoveCheck;
 import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraph;
 import org.openmetadata.schema.api.data.LoadGlossary;
@@ -1472,6 +1473,47 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
         .submitHeldMove(plan, ChangeActor.fromRequest(securityContext))
         .map(changeRequestId -> heldMoveResponse(plan.original(), changeRequestId))
         .orElseGet(() -> startMove(uriInfo, securityContext, id, moveRequest));
+  }
+
+  @POST
+  @Path("/{id}/moveCheck")
+  @Operation(
+      operationId = "checkGlossaryTermMove",
+      summary = "Check a glossary term move without making it",
+      description =
+          "Report which properties of the term and the terms below it stop a move to a new parent term or glossary. Nothing is moved or held. An empty list of problems means the move is allowed.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The problems that stop the move, empty when it is allowed",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = GlossaryTermMoveCheck.class))),
+        @ApiResponse(responseCode = "400", description = "The parent is not a valid place to move"),
+        @ApiResponse(responseCode = "403", description = "Not allowed to move the term")
+      })
+  @Consumes(MediaType.APPLICATION_JSON)
+  public GlossaryTermMoveCheck checkGlossaryTermMove(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the glossary term", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @RequestBody(
+              description = "MoveGlossaryTermRequest with new parent or glossary",
+              required = true,
+              content =
+                  @Content(
+                      mediaType = MediaType.APPLICATION_JSON,
+                      schema = @Schema(implementation = MoveGlossaryTermRequest.class)))
+          MoveGlossaryTermRequest moveRequest) {
+    requireParent(moveRequest);
+    MovePlan plan = repository.planMove(id, moveRequest);
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, plan.patch()),
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
+    return repository.checkMoveProblems(id, moveRequest);
   }
 
   // The parent is resolved by id and type before the move is authorized, so a reference missing

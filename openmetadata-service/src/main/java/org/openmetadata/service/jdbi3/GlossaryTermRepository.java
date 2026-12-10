@@ -86,6 +86,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
 import org.openmetadata.schema.api.data.ConceptMapping;
+import org.openmetadata.schema.api.data.GlossaryTermMoveCheck;
 import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraph;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraphEdge;
@@ -3804,11 +3805,24 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
    * before submitting the actual move to async executor.
    */
   public void validateMoveOperation(UUID termId, MoveGlossaryTermRequest moveRequest) {
-    if (moveRequest == null || moveRequest.getParent() == null) {
-      return; // Nothing to validate
+    if (moveRequest != null && moveRequest.getParent() != null) {
+      MoveTarget target = resolveMoveTarget(termId, moveRequest.getParent());
+      propertyGuard.checkMove(
+          target.stored(), target.fqn(), target.newParent(), target.newGlossary());
     }
+  }
 
-    // Get the term being moved
+  /** What the move would break, without moving: empty problems mean the move is allowed. */
+  public GlossaryTermMoveCheck checkMoveProblems(UUID termId, MoveGlossaryTermRequest moveRequest) {
+    MoveTarget target = resolveMoveTarget(termId, moveRequest.getParent());
+    return propertyGuard.checkMoveProblems(
+        target.stored(), target.fqn(), target.newParent(), target.newGlossary());
+  }
+
+  private record MoveTarget(
+      GlossaryTerm stored, String fqn, EntityReference newParent, EntityReference newGlossary) {}
+
+  private MoveTarget resolveMoveTarget(UUID termId, EntityReference parent) {
     GlossaryTerm term =
         Entity.getEntity(
             GLOSSARY_TERM, termId, "id,name,fullyQualifiedName,parent,glossary", Include.ALL);
@@ -3816,7 +3830,6 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // Create a temporary term object with the new parent to validate the hierarchy
     GlossaryTerm tempTerm = JsonUtils.deepCopy(term, GlossaryTerm.class);
 
-    EntityReference parent = moveRequest.getParent();
     EntityReference newParent = null;
     EntityReference newGlossary = parent;
     if (parent.getType().equals(GLOSSARY)) {
@@ -3837,7 +3850,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       throw new IllegalArgumentException("Invalid parent type: " + parent.getType());
     }
     GlossaryTerm stored = Entity.getEntity(GLOSSARY_TERM, termId, PROPERTY_FIELDS, Include.ALL);
-    propertyGuard.checkMove(stored, term.getFullyQualifiedName(), newParent, newGlossary);
+    return new MoveTarget(stored, term.getFullyQualifiedName(), newParent, newGlossary);
   }
 
   /**

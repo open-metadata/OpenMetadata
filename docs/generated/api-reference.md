@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2039 endpoints** across 75 resource packages · 2029 carry a summary.
+**2045 endpoints** across 76 resource packages · 2035 carry a summary.
 
 ## (root)
 
@@ -851,6 +851,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/contextCenter/drive/files/{id}/download` | Download a file by ID |
 | `POST` | `/v1/contextCenter/drive/files/{id}/extract` | Extract or retry a file's memories |
 | `PUT` | `/v1/contextCenter/drive/files/{id}/move` | Move a drive file to a different folder |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages` | Search a file's extracted text |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages/{index}` | Read a file passage by index |
 | `GET` | `/v1/contextCenter/drive/folders` | List folders |
 | `POST` | `/v1/contextCenter/drive/folders` | Create a folder |
 | `PUT` | `/v1/contextCenter/drive/folders` | Create or update a folder |
@@ -1112,6 +1114,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/glossaryTerms/{id}/assets/add` | Bulk Add Glossary Term to Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/assets/remove` | Bulk Remove Glossary Term from Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/moveAsync` | Move a glossary term to a new parent or glossary |
+| `POST` | `/v1/glossaryTerms/{id}/moveCheck` | Check a glossary term move without making it |
 | `GET` | `/v1/glossaryTerms/{id}/pendingAssets` | List assets this glossary term is pending on |
 | `GET` | `/v1/glossaryTerms/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a term property |
 | `POST` | `/v1/glossaryTerms/{id}/relations` | Add a typed relation to another glossary term |
@@ -1603,6 +1606,14 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/queryCostRecord` | Create query cost record |
 | `GET` | `/v1/queryCostRecord/service/{serviceName}` | Get Query Cost By Service |
 | `GET` | `/v1/queryCostRecord/{id}` | Get query cost record by id |
+
+## rbac
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/rbac/preferences` | Get RBAC preferences |
+| `PATCH` | `/v1/rbac/preferences` | Patch RBAC preferences |
+| `PUT` | `/v1/rbac/preferences` | Replace RBAC preferences |
 
 ## rdf
 

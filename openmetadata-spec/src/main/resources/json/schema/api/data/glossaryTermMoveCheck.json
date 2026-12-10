@@ -7,7 +7,7 @@
   "javaType": "org.openmetadata.schema.api.data.GlossaryTermMoveCheck",
   "definitions": {
     "moveProblemKind": {
-      "description": "Why a term in the moved subtree blocks the move. `valueNotCovered`: the term holds a value of a property that nothing at the new place declares. `nameClash`: a property in the subtree has the same name as one declared at the new place. `requiredValueMissing`: a property declared at the new place is required and the term holds no value for it.",
+      "description": "Why a term in the moved subtree blocks the move. `valueNotCovered`: the term holds a value that no property at the new place accepts, because none declares it or the one that does rejects the value. `nameClash`: a property in the subtree has the same name as one declared at the new place. `requiredValueMissing`: a property declared at the new place is required and the term holds no value for it.",
       "type": "string",
       "enum": ["valueNotCovered", "nameClash", "requiredValueMissing"],
       "javaEnums": [
