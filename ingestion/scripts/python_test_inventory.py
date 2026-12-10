@@ -277,7 +277,7 @@ def inventory(root: Path, tests_root: Path | None = None, sources: Sequence[Path
     """Describe every unit and integration test file, classified by `root`'s layer contract.
 
     `tests_root` and `sources` describe an edition that overlays the `metadata` namespace,
-    such as Collate's ingestion-extension; `root/src/metadata` is always one of the sources.
+    such as a downstream distribution; `root/src/metadata` is always one of the sources.
     """
     layers = load_layers(root)
     sources = [root / "src/metadata", *sources]

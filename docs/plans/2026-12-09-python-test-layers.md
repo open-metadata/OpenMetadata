@@ -1,14 +1,14 @@
 # Python test layers and affected-test selection
 
 - **Status:** Draft, awaiting review (reviewer: _to be named_)
-- **Tracks:** Collate issue #8875 (test reorganization and selection). CI rollout is #8046; connector CLI E2E is #5961
-- **Evidence revisions:** OpenMetadata `f072d648fa5` (plus this change), Collate `c4c3becae9`
-- **Reproduce:** `env/bin/python ingestion/scripts/python_test_inventory.py --csv inventory.csv`; for Collate
-  add `--tests <collate>/ingestion-extension/tests --source <collate>/ingestion-extension/src/metadata`
+- **Scope:** OpenMetadata ingestion tests. Python CI environments and the connector CLI E2E v2 migration are
+  tracked separately
+- **Evidence revision:** `f072d648fa5` (plus this change)
+- **Reproduce:** `env/bin/python ingestion/scripts/python_test_inventory.py --csv inventory.csv`
 
-This is the cross-connector assessment that #8875 requires before any change to shared fixtures or test
-selection. It records the layer map, which tests and consumers each layer affects in both editions,
-the shared mechanisms the work reuses, and the exceptions.
+This is the cross-connector assessment to complete before any change to shared fixtures or test selection.
+It records the layer map, which tests and consumers each layer affects, the shared mechanisms the work
+reuses, and the exceptions.
 
 ## Layer map
 
@@ -56,7 +56,7 @@ or delegated check. `mock_only`: only `assert_called*`-style checks. `weak_only`
 weak while `assertTrue(a == b)` is not. `heavy_mock`: 3+ `patch("metadata.…")` targets.
 The smells are a review queue, not a verdict.
 
-### OpenMetadata (1,096 files, 14,476 tests)
+1,096 files, 14,476 tests:
 
 | Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,27 +73,17 @@ Most of the misplacement is connector tests split across `unit/topology/` (241 f
 plus connector integration directories at the suite root (`integration/mysql`, `integration/trino`, …). These
 are moves only.
 
-### Collate ingestion-extension (188 files, 2,763 tests)
-
-| Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Entrypoints | 57 | 50 | 7 | 851 | 4 | 18 | 46 | 7 |
-| Connectors | 89 | 18 | 71 | 1,487 | 9 | 36 | 28 | 16 |
-| Framework | 20 | 19 | 1 | 156 | 1 | 4 | 5 | 0 |
-| Primitives | 6 | 0 | 6 | 41 | 0 | 2 | 2 | 0 |
-| Generated | 4 | 0 | 4 | 131 | 1 | 7 | 0 | 0 |
-| Ambiguous | 7 | — | — | 71 | 0 | 0 | 1 | 0 |
-| Unclassified | 5 | — | — | 26 | 0 | 0 | 1 | 0 |
-
 ## Consumers affected
 
-| Edition | Consumer | How a layer change reaches it |
-| --- | --- | --- |
-| OpenMetadata | `ci-pr.yml` → `.github/actions/python-unit` (unit suite, highest Python) | runs `nox -s unit-tests` over `tests/unit/`; selection would pass paths in place of the full testpath |
-| OpenMetadata | `ci-merge-queue.yml`, `reusable-py-integration.yml` (integration suite) | same, over `tests/integration/` |
-| OpenMetadata | `ci-nightly.yml` (full matrix) | unchanged: always full, the backstop for selection misses |
-| OpenMetadata | `.github/actions/python-unit` tooling step | runs `ingestion/tests/tooling` (this inventory's tests), only from `ci-nightly.yml`; `ci-pr.yml` does not set `run-tooling-tests` |
-| Collate | `py-tests.yaml`, `py-tests-shared.yaml`, `py-tests-openmetadata.yaml`, `py-tests-postgres.yaml` | paths-filter today. Collate overlays the `metadata` namespace, so **any OpenMetadata layer change can reach Collate tests**: an OpenMetadata submodule bump has to be treated as a change to the OpenMetadata files it moves |
+| Consumer | How a layer change reaches it |
+| --- | --- |
+| `ci-pr.yml` → `.github/actions/python-unit` (unit suite, highest Python) | runs `nox -s unit-tests` over `tests/unit/`; selection would pass paths in place of the full testpath |
+| `ci-merge-queue.yml`, `reusable-py-integration.yml` (integration suite) | same, over `tests/integration/` |
+| `ci-nightly.yml` (full matrix) | unchanged: always full, the backstop for selection misses |
+| `.github/actions/python-unit` tooling step | runs `ingestion/tests/tooling` (this inventory's tests), only from `ci-nightly.yml`; `ci-pr.yml` does not set `run-tooling-tests` |
+
+Downstream distributions that overlay the `metadata` namespace consume these layers too, so a change to a lower
+layer can break their tests even when every OpenMetadata test passes. They keep running their own full suites.
 
 ## Shared mechanisms to reuse
 
@@ -113,11 +103,10 @@ are moves only.
 | --- | --- | --- |
 | `metadata.ingestion.models` is unlayered | It sits below `generated` but is framework-level (see `test_import_layers.py`) | Its tests own by their other imports; a change there runs everything |
 | `ignore_imports` (58 upward edges, e.g. `utils.datalake → ingestion.source.database.column_helpers`) | Recorded design debt | Selection will treat each edge as making the importer depend on the target |
-| Generated-owned tests (10 OpenMetadata, 4 Collate) | They test model behavior, or get everything from fixtures | Placed by review; a `generated` change runs everything anyway |
+| Generated-owned tests (10) | They test model behavior, or get everything from fixtures | Placed by review; a `generated` change runs everything anyway |
 | Cross-connector tests (ambiguous: `integration/tags/test_*_stages.py`, `unit/entity_resolution/test_resolver.py`, …) | They exercise several connectors on purpose | Stay where they are, listed as ambiguous; selection will run them for any of their connectors |
 | Repo-tooling tests in `tests/unit` (`test_check_ruff_suppressions.py`, `test_import_layers.py`, image guards, …) | They test the repository, not a layer | Move to `ingestion/tests/tooling` |
 | `integration/sql_server` | The connector package is `mssql` | Moves under `ingestion/source/database/mssql` |
-| Collate-only packages (`collate`, `policy_agent`, `reverse_ingestion`, and others) | Not in the OpenMetadata layer contract, so their tests are attributed to whatever OpenMetadata layer they import | Collate adds these packages to its own layers contract before Collate selection, an edition-specific gap |
 
 ## Order of work
 
@@ -126,5 +115,5 @@ are moves only.
    collected test count is unchanged (`pytest --collect-only -q`).
 3. The same for integration tests.
 4. Fix the assertion smells layer by layer, guarded so the fixed classes stay at zero.
-5. Selector and the Collate adapter, then the CI wiring. CI wiring needs separate approval of fallback and
-   required-check behavior with #8046.
+5. Selector (`make python_affected`), then the CI wiring: pull requests run the selected tests, nightly runs
+   everything. CI wiring needs separate approval of the run-everything fallback and required-check behavior.
