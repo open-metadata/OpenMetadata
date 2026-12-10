@@ -114,6 +114,32 @@ class LineageDomainFilterTest {
   }
 
   @Test
+  @DisplayName("a filtered lineage keeps what the walk keeps, whatever edges it draws")
+  void testPruneFilteredLineageKeepsWhatTheWalkKeeps() {
+    // R -> V, R -> H(D2) -> X; the whole filtered lineage also draws X -> V, which the walk from R
+    // never followed. Only a graph page, which draws walk links alone, is settled on itself.
+    Set<String> walk = Set.of("R", "V");
+    SearchLineageResult graphPage =
+        lineage(
+            List.of(node("R"), node("V", "D1"), node("H", "D2"), node("X", "D1")),
+            List.of(edge("rv", "R", "V"), edge("rh", "R", "H"), edge("hx", "H", "X")));
+    SearchLineageResult whole =
+        lineage(
+            List.of(node("R"), node("V", "D1"), node("H", "D2"), node("X", "D1")),
+            List.of(
+                edge("rv", "R", "V"),
+                edge("rh", "R", "H"),
+                edge("hx", "H", "X"),
+                edge("xv", "X", "V")));
+
+    LineageDomainFilter.pruneFilteredPage(graphPage, restricted, "R", true, () -> walk);
+    LineageDomainFilter.pruneFilteredPage(whole, restricted, "R", false, () -> walk);
+
+    assertEquals(Set.of("R", "V"), graphPage.getNodes().keySet());
+    assertEquals(Set.of("R", "V"), whole.getNodes().keySet());
+  }
+
+  @Test
   @DisplayName("prune keeps the assets a pipeline root connects through its edges")
   void testPrunePipelineRootReachesTheAssetsItsEdgesConnect() {
     // Shown as an edge, pipeline P is the A -> B edge's pipeline, not an end of any edge.

@@ -11,7 +11,8 @@
   `lineageFilteredPage_keepsANodeTheRootReachesAnotherWay`,
   `lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage`,
   `lineageSearch_aFilteredPipelineKeepsTheTableItWrites`),
-  `FilteredLineagePageTest`, `SearchLineagePermissionFilterTest`, `LineageBeyondLoadedPage.spec.ts`
+  `FilteredLineagePageTest`, `SearchLineagePermissionFilterTest`, `LineageDomainFilterTest`,
+  `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
 
@@ -56,7 +57,8 @@ whole lineage first.
   only when a visible node is cut off on the page (its drawn parent is hidden, or the page is a
   parent page). Any other filtered lineage, an export included, draws every edge between its
   nodes, some the walk never followed, so it is always decided on the walk. One request walks the
-  whole lineage once, for both checks. A node kept whose drawn parent is hidden is shown without
+  whole lineage once, for both checks: the walk is held for that request only, for at most a
+  minute, and the server holds at most ten walks' worth of nodes at the 10,000-per-level ceiling. A node kept whose drawn parent is hidden is shown without
   an edge to it.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's

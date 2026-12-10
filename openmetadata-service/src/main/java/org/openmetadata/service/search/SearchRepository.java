@@ -5404,9 +5404,19 @@ public class SearchRepository {
     return walk;
   }
 
-  /** Keyed by the request object itself: weak keys compare by identity. */
+  /**
+   * Keyed by the request object itself: weak keys compare by identity. A walk is needed only while
+   * its request is answered, so entries expire within a minute, and the cache holds at most as many
+   * nodes as ten walks at the 10,000-per-level ceiling.
+   */
   private final Cache<SearchLineageRequest, SearchLineageResult> walksByRequest =
-      Caffeine.newBuilder().weakKeys().maximumSize(256).build();
+      Caffeine.newBuilder()
+          .weakKeys()
+          .expireAfterWrite(Duration.ofMinutes(1))
+          .maximumWeight(10L * AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+          .<SearchLineageRequest, SearchLineageResult>weigher(
+              (request, walk) -> walk.getNodes() == null ? 1 : walk.getNodes().size() + 1)
+          .build();
 
   private SearchLineageResult walkWholeLineage(
       SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
@@ -5578,32 +5588,6 @@ public class SearchRepository {
       throws IOException {
     return searchClient.searchSchemaEntityRelationship(
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted);
-  }
-
-  public SearchLineageResult searchLineageForExport(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      String entityType)
-      throws IOException {
-    return searchLineageForExport(
-        fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
-  }
-
-  public SearchLineageResult searchLineageForExport(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      String entityType,
-      SubjectContext subjectContext)
-      throws IOException {
-    return searchLineage(
-        exportRequest(fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType),
-        subjectContext);
   }
 
   /** The lineage search an export runs: the whole lineage within its depths, not a graph page. */
