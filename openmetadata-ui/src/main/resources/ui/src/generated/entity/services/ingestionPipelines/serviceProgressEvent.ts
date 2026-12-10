@@ -6522,6 +6522,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
     workspaceId?: string;
