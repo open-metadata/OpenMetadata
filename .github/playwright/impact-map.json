@@ -543,7 +543,6 @@
       "specs": [
         "playwright/e2e/Flow/NotificationAlerts.spec.ts",
         "playwright/e2e/Flow/ObservabilityAlerts.spec.ts",
-        "playwright/e2e/Flow/AlertRecipients.spec.ts",
         "playwright/e2e/Features/AIMode/Ai*Alert*.spec.ts"
       ]
     },
@@ -1277,7 +1276,6 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/DataQuality/DataQualityDashboard.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/ExploreFilterComposition.spec.ts",
         "playwright/e2e/Features/ExploreQuickFilters.spec.ts",

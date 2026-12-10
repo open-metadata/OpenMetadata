@@ -348,44 +348,5 @@ test.describe(
 
       await expect(selectAllSwitch).toBeChecked();
     });
-
-    /**
-     * Tests permission enforcement for non-owner roles
-     * @description Validates that Data Consumer and Data Steward roles cannot create test cases and see the correct form validation message.
-     * Steps
-     * 1. As Data Consumer and Data Steward, open the create test case form.
-     * 2. Select a table and attempt to submit.
-     * 3. Verify the form helper shows lack-of-permission message and creation is blocked.
-     */
-    test(
-      'Non-owner user should not able to add test case',
-      migratedTo.split(
-        FORM_BROWSER_TEST,
-        'TestCaseCreateOrUpdateAuthorizationIT#seededDataConsumerAndDataStewardCannotCreateATestCaseOnAnUnownedTable'
-      ),
-      async ({ dataConsumerPage, dataStewardPage, page }) => {
-        const table = new TableClass();
-        const { apiContext } = await getApiContext(page);
-        await table.create(apiContext);
-
-        for (const page of [dataConsumerPage, dataStewardPage]) {
-          await visitDataQualityPage(page);
-
-          await openTestCaseForm(page);
-
-          await selectTable(page, table);
-
-          await page.getByTestId('create-btn').click();
-
-          await expect(
-            page
-              .getByTestId('test-case-form-v1')
-              .getByText(
-                'You do not have the necessary permissions to create a test case on this table.'
-              )
-          ).toBeVisible();
-        }
-      }
-    );
   }
 );
