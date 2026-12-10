@@ -34,7 +34,7 @@ public final class DisplayNameSortKeys {
 
   public static final String STEP_NAME = "addDisplayNameSortKeys";
 
-  static final List<String> TABLES =
+  public static final List<String> TABLES =
       List.of(
           "database_entity",
           "database_schema_entity",
@@ -88,7 +88,7 @@ public final class DisplayNameSortKeys {
 
   private DisplayNameSortKeys() {}
 
-  static String indexName(final String table) {
+  public static String indexName(final String table) {
     return "idx_" + table + "_display_name_sort";
   }
 
