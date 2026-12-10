@@ -22,6 +22,10 @@ import { AxiosError } from 'axios';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
 import { Conversation } from '../../../generated/entity/feed/conversation';
+import {
+  getEntityActivityByFqn,
+  getUserActivity,
+} from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
 import {
   listMyVisibleTasks,
@@ -31,11 +35,15 @@ import {
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import {
+  ACTIVITY_PAGE_SIZE,
+  FeedActivityScope,
   FeedList,
   FeedTaskListScope,
   getFeedConversationParams,
+  MAX_EMPTY_PAGES_READ_ON,
   updateCachedConversations,
   updateCachedTasks,
+  useFeedActivity,
   useFeedConversations,
   useFeedTasks,
   useLoadMoreWhenInView,
@@ -61,6 +69,11 @@ jest.mock('../../../rest/tasksAPI', () => ({
   listMyCreatedTasks: jest.fn(),
 }));
 
+jest.mock('../../../rest/activityAPI', () => ({
+  getEntityActivityByFqn: jest.fn(),
+  getUserActivity: jest.fn(),
+}));
+
 jest.mock('../../../rest/conversationsAPI', () => ({
   listConversations: jest.fn(),
 }));
@@ -83,6 +96,7 @@ const ListState = <T extends { id: string }>({
     </output>
     <output data-testid="loading">{String(list.isLoading)}</output>
     <output data-testid="has-more">{String(list.hasMore)}</output>
+    <output data-testid="fetching-more">{String(list.isFetchingMore)}</output>
     <output data-testid="error">
       {list.error?.response?.status ?? 'none'}
     </output>
@@ -120,6 +134,10 @@ const ConversationList = ({ entityLink }: { entityLink: string }) => {
     </>
   );
 };
+
+const ActivityList = (scope: FeedActivityScope) => (
+  <ListState list={useFeedActivity(scope)} />
+);
 
 const TasksAndUpdater = () => {
   const queryClient = useQueryClient();
@@ -416,6 +434,283 @@ describe('getFeedConversationParams', () => {
         currentUserId: 'me',
       })
     ).toEqual(expect.objectContaining({ userId: 'me' }));
+  });
+});
+
+// Events newest first, one millisecond apart, ending at `oldest`.
+const activityPage = (
+  count: number,
+  oldest: number,
+  after?: string,
+  prefix = 'e'
+) => ({
+  data: Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}${index}`,
+    timestamp: oldest + count - 1 - index,
+  })),
+  paging: { after },
+});
+
+describe('useFeedActivity', () => {
+  const startTs = Date.now() - 3 * 24 * 60 * 60 * 1000;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseDomainStore.mockImplementation((selector) =>
+      selector({ activeDomain: 'Engineering' })
+    );
+  });
+
+  it("reads an asset's activity in the window, not narrowed by the domain, and loads the page before its oldest event", async () => {
+    const newest = Date.now();
+    (getEntityActivityByFqn as jest.Mock)
+      .mockResolvedValueOnce(
+        activityPage(ACTIVITY_PAGE_SIZE, newest - 100, String(newest - 99))
+      )
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'e49', timestamp: newest - 100 },
+          { id: 'older', timestamp: newest - 200 },
+        ],
+        paging: {},
+      });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('true')
+    );
+
+    expect(getEntityActivityByFqn).toHaveBeenCalledWith(
+      EntityType.TABLE,
+      ENTITY_FQN,
+      { startTs, limit: ACTIVITY_PAGE_SIZE, endTs: undefined }
+    );
+
+    fireEvent.click(screen.getByText('more'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('has-more')).toHaveTextContent('false')
+    );
+
+    expect(getEntityActivityByFqn).toHaveBeenLastCalledWith(
+      EntityType.TABLE,
+      ENTITY_FQN,
+      expect.objectContaining({ endTs: newest - 99 })
+    );
+
+    const rows = screen.getByTestId('rows').textContent?.split(',') ?? [];
+
+    expect(rows).toHaveLength(ACTIVITY_PAGE_SIZE + 1);
+    expect(rows.filter((id) => id === 'e49')).toHaveLength(1);
+    expect(rows.at(-1)).toBe('older');
+  });
+
+  it("reads a user's activity within the picked domain", async () => {
+    (getUserActivity as jest.Mock).mockResolvedValueOnce({
+      data: [],
+      paging: {},
+    });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() =>
+      expect(getUserActivity).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({ domain: 'Engineering', startTs })
+      )
+    );
+
+    expect(getEntityActivityByFqn).not.toHaveBeenCalled();
+  });
+
+  it("reads on past a user's page the server emptied, from the end time it names, without a click", async () => {
+    const newest = Date.now();
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: String(newest) } })
+      .mockResolvedValueOnce({
+        data: [{ id: 'u1', timestamp: newest - 1 }],
+        paging: {},
+      });
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('rows')).toHaveTextContent('u1')
+    );
+
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
+    expect(getUserActivity).toHaveBeenLastCalledWith(
+      'user-1',
+      expect.objectContaining({ endTs: newest })
+    );
+    expect(screen.getByTestId('has-more')).toHaveTextContent('false');
+  });
+
+  it('reads past only a few empty pages by itself, then waits for Load more', async () => {
+    (getUserActivity as jest.Mock).mockImplementation(
+      async (_userId: string, { endTs = 1000 }: { endTs?: number }) => ({
+        data: [],
+        paging: { after: String(endTs - 1) },
+      })
+    );
+    const readsWhenIdle: number[] = [];
+    const IdleProbe = () => {
+      const list = useFeedActivity({
+        entityType: EntityType.USER,
+        fqn: 'jane',
+        startTs,
+        userId: 'user-1',
+      });
+      if (!list.isBusy && list.hasMore) {
+        readsWhenIdle.push((getUserActivity as jest.Mock).mock.calls.length);
+      }
+
+      return <ListState list={list} />;
+    };
+
+    renderWithQueryClient(<IdleProbe />);
+
+    await waitFor(() => expect(readsWhenIdle.length).toBeGreaterThan(0));
+
+    expect(readsWhenIdle[0]).toBe(MAX_EMPTY_PAGES_READ_ON + 1);
+
+    fireEvent.click(screen.getByText('more'));
+
+    await waitFor(() =>
+      expect(readsWhenIdle.at(-1)).toBe(MAX_EMPTY_PAGES_READ_ON + 2)
+    );
+
+    expect(getUserActivity).toHaveBeenCalledTimes(MAX_EMPTY_PAGES_READ_ON + 2);
+  });
+
+  it('stops reading on past empty pages once the list is disabled', async () => {
+    let resolveSecond!: (value: unknown) => void;
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: '200' } })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        })
+      );
+    const scope = {
+      entityType: EntityType.USER,
+      fqn: 'jane',
+      startTs,
+      userId: 'user-1',
+    };
+
+    const { rerender } = renderWithQueryClient(<ActivityList {...scope} />);
+
+    await waitFor(() => expect(getUserActivity).toHaveBeenCalledTimes(2));
+
+    rerender(<ActivityList {...scope} enabled={false} />);
+    await act(async () => {
+      resolveSecond({ data: [], paging: { after: '100' } });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('fetching-more')).toHaveTextContent('false')
+    );
+
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops reading on past an emptied page once the next read fails', async () => {
+    (getUserActivity as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: '100' } })
+      .mockRejectedValueOnce(new Error('failed'));
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.USER}
+        fqn="jane"
+        startTs={startTs}
+        userId="user-1"
+      />
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+
+    expect(getUserActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends at a page that names no next end time', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce(
+      activityPage(ACTIVITY_PAGE_SIZE, Date.now() - 100)
+    );
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('rows').textContent?.split(',')).toHaveLength(
+        ACTIVITY_PAGE_SIZE
+      )
+    );
+
+    expect(screen.getByTestId('has-more')).toHaveTextContent('false');
+  });
+
+  it('waits for the user a user page lists', () => {
+    renderWithQueryClient(
+      <ActivityList entityType={EntityType.USER} fqn="jane" startTs={startTs} />
+    );
+
+    expect(getUserActivity).not.toHaveBeenCalled();
+  });
+
+  it('shows one toast for a failed read', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockRejectedValueOnce(
+      new Error('failed')
+    );
+
+    renderWithQueryClient(
+      <ActivityList
+        entityType={EntityType.TABLE}
+        fqn={ENTITY_FQN}
+        startTs={startTs}
+      />
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('getFeedConversationParams window', () => {
+  it('lists the conversations updated since the window starts', () => {
+    expect(
+      getFeedConversationParams({
+        entityType: EntityType.TABLE,
+        fqn: ENTITY_FQN,
+        startTs: 1000,
+      })
+    ).toEqual(expect.objectContaining({ startTs: 1000 }));
   });
 });
 
