@@ -144,6 +144,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
+  sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
+  or listing that checks each result on its own entity must not refuse up front on such a check: a
+  conditional allow admits the request and the per-result checks decide
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
 - **The server stamps trust fields.** Provenance and server-owned fields (`sourceType`, `provider`,
   `triggeredBy`, detection timestamps) are set or clamped on the server, never taken from the
   client body. A server-owned task type guards every mutation: PATCH, `/close`, bulk cancel and

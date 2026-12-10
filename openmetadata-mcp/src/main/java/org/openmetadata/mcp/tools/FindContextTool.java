@@ -25,10 +25,11 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * returns the relevant definitions together with the candidate data assets each concept routes to.
  * The agent then hands those candidate FQNs to {@code get_asset_context} to pull full asset context.
  *
- * <p>Authorization: the caller must hold VIEW_ALL on the knowledge types this tool surfaces
- * (glossary terms, metrics, pages); glossary-routed candidates are RBAC-filtered by threading the
- * caller's subject into the search, and relationship-routed candidates are permission-checked
- * per asset before being returned.
+ * <p>Authorization: the caller must be allowed VIEW_ALL on the knowledge types this tool surfaces
+ * (glossary terms, metrics, pages), on some items if not all, as an ownership rule allows them.
+ * Each knowledge item and each candidate asset is then checked on its own entity, so only those
+ * the caller may view are returned, and a metric's parent and variant count answer to the same
+ * check.
  */
 @Slf4j
 public class FindContextTool implements McpTool {
@@ -66,7 +67,9 @@ public class FindContextTool implements McpTool {
                   subjectContext,
                   AIContextFinderAccess.knowledgeViewer(authorizer, securityContext))
               .find(query, size);
-      AIContextFinder.attachMetricHierarchy(found.items());
+      AIContextFinder.attachMetricHierarchy(
+          found.items(),
+          metrics -> MetricRelationVisibility.visibleTo(metrics, authorizer, securityContext));
       result =
           render(
               AIContextFinderAccess.filterCandidates(found, authorizer, securityContext), format);
