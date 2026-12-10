@@ -3742,6 +3742,7 @@ public class TableRepository extends EntityRepository<Table> {
 
   // Blank counts as missing, as in the hasDescription check of
   // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
+  // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
   private static boolean hasDescription(Column column) {
     return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
   }
