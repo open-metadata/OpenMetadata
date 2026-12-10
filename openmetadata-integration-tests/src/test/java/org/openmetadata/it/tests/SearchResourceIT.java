@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -35,6 +37,10 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.tests.search.SearchAssetFixtures;
 import org.openmetadata.it.util.SdkClients;
@@ -59,6 +65,7 @@ import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.SchemaType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -899,6 +906,8 @@ public class SearchResourceIT {
   }
 
   private static final String DELETED_PARAM = "deleted";
+  private static final String SCHEMA_AGGREGATION_FIELD = "databaseSchema.displayName.keyword";
+  private static final String TREE_SCHEMA_AGGREGATION = "databaseSchema.displayName";
   private static final String OWNER_FIELD = "ownerDisplayName";
   private static final String DOMAIN_FIELD = "domains.displayName.keyword";
   private static final String LONG_DESCRIPTION =
@@ -1769,27 +1778,77 @@ public class SearchResourceIT {
     assertTrue(root.has("aggregations"), "Response should have aggregations");
   }
 
+  /**
+   * The Explore tree reads a non-leaf count from the aggregations of the filtered search, so the
+   * schema buckets must count only what the query filter keeps, not the whole index.
+   */
   @Test
-  void testSearchAggregationsWithQueryFilter(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
+  void testSearchAggregationsWithQueryFilter(TestNamespace ns) {
+    String databaseFqn =
+        DatabaseTestFactory.create(
+                ns, DatabaseServiceTestFactory.createPostgres(ns).getFullyQualifiedName())
+            .getFullyQualifiedName();
+    String keptName = ns.prefix("agg_kept");
+    String otherName = ns.prefix("agg_other");
+    String keptSchema = createAggregationSchema(databaseFqn, keptName);
+    String otherSchema = createAggregationSchema(databaseFqn, otherName);
+    List<String> ids =
+        List.of(
+            createTableIn(ns, keptSchema, "kept_one"),
+            createTableIn(ns, keptSchema, "kept_two"),
+            createTableIn(ns, otherSchema, "other_one"));
+    // The filter field is lowercase-normalised; the tree's bucket keys are the labels it shows.
+    String keptKey = keptName.toLowerCase(Locale.ROOT);
 
-    createTestTable(ns, "agg_with_filter");
+    awaitSchemaBuckets(schemaFilter(ids, List.of()), Map.of(keptName, 2, otherName, 1));
+    awaitSchemaBuckets(schemaFilter(ids, List.of(keptKey)), Map.of(keptName, 2));
+  }
 
-    String queryFilter = "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"deleted\":false}}]}}}";
+  private static String createAggregationSchema(String databaseFqn, String name) {
+    return DatabaseSchemaTestFactory.create(databaseFqn, name).getFullyQualifiedName();
+  }
 
-    String response =
-        client
-            .search()
-            .query("*")
-            .index(TABLE_INDEX)
-            .queryFilter(queryFilter)
-            .size(0)
-            .includeAggregations(true)
-            .execute();
+  private static String createTableIn(TestNamespace ns, String schemaFqn, String baseName) {
+    return TableTestFactory.createWithName(ns, schemaFqn, baseName).getId().toString();
+  }
 
-    assertNotNull(response);
-    JsonNode root = OBJECT_MAPPER.readTree(response);
-    assertTrue(root.has("aggregations"), "Response should have aggregations");
+  /** The Explore {@code query_filter}: a schema should-clause when given, pinned to {@code ids}. */
+  private static String schemaFilter(List<String> ids, List<String> schemaKeys) {
+    Map<String, Object> filter =
+        nullOrEmpty(schemaKeys)
+            ? SearchAssetFixtures.query(SearchAssetFixtures.idsQuery(ids))
+            : SearchAssetFixtures.pinned(
+                SearchAssetFixtures.should(
+                    schemaKeys.stream()
+                        .map(key -> SearchAssetFixtures.term(SCHEMA_AGGREGATION_FIELD, key))
+                        .toList()),
+                ids);
+    return JsonUtils.pojoToJson(filter);
+  }
+
+  private static void awaitSchemaBuckets(String queryFilter, Map<String, Integer> expected) {
+    SearchAssetFixtures.awaitResult(
+        "schema buckets for " + queryFilter,
+        () -> schemaBucketCounts(queryFilter),
+        expected::equals);
+  }
+
+  /**
+   * The schema level of Explore's tree: its count request searches {@code dataAsset} and reads the
+   * global {@code databaseSchema.displayName} aggregation, not the table index's own.
+   */
+  private static Map<String, Integer> schemaBucketCounts(String queryFilter) {
+    Map<String, Integer> counts = new HashMap<>();
+    JsonNode response =
+        SearchAssetFixtures.search(
+            SearchAssetFixtures.DATA_ASSET_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"));
+    SearchAssetFixtures.termsBuckets(response, TREE_SCHEMA_AGGREGATION)
+        .forEach(
+            bucket ->
+                counts.put(
+                    bucket.path(SearchAssetFixtures.KEY).asText(),
+                    bucket.path("doc_count").asInt()));
+    return counts;
   }
 
   @Test

@@ -17,7 +17,7 @@ import {
   Tree,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database as DatabaseIcon } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { get, isEmpty, isString, isUndefined } from 'lodash';
 import { Bucket } from 'Models';
@@ -916,7 +916,7 @@ const ExploreTree = ({
               </Typography>
             </>
           }
-          icon={<Database01 />}
+          icon={<DatabaseIcon />}
           title={t('message.no-data-yet')}
         />
       </div>

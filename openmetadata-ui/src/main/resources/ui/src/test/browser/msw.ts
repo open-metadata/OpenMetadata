@@ -13,7 +13,13 @@
 import { http, HttpResponse } from 'msw';
 import { setupWorker } from 'msw/browser';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import {
+  LineageLayer,
+  PipelineViewMode,
+  type LineageSettings,
+} from '../../generated/configuration/lineageSettings';
 import { Operation } from '../../generated/entity/policies/policy';
+import { SettingType } from '../../generated/settings/settings';
 
 /** What the server answers for an admin: every operation allowed. */
 export const allowAll = (resource = 'all') => ({
@@ -32,6 +38,19 @@ export const allowAll = (resource = 'all') => ({
 export const EMPTY_LIST = { data: [], paging: { total: 0 } };
 
 export const defaultHandlers = [
+  // The app-wide configuration either shell loads at start: no limits, and
+  // the default lineage depths.
+  http.get('/api/v1/limits/config', () => HttpResponse.json({ enable: false })),
+  http.get('/api/v1/system/settings/lineageSettings', () =>
+    HttpResponse.json({
+      config_type: 'lineageSettings',
+      config_value: {
+        upstreamDepth: 2,
+        downstreamDepth: 2,
+        lineageLayer: 'EntityLineage',
+      },
+    })
+  ),
   http.get('/api/v1/system/config/*', () => HttpResponse.json({})),
   http.get('/api/v1/system/settings/entityRulesSettings/*', () =>
     HttpResponse.json([])
@@ -77,6 +96,19 @@ export const defaultHandlers = [
   // Ontology concepts bound to the asset a page shows: none.
   http.get('/api/v1/ontologyConcepts/boundTo/*', () =>
     HttpResponse.json({ links: [] })
+  ),
+  // Both shells fetch configuration on mount, including isolated AI page tests.
+  http.get('/api/v1/limits/config', () => HttpResponse.json({ enable: false })),
+  http.get('/api/v1/system/settings/lineageSettings', () =>
+    HttpResponse.json({
+      config_type: SettingType.LineageSettings,
+      config_value: {
+        upstreamDepth: 2,
+        downstreamDepth: 2,
+        lineageLayer: LineageLayer.EntityLineage,
+        pipelineViewMode: PipelineViewMode.Node,
+      } satisfies LineageSettings,
+    })
   ),
   // App shell: installed apps, pipeline service health, agents.
   http.get('/api/v1/apps/installed', () => HttpResponse.json([])),

@@ -16,6 +16,7 @@ import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
+import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
 import APIClient from '../../../../rest/axiosClient';
 import {
@@ -324,20 +325,33 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
   })),
 }));
 
-const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockFetchUpdatedTask = jest.fn().mockResolvedValue({});
+const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: jest.fn().mockResolvedValue({}),
-      updateTask: jest.fn(),
-      fetchUpdatedThread: mockFetchUpdatedThread,
-      updateTestCaseIncidentStatus: jest.fn(),
-      testCaseResolutionStatus: [],
-      isPostsLoading: false,
+      setActiveTask: jest.fn(),
     })),
   })
 );
+
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => ({
+    postFeed: mockPostFeed,
+    updateTask: jest.fn(),
+    fetchUpdatedTask: mockFetchUpdatedTask,
+  })),
+}));
+
+const mockAddIncidentStatuses = jest.fn();
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  ...jest.requireActual('../../../../hooks/useIncidentHistory'),
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: [],
+    addStatuses: mockAddIncidentStatuses,
+  })),
+}));
 
 const mockShowErrorToast = jest.fn();
 const mockShowSuccessToast = jest.fn();
@@ -360,8 +374,13 @@ jest.mock('../../../../rest/userAPI', () => ({
   getUsers: jest.fn().mockResolvedValue({ data: [] }),
 }));
 
+const mockTransitionIncident = jest.fn().mockResolvedValue({});
+const mockGetIncidentHistory = jest.fn();
 jest.mock('../../../../rest/incidentManagerAPI', () => ({
   postTestCaseIncidentStatus: jest.fn().mockResolvedValue({}),
+  transitionIncident: (...args: unknown[]) => mockTransitionIncident(...args),
+  getListTestCaseIncidentByStateId: (...args: unknown[]) =>
+    mockGetIncidentHistory(...args),
 }));
 
 jest.mock('../../../../utils/EntityLink', () => {
@@ -459,11 +478,12 @@ jest.mock(
   }
 );
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew',
-  () => {
-    return jest.fn().mockImplementation(() => <p>ActivityFeedEditorNew</p>);
-  }
+jest.mock('../../../common/CommentComposer/CommentComposer', () =>
+  jest.fn(({ onSave }) => (
+    <button data-testid="comment-composer" onClick={() => onSave('hello')}>
+      CommentComposer
+    </button>
+  ))
 );
 
 // A transition form's data, as a person fills it in. While it is set, the edit
@@ -838,6 +858,51 @@ describe('TaskTabNew Component', () => {
     ).toHaveTextContent('label.re-assign');
   });
 
+  it('adds the latest status to the incident history after resolving', async () => {
+    const latest = {
+      id: 'resolved-status',
+      testCaseResolutionStatusType: TestCaseResolutionStatusTypes.Resolved,
+    };
+    mockGetIncidentHistory.mockResolvedValueOnce({ data: [latest] });
+    const unassignedIncident = { ...MOCK_INCIDENT_TASK, assignees: [] };
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          entityType={EntityType.TEST_CASE}
+          task={unassignedIncident}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+    fireEvent.click(screen.getByTestId('incident-task-action-primary'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.save' }));
+    });
+
+    expect(mockTransitionIncident).toHaveBeenCalledWith(
+      unassignedIncident.id,
+      expect.objectContaining({ transitionId: 'resolve' })
+    );
+    expect(mockGetIncidentHistory).toHaveBeenCalledWith(
+      'resolution-status-id',
+      { limit: 1 }
+    );
+    expect(mockAddIncidentStatuses).toHaveBeenCalledWith([latest]);
+    expect(mockFetchUpdatedTask).toHaveBeenCalledWith(unassignedIncident.id);
+  });
+
+  it('does not read incident history for a task that is not an incident', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={MOCK_APPROVAL_TASK} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(mockGetIncidentHistory).not.toHaveBeenCalled();
+  });
+
   it('should resolve task form schema for approval tasks as well', async () => {
     const {
       getResolvedTaskFormSchema,
@@ -993,7 +1058,24 @@ describe('TaskTabNew Component', () => {
       commentInput.focus();
     });
 
-    expect(screen.getByText('ActivityFeedEditorNew')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-composer')).toBeInTheDocument();
+  });
+
+  it('posts the comment the composer sends to the task', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    act(() => {
+      screen.getByTestId('comments-input-field').focus();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('comment-composer'));
+    });
+
+    expect(mockPostFeed).toHaveBeenCalledWith('hello', MOCK_TASK.id, true);
   });
 
   it('should only allow reviewers to approve/reject recognizer feedback', async () => {
@@ -1678,6 +1760,31 @@ describe('TaskTabNew Component', () => {
           })
         )
       );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: 'label.ok' })
+        ).not.toBeInTheDocument()
+      );
+    });
+
+    it('keeps the form open when the resolution fails', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      resolveTask.mockRejectedValueOnce(new Error('boom'));
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() => expect(mockShowErrorToast).toHaveBeenCalled());
+
+      expect(
+        screen.getByRole('button', { name: 'label.ok' })
+      ).toBeInTheDocument();
     });
 
     // The edit modal's Reject used to resolve straight away, with no comment.
@@ -2245,7 +2352,7 @@ describe('TaskTabNew Component', () => {
       const { deleteTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (lastCommentCardProps().onDelete as () => Promise<void>)();
@@ -2255,9 +2362,8 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         'comment-1'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
 
@@ -2293,7 +2399,7 @@ describe('TaskTabNew Component', () => {
       const { editTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (
@@ -2306,9 +2412,8 @@ describe('TaskTabNew Component', () => {
         'comment-1',
         'an edited comment'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
   });

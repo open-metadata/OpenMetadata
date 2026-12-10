@@ -24,6 +24,16 @@
     }
   ],
   "name": "FIBO",
+  "namespaces": [
+    "http://purl.org/dc/terms/",
+    "http://www.omg.org/techprocess/ab/SpecificationMetadata/",
+    "http://www.w3.org/2003/01/geo/wgs84_pos#",
+    "http://www.w3.org/2004/02/skos/core#",
+    "https://spec.edmcouncil.org/fibo/ontology/",
+    "https://www.omg.org/spec/Commons/",
+    "https://www.omg.org/spec/LCC/Countries/CountryRepresentation/",
+    "https://www.omg.org/spec/LCC/Languages/LanguageRepresentation/"
+  ],
   "publisher": "EDM Council and OMG",
   "sourceUrl": "https://spec.edmcouncil.org/fibo/",
   "standard": "Financial Industry Business Ontology, production quickstart",

@@ -141,6 +141,41 @@ jest.mock('../RelatedDataAssets/RelatedDataAssets', () =>
     ))
 );
 
+let mockNextTier: { tagFQN: string } | undefined;
+
+jest.mock('../../common/TierSection/TierSection', () => {
+  const { useState } = jest.requireActual('react');
+
+  return jest.fn(
+    ({
+      hasPermission,
+      tier,
+      onTierUpdate,
+    }: {
+      hasPermission: boolean;
+      tier?: { tagFQN: string };
+      onTierUpdate: (tier?: { tagFQN: string }) => void;
+    }) => {
+      // Like the real section, it shows the pick before the save returns.
+      const [shown, setShown] = useState(tier);
+
+      return (
+        <button
+          data-can-edit={String(hasPermission)}
+          data-shown={shown?.tagFQN ?? 'none'}
+          data-testid="tier-section"
+          data-tier={tier?.tagFQN}
+          onClick={() => {
+            setShown(mockNextTier);
+            onTierUpdate(mockNextTier);
+          }}>
+          tier
+        </button>
+      );
+    }
+  );
+});
+
 jest.mock('../AttachmentWidget/AttachmentWidget', () =>
   jest.fn(() => <div data-testid="attachment-widget" />)
 );
@@ -629,4 +664,81 @@ describe('KnowledgePageDetailRightPanel — Extract and Retry', () => {
       });
     }
   );
+});
+
+describe('KnowledgePageDetailRightPanel — tier', () => {
+  const tier1 = { tagFQN: 'Tier.Tier1', source: 'Classification' };
+  const pii = { tagFQN: 'PII.Sensitive', source: 'Classification' };
+
+  const renderWithTier = (permissions: Partial<OperationPermission>) => {
+    const onUpdate = jest.fn();
+    mockGenericContext({
+      data: { ...article, tags: [tier1, pii] } as KnowledgePage,
+      onUpdate,
+    });
+    renderWithQueryClient(
+      <KnowledgePageDetailRightPanel
+        {...defaultProps}
+        knowledgePage={article}
+        permissions={permissions as OperationPermission}
+      />
+    );
+
+    return onUpdate;
+  };
+
+  it('shows the article tier, editable only with EditTier', () => {
+    renderWithTier({ EditAll: false, EditTier: false });
+
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-tier',
+      'Tier.Tier1'
+    );
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-can-edit',
+      'false'
+    );
+  });
+
+  it('saves a new tier through the article save, keeping its other tags', () => {
+    mockNextTier = { tagFQN: 'Tier.Tier2' };
+    const onUpdate = renderWithTier({ EditAll: true, EditTier: true });
+
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-can-edit',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [pii, { tagFQN: 'Tier.Tier2' }] })
+    );
+  });
+
+  it('shows the stored tier again when the save fails', async () => {
+    mockNextTier = { tagFQN: 'Tier.Tier2' };
+    // The article save shows its own error and leaves the article as it was.
+    renderWithTier({ EditAll: true, EditTier: true });
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('tier-section')).toHaveAttribute(
+        'data-shown',
+        'Tier.Tier1'
+      )
+    );
+  });
+
+  it('removes the tier when it is cleared', () => {
+    mockNextTier = undefined;
+    const onUpdate = renderWithTier({ EditAll: true, EditTier: true });
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [pii] })
+    );
+  });
 });

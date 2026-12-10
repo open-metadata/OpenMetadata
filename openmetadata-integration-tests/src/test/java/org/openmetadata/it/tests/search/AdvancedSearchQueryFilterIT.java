@@ -183,9 +183,12 @@ class AdvancedSearchQueryFilterIT {
     Map<String, Object> filter =
         SearchAssetFixtures.oneRule(condition.clause(field.field, value), pair.ids());
 
-    assertThat(SearchAssetFixtures.searchIds(filter))
-        .as("%s %s '%s'", field.field, condition, value)
-        .containsExactlyInAnyOrderElementsOf(keptIds(pair, condition.kept(field.isMissingOnOther)));
+    // The seed waits through a realtime get-by-id, which sees a doc before the index refreshes;
+    // a search only sees it after, so poll until the kept set settles.
+    SearchAssetFixtures.awaitExactIds(
+        String.format("%s %s '%s'", field.field, condition, value),
+        filter,
+        keptIds(pair, condition.kept(field.isMissingOnOther)));
   }
 
   @Test

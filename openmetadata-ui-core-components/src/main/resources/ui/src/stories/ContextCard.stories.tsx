@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { ContextCard } from '../components/application/context-card/context-card';
 import type { ContextCardRow } from '../components/application/context-card/context-card.types';
@@ -219,6 +219,48 @@ export const ServiceAndHierarchy: Story = {
   ),
 };
 
+// A stand-in for a connector logo: the app passes the service type's logo URL.
+const CONNECTOR_LOGO = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z" fill="steelblue"/></svg>'
+)}`;
+
+/** `iconSrc` draws a logo in the family tile; a logo that fails to load leaves the glyph. */
+export const ServiceConnectorLogo: Story = {
+  render: () => (
+    <Box direction="col" gap={4}>
+      <ContextCard family="service">
+        <ContextCard.Status
+          label="Connection OK"
+          status="success"
+          time={ago(HOUR)}
+        />
+        <ContextCard.Header
+          icon={DatabaseService}
+          iconSrc={CONNECTOR_LOGO}
+          title="snowflake_prod"
+          typeLabel="Database service"
+        />
+        <ContextCard.Pills
+          pills={[
+            { label: 'Runner', value: 'collate-runner-1' },
+            { label: 'Ingestion', value: '4 pipelines' },
+            { label: 'Last run', value: ago(5 * HOUR) },
+          ]}
+        />
+        <ContextCard.Rows rows={[owners('Data Platform Team')]} />
+      </ContextCard>
+      <ContextCard family="service">
+        <ContextCard.Header
+          icon={DatabaseService}
+          iconSrc="/missing-connector-logo.svg"
+          title="legacy_warehouse"
+          typeLabel="Database service"
+        />
+      </ContextCard>
+    </Box>
+  ),
+};
+
 export const Governance: Story = {
   render: () => (
     <ContextCard family="governance">
@@ -260,8 +302,13 @@ export const PeopleAndAccess: Story = {
     <ContextCard family="people">
       <ContextCard.Header
         icon={<Avatar initials="AJ" size="md" />}
-        path={['Organization', 'Data Platform']}
+        path={['@aaron_johnson0', 'aaron.j@example.com']}
         title="Aaron Johnson"
+        titleBadge={
+          <Badge color="blue" size="sm" type="color">
+            Admin
+          </Badge>
+        }
       />
       <ContextCard.Pills
         pills={[

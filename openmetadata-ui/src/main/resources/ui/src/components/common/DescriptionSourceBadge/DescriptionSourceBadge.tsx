@@ -13,6 +13,7 @@
 
 import { Tooltip } from '@openmetadata/ui-core-components';
 import {
+  AiSuggestionOmd as AISuggestionIcon,
   Automated,
   CheckCircleFilled,
   Propagated,
@@ -20,7 +21,6 @@ import {
 import classNames from 'classnames';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AISuggestionIcon } from '../../../assets/svg/ic-ai-suggestion.svg';
 import { ChangeSource } from '../../../generated/type/changeSummaryMap';
 import {
   formatDate,
@@ -44,7 +44,7 @@ const BADGE_CONFIG: Partial<Record<ChangeSource, BadgeConfig>> = {
   [ChangeSource.Suggested]: {
     labelKey: 'label.ai',
     tooltipKey: 'label.ai-generated-description',
-    icon: <AISuggestionIcon height={14} width={14} />,
+    icon: <AISuggestionIcon size={14} />,
     className: 'badge-suggested',
     testId: 'ai-suggested-badge',
     iconOnly: true,

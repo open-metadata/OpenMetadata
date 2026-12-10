@@ -39,6 +39,7 @@ import {
   WORKSHEET_HOVER_CARD_CONFIG,
 } from './dataAssetHoverCard.configs';
 import { HOVER_CARD_CONFIGS } from './hoverCard.configs';
+import { HOVER_CARD_FAMILY_BY_TYPE } from './hoverCard.constants';
 import type { HoverCardConfig, HoverCardView } from './hoverCard.types';
 
 jest.mock('../../date-time/DateTimeUtils', () => ({
@@ -95,7 +96,11 @@ describe('data asset hover-card configs', () => {
 
   it('asks every type for owners and tags, so the Owner row and the Tier pill have data', () => {
     const dataAssetConfigs = Object.entries(HOVER_CARD_CONFIGS)
-      .filter(([type]) => type !== EntityType.TABLE_COLUMN)
+      .filter(
+        ([type]) =>
+          type !== EntityType.TABLE_COLUMN &&
+          HOVER_CARD_FAMILY_BY_TYPE[type] === 'data'
+      )
       .map(([, config]) => config);
 
     // A column has no owners of its own; every data asset does.

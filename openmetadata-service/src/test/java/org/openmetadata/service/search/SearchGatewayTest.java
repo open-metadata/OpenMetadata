@@ -29,6 +29,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
@@ -67,6 +69,29 @@ class SearchGatewayTest {
         new ReadPolicyFactory(rbac, visibility, () -> true),
         DISABLED_INDEX::equals,
         meters);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void keywordSearchUsesTheCapturedDecisionInsteadOfTheLiveSwitch(boolean liveSwitch)
+      throws IOException {
+    FieldVisibility visibility = new FieldVisibility(FieldVisibility.DEFAULT_RULES, type -> null);
+    SearchGateway searchGateway =
+        new SearchGateway(
+            engine,
+            new ReadPolicyFactory(null, visibility, () -> liveSwitch),
+            DISABLED_INDEX::equals,
+            meters);
+    SearchRequest request = new SearchRequest().withIndex(Entity.TABLE).withQuery("*");
+    AccessScope scope = AccessScope.forUser(plainUser());
+
+    searchGateway.search(request, scope, SearchAccessDecision.ENFORCED);
+    searchGateway.search(request, scope, SearchAccessDecision.NOT_ENFORCED);
+    searchGateway.search(request, scope);
+
+    assertEquals(RowPredicate.FALSE, engine.policies.get(0).rows());
+    assertTrue(engine.policies.get(1).memoryVisibility().isPresent());
+    assertEquals(engine.policies.get(liveSwitch ? 0 : 1), engine.policies.get(2));
   }
 
   @Test
