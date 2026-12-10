@@ -142,15 +142,15 @@ export const collectAiDraftIds = (rows: TermRow[]): string[] =>
   ]);
 
 /**
- * The ids of the loaded rows awaiting review, in pages of at most 50 cut per sibling list in table
- * order. Expanding a term or loading more rows adds pages and leaves the earlier ones as they were,
- * so the requests already made for them are not repeated.
+ * The ids of the loaded rows awaiting review, one page per run of 50 rows of a sibling list, cut by
+ * position before filtering. Deciding a row, expanding a term or loading more rows changes only the
+ * pages whose rows changed, so the requests already made for the others are not repeated.
+ * ADR:2026-12-10-glossary-terms-table-reads-approval-tasks-in-50-row-pages-four-at-a-time
  */
 export const chunkPendingReviewIds = (rows: TermRow[]): string[][] => [
-  ...chunk(
-    rows.filter(isPendingReview).map((row) => row.id),
-    PAGE_SIZE_LARGE
-  ),
+  ...chunk(rows, PAGE_SIZE_LARGE)
+    .map((page) => page.filter(isPendingReview).map((row) => row.id))
+    .filter((page) => page.length > 0),
   ...rows.flatMap((row) =>
     chunkPendingReviewIds((row.children ?? []) as TermRow[])
   ),

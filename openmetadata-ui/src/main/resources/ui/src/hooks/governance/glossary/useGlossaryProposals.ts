@@ -187,6 +187,7 @@ export const isApprovalTasksQuery = (queryKey: QueryKey) =>
   queryKey[GLOSSARY_PROPOSALS_QUERY_KEY.length] === APPROVAL_TASKS_SEGMENT;
 
 // A table with many loaded pages must not open one request per page at once.
+// ADR:2026-12-10-glossary-terms-table-reads-approval-tasks-in-50-row-pages-four-at-a-time
 const MAX_PARALLEL_TASK_READS = 4;
 let activeTaskReads = 0;
 const queuedTaskReads: Array<() => void> = [];

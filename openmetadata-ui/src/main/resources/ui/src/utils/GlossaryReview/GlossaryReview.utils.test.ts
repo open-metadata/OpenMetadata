@@ -217,6 +217,30 @@ describe('chunkPendingReviewIds', () => {
     expect(expanded).toEqual([...before, ['child']]);
     expect(loadedMore).toEqual([...before, ['t50']]);
   });
+
+  it("changes only the decided row's page when a row in a long list is decided", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => pending(`t${i}`));
+    const [firstPage, secondPage] = chunkPendingReviewIds(rows);
+    const decided = rows.map((row, i) =>
+      i === 3 ? { ...row, entityStatus: EntityStatus.Approved } : row
+    );
+
+    expect(chunkPendingReviewIds(decided)).toEqual([
+      firstPage.filter((id) => id !== 't3'),
+      secondPage,
+    ]);
+  });
+
+  it('skips a run of 50 rows with nothing pending', () => {
+    const approved = Array.from({ length: 50 }, (_, i) => ({
+      id: `a${i}`,
+      entityStatus: EntityStatus.Approved,
+    }));
+
+    expect(chunkPendingReviewIds([...approved, pending('late')])).toEqual([
+      ['late'],
+    ]);
+  });
 });
 
 describe('findTermsDecidedElsewhere', () => {
