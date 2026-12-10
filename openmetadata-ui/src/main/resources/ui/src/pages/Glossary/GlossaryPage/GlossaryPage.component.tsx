@@ -21,7 +21,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { isEmpty } from 'lodash';
+import { isEmpty, noop } from 'lodash';
 import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -92,7 +92,7 @@ const GLOSSARY_LIST_FIELDS = [
 ];
 
 const GlossaryPage = () => {
-  const { permissions } = usePermissionProvider();
+  const { permissions, getEntityPermissionByFqn } = usePermissionProvider();
   const { fqn: glossaryFqn } = useFqn();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -241,6 +241,19 @@ const GlossaryPage = () => {
       fetchGlossaryList();
     }
   }, [initialised]);
+
+  // GlossaryV1 reads the same cached permission by FQN; asking here starts it with the glossary
+  // request instead of after the glossary resolves. A failure is reported there.
+  useEffect(() => {
+    if (glossaryFqn) {
+      getEntityPermissionByFqn(
+        isGlossaryActive
+          ? ResourceEntity.GLOSSARY
+          : ResourceEntity.GLOSSARY_TERM,
+        glossaryFqn
+      ).catch(noop);
+    }
+  }, [glossaryFqn, isGlossaryActive, getEntityPermissionByFqn]);
 
   useEffect(() => {
     if (paging?.after && isInView && !isMoreGlossaryLoading) {
