@@ -30,6 +30,7 @@ import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../../utils/i18next/LocalUtil';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import BrandImage from '../../../common/BrandImage/BrandImage';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import AppLogo from '../AppLogo/AppLogo.component';
@@ -83,7 +84,7 @@ const AppInstallVerifyCard = ({
                 i18nKey="label.application-by-developer"
                 renderElement={
                   <a
-                    href={appData?.developerUrl}
+                    href={getSafeHttpUrl(appData?.developerUrl)}
                     rel="noreferrer"
                     style={{ color: theme.primaryColor }}
                     target="_blank"

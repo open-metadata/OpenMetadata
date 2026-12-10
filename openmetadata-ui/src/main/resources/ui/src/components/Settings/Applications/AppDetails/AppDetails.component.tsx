@@ -70,6 +70,7 @@ import { getRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
 import { getSettingPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
 import { ManageButtonItemLabel } from '../../../common/ManageButtonContentItem/ManageButtonContentItem.component';
@@ -525,6 +526,8 @@ const AppDetails = () => {
     fetchAppDetails();
   }, [fqn]);
 
+  const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+
   if (loadingState.isFetchLoading) {
     return <Loader />;
   }
@@ -617,12 +620,12 @@ const AppDetails = () => {
                   </Typography.Text>
                 </Space>
 
-                {appData?.developerUrl && (
+                {developerUrl && (
                   <div className="flex-center gap-2">
                     <Icon component={IconExternalLink} style={ICON_DIMENSION} />
                     <Typography.Link
                       className="text-xs"
-                      href={appData?.developerUrl}
+                      href={developerUrl}
                       target="_blank">
                       <Space>{t('label.visit-developer-website')}</Space>
                     </Typography.Link>
