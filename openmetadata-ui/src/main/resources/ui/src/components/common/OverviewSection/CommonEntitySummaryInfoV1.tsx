@@ -23,8 +23,7 @@ import {
   EntityInfoItemV1,
 } from './CommonEntitySummaryInfoV1.interface';
 
-const OVERVIEW_ROW_CLASS =
-  'overview-row tw:min-h-5 tw:[word-break:break-word]';
+const OVERVIEW_ROW_CLASS = 'overview-row tw:min-h-5 tw:[word-break:break-word]';
 
 const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   entityInfo,
