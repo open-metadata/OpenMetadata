@@ -26,9 +26,9 @@ import opensearch from '@openmetadata/ui-core-components/svg/icons-custom/open-s
 import googledrive from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-google-drive.svg';
 import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-mlflow.svg';
 import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
-import solr from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-solr.svg';
 import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
 import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
+import solr from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-solr.svg';
 import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
 import teradata from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
 import athena from '../assets/img/service-icon-athena.webp';
