@@ -23,6 +23,7 @@ import {
 import classNames from 'classnames';
 import { ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import ActivityDateFilter from '../../../../activity-feed/ActivityFeed/ActivityDateFilter';
 import { ACTIVITY_TYPE_KIND } from '../activityKind';
 import {
   ActivityFilter,
@@ -31,7 +32,6 @@ import {
   getInboxTabBadge,
   InboxCount,
 } from '../inbox.utils';
-import ActivityDateFilter from './ActivityDateFilter';
 import ActivityToolbarMenu from './ActivityToolbarMenu';
 
 const FILTER_LABEL_KEY: Record<ActivityFilter, string> = {

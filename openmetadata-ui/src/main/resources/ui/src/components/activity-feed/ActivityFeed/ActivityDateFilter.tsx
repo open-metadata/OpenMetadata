@@ -13,11 +13,11 @@
 import { Calendar, Clock } from '@openmetadata/ui-core-components/icons';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import ActivityToolbarMenu from '../../discovery/personal-space/InboxPage/components/ActivityToolbarMenu';
 import {
   DEFAULT_INBOX_DATE_PRESET,
   INBOX_DATE_RANGE_OPTIONS,
-} from '../inbox.utils';
-import ActivityToolbarMenu from './ActivityToolbarMenu';
+} from '../../discovery/personal-space/InboxPage/inbox.utils';
 
 interface ActivityDateFilterProps {
   value?: string;
