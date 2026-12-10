@@ -10,38 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
-import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
-import { Task, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { Task } from '../../../rest/tasksAPI';
 
 export interface ActivityFeedProviderContextType {
-  loading: boolean;
-  // The last task/conversation list fetch failed, so an empty list is not an
-  // empty result.
-  listError?: AxiosError;
   isActivityLoading?: boolean;
   isPostsLoading?: boolean;
   // For activity events (entity changes)
   activityEvents: ActivityEvent[];
   selectedActivity: ActivityEvent | undefined;
   activityReplies: ConversationReply[];
-  entityThread: Conversation[];
   selectedThread: Conversation | undefined;
   // For tasks - using Task type directly
-  tasks: Task[];
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
-  entityPaging: Paging;
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
@@ -64,22 +53,6 @@ export interface ActivityFeedProviderContextType {
     isThread: boolean,
     data: Operation[]
   ) => void;
-  refreshActivityFeed: (threads: Conversation[]) => void;
-  getFeedData: (
-    filterType?: FeedFilter,
-    after?: string,
-    entityType?: EntityType,
-    fqn?: string,
-    limit?: number
-  ) => Promise<void>;
-  getTaskData: (
-    filterType?: FeedFilter,
-    after?: string,
-    entityType?: EntityType,
-    fqn?: string,
-    taskStatusGroup?: TaskStatusGroup,
-    limit?: number
-  ) => Promise<void>;
   showDrawer: (thread: Conversation) => void;
   showTaskDrawer: (task: Task) => void;
   showActivityDrawer: (activity: ActivityEvent) => void;

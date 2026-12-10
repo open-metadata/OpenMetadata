@@ -1064,6 +1064,59 @@ public class DomainIsolationIT {
     }
   }
 
+  /**
+   * A user with no domain sends no {@code domain} param, so the server-side policy is the only thing
+   * that can withhold an incident from them (issue #31740). A user with a domain is no guard here:
+   * the page sends {@code domain=<their domain>}, which hides foreign incidents on its own.
+   */
+  @Test
+  void test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_d1", cleanup);
+      DatabaseSchema schema = createShortNamedSchema(admin, p, cleanup);
+      Table domainTable = createTable(admin, p + "_domain", schema, domain, cleanup);
+      Table domainlessTable = createTable(admin, p + "_nodomain", schema, null, cleanup);
+
+      String testDefinitionFqn = "columnValuesToBeNotNull";
+      String domainIncidentFqn =
+          createIncident(admin, domainTable, p + "_domain_tc", testDefinitionFqn);
+      String domainlessIncidentFqn =
+          createIncident(admin, domainlessTable, p + "_nodomain_tc", testDefinitionFqn);
+
+      OpenMetadataClient noDomainUser =
+          createDomainOnlyUserClient(admin, p + "_nodomain", List.of(), cleanup);
+
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Awaitility.await("Incident listing withholds domain incidents from a domainless user")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                Set<String> adminVisible = incidentTestCaseFqns(admin, true);
+                assertTrue(
+                    adminVisible.containsAll(List.of(domainIncidentFqn, domainlessIncidentFqn)),
+                    "Admin sees incidents from every domain. Saw: " + adminVisible);
+                for (boolean latest : new boolean[] {false, true}) {
+                  Set<String> visible = incidentTestCaseFqns(noDomainUser, latest);
+                  assertTrue(
+                      visible.contains(domainlessIncidentFqn),
+                      "Domainless incident visible (latest=" + latest + "). Saw: " + visible);
+                  assertFalse(
+                      visible.contains(domainIncidentFqn),
+                      "Domain incident hidden (latest=" + latest + "). Saw: " + visible);
+                }
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   /** Creates a column-level test case on {@code table} plus an open incident for it. */
   private String createIncident(
       OpenMetadataClient admin, Table table, String name, String testDefinitionFqn) {
@@ -1400,14 +1453,20 @@ public class DomainIsolationIT {
 
   private OpenMetadataClient createRestrictedUserClient(
       OpenMetadataClient admin, String prefix, Domain allowedDomain, Deque<Runnable> cleanup) {
+    return createDomainOnlyUserClient(
+        admin, prefix + "_restricted", List.of(allowedDomain.getFullyQualifiedName()), cleanup);
+  }
+
+  /** A user holding the seeded {@code DomainOnlyAccessRole} with exactly {@code domainFqns}. */
+  private OpenMetadataClient createDomainOnlyUserClient(
+      OpenMetadataClient admin, String name, List<String> domainFqns, Deque<Runnable> cleanup) {
     Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
-    String name = prefix + "_restricted";
     String email = name + "@test.openmetadata.org";
     CreateUser request =
         new CreateUser()
             .withName(name)
             .withEmail(email)
-            .withDomains(List.of(allowedDomain.getFullyQualifiedName()))
+            .withDomains(domainFqns)
             .withRoles(List.of(domainOnlyRole.getId()));
     org.openmetadata.schema.entity.teams.User user = admin.users().create(request);
     cleanup.push(() -> admin.users().delete(user.getId()));
