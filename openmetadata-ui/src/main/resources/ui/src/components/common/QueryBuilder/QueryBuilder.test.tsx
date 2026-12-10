@@ -961,11 +961,10 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
         expect(grids).toHaveLength(2);
 
-        grids.forEach((grid) =>
-          expect(grid).toHaveStyle({
-            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-          })
-        );
+        grids.forEach((grid) => {
+          expect(grid).toHaveClass('tw:grid-flow-col', 'tw:auto-cols-fr');
+          expect(grid.style.gridTemplateColumns).toBe('');
+        });
 
         expect(screen.getAllByTestId('delete-condition-button')).toHaveLength(
           2

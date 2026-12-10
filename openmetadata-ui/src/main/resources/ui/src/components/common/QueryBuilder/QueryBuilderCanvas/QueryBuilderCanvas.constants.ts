@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { CSSProperties } from 'react';
 import type { QueryBuilderButtonPreset } from './QueryBuilderCanvas.types';
 
 // Field / Operator / Value. Field holds short names ("Service", "Tier") while Value
@@ -27,21 +28,14 @@ export const getQueryBuilderColumnRatios = (fieldCells: number): string =>
     ? `repeat(auto-fit, minmax(${QUERY_BUILDER_DRILL_CONTROL_MIN_WIDTH}px, 1fr))`
     : QUERY_BUILDER_COLUMN_RATIOS;
 
-// A popover row stays on one line: equal columns that shrink (labels truncate) instead of wrapping.
-export const getQueryBuilderSingleLineColumns = (fieldCells: number): string =>
-  `repeat(${fieldCells + 2}, minmax(0, 1fr))`;
-
-// The inline columns a row sets, or none when a lone Field control's container-query class lays it out.
-export const getQueryBuilderRowColumns = (
+// A multi-level row's column ratios; a single-line row lays out through its classes instead.
+export const getQueryBuilderRowStyle = (
   fieldCells: number,
   isSingleLine: boolean
-): string | undefined => {
-  if (isSingleLine) {
-    return getQueryBuilderSingleLineColumns(fieldCells);
-  }
-
-  return fieldCells > 1 ? getQueryBuilderColumnRatios(fieldCells) : undefined;
-};
+): CSSProperties | undefined =>
+  fieldCells > 1 && !isSingleLine
+    ? { gridTemplateColumns: getQueryBuilderColumnRatios(fieldCells) }
+    : undefined;
 
 // Base testid of a row's Field control.
 export const QUERY_BUILDER_FIELD_TEST_ID = 'advanced-search-field-select';

@@ -18,7 +18,7 @@ import { FC, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
-  getQueryBuilderRowColumns,
+  getQueryBuilderRowStyle,
   QUERY_BUILDER_FIELD_TEST_ID,
 } from './QueryBuilderCanvas.constants';
 import type { QueryBuilderRuleRowProps } from './QueryBuilderCanvas.types';
@@ -79,10 +79,6 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
 
   // A lone Field control sizes its row through a container query, which a single-line row does without.
   const isLoneField = fieldControls.length === 1 && !isSingleLine;
-  const rowColumns = getQueryBuilderRowColumns(
-    fieldControls.length,
-    isSingleLine
-  );
 
   const operatorItems = useMemo(() => {
     if (!field) {
@@ -164,9 +160,11 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
         <div
           className={classNames('tw:grid tw:gap-3.5', {
             'tw:grid-cols-1 tw:@md:grid-cols-[60fr_41fr_100fr]': isLoneField,
+            // One line of equal columns that shrink (labels truncate) instead of wrapping.
+            'tw:grid-flow-col tw:auto-cols-fr': isSingleLine,
           })}
           data-testid="query-builder-rule-grid"
-          style={{ gridTemplateColumns: rowColumns }}>
+          style={getQueryBuilderRowStyle(fieldControls.length, isSingleLine)}>
           {/* Each level is a grid child of its own, so a row too narrow for all
             of them wraps rather than overflowing. */}
           {fieldControls.map((control) => (
