@@ -20,20 +20,24 @@ import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 
 /**
- * Pages of test definitions as the caller may read them, read as the REST listing reads them
- * (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies). The query applies the caller's
- * list scope. When that scope does not decide every row, each row is checked as reading it by name
- * checks it, the page is refilled from the pages that follow, its total is left out and its cursors
- * are sealed: a cursor names the row it points at, which may be one the caller may not read.
+ * Pages of test definitions as the caller may read them
+ * (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies). The query
+ * applies the caller's list scope. When that scope does not decide every row, each row is checked
+ * as reading it by name checks it, and what a page says depends only on the rows the caller may
+ * read: rows are read until one past the page is readable or the list ends, the next cursor points
+ * at the last row returned, and the total is left out
+ * (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
  */
 final class ReadableTestDefinitions {
   private static final List<MetadataOperation> READ = List.of(VIEW_BASIC);
 
-  /** Pages read to fill one page, the first included, as the REST listing reads them. */
-  private static final int MAX_PAGE_READS = 5;
+  /** Rows read per query while a page is filled; a page holds at most 50. */
+  private static final int ROWS_PER_READ = 100;
 
-  /** Rows scanned for one page before it comes back short, as the REST listing scans them. */
-  private static final int MAX_ROWS_SCANNED = 1000;
+  /** Rows scanned for one page before the call is refused rather than answered short. */
+  static final int MAX_ROWS_SCANNED = 10_000;
+
+  static final String INVALID_CURSOR = "Invalid paging cursor";
 
   private final TestDefinitionRepository repository;
   private final Authorizer authorizer;
@@ -62,10 +66,23 @@ final class ReadableTestDefinitions {
     }
   }
 
-  /** Up to {@code limit} readable rows after {@code after}, a plain or a sealed cursor. */
+  /** Up to {@code limit} readable rows after {@code after}, a cursor this tool returned. */
   ResultList<TestDefinition> page(int limit, String after) {
-    String plainAfter = ListCursors.unseal(after);
-    return scope.exact() ? read(limit, plainAfter) : readablePage(limit, plainAfter);
+    return scope.exact()
+        ? read(limit, ListCursors.unseal(after))
+        : readablePage(limit, checkedPosition(after));
+  }
+
+  /**
+   * Where a checked listing starts: its first row for no cursor or a blank one. When cursors are
+   * sealed here, a plain cursor is refused.
+   */
+  private static String checkedPosition(String after) {
+    String position = after == null || after.isBlank() ? null : after;
+    if (position != null && ListCursors.sealsCursors() && !ListCursors.isSealed(position)) {
+      throw new IllegalArgumentException(INVALID_CURSOR);
+    }
+    return ListCursors.unseal(position);
   }
 
   private ResultList<TestDefinition> read(int limit, String after) {
@@ -73,70 +90,61 @@ final class ReadableTestDefinitions {
   }
 
   private ResultList<TestDefinition> readablePage(int limit, String after) {
-    ResultList<TestDefinition> first = read(limit, after);
-    Refill refill = new Refill(limit);
-    ResultList<TestDefinition> last = refill.add(first);
-    while (refill.wantsMore(last)) {
-      last = refill.add(read(limit, last.getPaging().getAfter()));
+    Readable readable = new Readable(limit);
+    ResultList<TestDefinition> last = readable.add(read(ROWS_PER_READ, after));
+    while (readable.needsAnotherRead(last)) {
+      last = readable.add(read(ROWS_PER_READ, last.getPaging().getAfter()));
     }
-    return sealedPage(refill.kept(), first, last, limit);
-  }
-
-  /**
-   * The kept rows with sealed cursors. A page trimmed to {@code limit} continues after its last
-   * row; a first page keeps no cursor back, so a client does not offer a page that would be empty.
-   */
-  private ResultList<TestDefinition> sealedPage(
-      List<TestDefinition> kept,
-      ResultList<TestDefinition> first,
-      ResultList<TestDefinition> last,
-      int limit) {
-    List<TestDefinition> rows = kept.size() > limit ? kept.subList(0, limit) : kept;
-    String onward = kept.size() > limit ? cursorOf(rows.getLast()) : last.getPaging().getAfter();
-    String back = first.getPaging().getBefore();
-    String before = back == null || rows.isEmpty() ? back : cursorOf(rows.getFirst());
-    ResultList<TestDefinition> page = new ResultList<>(new ArrayList<>(rows));
-    page.setPaging(
-        new Paging().withBefore(ListCursors.seal(before)).withAfter(ListCursors.seal(onward)));
-    return page;
+    return readable.page();
   }
 
   private String cursorOf(TestDefinition row) {
     return RestUtil.encodeCursor(repository.getCursorValue(row, filter));
   }
 
-  private List<TestDefinition> readable(List<TestDefinition> rows) {
+  private List<TestDefinition> readableRows(List<TestDefinition> rows) {
     return new ViewPermissionFilter(authorizer)
         .retainPermitted(securityContext, Entity.TEST_DEFINITION, repository, rows, READ);
   }
 
-  /** The readable rows gathered across the pages read for one page, and what reading them cost. */
-  private final class Refill {
+  /** The readable rows gathered for one page: one more than it holds, to know if more follow. */
+  private final class Readable {
     private final int limit;
-    private final List<TestDefinition> kept = new ArrayList<>();
-    private int reads;
+    private final List<TestDefinition> rows = new ArrayList<>();
     private int scanned;
 
-    private Refill(int limit) {
+    private Readable(int limit) {
       this.limit = limit;
     }
 
     private ResultList<TestDefinition> add(ResultList<TestDefinition> read) {
-      kept.addAll(readable(read.getData()));
-      reads++;
+      rows.addAll(readableRows(read.getData()));
       scanned += read.getData().size();
       return read;
     }
 
-    private boolean wantsMore(ResultList<TestDefinition> last) {
-      return kept.size() < limit
-          && last.getPaging().getAfter() != null
-          && reads < MAX_PAGE_READS
-          && scanned < MAX_ROWS_SCANNED;
+    /** Whether the page lacks a row past its end and the list goes on; refused past the cap. */
+    private boolean needsAnotherRead(ResultList<TestDefinition> last) {
+      boolean needed = rows.size() <= limit && last.getPaging().getAfter() != null;
+      if (needed && scanned >= MAX_ROWS_SCANNED) {
+        throw new IllegalArgumentException(
+            "Too many test definitions to page through; narrow the listing by entityType or"
+                + " testPlatform");
+      }
+      return needed;
     }
 
-    private List<TestDefinition> kept() {
-      return kept;
+    /**
+     * The page: its rows, and a next cursor at its last row when a readable row follows. It has no
+     * cursor back, which this tool does not page by.
+     */
+    private ResultList<TestDefinition> page() {
+      boolean hasMore = rows.size() > limit;
+      List<TestDefinition> returned = hasMore ? rows.subList(0, limit) : rows;
+      String onward = hasMore ? cursorOf(returned.getLast()) : null;
+      ResultList<TestDefinition> page = new ResultList<>(new ArrayList<>(returned));
+      page.setPaging(new Paging().withAfter(ListCursors.seal(onward)));
+      return page;
     }
   }
 }

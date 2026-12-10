@@ -2,11 +2,12 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial); v2 2026-12-10 (`company_context`, `get_test_definitions`
-  and `semantic_search`; the per-item check is the control)
+  and `semantic_search`; the per-item check is the control); v3 2026-12-10 (`get_test_definitions`
+  pages depend only on readable rows)
 - **Deciders:** AI context team
 - **Guard:** `AIContextFindOwnershipIT`, `McpOwnershipRuleToolsIT`, `AIContextFinderAccessTest`
   (`authorizeKnowledgeAccess_*`), `PolicyEvaluatorTest` (conditional allow), `CompanyContextToolTest`,
-  `RankedHitsTest`
+  `RankedHitsTest`, `ListCursorsTest`
 - **Related:** open-metadata/openmetadata-collate#9308, ADR:2026-11-16-entity-type-reads-skip-conditional-deny-rules,
   ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies
 
@@ -41,12 +42,14 @@ Center pills) and `get_test_definitions` (a listing) had the same check on their
   - `company_context` by question: ViewAll on each pill, as reading it by name asks. The check runs
     when a rule could decide a pill differently from its type (`RowDecisionGate.mayDiffer`). A pill
     left out is not counted, and the cursor moves past it (`RankedHits.consumedThrough`).
-  - `get_test_definitions`: ViewBasic on each row. It reads as the REST listing reads
-    (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies): the query
-    applies the caller's list scope, and a scope that allows some row authorizes the listing in place
-    of the entry check. When the scope does not decide every row, each row is checked, the page is
-    refilled from the rows that follow within 5 reads and 1,000 rows, the total is left out, and the
-    cursors are sealed with the server's Fernet key, since a cursor names the row it points at.
+  - `get_test_definitions`: ViewBasic on each row. The query applies the caller's list scope
+    (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies), and a
+    scope that allows some row authorizes the listing in place of the entry check. When the scope
+    does not decide every row, what a page says depends only on the rows the caller may read: each
+    row is checked, rows are read until one past the page is readable or the list ends, `hasMore`
+    and the next cursor come from those readable rows, there is no cursor back, and the total is
+    left out. Cursors are also sealed, and a plain cursor is refused while cursors are sealed. Past
+    10,000 rows scanned for one page the call is refused with a request to narrow the listing.
   - `semantic_search` keeps its entry and per-hit checks; a metric's parent and variant count now
     answer to the per-item check as in `find_context`.
 
@@ -62,7 +65,8 @@ Center pills) and `get_test_definitions` (a listing) had the same check on their
   read 403 as "no access" now reads an empty result.
 - A caller who received every `company_context` hit before now has each pill checked when a rule
   could decide pills differently, as reading the pill by name already did.
-- Without a Fernet key, `get_test_definitions` cursors stay plain, as the REST listing's do. Past 5
-  reads or 1,000 rows a page comes back short or empty with `hasMore`, and a client has to follow
-  the cursor.
+- With no encryption key configured (`no_encryption_at_rest`), cursors stay plain and are accepted
+  as they are. A `get_test_definitions` cursor names only a row the caller may read either way.
+- An owner-rule caller of `get_test_definitions` may wait on many rows read for one page when the
+  rows they may read are few among many; the 10,000-row cap bounds it.
 - The entry check guards nothing on its own; removing or weakening a per-item check leaks.

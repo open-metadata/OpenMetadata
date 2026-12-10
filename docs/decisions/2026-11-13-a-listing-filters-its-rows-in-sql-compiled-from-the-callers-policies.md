@@ -6,7 +6,7 @@
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
-  `ListingConditionGuardTest`, `ListCountCacheTest`
+  `ListingConditionGuardTest`, `ListCountCacheTest`, `McpOwnershipRuleToolsIT`
 - **Related:** `docs/plans/2026-11-09-list-access-scope-design.md`;
   supersedes ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads
@@ -81,9 +81,9 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
 
 ## Amendment
 
-v3 2026-12-10: the MCP tool `get_test_definitions` lists through the caller's scope as
-`EntityResource` does: the query applies the scope, a scope that allows some row authorizes the
-listing, and when the scope does not decide every row each row is checked, the page is refilled
-within the same bounds and the cursors are sealed
+v3 2026-12-10: the MCP tool `get_test_definitions` lists through the caller's scope: the query
+applies the scope, and a scope that allows some row authorizes the listing. When the scope does
+not decide every row, each row is checked and the page, its `hasMore` and its cursor depend only on
+the rows the caller may read
 (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The
 other MCP tools keep their current checks.

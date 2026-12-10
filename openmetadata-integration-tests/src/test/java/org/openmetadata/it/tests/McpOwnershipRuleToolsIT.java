@@ -67,6 +67,7 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
+import org.openmetadata.service.util.ListCursors;
 
 /**
  * {@code company_context}, {@code get_test_definitions} and {@code semantic_search} answer a caller
@@ -81,6 +82,7 @@ import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 class McpOwnershipRuleToolsIT extends McpTestBase {
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
   private static final int FORBIDDEN = 403;
+  private static final int BAD_REQUEST = 400;
   private static final String MEMORIES = "v1/contextCenter/memories";
 
   private final TestNamespace namespace = new TestNamespace("McpOwnershipRuleToolsIT");
@@ -215,6 +217,69 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
     Listing denied = listDefinitions(teamDeniedCaller(), 1);
     assertEquals(Set.of(), denied.names(), "every definition is denied");
     assertCursorsNameOnly(denied, every, teamDeniedCaller());
+  }
+
+  /**
+   * From the position of each row in the list, sealed as the server seals it, the owner-rule bot gets
+   * only what its own rows decide: its one row if that row comes later, no more pages, and no cursor
+   * naming a row it may not read. A plain cursor is refused while cursors are sealed.
+   */
+  @Test
+  void everyPositionOfACheckedListingAnswersOnlyWithReadableRows() throws Exception {
+    Caller admin = new Caller("admin", authToken, null);
+    Caller ownerBot = ownerCallers().getFirst();
+    List<String> order = new ArrayList<>();
+    List<String> positions = new ArrayList<>();
+    String cursor = null;
+    do {
+      JsonNode page = payload(call(admin, "get_test_definitions", definitionsAfter(cursor)));
+      page.path("data").forEach(row -> order.add(row.path("name").asText()));
+      positions.add(textOrNull(page.path("paging").path("after")));
+      cursor = textOrNull(page.path("nextCursor"));
+    } while (cursor != null);
+    Map<String, String> every = listDefinitions(admin, 50).rows();
+    int owned = order.indexOf(ownedDefinition.getName());
+    for (int row = 0; row < positions.size() && positions.get(row) != null; row++) {
+      String position = positions.get(row);
+      JsonNode page =
+          payload(
+              call(
+                  ownerBot,
+                  "get_test_definitions",
+                  definitionsAfter(PageCursor.encodeKeyset(ListCursors.seal(position)))));
+      Set<String> names = new TreeSet<>();
+      page.path("data").forEach(found -> names.add(found.path("name").asText()));
+      String from = "after row " + row + " of " + order.size() + ": " + page;
+      assertEquals(row < owned ? Set.of(ownedDefinition.getName()) : Set.of(), names, from);
+      assertFalse(page.path("hasMore").asBoolean(), from);
+      List<String> cursors = new ArrayList<>();
+      for (JsonNode token : List.of(page.path("nextCursor"), page.path("paging").path("after"))) {
+        if (token.isTextual()) {
+          cursors.add(token.asText());
+        }
+      }
+      assertCursorsNameOnly(new Listing(Map.of(), Set.of(), cursors, 1), every, ownerBot);
+      assertRefused(
+          call(
+              ownerBot,
+              "get_test_definitions",
+              definitionsAfter(PageCursor.encodeKeyset(position))),
+          BAD_REQUEST);
+    }
+  }
+
+  /** A blank cursor or {@code after} starts a checked listing at its first row. */
+  @Test
+  void aBlankCursorStartsACheckedListingAtTheTop() throws Exception {
+    for (Map<String, Object> blank :
+        List.of(Map.<String, Object>of("after", ""), Map.<String, Object>of("cursor", " "))) {
+      Map<String, Object> arguments = new HashMap<>(blank);
+      arguments.put("limit", 50);
+      JsonNode page = payload(call(ownerCallers().getFirst(), "get_test_definitions", arguments));
+      Set<String> names = new TreeSet<>();
+      page.path("data").forEach(row -> names.add(row.path("name").asText()));
+      assertEquals(Set.of(ownedDefinition.getName()), names, blank + ": " + page);
+    }
   }
 
   @Test
@@ -388,10 +453,24 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
   }
 
   private static void assertForbidden(JsonNode response) {
+    assertRefused(response, FORBIDDEN);
+  }
+
+  private static void assertRefused(JsonNode response, int statusCode) {
     JsonNode result = response.path("result");
     assertTrue(result.path("isError").asBoolean(), response::toString);
     assertEquals(
-        FORBIDDEN, result.path("structuredContent").path("statusCode").asInt(), response::toString);
+        statusCode,
+        result.path("structuredContent").path("statusCode").asInt(),
+        response::toString);
+  }
+
+  private static Map<String, Object> definitionsAfter(String cursor) {
+    Map<String, Object> arguments = new HashMap<>(Map.of("limit", 1));
+    if (cursor != null) {
+      arguments.put("cursor", cursor);
+    }
+    return arguments;
   }
 
   private static JsonNode payload(JsonNode response) throws Exception {
