@@ -21,7 +21,9 @@ import argparse
 import ast
 import configparser
 import csv
+import json
 import sys
+import warnings
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -54,6 +56,13 @@ WEAK_UNITTEST_ASSERTS = frozenset({"assertIsNotNone", "assertIsInstance"})
 EXPRESSION_ASSERTS = frozenset({"assertTrue", "assertFalse"})
 DELEGATED_PREFIXES = ("assert", "_assert", "check", "_check", "verify", "_verify")
 HEAVY_MOCK_TARGETS = 3
+
+
+def parse(path: Path) -> ast.Module:
+    """Parse a source file without echoing its own SyntaxWarnings (invalid escapes in test strings)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        return ast.parse(path.read_text(), filename=str(path))
 
 
 def load_layers(root: Path) -> dict[str, int]:
@@ -235,7 +244,7 @@ def describe(
     path: Path, tests_root: Path, layers: dict[str, int], sources: list[Path], connectors: dict[str, str]
 ) -> dict:
     relative = path.relative_to(tests_root).as_posix()
-    tree = ast.parse(path.read_text(), filename=str(path))
+    tree = parse(path)
     candidates = {match for module in imported_modules(tree) if (match := owning_package(module, layers, sources))}
     directories = relative.split("/")[:-1]
     named = next((connectors[part] for part in directories if part in connectors), None)
@@ -322,12 +331,32 @@ def summarize(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def smell_counts(rows: list[dict]) -> dict[str, dict[str, int]]:
+    return {
+        row["path"]: {smell: row[smell] for smell in SMELLS if row[smell]}
+        for row in rows
+        if any(row[s] for s in SMELLS)
+    }
+
+
+def check_smells(rows: list[dict], baseline: dict[str, dict[str, int]]) -> list[str]:
+    """Return one line per file whose count of some smell grew past its baseline (absent files count 0)."""
+    return [
+        f"{path}: {smell} {baseline.get(path, {}).get(smell, 0)} -> {count}"
+        for path, counts in sorted(smell_counts(rows).items())
+        for smell, count in counts.items()
+        if count > baseline.get(path, {}).get(smell, 0)
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="ingestion directory")
     parser.add_argument("--tests", type=Path, help="test directory of an overlay edition (default: ROOT/tests)")
     parser.add_argument("--source", type=Path, action="append", default=[], help="overlay `metadata` source tree")
     parser.add_argument("--csv", type=Path, help="write one row per test file here")
+    parser.add_argument("--write-baseline", type=Path, help="record each file's assertion-smell counts here")
+    parser.add_argument("--check", type=Path, help="fail when a file has more assertion smells than this baseline")
     args = parser.parse_args()
     rows = inventory(args.root, tests_root=args.tests, sources=args.source)
     if args.csv:
@@ -335,7 +364,19 @@ def main() -> None:
             writer = csv.DictWriter(stream, fieldnames=FIELDS)
             writer.writeheader()
             writer.writerows(rows)
-    sys.stdout.write(summarize(rows))
+    if args.write_baseline:
+        args.write_baseline.write_text(json.dumps(smell_counts(rows), indent=1, sort_keys=True) + "\n")
+    if args.check:
+        grown = check_smells(rows, json.loads(args.check.read_text()))
+        sys.stdout.write("".join(f"{line}\n" for line in grown))
+        if grown:
+            sys.stdout.write(
+                "Assertion smells grew: assert observable outcomes, then rerun; to accept, rerun with "
+                f"--write-baseline {args.check}\n"
+            )
+            sys.exit(1)
+    else:
+        sys.stdout.write(summarize(rows))
 
 
 if __name__ == "__main__":
