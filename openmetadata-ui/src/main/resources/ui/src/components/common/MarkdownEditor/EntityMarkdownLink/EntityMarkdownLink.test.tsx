@@ -321,7 +321,10 @@ describe('EntityMarkdownLink', () => {
   ])(
     'keeps the hover card but no link for %s, a type with no page',
     (href, text) => {
-      mockIsPagelessEntityType.mockReturnValue(true);
+      const [entityType] = href.slice(1).split('/');
+      mockIsPagelessEntityType.mockImplementation(
+        (type: string) => type === entityType
+      );
       renderWithRouter(
         <EntityMarkdownLink href={href}>{text}</EntityMarkdownLink>
       );
@@ -331,7 +334,10 @@ describe('EntityMarkdownLink', () => {
     }
   );
 
-  it('links a type whose page the build routes', () => {
+  it('links a type that is not pageless', () => {
+    mockIsPagelessEntityType.mockImplementation(
+      (type: string) => type === EntityType.TASK
+    );
     renderWithRouter(
       <EntityMarkdownLink href="#llmModel/ai_llm.claude_sonnet">
         claude-sonnet
