@@ -299,6 +299,26 @@ class ActivityStreamRepositoryTest {
   }
 
   @Test
+  void userActivityFullPageNamesTheNextPagesEndTs() {
+    assertEquals("101", userActivityNextEndTs(null, 2, 300L, 100L));
+  }
+
+  @Test
+  void userActivityShortPageIsTheLast() {
+    assertNull(userActivityNextEndTs(null, 3, 300L, 100L));
+  }
+
+  @Test
+  void userActivityFullPageWithinOneMillisecondMovesPastIt() {
+    assertEquals("100", userActivityNextEndTs(101L, 2, 100L, 100L));
+  }
+
+  @Test
+  void userActivityFirstFullPageWithinOneMillisecondMovesPastIt() {
+    assertEquals("100", userActivityNextEndTs(null, 2, 100L, 100L));
+  }
+
+  @Test
   void userActivityKeepsAStartTsPastTheFeedsThirtyDayFloor() {
     long startTs = daysAgo(60);
 
@@ -325,6 +345,27 @@ class ActivityStreamRepositoryTest {
     ArgumentCaptor<Long> after = ArgumentCaptor.forClass(Long.class);
     verify(dao).listByActor(eq(userId.toString()), after.capture(), anyLong(), eq(50));
     return after.getValue();
+  }
+
+  private static String userActivityNextEndTs(Long endTs, int limit, long... timestamps) {
+    CollectionDAO.ActivityStreamDAO dao = mock(CollectionDAO.ActivityStreamDAO.class);
+    SecurityContext securityContext = mock(SecurityContext.class);
+    UUID userId = UUID.randomUUID();
+    when(dao.listByActor(eq(userId.toString()), anyLong(), anyLong(), eq(limit)))
+        .thenReturn(
+            Arrays.stream(timestamps)
+                .mapToObj(
+                    timestamp ->
+                        JsonUtils.pojoToJson(
+                            new ActivityEvent().withId(UUID.randomUUID()).withTimestamp(timestamp)))
+                .toList());
+
+    try (MockedStatic<DefaultAuthorizer> ignored = asAdmin(securityContext)) {
+      return new ActivityStreamRepository(dao)
+          .getUserActivity(securityContext, userId, new ActivityPage(null, 30, null, endTs, limit))
+          .getPaging()
+          .getAfter();
+    }
   }
 
   private static long userActivityUpperBound(Long endTs) {
