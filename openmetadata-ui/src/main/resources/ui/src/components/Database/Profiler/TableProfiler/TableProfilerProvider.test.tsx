@@ -165,6 +165,8 @@ jest.mock('../../../../rest/dataQualityDashboardAPI', () => ({
   }),
 }));
 jest.mock('../../../../constants/constants', () => ({
+  NO_DATA_PLACEHOLDER: jest.requireActual('../../../../constants/constants')
+    .NO_DATA_PLACEHOLDER,
   PAGE_SIZE: 10,
   ROUTES: {
     OBSERVABILITY_ALERTS: '/observability-alerts',

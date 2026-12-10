@@ -31,6 +31,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 import { DEFAULT_SORT_ORDER } from '../../../../constants/profiler.constant';
 import { TabSpecificField } from '../../../../enums/entity.enum';
 import { CustomMetric, Table } from '../../../../generated/entity/data/table';
@@ -168,7 +169,7 @@ export const TableProfilerProvider = ({
         key: 'row-count',
         value:
           profile?.rowCount == null
-            ? '--'
+            ? NO_DATA_PLACEHOLDER
             : formatNumberWithComma(profile.rowCount),
         icon: RowCount,
       },
