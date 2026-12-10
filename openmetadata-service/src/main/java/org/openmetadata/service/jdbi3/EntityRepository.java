@@ -116,7 +116,6 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
-import java.io.StringWriter;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -172,14 +171,11 @@ import lombok.NonNull;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVPrinter;
-import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.BulkImportVersionSummary;
 import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
@@ -4779,7 +4775,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updated.setId(original.getId());
       carryCreationAudit(original, updated);
       updated.setVersion(nextVersion(original.getVersion()));
-      updated.setChangeDescription(importChangeDescription(original));
+      updated.setChangeDescription(importChangeDescription(original, updated));
       updated.setIncrementalChangeDescription(null);
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
@@ -4869,14 +4865,77 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * The change description of an imported entity. It follows the stored version, so an edit in the
    * same session consolidates against that version, and it keeps the per-field change summary.
    */
-  private ChangeDescription importChangeDescription(T original) {
+  /**
+   * The change an import writes, with the owners, domains and tags it adds and removes recorded as
+   * a PUT records them: search reads those to update the children that inherit them, so an import
+   * that skips the unchanged children still refreshes what they inherit.
+   */
+  private ChangeDescription importChangeDescription(T original, T updated) {
     ChangeSummaryMap changeSummary =
         Optional.ofNullable(original.getChangeDescription())
             .map(ChangeDescription::getChangeSummary)
             .orElse(null);
-    return new ChangeDescription()
-        .withPreviousVersion(original.getVersion())
-        .withChangeSummary(changeSummary);
+    ChangeDescription change =
+        new ChangeDescription()
+            .withPreviousVersion(original.getVersion())
+            .withChangeSummary(changeSummary);
+    recordImportedListChange(
+        change,
+        FIELD_OWNERS,
+        ownReferences(original.getOwners()),
+        ownReferences(updated.getOwners()),
+        entityReferenceMatch);
+    recordImportedListChange(
+        change,
+        FIELD_DOMAINS,
+        ownReferences(original.getDomains()),
+        ownReferences(updated.getDomains()),
+        entityReferenceMatch);
+    recordImportedListChange(
+        change, FIELD_TAGS, ownTags(original.getTags()), ownTags(updated.getTags()), tagLabelMatch);
+    return change;
+  }
+
+  // What a parent passes down is not the entity's own, and not the import's to change.
+  private static List<EntityReference> ownReferences(List<EntityReference> references) {
+    return references == null
+        ? null
+        : references.stream().filter(ref -> !Boolean.TRUE.equals(ref.getInherited())).toList();
+  }
+
+  // A list the import did not set (null) is not known to change.
+  private static <K> void recordImportedListChange(
+      ChangeDescription change,
+      String field,
+      List<K> original,
+      List<K> updated,
+      BiPredicate<K, K> match) {
+    if (updated != null) {
+      List<K> added =
+          updated.stream()
+              .filter(item -> listOrEmpty(original).stream().noneMatch(o -> match.test(o, item)))
+              .toList();
+      List<K> deleted =
+          listOrEmpty(original).stream()
+              .filter(item -> updated.stream().noneMatch(u -> match.test(u, item)))
+              .toList();
+      if (!added.isEmpty()) {
+        fieldAdded(change, field, JsonUtils.pojoToJson(added));
+      }
+      if (!deleted.isEmpty()) {
+        fieldDeleted(change, field, JsonUtils.pojoToJson(deleted));
+      }
+    }
+  }
+
+  // Tags derived from glossary terms follow the terms, and propagated ones the parent.
+  private static List<TagLabel> ownTags(List<TagLabel> tags) {
+    return tags == null
+        ? null
+        : tags.stream()
+            .filter(tag -> tag.getLabelType() != TagLabel.LabelType.DERIVED)
+            .filter(tag -> tag.getLabelType() != TagLabel.LabelType.PROPAGATED)
+            .toList();
   }
 
   /**
@@ -11475,6 +11534,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * The CSV headers that identify a row of this entity's import, qualifiers first and the
+   * identifier last. A CSV import is compared with the catalog (unchanged rows skipped, absent
+   * columns kept) only for an importer that declares them; empty, the default, imports every row
+   * as written.
+   */
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return List.of();
+  }
+
+  /** The key of a hierarchy's recursive CSV, where every row names its type and full name. */
+  protected static final List<String> CSV_HIERARCHY_KEYS =
+      List.of("entityType", "fullyQualifiedName");
+
+  protected static final List<String> CSV_NAME_KEY = List.of("name");
+  protected static final List<String> CSV_PARENT_AND_NAME_KEYS = List.of("parent", "name");
+
+  /**
+   * For each CSV row type this entity's import updates only in part, the headers it writes to an
+   * existing entity. A CSV import compares a matched row of such a type with the catalog on these
+   * cells alone. Empty when every row type writes every cell of its layout.
+   */
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return Map.of();
+  }
+
+  /**
    * Override this method to support downloading CSV functionality
    */
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
@@ -15915,7 +16000,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     T updated = JsonUtils.deepCopy(original, entityClass);
 
     // Create a lean version of the CsvImportResult for storage in ChangeDescription
-    CsvImportResult leanResult = createLeanCsvImportResult(result);
+    CsvImportResult leanResult = BulkImportVersionSummary.of(result);
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(original.getVersion());
     FieldChange fieldChange = new FieldChange().withName(BULK_IMPORT).withNewValue(leanResult);
@@ -15937,50 +16022,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         getChangeEvent(updated, change, entityType, change.getPreviousVersion());
     changeEvent.setEntity(JsonUtils.pojoToMaskedJson(updated));
     daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
-  }
-
-  private CsvImportResult createLeanCsvImportResult(CsvImportResult fullResult) {
-    CsvImportResult leanResult =
-        new CsvImportResult()
-            .withDryRun(fullResult.getDryRun())
-            .withStatus(fullResult.getStatus())
-            .withNumberOfRowsProcessed(fullResult.getNumberOfRowsProcessed())
-            .withNumberOfRowsPassed(fullResult.getNumberOfRowsPassed())
-            .withNumberOfRowsFailed(fullResult.getNumberOfRowsFailed())
-            .withAbortReason(fullResult.getAbortReason());
-
-    if (nullOrEmpty(fullResult.getImportResultsCsv())) {
-      return leanResult;
-    }
-
-    StringWriter stringWriter = new StringWriter();
-    try (CSVParser parser =
-        CSVParser.parse(
-            fullResult.getImportResultsCsv(), CSVFormat.DEFAULT.withFirstRecordAsHeader())) {
-      int nameIndex = -1;
-      List<String> headerNames = parser.getHeaderNames();
-      for (int i = 0; i < headerNames.size(); i++) {
-        if (headerNames.get(i).toLowerCase().contains("name")) {
-          nameIndex = i;
-          break;
-        }
-      }
-
-      String[] leanHeaders = {"status", "details", "name"};
-      try (CSVPrinter printer =
-          new CSVPrinter(stringWriter, CSVFormat.DEFAULT.withHeader(leanHeaders))) {
-        for (CSVRecord record : parser) {
-          String name = (nameIndex != -1 && nameIndex < record.size()) ? record.get(nameIndex) : "";
-          printer.printRecord(record.get("status"), record.get("details"), name);
-        }
-      }
-      leanResult.setImportResultsCsv(stringWriter.toString());
-    } catch (IOException | IllegalArgumentException e) {
-      // If parsing fails, just return the original CSV to avoid losing data
-      LOG.warn("Failed to create lean CSV for change description, returning full CSV", e);
-      leanResult.setImportResultsCsv(fullResult.getImportResultsCsv());
-    }
-    return leanResult;
   }
 
   private static final ConcurrentHashMap<String, CompletableFuture<BulkOperationResult>> BULK_JOBS =

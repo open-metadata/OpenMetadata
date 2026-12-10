@@ -16,8 +16,10 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.FIELD_DISPLAY_NAME;
 import static org.openmetadata.service.Entity.FIELD_STYLE;
 import static org.openmetadata.service.Entity.INGESTION_PIPELINE;
+import static org.openmetadata.service.exception.CatalogExceptionMessage.csvNotSupported;
 import static org.openmetadata.service.util.EntityUtil.objectMatch;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -33,6 +35,8 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvExportProgressCallback;
+import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceConnectionEntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
@@ -44,6 +48,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
+import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
@@ -85,6 +90,47 @@ public abstract class ServiceEntityRepository<
     this.serviceConnectionClass = serviceConnectionClass;
     this.serviceType = serviceType;
     quoteFqn = true;
+  }
+
+  /**
+   * A service without a CSV of its own exports the assets below it in the layout every such service
+   * shares ({@link ServiceAssetsCsv}). A service type that owns no assets has no CSV.
+   */
+  @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_HIERARCHY_KEYS;
+  }
+
+  @Override
+  public String exportToCsv(
+      String name, String user, boolean recursive, CsvExportProgressCallback callback)
+      throws IOException {
+    return assetsCsv(name, user).exportAssets(user, callback);
+  }
+
+  @Override
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return ServiceAssetsCsv.UPDATABLE_HEADERS_BY_ROW_TYPE;
+  }
+
+  @Override
+  public CsvImportResult importFromCsv(
+      String name,
+      String csv,
+      boolean dryRun,
+      String user,
+      boolean recursive,
+      CsvImportProgressCallback callback)
+      throws IOException {
+    return assetsCsv(name, user).importCsv(csv, dryRun, callback);
+  }
+
+  private ServiceAssetsCsv assetsCsv(String name, String user) {
+    if (!ServiceAssetsCsv.hasAssetCsv(entityType)) {
+      throw new IllegalArgumentException(csvNotSupported(entityType));
+    }
+    return new ServiceAssetsCsv(
+        entityType, getByName(null, name, EntityUtil.Fields.EMPTY_FIELDS), user);
   }
 
   @Override

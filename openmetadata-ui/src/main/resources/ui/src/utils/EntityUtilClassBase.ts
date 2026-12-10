@@ -18,6 +18,7 @@ import type { FC } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { ManageMenuItem as ItemType } from '../components/common/EntityPageInfos/ManageButton/ManageMenu';
 import type { ExportData } from '../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
+import { SERVICE_ENTITY_TYPES_WITH_CSV } from '../constants/BulkImport.constant';
 import { GlobalSettingsMenuCategory } from '../constants/GlobalSettings.constants';
 import { type OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
@@ -60,7 +61,7 @@ import { patchTopicDetails } from '../rest/topicsAPI';
 import contextCenterClassBase from './ContextCenterClassBase';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
-import { ExtraDatabaseServiceDropdownOptions } from './DatabaseServiceUtils';
+import { ExtraServiceDropdownOptions } from './DatabaseServiceUtils';
 import {
   DEFAULT_HOVER_CARD_FAMILY,
   HOVER_CARD_FAMILY_BY_TYPE,
@@ -597,18 +598,17 @@ class EntityUtilClassBase {
             showModal
           ),
         ];
-      case EntityType.DATABASE_SERVICE:
-        return [
-          ...ExtraDatabaseServiceDropdownOptions(
-            _fqn,
-            _permission,
-            isEntityDeleted,
-            navigate,
-            showModal
-          ),
-        ];
       default:
-        return [];
+        return SERVICE_ENTITY_TYPES_WITH_CSV.includes(_entityType)
+          ? ExtraServiceDropdownOptions(
+              _entityType,
+              _fqn,
+              _permission,
+              isEntityDeleted,
+              navigate,
+              showModal
+            )
+          : [];
     }
   }
 

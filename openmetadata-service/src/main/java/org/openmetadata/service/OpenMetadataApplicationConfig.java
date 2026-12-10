@@ -47,6 +47,7 @@ import org.openmetadata.service.config.AlertingConfiguration;
 import org.openmetadata.service.config.AsyncOperationsConfiguration;
 import org.openmetadata.service.config.BulkOperationConfiguration;
 import org.openmetadata.service.config.CacheConfiguration;
+import org.openmetadata.service.config.CsvImportExportConfiguration;
 import org.openmetadata.service.config.OMWebConfiguration;
 import org.openmetadata.service.config.ObjectStorageConfiguration;
 import org.openmetadata.service.config.QoSConfiguration;
@@ -172,6 +173,10 @@ public class OpenMetadataApplicationConfig extends Configuration {
   @JsonProperty("objectStorage")
   @Valid
   private ObjectStorageConfiguration objectStorage;
+
+  @JsonProperty("csvImportExport")
+  @Valid
+  private CsvImportExportConfiguration csvImportExport = new CsvImportExportConfiguration();
 
   @JsonProperty("scimConfiguration")
   private ScimConfiguration scimConfiguration;

@@ -509,8 +509,9 @@ const button = (name: string) =>
   page.getByRole('button', { name, exact: true });
 
 /**
- * Next: the page sends the grid as a dry run and, once the job is done, shows
- * the result with the Update button. Returns the request it sent.
+ * Next on an edited grid: the page sends the grid as a dry run and, once the
+ * job is done, shows the result with the Update button. Returns the request it
+ * sent. An unedited grid reuses the upload's dry run: see continueWithPreview.
  */
 export const previewChanges = async (
   csv: CsvImportServer
@@ -522,6 +523,18 @@ export const previewChanges = async (
   expect(csv.requests).toHaveLength(sent + 1);
 
   return csv.requests[sent];
+};
+
+/**
+ * Next on a grid nobody edited: the preview already validated exactly these rows, so the page moves
+ * on with that dry run's result, sends no other, and shows the Update button.
+ */
+export const continueWithPreview = async (csv: CsvImportServer) => {
+  const sent = csv.requests.length;
+  await userEvent.click(button('Next'));
+
+  await expect.element(button('Update')).toBeVisible();
+  expect(csv.requests).toHaveLength(sent);
 };
 
 /** The result step: the counts, then each row's detail, in order. */

@@ -31,6 +31,7 @@ import {
 import {
   cancelBulkEditAndVerifyRedirect,
   clickManageButton,
+  moveToImportResult,
   navigateToBulkEditPage,
   navigateToGlobalDataQuality,
   navigateToImportPage,
@@ -40,7 +41,6 @@ import {
   verifyButtonVisibility,
   verifyPageAccess,
   visitDataQualityTab,
-  waitForImportAsyncResponse,
 } from '../../../utils/testCases';
 import { test as base } from '../../fixtures/pages';
 
@@ -246,7 +246,7 @@ test.describe(
           });
 
           await test.step('Verify Import Status', async () => {
-            await waitForImportAsyncResponse(page);
+            await moveToImportResult(page);
             await validateImportStatus(page, {
               passed: '3',
               processed: '3',

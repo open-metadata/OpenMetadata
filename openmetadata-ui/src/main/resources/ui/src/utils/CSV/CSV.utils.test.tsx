@@ -1291,6 +1291,21 @@ describe('CSVUtils', () => {
       expect(screen.getByTestId('failure-badge')).toBeInTheDocument();
     });
 
+    it('should render no badge for a note row with an empty status', () => {
+      const result = renderColumnDataEditor('status', {
+        value: '' as Status,
+        data: {
+          details: 'Not listed: 66,005 unchanged rows',
+          glossaryStatus: '',
+        },
+      });
+
+      render(<div>{result}</div>);
+
+      expect(screen.queryByTestId('success-badge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('failure-badge')).not.toBeInTheDocument();
+    });
+
     it('should show the status for glossaryStatus column', () => {
       const glossaryStatus = 'Draft';
       const result = renderColumnDataEditor('glossaryStatus', {
@@ -2074,6 +2089,12 @@ describe('CSVUtils', () => {
       ).toBe('CREATE');
     });
 
+    it('should classify a row the server skipped as unchanged as NO_CHANGE', () => {
+      expect(
+        getImportOperation({ status: 'success', details: 'Entity unchanged' })
+      ).toBe('NO_CHANGE');
+    });
+
     it('should default an unknown successful row to CREATE', () => {
       expect(getImportOperation({ status: 'success' })).toBe('CREATE');
     });
@@ -2095,14 +2116,20 @@ describe('CSVUtils', () => {
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity updated' },
+        { status: 'success', details: 'Entity unchanged' },
         { status: 'failure', details: 'bad' },
       ]);
 
-      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 0, SKIP: 1 });
+      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 1, SKIP: 1 });
     });
 
-    it('should expose import operations without NO_CHANGE', () => {
-      expect(IMPORT_OPERATIONS).toEqual(['CREATE', 'UPDATE', 'SKIP']);
+    it('should expose every import operation, including NO_CHANGE', () => {
+      expect(IMPORT_OPERATIONS).toEqual([
+        'CREATE',
+        'UPDATE',
+        'NO_CHANGE',
+        'SKIP',
+      ]);
     });
   });
 

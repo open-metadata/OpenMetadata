@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,8 +34,10 @@ import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.config.CsvImportExportConfiguration;
 import org.openmetadata.service.jobs.BackgroundJobLog;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
 
@@ -50,13 +54,26 @@ public final class CsvAsyncJobManager {
   /** Exports that are not scoped to a single entity tree. */
   private static final String ALL_TARGETS = "*";
 
-  // Import payloads are carried in the job-args column and parsed in memory, so
-  // unbounded CSVs would bloat the jobs table and the server heap. Oversized
-  // imports are rejected up front with a 400 instead of failing mid-job.
+  // Uploads are stored compressed in background_job_payload and parsed from a file, so
+  // their size is bounded by configuration (csvImportExport.maxImportBytes) rather than by the
+  // jobs table. Oversized imports are rejected up front with a 400 instead of failing mid-job.
+  private static volatile long maxImportBytes =
+      CsvImportExportConfiguration.effectiveMaxImportBytes(
+          CsvImportExportConfiguration.HEAP_DERIVED_MAX_IMPORT_BYTES,
+          Runtime.getRuntime().maxMemory());
+  private static volatile boolean skipUnchangedRows = true;
+
+  // The column search import splits its CSV in memory and walks the catalog per row, so it keeps
+  // bounds of its own, not csvImportExport's (ADR:2026-10-31-column-csv-import-bounds).
   public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
   private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
+  // background_jobs.message is varchar(2048), background_job_logs.message varchar(4096).
+  private static final int JOB_MESSAGE_CHARS = 2048;
+  private static final int LOG_MESSAGE_CHARS = 4096;
+
+  private static final Duration PAYLOAD_RETENTION = Duration.ofDays(7);
 
   // Retention. The per-user cap is the hard bound on how much export payload the
   // jobs table can ever hold: users x RETAINED_EXPORTS_PER_USER x max result size.
@@ -68,6 +85,7 @@ public final class CsvAsyncJobManager {
   private static final CsvAsyncJobManager INSTANCE = new CsvAsyncJobManager();
 
   private volatile JobDAO dao;
+  private volatile CsvJobPayloadStore payloadStore;
 
   private CsvAsyncJobManager() {}
 
@@ -77,6 +95,24 @@ public final class CsvAsyncJobManager {
 
   public static void initialize(JobDAO dao) {
     INSTANCE.dao = dao;
+    INSTANCE.payloadStore = new CsvJobPayloadStore(dao);
+  }
+
+  public static void configure(CsvImportExportConfiguration config) {
+    maxImportBytes =
+        CsvImportExportConfiguration.effectiveMaxImportBytes(
+            config.getMaxImportBytes(), Runtime.getRuntime().maxMemory());
+    LOG.info("CSV imports are limited to {} bytes per upload", maxImportBytes);
+    skipUnchangedRows = config.isSkipUnchangedRows();
+  }
+
+  public static boolean isSkipUnchangedRows() {
+    return skipUnchangedRows;
+  }
+
+  /** Whether an import may skip unchanged rows: see {@link CsvImportRunner.Request}. */
+  public static boolean maySkipUnchangedRows(boolean importerIsAdmin) {
+    return skipUnchangedRows && importerIsAdmin;
   }
 
   public CsvAsyncJob createJob(
@@ -88,22 +124,61 @@ public final class CsvAsyncJobManager {
       boolean recursive,
       String csv,
       String versioningEntityType) {
+    CsvAsyncJob job;
     if (operation == CsvAsyncJob.Operation.IMPORT) {
-      validateImportPayload(csv);
+      // Without the caller's export check, the import reads no export.
+      job =
+          createImportJob(
+              entityType,
+              targetFqn,
+              createdBy,
+              dryRun,
+              recursive,
+              csv,
+              versioningEntityType,
+              false);
+    } else {
+      CsvAsyncJobArgs args =
+          new CsvAsyncJobArgs()
+              .setOperation(operation)
+              .setEntityType(entityType)
+              .setTargetFqn(targetFqn)
+              .setDryRun(dryRun)
+              .setRecursive(recursive)
+              .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
+              .setVersioningEntityType(versioningEntityType);
+      job = insertJob(args, createdBy, jobTypeOf(operation), EXPORT_QUEUED_MESSAGE);
     }
+    return job;
+  }
+
+  /**
+   * Queues an import. {@code readsCurrentState} is decided when it is queued, from the request's
+   * own credentials, which the job no longer has when it runs.
+   */
+  public CsvAsyncJob createImportJob(
+      String entityType,
+      String targetFqn,
+      String createdBy,
+      boolean dryRun,
+      boolean recursive,
+      String csv,
+      String versioningEntityType,
+      boolean readsCurrentState) {
     CsvAsyncJobArgs args =
         new CsvAsyncJobArgs()
-            .setOperation(operation)
+            .setOperation(CsvAsyncJob.Operation.IMPORT)
             .setEntityType(entityType)
             .setTargetFqn(targetFqn)
             .setDryRun(dryRun)
             .setRecursive(recursive)
-            .setCsv(csv)
             .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
-            .setVersioningEntityType(versioningEntityType);
-    String message =
-        operation == CsvAsyncJob.Operation.IMPORT ? IMPORT_QUEUED_MESSAGE : EXPORT_QUEUED_MESSAGE;
-    return insertJob(args, createdBy, jobTypeOf(operation), message);
+            .setVersioningEntityType(versioningEntityType)
+            .setReadsCurrentState(readsCurrentState);
+    validateImportPayload(csv);
+    args.setCsvPayloadId(payloadStore.write(csv == null ? "" : csv));
+    return insertJob(
+        args, createdBy, jobTypeOf(CsvAsyncJob.Operation.IMPORT), IMPORT_QUEUED_MESSAGE);
   }
 
   public CsvAsyncJob createSearchExportJob(
@@ -193,6 +268,21 @@ public final class CsvAsyncJobManager {
     return JsonUtils.readValue(json, CsvImportResult.class);
   }
 
+  /** Writes the job's uploaded CSV to {@code file}, from the payload store or a legacy inline arg. */
+  public void copyImportCsvTo(CsvAsyncJobArgs args, Path file) throws IOException {
+    if (args.getCsvPayloadId() == null) {
+      Files.writeString(file, args.getCsv() == null ? "" : args.getCsv());
+    } else {
+      payloadStore.copyTo(args.getCsvPayloadId(), file);
+    }
+  }
+
+  public void deleteImportPayload(CsvAsyncJobArgs args) {
+    if (args.getCsvPayloadId() != null) {
+      payloadStore.delete(args.getCsvPayloadId());
+    }
+  }
+
   private CsvAsyncJob insertExportJob(CsvAsyncJobArgs args, String createdBy, String jobType) {
     return insertJob(args, createdBy, jobType, EXPORT_QUEUED_MESSAGE);
   }
@@ -210,6 +300,7 @@ public final class CsvAsyncJobManager {
             0,
             message);
     addLog(jobId, CsvAsyncJobLog.Level.INFO, message);
+    GenericBackgroundWorker.jobQueued();
     return findJobOfType(String.valueOf(jobId), jobType);
   }
 
@@ -240,8 +331,18 @@ public final class CsvAsyncJobManager {
 
   public void updateProgress(String jobId, int progress, int total, String message) {
     long id = parseJobId(jobId);
-    dao.updateJobProgress(id, progress, total, message, now());
+    dao.updateJobProgress(id, progress, total, fit(message, JOB_MESSAGE_CHARS), now());
     addLog(id, CsvAsyncJobLog.Level.INFO, message);
+  }
+
+  /**
+   * A message cut to the column it is stored in (background_jobs.message, background_job_logs
+   * .message): a longer one would fail the write, and with it the job.
+   */
+  static String fit(String message, int chars) {
+    return message == null || message.length() <= chars
+        ? message
+        : message.substring(0, chars - 1) + "\u2026";
   }
 
   public void completeImportJob(String jobId, CsvImportResult result, String message) {
@@ -290,14 +391,16 @@ public final class CsvAsyncJobManager {
   public void failJob(String jobId, String error) {
     long id = parseJobId(jobId);
     long now = now();
-    dao.failJob(id, BackgroundJob.Status.FAILED.name(), error, error, now, now);
+    dao.failJob(
+        id, BackgroundJob.Status.FAILED.name(), error, fit(error, JOB_MESSAGE_CHARS), now, now);
     addLog(id, CsvAsyncJobLog.Level.ERROR, error);
   }
 
   public void markCancelled(String jobId, String message) {
     long id = parseJobId(jobId);
     long now = now();
-    dao.failJob(id, BackgroundJob.Status.CANCELLED.name(), null, message, now, now);
+    dao.failJob(
+        id, BackgroundJob.Status.CANCELLED.name(), null, fit(message, JOB_MESSAGE_CHARS), now, now);
     addLog(id, CsvAsyncJobLog.Level.WARN, message);
   }
 
@@ -320,7 +423,14 @@ public final class CsvAsyncJobManager {
     long id = parseJobId(jobId);
     long now = now();
     dao.completeJob(
-        id, BackgroundJob.Status.COMPLETED.name(), result, message, progress, total, now, now);
+        id,
+        BackgroundJob.Status.COMPLETED.name(),
+        result,
+        fit(message, JOB_MESSAGE_CHARS),
+        progress,
+        total,
+        now,
+        now);
     addLog(id, CsvAsyncJobLog.Level.INFO, message);
   }
 
@@ -386,27 +496,62 @@ public final class CsvAsyncJobManager {
     return log;
   }
 
+  /** The upload limit in force (csvImportExport.maxImportBytes, or derived from the heap). */
+  public static long maxImportBytes() {
+    return maxImportBytes;
+  }
+
   public static void validateImportPayload(String csv) {
-    if (csv != null) {
-      int payloadBytes = csv.getBytes(StandardCharsets.UTF_8).length;
-      if (payloadBytes > MAX_IMPORT_CSV_BYTES) {
-        throw new BadRequestException(
-            String.format(
-                "CSV import payload is %d bytes; the maximum allowed is %d bytes.",
-                payloadBytes, MAX_IMPORT_CSV_BYTES));
-      }
-      long rowCount = csv.chars().filter(character -> character == '\n').count();
-      if (rowCount > MAX_IMPORT_CSV_ROWS) {
-        throw new BadRequestException(
-            String.format(
-                "CSV import payload has %d rows; the maximum allowed is %d rows.",
-                rowCount, MAX_IMPORT_CSV_ROWS));
-      }
+    long payloadBytes = csv == null ? 0 : utf8Length(csv);
+    if (payloadBytes > maxImportBytes) {
+      throw new BadRequestException(
+          String.format(
+              "CSV import payload is %d bytes; the maximum allowed is %d bytes "
+                  + "(csvImportExport.maxImportBytes).",
+              payloadBytes, maxImportBytes));
     }
   }
 
+  /** The column search import's own size and row caps. */
+  public static void validateColumnImportPayload(String csv) {
+    long payloadBytes = csv == null ? 0 : utf8Length(csv);
+    if (payloadBytes > MAX_IMPORT_CSV_BYTES) {
+      throw new BadRequestException(
+          String.format(
+              "CSV import payload is %d bytes; the maximum allowed is %d bytes.",
+              payloadBytes, MAX_IMPORT_CSV_BYTES));
+    }
+    long rowCount = csv == null ? 0 : csv.chars().filter(character -> character == '\n').count();
+    if (rowCount > MAX_IMPORT_CSV_ROWS) {
+      throw new BadRequestException(
+          String.format(
+              "CSV import payload has %d rows; the maximum allowed is %d rows.",
+              rowCount, MAX_IMPORT_CSV_ROWS));
+    }
+  }
+
+  // Encoded length without encoding: getBytes would copy a payload that can reach a gigabyte.
+  static long utf8Length(CharSequence text) {
+    long length = 0;
+    for (int i = 0; i < text.length(); i++) {
+      char character = text.charAt(i);
+      if (character < 0x80) {
+        length += 1;
+      } else if (character < 0x800) {
+        length += 2;
+      } else if (Character.isHighSurrogate(character)) {
+        length += 4;
+        i++;
+      } else {
+        length += 3;
+      }
+    }
+    return length;
+  }
+
   private void addLog(long jobId, CsvAsyncJobLog.Level level, String message) {
-    dao.insertLog(UUID.randomUUID().toString(), jobId, now(), level.name(), message);
+    dao.insertLog(
+        UUID.randomUUID().toString(), jobId, now(), level.name(), fit(message, LOG_MESSAGE_CHARS));
   }
 
   /**
@@ -423,6 +568,10 @@ public final class CsvAsyncJobManager {
     }
     long now = now();
     releaseExpiredResults(now);
+    int payloads = payloadStore.deleteCreatedBefore(now - PAYLOAD_RETENTION.toMillis());
+    if (payloads > 0) {
+      LOG.info("Deleted {} expired CSV job payload chunks", payloads);
+    }
     // Ages out files left by jobs that completed before results moved into the
     // job row. Once those have expired this call, and the spool, can go.
     CsvExportSpool.sweepExpired();

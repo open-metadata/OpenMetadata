@@ -56,8 +56,8 @@ import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
+  continueWithPreview,
   expectResult,
-  previewChanges,
   uploadAndPreview,
   withCsvJobs,
 } from './bulkImport';
@@ -388,12 +388,9 @@ describe('Test case import and bulk edit pages', suiteTimeout(180_000), () => {
       rows: [TEST_CASE_HEADER, ...rows],
     });
 
-    const dryRun = await previewChanges(csv.imports);
-
-    expect(dryRun).toMatchObject({
-      dryRun: true,
-      rows: [TEST_CASE_HEADER, ...rows],
-    });
+    // The grid is unedited, so Next moves on with that dry run instead of sending the same rows
+    // again.
+    await continueWithPreview(csv.imports);
 
     await expectResult(rows.map(() => ENTITY_CREATED));
   });

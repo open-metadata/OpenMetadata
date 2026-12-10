@@ -264,6 +264,11 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
   /** Export glossary as CSV */
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_PARENT_AND_NAME_KEYS;
+  }
+
+  @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
   }
@@ -364,7 +369,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         try {
           repository.validateForDryRun(glossaryTerm, dryRunCreatedEntities);
         } catch (Exception ex) {
-          importFailure(printer, ex.getMessage(), csvRecord);
+          importFailure(printer, failureMessage(ex), csvRecord);
           processRecord = false;
           return;
         }

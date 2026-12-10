@@ -647,6 +647,27 @@ public interface JobDAO {
   int deleteJobsByIds(@BindList("ids") List<Long> ids);
 
   @SqlUpdate(
+      "INSERT INTO background_job_payload (payloadId, chunkIndex, createdAt, chunk) "
+          + "VALUES (:payloadId, :chunkIndex, :createdAt, :chunk)")
+  void insertPayloadChunk(
+      @Bind("payloadId") String payloadId,
+      @Bind("chunkIndex") int chunkIndex,
+      @Bind("createdAt") long createdAt,
+      @Bind("chunk") String chunk);
+
+  @SqlQuery(
+      "SELECT chunk FROM background_job_payload "
+          + "WHERE payloadId = :payloadId AND chunkIndex = :chunkIndex")
+  String findPayloadChunk(@Bind("payloadId") String payloadId, @Bind("chunkIndex") int chunkIndex);
+
+  @SqlUpdate("DELETE FROM background_job_payload WHERE payloadId = :payloadId")
+  int deletePayload(@Bind("payloadId") String payloadId);
+
+  // Payloads outlive their job only when a server stops mid-job; this sweeps them.
+  @SqlUpdate("DELETE FROM background_job_payload WHERE createdAt < :cutoff")
+  int deletePayloadsCreatedBefore(@Bind("cutoff") long cutoff);
+
+  @SqlUpdate(
       "INSERT INTO background_job_logs (logId, jobId, createdAt, level, message) "
           + "VALUES (:logId, :jobId, :createdAt, :level, :message)")
   void insertLog(

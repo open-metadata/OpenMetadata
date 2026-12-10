@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.csv.EntityCsv.ENTITY_CREATED;
+import static org.openmetadata.csv.EntityCsv.ENTITY_UNCHANGED;
 import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -168,8 +169,9 @@ public class DatabaseHierarchyCsvImportIT {
     final Hierarchy hierarchy = new Hierarchy(database.getFullyQualifiedName(), ns);
     final List<List<String>> rows = recordsOf(exported);
     rows.addAll(databaseRows(hierarchy));
+    // The export's own rows are skipped as unchanged.
     final List<String> details =
-        new ArrayList<>(Collections.nCopies(rows.size() - 4, ENTITY_UPDATED));
+        new ArrayList<>(Collections.nCopies(rows.size() - 4, ENTITY_UNCHANGED));
     details.addAll(List.of(ENTITY_CREATED, ENTITY_CREATED, ENTITY_UPDATED, ENTITY_CREATED));
     final String csv = csvOf(RECURSIVE_HEADER, rows);
 
@@ -205,16 +207,20 @@ public class DatabaseHierarchyCsvImportIT {
   }
 
   @Test
-  void test_tableImportReportsEveryColumnRowUpdated(final TestNamespace ns) throws IOException {
+  void test_tableImportReportsEachColumnRowUnchangedOrUpdated(final TestNamespace ns)
+      throws IOException {
     final OpenMetadataClient client = SdkClients.adminClient();
     final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
     final Table table = createTable(client, schema.getFullyQualifiedName(), ns.shortPrefix("t"));
     final String exported = client.tables().exportCsv(table.getFullyQualifiedName());
     final List<String> header = headerOf(exported);
     final List<List<String>> rows = recordsOf(exported);
+    // The export's own rows are skipped as unchanged; the two new columns are written.
+    final List<String> details =
+        new ArrayList<>(Collections.nCopies(rows.size(), ENTITY_UNCHANGED));
     rows.add(rowOf(header, tableColumnCells(ns.shortPrefix("c,1"))));
     rows.add(rowOf(header, tableColumnCells(ns.shortPrefix("c,2"))));
-    final List<String> details = Collections.nCopies(rows.size(), ENTITY_UPDATED);
+    details.addAll(List.of(ENTITY_UPDATED, ENTITY_UPDATED));
     final String csv = csvOf(header, rows);
 
     assertImported(importInto(client.tables(), table.getFullyQualifiedName(), csv, true), details);
@@ -257,7 +263,7 @@ public class DatabaseHierarchyCsvImportIT {
     final List<List<String>> exportedRows = recordsOf(exported);
     assertImported(
         importInto(client.databases(), database.getFullyQualifiedName(), exported, false),
-        Collections.nCopies(exportedRows.size(), ENTITY_UPDATED));
+        Collections.nCopies(exportedRows.size(), ENTITY_UNCHANGED));
 
     assertEquals(
         alpha.getVersion(),
@@ -290,7 +296,13 @@ public class DatabaseHierarchyCsvImportIT {
     final String sortedCsv = csvOf(RECURSIVE_HEADER, editedRows);
     final CsvImportResult result =
         importInto(client.databases(), database.getFullyQualifiedName(), sortedCsv, false);
-    assertImported(result, Collections.nCopies(editedRows.size(), ENTITY_UPDATED));
+    final Set<String> written =
+        Set.of(alpha.getFullyQualifiedName() + ".status", beta.getFullyQualifiedName() + ".zeta");
+    assertImported(
+        result,
+        editedRows.stream()
+            .map(row -> written.contains(row.get(fqnIndex)) ? ENTITY_UPDATED : ENTITY_UNCHANGED)
+            .toList());
 
     final List<List<String>> resultRows = recordsOf(result.getImportResultsCsv());
     final List<String> expectedInputNames = editedRows.stream().map(List::getFirst).toList();

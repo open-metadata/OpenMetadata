@@ -18,7 +18,10 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.UUID;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
@@ -49,12 +52,37 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public class CsvImportExportJobHandler implements JobHandler {
   private static final int IMPORT_PROGRESS_MIN_ROW_DELTA = 500;
-  private static final long IMPORT_PROGRESS_MIN_INTERVAL_MS = 2000L;
+  private static final Duration IMPORT_PROGRESS_MIN_INTERVAL = Duration.ofSeconds(2);
 
   private final CsvAsyncJobManager jobManager;
+  private final Predicate<String> isAdminUser;
+  private final LongSupplier nanoTime;
 
   public CsvImportExportJobHandler(CsvAsyncJobManager jobManager) {
+    this(jobManager, CsvImportExportJobHandler::isAdminUser);
+  }
+
+  CsvImportExportJobHandler(CsvAsyncJobManager jobManager, Predicate<String> isAdminUser) {
+    this(jobManager, isAdminUser, System::nanoTime);
+  }
+
+  /** {@code nanoTime} is the clock a job's cancellation checks are spaced by. */
+  CsvImportExportJobHandler(
+      CsvAsyncJobManager jobManager, Predicate<String> isAdminUser, LongSupplier nanoTime) {
     this.jobManager = jobManager;
+    this.isAdminUser = isAdminUser;
+    this.nanoTime = nanoTime;
+  }
+
+  // A job whose creator no longer resolves is imported without skipping rows.
+  private static boolean isAdminUser(String userName) {
+    boolean isAdmin = false;
+    try {
+      isAdmin = SubjectContext.getSubjectContext(userName).isAdmin();
+    } catch (EntityNotFoundException e) {
+      LOG.debug("CSV import creator {} no longer resolves", userName, e);
+    }
+    return isAdmin;
   }
 
   @Override
@@ -102,61 +130,74 @@ public class CsvImportExportJobHandler implements JobHandler {
   private void importCsv(BackgroundJob job, CsvAsyncJobArgs args) throws IOException {
     String jobId = String.valueOf(job.getId());
     sendImportMessage(job.getCreatedBy(), new CSVImportMessage(jobId, "STARTED", null, null));
-
-    CsvImportProgressCallback progressCallback =
-        new CsvImportProgressCallback() {
-          private int lastReportedRows = 0;
-          private long lastReportedAtMs = 0L;
-
-          @Override
-          public void onProgress(
-              int rowsProcessed, int totalRows, int batchNumber, String message) {
-            final long now = System.currentTimeMillis();
-            final boolean shouldPersistProgress =
-                rowsProcessed >= totalRows
-                    || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
-                    || now - lastReportedAtMs >= IMPORT_PROGRESS_MIN_INTERVAL_MS;
-            if (shouldPersistProgress) {
-              lastReportedRows = rowsProcessed;
-              lastReportedAtMs = now;
-              jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
-              sendImportMessage(
-                  job.getCreatedBy(),
-                  new CSVImportMessage(
-                      jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
-            }
-          }
-
-          @Override
-          public void checkpoint() {
-            jobManager.checkpoint(jobId);
-          }
-        };
-
-    EntityRepository<EntityInterface<?>> repository = getRepository(args.getEntityType());
-    CsvImportResult result =
-        nullOrEmpty(args.getVersioningEntityType())
-            ? repository.importFromCsv(
-                args.getTargetFqn(),
-                args.getCsv(),
-                Boolean.TRUE.equals(args.getDryRun()),
-                job.getCreatedBy(),
-                Boolean.TRUE.equals(args.getRecursive()),
-                progressCallback)
-            : repository.importFromCsv(
-                args.getTargetFqn(),
-                args.getCsv(),
-                Boolean.TRUE.equals(args.getDryRun()),
-                job.getCreatedBy(),
-                Boolean.TRUE.equals(args.getRecursive()),
-                args.getVersioningEntityType(),
-                progressCallback);
-
-    createBulkImportVersion(args, result, job.getCreatedBy());
+    CsvImportRunner.Outcome outcome;
+    try {
+      outcome =
+          new CsvImportRunner(getRepository(args.getEntityType()), runnerRequest(job, args))
+              .run(jobUpload(args), importProgressCallback(job));
+    } finally {
+      jobManager.deleteImportPayload(args);
+    }
+    CsvImportResult result = outcome.result();
+    createBulkImportVersion(args, result, outcome.skippedRows(), job.getCreatedBy());
     jobManager.completeImportJob(jobId, result, "Import completed.");
     // Result is persisted on the job row above; the completion frame stays thin (id + status) so a
     // large import result is fetched once over REST, not relayed through the websocket table.
     sendImportMessage(job.getCreatedBy(), new CSVImportMessage(jobId, "COMPLETED", null, null));
+  }
+
+  private CsvImportRunner.Request runnerRequest(BackgroundJob job, CsvAsyncJobArgs args) {
+    return new CsvImportRunner.Request(
+        args.getTargetFqn(),
+        job.getCreatedBy(),
+        Boolean.TRUE.equals(args.getDryRun()),
+        Boolean.TRUE.equals(args.getRecursive()),
+        args.getVersioningEntityType(),
+        CsvAsyncJobManager.maySkipUnchangedRows(isAdminUser.test(job.getCreatedBy())),
+        Boolean.TRUE.equals(args.getReadsCurrentState()));
+  }
+
+  private CsvImportRunner.Upload jobUpload(CsvAsyncJobArgs args) {
+    return file -> jobManager.copyImportCsvTo(args, file);
+  }
+
+  CsvImportProgressCallback importProgressCallback(BackgroundJob job) {
+    String jobId = String.valueOf(job.getId());
+    ThrottledCheckpoint cancelCheck =
+        new ThrottledCheckpoint(
+            () -> jobManager.checkpoint(jobId), nanoTime, ThrottledCheckpoint.INTERVAL);
+    return new CsvImportProgressCallback() {
+      private boolean reported;
+      private int lastReportedRows;
+      private long lastReportedAt;
+
+      // Each report is a database write and a websocket message: one per 500 rows or two seconds,
+      // whichever comes first, and always the first and the last. A phase report (batch 0: reading
+      // the catalog, the plan) is always written: the plan's names the columns not imported.
+      @Override
+      public void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message) {
+        long now = nanoTime.getAsLong();
+        if (batchNumber == 0
+            || !reported
+            || rowsProcessed >= totalRows
+            || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
+            || now - lastReportedAt >= IMPORT_PROGRESS_MIN_INTERVAL.toNanos()) {
+          reported = true;
+          lastReportedRows = rowsProcessed;
+          lastReportedAt = now;
+          jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
+          sendImportMessage(
+              job.getCreatedBy(),
+              new CSVImportMessage(
+                  jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+        }
+      }
+
+      @Override
+      public void checkpoint() {
+        cancelCheck.run();
+      }
+    };
   }
 
   private void runExport(BackgroundJob job, CsvAsyncJobArgs args) throws IOException {
@@ -182,8 +223,11 @@ public class CsvImportExportJobHandler implements JobHandler {
     completeEntityExport(job, csvData);
   }
 
-  private CsvExportProgressCallback exportProgressCallback(BackgroundJob job) {
+  CsvExportProgressCallback exportProgressCallback(BackgroundJob job) {
     String jobId = String.valueOf(job.getId());
+    ThrottledCheckpoint cancelCheck =
+        new ThrottledCheckpoint(
+            () -> jobManager.checkpoint(jobId), nanoTime, ThrottledCheckpoint.INTERVAL);
     return new CsvExportProgressCallback() {
       @Override
       public void onProgress(int exported, int total, String message) {
@@ -195,7 +239,7 @@ public class CsvImportExportJobHandler implements JobHandler {
 
       @Override
       public void checkpoint() {
-        jobManager.checkpoint(jobId);
+        cancelCheck.run();
       }
     };
   }
@@ -396,15 +440,16 @@ public class CsvImportExportJobHandler implements JobHandler {
     }
   }
 
+  // Unchanged rows wrote nothing, so they do not count towards a version.
   private void createBulkImportVersion(
-      CsvAsyncJobArgs args, CsvImportResult result, String updatedBy) {
+      CsvAsyncJobArgs args, CsvImportResult result, int skippedRows, String updatedBy) {
     String effectiveVersioningEntityType =
         nullOrEmpty(args.getVersioningEntityType())
             ? args.getEntityType()
             : args.getVersioningEntityType();
     if (result.getStatus() == ApiStatus.ABORTED
         || result.getNumberOfRowsProcessed() == null
-        || result.getNumberOfRowsProcessed() <= 1
+        || result.getNumberOfRowsProcessed() - skippedRows <= 1
         || Boolean.TRUE.equals(args.getDryRun())) {
       return;
     }

@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -40,6 +42,7 @@ import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServic
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.data.Database;
@@ -55,6 +58,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
@@ -232,11 +236,13 @@ public class DatabaseServiceResourceIT
           .create(new CreateDatabase().withName(name).withService(service.getFullyQualifiedName()));
     }
 
+    // An unchanged re-import writes nothing and records no version, so both databases are
+    // described to make this a bulk import the audit log records.
+    String describedDatabases =
+        exportCsvRecursive(service.getFullyQualifiedName())
+            .replaceAll("(?m)^(first|second),,", "$1,,Audited database");
     CsvImportResult result =
-        importCsvRecursive(
-            service.getFullyQualifiedName(),
-            exportCsvRecursive(service.getFullyQualifiedName()),
-            false);
+        importCsvRecursive(service.getFullyQualifiedName(), describedDatabases, false);
     assertEquals(ApiStatus.SUCCESS, result.getStatus());
     assertTrue(result.getNumberOfRowsPassed() >= 2);
 
@@ -1612,11 +1618,16 @@ public class DatabaseServiceResourceIT
     assertThrows(OpenMetadataException.class, () -> admin.tables().getByName(tableFqn));
   }
 
-  @Test
-  void test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions(TestNamespace ns)
-      throws IOException, InterruptedException {
+  // The rows edit a column's display name: the caller, with the default DataConsumer role, may edit
+  // any description, as over REST, but not a display name. An unchanged row fails too: it names a
+  // column, and passing it would tell the caller which guesses match a table they cannot edit.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions(
+      boolean rewritten, TestNamespace ns) throws IOException, InterruptedException {
     OpenMetadataClient admin = SdkClients.adminClient();
-    String userName = ns.shortPrefix("csvColOwner");
+    String run = rewritten ? "rewritten" : "unchanged";
+    String userName = ns.shortPrefix("csvColOwner" + run);
     User owner =
         admin
             .users()
@@ -1627,10 +1638,10 @@ public class DatabaseServiceResourceIT
     DatabaseService ownedService =
         createEntity(
             createMinimalRequest(ns)
-                .withName(ns.prefix("col_owned_svc"))
+                .withName(ns.prefix("col_owned_svc_" + run))
                 .withOwners(List.of(owner.getEntityReference())));
     DatabaseService otherService =
-        createEntity(createMinimalRequest(ns).withName(ns.prefix("col_other_svc")));
+        createEntity(createMinimalRequest(ns).withName(ns.prefix("col_other_svc_" + run)));
     Database database =
         admin
             .databases()
@@ -1659,22 +1670,15 @@ public class DatabaseServiceResourceIT
                                 .withDataType(ColumnDataType.INT)
                                 .withDisplayName("Original column name"))));
 
-    // Only the column rows of the foreign table, so the table-level check does not run. Edits the
-    // display name, since the default role may edit any description.
-    List<String> lines =
-        exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column name", "Rewritten column name")
-            .lines()
-            .toList();
+    // Only the column rows of the foreign table, so the table-level check does not run
+    String exported = exportCsvRecursive(otherService.getFullyQualifiedName());
+    String displayName = rewritten ? "Rewritten column name" : "Original column name";
+    List<String> lines = exported.replace("Original column name", displayName).lines().toList();
     String columnRows =
         lines.getFirst()
             + "\n"
             + String.join(
-                "\n",
-                lines.stream()
-                    .skip(1)
-                    .filter(line -> line.contains("Rewritten column name"))
-                    .toList());
+                "\n", lines.stream().skip(1).filter(line -> line.contains(displayName)).toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
@@ -1688,6 +1692,93 @@ public class DatabaseServiceResourceIT
             .getColumns()
             .getFirst()
             .getDisplayName());
+  }
+
+  // One file hands a table to a team and renames one of its columns, which the default role may
+  // not do but the table's owner may. The column row is checked against the table as the import
+  // found it, in the dry run and the real run alike, not as the file's own table row left it.
+  @Test
+  void test_recursiveImportChecksColumnRowsAgainstTheTableAsItWasFound(TestNamespace ns)
+      throws IOException, InterruptedException {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String userName = ns.shortPrefix("csvHandover");
+    User owner =
+        admin
+            .users()
+            .create(
+                new CreateUser().withName(userName).withEmail(userName + "@test.openmetadata.org"));
+    String ownerToken =
+        JwtAuthProvider.tokenFor(owner.getEmail(), owner.getEmail(), new String[] {}, 3600);
+    Team team =
+        admin
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(ns.shortPrefix("csvHandoverTeam"))
+                    .withTeamType(CreateTeam.TeamType.GROUP));
+    // The file is imported into a service the user owns; the table it names is in another one.
+    DatabaseService ownedService =
+        createEntity(
+            createMinimalRequest(ns)
+                .withName(ns.prefix("handover_owned_svc"))
+                .withOwners(List.of(owner.getEntityReference())));
+    DatabaseService service =
+        createEntity(createMinimalRequest(ns).withName(ns.prefix("handover_svc")));
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.prefix("handover_db"))
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.prefix("handover_schema"))
+                    .withDatabase(database.getFullyQualifiedName()));
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("handover_table"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withOwners(List.of(owner.getEntityReference()))
+                    .withColumns(
+                        List.of(
+                            new Column()
+                                .withName("id")
+                                .withDataType(ColumnDataType.INT)
+                                .withDisplayName("Original column name"))));
+
+    // Only the table's own rows, so no other entity's check runs
+    List<String> lines = exportCsvRecursive(service.getFullyQualifiedName()).lines().toList();
+    String rows =
+        lines.getFirst()
+            + "\n"
+            + String.join(
+                "\n",
+                lines.stream()
+                    .skip(1)
+                    .filter(line -> line.contains(table.getFullyQualifiedName()))
+                    .map(
+                        line ->
+                            line.replace("user:" + owner.getName(), "team:" + team.getName())
+                                .replace("Original column name", "Rewritten column name"))
+                    .toList());
+
+    CsvImportResult dryRun =
+        importCsvRecursive(ownedService.getFullyQualifiedName(), rows, true, ownerToken);
+    CsvImportResult result =
+        importCsvRecursive(ownedService.getFullyQualifiedName(), rows, false, ownerToken);
+
+    assertEquals(0, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertEquals(dryRun.getImportResultsCsv(), result.getImportResultsCsv());
+    Table stored = admin.tables().get(table.getId().toString(), "owners,columns");
+    assertEquals(team.getId(), stored.getOwners().getFirst().getId());
+    assertEquals("Rewritten column name", stored.getColumns().getFirst().getDisplayName());
   }
 
   @Test

@@ -33,12 +33,22 @@ import {
   CSVImportAsyncWebsocketResponse,
   CSVImportJobType,
 } from '../../../pages/EntityImport/BulkEntityImportPage/BulkEntityImportPage.interface';
-import { resolveCsvImportResult } from '../../../rest/csvAPI';
+import {
+  CsvDocumentation,
+  getCsvDocumentation,
+  resolveCsvImportResult,
+} from '../../../rest/csvAPI';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
+import {
+  getCsvUploadExpectations,
+  NormalizedCsvUpload,
+} from '../../../utils/CSV/CsvUpload.utils';
+import { readCsvUpload } from '../../../utils/CSV/CsvUploadReader';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import Stepper from '../../Settings/Services/Ingestion/IngestionStepper/IngestionStepper.component';
 import UploadFile from '../../UploadFile/UploadFile';
 import Banner from '../Banner/Banner';
+import CsvUploadChecks from './CsvUploadChecks/CsvUploadChecks';
 import './entity-import.style.less';
 import { EntityImportProps } from './EntityImport.interface';
 import { ImportStatus } from './ImportStatus/ImportStatus.component';
@@ -50,6 +60,7 @@ export const EntityImport = ({
   onCancel,
   children,
   onCsvResultUpdate,
+  csvEntityType,
 }: EntityImportProps) => {
   const { t } = useTranslation();
 
@@ -63,6 +74,21 @@ export const EntityImport = ({
   const [csvFileResult, setCsvFileResult] = useState<string>('');
   const [csvImportResult, setCsvImportResult] = useState<CSVImportResult>();
   const [activeStep, setActiveStep] = useState<number>(1);
+  const [csvUpload, setCsvUpload] = useState<NormalizedCsvUpload>();
+  const [csvDocumentation, setCsvDocumentation] = useState<CsvDocumentation>();
+
+  useEffect(() => {
+    if (csvEntityType) {
+      getCsvDocumentation(csvEntityType)
+        .then(setCsvDocumentation)
+        .catch(() => setCsvDocumentation(undefined));
+    }
+  }, [csvEntityType]);
+
+  const csvUploadExpectations = useMemo(
+    () => getCsvUploadExpectations(csvDocumentation, entityName),
+    [csvDocumentation, entityName]
+  );
   const { isFailure, isAborted } = useMemo(() => {
     const status = csvImportResult?.status;
 
@@ -84,9 +110,15 @@ export const EntityImport = ({
     [t]
   );
 
-  const handleLoadData = async (e: ProgressEvent<FileReader>) => {
+  const handleLoadData = async (e: ProgressEvent<FileReader>, file?: File) => {
     try {
-      const result = e.target?.result as string;
+      const prepared = await readCsvUpload(
+        String(e.target?.result ?? ''),
+        file,
+        csvUploadExpectations
+      );
+      setCsvUpload(prepared.upload);
+      const result = prepared.content;
       if (result) {
         const response = await onImport(entityName, result);
 
@@ -256,6 +288,7 @@ export const EntityImport = ({
           <>
             <Grid.Item className="layout-column" span={24}>
               {importStartedBanner}
+              <CsvUploadChecks upload={csvUpload} />
             </Grid.Item>
             <Grid.Item
               className="layout-column"
@@ -333,6 +366,7 @@ export const EntityImport = ({
                     {importStartedBanner}
                   </Grid.Item>
                   <Grid.Item className="layout-column" span={24}>
+                    <CsvUploadChecks upload={csvUpload} />
                     <ImportStatus csvImportResult={csvImportResult} />
                   </Grid.Item>
                   <Grid.Item className="layout-column" span={24}>

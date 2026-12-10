@@ -118,6 +118,31 @@ public class UserImportPrivilegeEscalationIT {
   }
 
   @Test
+  void test_nonAdminImport_doesNotEchoEmailsTheExportWithholds(TestNamespace ns) {
+    // The users export needs access to the emails it carries, which this editor lacks. An import
+    // fills a file's absent columns from that export, so it must not read it for them.
+    Importer importer = createImporterWithEditAllOnUsers(ns, "csvpii");
+    String target = "csvpiiuser" + ns.shortPrefix();
+    String email = target + "@test.com";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(target)
+                .withEmail(email)
+                .withTeams(List.of(admin.teams().getByName(importer.teamName()).getId())));
+    String nameOnly = "name\n" + target + "\n";
+
+    String sync = importer.upload(nameOnly, true);
+    CsvImportResult async = importer.uploadAsyncToOrganization(nameOnly, true);
+
+    assertFalse(sync.contains(email), "The sync import must not show the email: " + sync);
+    String asyncJson = JsonUtils.pojoToJson(async);
+    assertFalse(asyncJson.contains(email), "The async import must not show it: " + asyncJson);
+  }
+
+  @Test
   void test_nonAdminDryRun_alsoRejectsIsAdmin(TestNamespace ns) {
     // dryRun runs the same createEntity path, so it must report the same failure rather than
     // telling the caller the escalation would have worked.

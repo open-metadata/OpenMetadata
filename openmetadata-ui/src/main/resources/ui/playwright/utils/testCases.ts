@@ -488,20 +488,13 @@ export const validateImportGrid = async (page: Page) => {
 };
 
 /**
- * Wait for async import response and proceed to validation
+ * Next, then the import result with its Update button. On a grid nobody edited the page reuses the
+ * upload's dry run instead of validating the same rows again, so no request is awaited.
  * @param page - Playwright page object
  */
-export const waitForImportAsyncResponse = async (page: Page) => {
-  const asyncImportResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/dataQuality/testCases/name') &&
-      response.url().includes('importAsync') &&
-      response.url().includes('dryRun=true') &&
-      response.url().includes('recursive=true') &&
-      response.request().method() === 'PUT'
-  );
+export const moveToImportResult = async (page: Page) => {
   await page.getByRole('button', { name: 'Next' }).click();
-  await asyncImportResponse;
+  await expect(page.getByRole('button', { name: 'Update' })).toBeVisible();
 };
 
 /**
