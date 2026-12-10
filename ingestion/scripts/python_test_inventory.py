@@ -227,16 +227,25 @@ def _first_arg_is_internal_target(call: ast.Call) -> bool:
 
 
 def collect_test_functions(tree: ast.Module) -> list[ast.AST]:
+    """The functions pytest collects: module-level `test*` functions and `test*` methods of `Test*` classes
+    or `TestCase` subclasses, never fixtures."""
+
+    def is_test(node: ast.AST) -> bool:
+        return (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test")
+            and not any("fixture" in ast.unparse(decorator) for decorator in node.decorator_list)
+        )
+
+    def is_test_class(node: ast.ClassDef) -> bool:
+        return node.name.startswith("Test") or any(ast.unparse(base).endswith("TestCase") for base in node.bases)
+
     functions = []
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+        if is_test(node):
             functions.append(node)
-        elif isinstance(node, ast.ClassDef):
-            functions.extend(
-                item
-                for item in node.body
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
-            )
+        elif isinstance(node, ast.ClassDef) and is_test_class(node):
+            functions.extend(item for item in node.body if is_test(item))
     return functions
 
 

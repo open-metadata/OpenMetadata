@@ -492,3 +492,34 @@ def test_smell_check_fails_only_when_a_file_gains_smells(ingestion, tmp_path):
         "from metadata.utils import fqn\n\ndef test_fqn():\n    assert fqn.build() == 'x'\n",
     )
     assert run("--check", str(baseline)).returncode == 0
+
+
+def test_only_functions_pytest_collects_are_counted():
+    tree = ast.parse(
+        dedent(
+            """
+            import pytest
+            from unittest import TestCase
+
+            class OverrideConnection:
+                def test_connection(self):
+                    pass
+
+            @pytest.fixture
+            def test_connection():
+                return 1
+
+            class TestCollected:
+                def test_one(self):
+                    assert 1 == 1
+
+            class Legacy(TestCase):
+                def test_two(self):
+                    self.assertEqual(1, 1)
+
+            def test_three():
+                assert 1 == 1
+            """
+        )
+    )
+    assert [function.name for function in collect_test_functions(tree)] == ["test_one", "test_two", "test_three"]
