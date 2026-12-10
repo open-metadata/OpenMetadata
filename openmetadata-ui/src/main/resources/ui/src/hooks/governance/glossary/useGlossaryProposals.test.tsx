@@ -29,6 +29,7 @@ import {
 import {
   useDecideProposal,
   useGlossaryProposal,
+  useTermApprovalTasks,
   useTermDerivations,
 } from './useGlossaryProposals';
 
@@ -308,5 +309,69 @@ describe('useGlossaryProposals', () => {
     expect((listTasks as jest.Mock).mock.calls[1][0]).toEqual(
       expect.objectContaining({ after: 'cursor-2' })
     );
+  });
+
+  describe('useTermApprovalTasks', () => {
+    it('reads the open approval requests of the rows in pages of at most 50 terms', async () => {
+      const termIds = Array.from({ length: 51 }, (_, index) => `term-${index}`);
+      (listTasks as jest.Mock).mockImplementation(
+        async ({ aboutEntityIds }: { aboutEntityIds: string }) => ({
+          data: aboutEntityIds.split(',').map((id) => ({ id: `task-${id}` })),
+        })
+      );
+
+      const { result } = renderHook(() => useTermApprovalTasks(termIds), {
+        wrapper,
+      });
+
+      await waitFor(() => expect(result.current.tasks).toHaveLength(51));
+
+      const requests = (listTasks as jest.Mock).mock.calls.map(
+        ([params]) => params
+      );
+
+      expect(requests).toHaveLength(2);
+      expect(
+        requests.map(({ aboutEntityIds }) => aboutEntityIds.split(',').length)
+      ).toEqual([50, 1]);
+      expect(requests[0]).toEqual(
+        expect.objectContaining({
+          status: TaskEntityStatus.Open,
+          limit: 50,
+          fields: 'about,assignees,createdBy',
+        })
+      );
+    });
+
+    it('asks for nothing while no row awaits review', () => {
+      const { result } = renderHook(() => useTermApprovalTasks([]), {
+        wrapper,
+      });
+
+      expect(result.current.tasks).toEqual([]);
+      expect(listTasks).not.toHaveBeenCalled();
+    });
+
+    it('rereads the requests once a decision refreshes the proposals', async () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const { result } = renderHook(() => useTermApprovalTasks(['person-id']), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      });
+
+      await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+
+      (listTasks as jest.Mock).mockResolvedValue({ data: [aiTask] });
+      await act(() =>
+        client.invalidateQueries({
+          queryKey: ['governance', 'glossaryProposals'],
+        })
+      );
+
+      await waitFor(() => expect(result.current.tasks).toEqual([aiTask]));
+    });
   });
 });

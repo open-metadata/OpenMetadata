@@ -21,10 +21,12 @@ import { Task } from '../../rest/tasksAPI';
 import {
   canDecideProposal,
   collectAiDraftIds,
+  collectPendingReviewIds,
   getConfidencePercent,
   getDeciders,
   getProposalAuthor,
   getProposalSource,
+  groupApprovalTasksByTerm,
   toProposals,
 } from './GlossaryReview.utils';
 
@@ -170,5 +172,47 @@ describe('GlossaryReview utils', () => {
     expect(canDecideProposal(person, user('author-id'))).toBe(false);
     expect(canDecideProposal(person, undefined)).toBe(false);
     expect(getDeciders(person)).toEqual([reviewer]);
+  });
+});
+
+describe('collectPendingReviewIds', () => {
+  it('collects the draft and in-review rows, nested ones included', () => {
+    expect(
+      collectPendingReviewIds([
+        {
+          id: 'in-review',
+          entityStatus: EntityStatus.InReview,
+          children: [
+            { id: 'nested-draft', entityStatus: EntityStatus.Draft },
+            { id: 'nested-approved', entityStatus: EntityStatus.Approved },
+          ],
+        },
+        { id: 'approved', entityStatus: EntityStatus.Approved },
+        { id: 'no-status' },
+      ])
+    ).toEqual(['in-review', 'nested-draft']);
+  });
+});
+
+describe('groupApprovalTasksByTerm', () => {
+  it('keys term requests by entity link and drops requests about other entities', () => {
+    const first = {
+      id: 'first',
+      about: { type: 'glossaryTerm', fullyQualifiedName: 'Customers.Churn' },
+    } as Task;
+    const second = { ...first, id: 'second' } as Task;
+    const onGlossary = {
+      id: 'glossary-task',
+      about: { type: 'glossary', fullyQualifiedName: 'Customers' },
+    } as Task;
+
+    expect(
+      groupApprovalTasksByTerm([
+        first,
+        onGlossary,
+        second,
+        { id: 'no-about' } as Task,
+      ])
+    ).toEqual({ '<#E::glossaryTerm::Customers.Churn>': [first, second] });
   });
 });

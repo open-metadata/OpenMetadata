@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PAGE_SIZE_LARGE } from '../../constants/constants';
+import { EntityType } from '../../enums/entity.enum';
 import { MemoryDerivation } from '../../generated/entity/context/memoryDerivation';
 import {
   EntityStatus,
@@ -125,6 +126,29 @@ export const collectAiDraftIds = (rows: TermRow[]): string[] =>
     ...(getProposalSource(row) === 'ai' ? [row.id] : []),
     ...collectAiDraftIds((row.children ?? []) as TermRow[]),
   ]);
+
+/** The ids of the terms awaiting review among the rows a table has loaded, nested ones included. */
+export const collectPendingReviewIds = (rows: TermRow[]): string[] =>
+  rows.flatMap((row) => [
+    ...(row.entityStatus && PENDING_REVIEW_STATUSES.includes(row.entityStatus)
+      ? [row.id]
+      : []),
+    ...collectPendingReviewIds((row.children ?? []) as TermRow[]),
+  ]);
+
+/** Approval requests keyed by the entity link of the term each is about; others are dropped. */
+export const groupApprovalTasksByTerm = (
+  tasks: Task[]
+): Record<string, Task[]> =>
+  tasks.reduce<Record<string, Task[]>>((acc, task) => {
+    const termFqn = task.about?.fullyQualifiedName;
+    if (task.about?.type === EntityType.GLOSSARY_TERM && termFqn) {
+      const entityLink = getGlossaryEntityLink(termFqn);
+      acc[entityLink] = [...(acc[entityLink] ?? []), task];
+    }
+
+    return acc;
+  }, {});
 
 /** The agent's confidence as a whole percentage, when it recorded one. */
 export const getConfidencePercent = (derivation?: MemoryDerivation) => {

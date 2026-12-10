@@ -1769,6 +1769,58 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testListReturnsEachTasksAssigneesCreatorAndAboutAsAGetByIdDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    String goneName = "bulkgoneassignee" + UUID.randomUUID().toString().substring(0, 8);
+    User gone =
+        SdkClients.adminClient()
+            .users()
+            .create(new CreateUser().withName(goneName).withEmail(goneName + "@test.om.org"));
+    Task manyAssignees =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-assignees-many", table)
+                    .withAssignees(
+                        List.of(
+                            shared.USER2.getFullyQualifiedName(),
+                            shared.TEAM1.getFullyQualifiedName(),
+                            shared.USER1.getFullyQualifiedName())));
+    Task deletedAssignee =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-assignees-gone", table)
+                    .withAssignees(List.of(gone.getFullyQualifiedName())));
+    SdkClients.adminClient().users().delete(gone.getId());
+    String fields = "about,assignees,createdBy";
+
+    ListResponse<Task> listed =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", fields));
+
+    Task listedGone = taskIn(listed, deletedAssignee);
+    assertEquals(List.of(goneName), namesOf(listedGone.getAssignees()));
+    assertEquals(
+        List.of(Boolean.TRUE),
+        listedGone.getAssignees().stream().map(EntityReference::getDeleted).toList());
+    for (Task listedTask : List.of(taskIn(listed, manyAssignees), listedGone)) {
+      Task byId = SdkClients.adminClient().tasks().get(listedTask.getId().toString(), fields);
+      assertEquals(namesOf(byId.getAssignees()), namesOf(listedTask.getAssignees()));
+      assertEquals(
+          byId.getAssignees().stream().map(EntityReference::getType).toList(),
+          listedTask.getAssignees().stream().map(EntityReference::getType).toList());
+      assertEquals(byId.getCreatedBy().getId(), listedTask.getCreatedBy().getId());
+      assertEquals(table.getFullyQualifiedName(), listedTask.getAbout().getFullyQualifiedName());
+      assertEquals(byId.getAbout().getId(), listedTask.getAbout().getId());
+    }
+    assertEquals(3, taskIn(listed, manyAssignees).getAssignees().size());
+  }
+
+  @Test
   void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
     String assignee = shared.USER1.getFullyQualifiedName();
