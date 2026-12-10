@@ -426,6 +426,77 @@ describe('LogViewerModal', () => {
     expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
   });
 
+  it('does not count live lines appended during the load as prepended', () => {
+    const onLoadOlder = jest.fn();
+    const live = `${defaultProps.logs}\nlive one\nlive two`;
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+
+    mockLazyLog.onScroll?.({
+      scrollTop: 0,
+      scrollHeight: 1000,
+      clientHeight: 100,
+    });
+    mockLazyLog.scrollToIndex.mockClear();
+    // A live chunk lands before the caller has even reported the load.
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        logs={live}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        logs={live}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        logs={`older one\nolder two\n${live}\nlive three`}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
+  });
+
+  it('lets the next scroll load again after a load that added nothing', () => {
+    const onLoadOlder = jest.fn();
+    const top = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+
+    mockLazyLog.onScroll?.(top);
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    rerender(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+    mockLazyLog.onScroll?.(top);
+
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+  });
+
   it('shows a loader in place of the download button while downloading', () => {
     const onDownload = jest.fn();
     render(

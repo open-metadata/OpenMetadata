@@ -83,8 +83,19 @@ export const formatLogPart = (text: string): ReactNode => {
 /** How close to the end still counts as parked at the tail. */
 export const SCROLL_BOTTOM_THRESHOLD_PX = 40;
 
-export const countLogLines = (text: string): number =>
-  text ? text.split('\n').length : 0;
+/**
+ * Lines that arrived above `previous` in `current`. Measured from where the old
+ * text now sits rather than from the total length, so lines a live tail appends
+ * at the bottom while an older page loads are not mistaken for the prepend.
+ */
+export const countPrependedLines = (
+  previous: string,
+  current: string
+): number => {
+  const at = previous ? current.indexOf(previous) : -1;
+
+  return at > 0 ? current.slice(0, at).split('\n').length - 1 : 0;
+};
 
 /**
  * Movement below this is jitter, not the user going anywhere. Used to tell a
