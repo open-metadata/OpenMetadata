@@ -3025,6 +3025,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  private static final String DISPLAY_NAME_CURSOR_KEY = "displayName";
+
   public ResultList<T> listAfter(
       UriInfo uriInfo, Fields fields, ListFilter filter, int limitParam, String after) {
     int total = ListCountCache.getOrCompute(entityType, filter, () -> dao.listCount(filter));
@@ -3033,7 +3035,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // forward scrolling, if after == null then first page is being asked
       Map<String, String> cursorMap =
           parseCursorMap(after == null || after.isEmpty() ? "" : RestUtil.decodeCursor(after));
-      String afterName = FullyQualifiedName.unquoteName(cursorMap.get("name"));
+      String afterName = cursorSortKey(cursorMap);
       String afterId = cursorMap.get("id");
       List<String> jsons = dao.listAfter(filter, limitParam + 1, afterName, afterId);
 
@@ -3212,7 +3214,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Reverse scrolling - Get one extra result used for computing before cursor
     Map<String, String> cursorMap = parseCursorMap(RestUtil.decodeCursor(before));
-    String beforeName = FullyQualifiedName.unquoteName(cursorMap.get("name"));
+    String beforeName = cursorSortKey(cursorMap);
     String beforeId = cursorMap.get("id");
     List<String> jsons = dao.listBefore(filter, limitParam + 1, beforeName, beforeId);
 
@@ -3261,13 +3263,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /**
    * The raw label shown - the display name, or the name when blank. The database lower-cases and
    * truncates it the same way it builds the sort key, so the cursor never mirrors that in Java.
-   * Escaped because the cursor name is read back through {@link FullyQualifiedName#unquoteName}.
    */
   private String getDisplayNameCursorValue(T entity) {
     String label =
         nullOrEmpty(entity.getDisplayName()) ? entity.getName() : entity.getDisplayName();
-    return getCursorValue(
-        FullyQualifiedName.escapeForUnquote(label), String.valueOf(entity.getId()));
+    return JsonUtils.pojoToJson(
+        Map.of(DISPLAY_NAME_CURSOR_KEY, label, "id", String.valueOf(entity.getId())));
+  }
+
+  /**
+   * The sort key a cursor resumes from. A display-name cursor carries the label raw under its own
+   * key: a display name has no character pattern, so it may hold a line break that {@link
+   * FullyQualifiedName#unquoteName} rejects. A name cursor is read back through unquoteName.
+   */
+  private static String cursorSortKey(Map<String, String> cursorMap) {
+    return cursorMap.containsKey(DISPLAY_NAME_CURSOR_KEY)
+        ? cursorMap.get(DISPLAY_NAME_CURSOR_KEY)
+        : FullyQualifiedName.unquoteName(cursorMap.get("name"));
   }
 
   protected String getCursorValue(String name, String id) {
