@@ -45,8 +45,3 @@ $$section
 ### Connection Timeout in Seconds $(id="connectionTimeoutSecs")
 The maximum time in seconds to wait when establishing a connection to the Solr instance. Defaults to 30 seconds.
 $$
-
-$$section
-### Connection Arguments $(id="connectionArguments")
-Additional connection arguments such as security or protocol configs that can be sent to the Solr instance during the connection.
-$$

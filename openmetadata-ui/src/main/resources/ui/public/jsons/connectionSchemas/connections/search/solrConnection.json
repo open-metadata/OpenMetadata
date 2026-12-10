@@ -112,17 +112,6 @@
       "type": "integer",
       "default": 30
     },
-    "connectionArguments": {
-      "title": "Connection Arguments",
-      "javaType": "org.openmetadata.schema.services.connections.database.ConnectionArguments",
-      "description": "Additional connection arguments such as security or protocol configs that can be sent to service during connection.",
-      "type": "object",
-      "additionalProperties": {
-        ".{1,}": {
-          "type": "string"
-        }
-      }
-    },
     "searchIndexFilterPattern": {
       "title": "Default Search Index Filter Pattern",
       "description": "Regex to only fetch search indexes that matches the pattern.",

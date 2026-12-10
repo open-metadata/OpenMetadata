@@ -14,7 +14,6 @@
  * Apache Solr Connection.
  */
 export interface SolrConnection {
-    connectionArguments?: { [key: string]: any };
     /**
      * Connection timeout in seconds when talking to the Solr instance.
      */

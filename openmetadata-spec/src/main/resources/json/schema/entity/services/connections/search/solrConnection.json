@@ -54,10 +54,6 @@
       "type": "integer",
       "default": 30
     },
-    "connectionArguments": {
-      "title": "Connection Arguments",
-      "$ref": "../connectionBasicType.json#/definitions/connectionArguments"
-    },
     "searchIndexFilterPattern": {
       "title": "Default Search Index Filter Pattern",
       "description": "Regex to only fetch search indexes that matches the pattern.",
