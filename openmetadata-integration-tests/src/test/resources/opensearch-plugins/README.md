@@ -12,7 +12,7 @@ that preceded it).
 
 | File | Source | License | SHA-256 |
 |---|---|---|---|
-| `opensearch-analysis-ik-3.4.0.zip` | `https://release.infinilabs.com/analysis-ik/stable/opensearch-analysis-ik-3.4.0.zip` | Apache-2.0 ([infinilabs/analysis-ik](https://github.com/infinilabs/analysis-ik)) | `5f1d7dbb66f1a0c88f81d21621e0711505ce1ea0b153f28a34e30fe9b1c483a2` |
+| `opensearch-analysis-ik-3.10.1.zip` | `https://release.infinilabs.com/analysis-ik/stable/opensearch-analysis-ik-3.10.1.zip` | Apache-2.0 ([infinilabs/analysis-ik](https://github.com/infinilabs/analysis-ik)) | `586b492b3948834b2192a33173ec8fda1930cce5e90a4a562562e5e4b90f723c` |
 
 `analysis-kuromoji` and `analysis-nori` are deliberately **not** vendored: they are official OpenSearch
 plugins resolved by name from `artifacts.opensearch.org`, the same host the base image comes from,

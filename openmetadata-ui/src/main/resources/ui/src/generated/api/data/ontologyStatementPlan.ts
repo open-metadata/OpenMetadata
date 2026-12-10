@@ -116,10 +116,21 @@ export interface Column {
      */
     index: number;
     /**
+     * Whether the column is part of a record key. It is true for every `key` column, and a key
+     * column always holds its real value.
+     */
+    key?: boolean;
+    /**
      * For a `key` column, its position in the subject key of the class, from zero.
      */
     keyPart?: number;
     kind:     ColumnKind;
+    /**
+     * Whether the request's mask withholds the column. A masked column that is not a key column
+     * is written as `NULL`, so its value never leaves the database. A masked key column is
+     * still written as the column, because the caller needs the key to identify the record.
+     */
+    masked?: boolean;
     /**
      * For a `displayName` or `property` column, the IRI of the data property it holds.
      */

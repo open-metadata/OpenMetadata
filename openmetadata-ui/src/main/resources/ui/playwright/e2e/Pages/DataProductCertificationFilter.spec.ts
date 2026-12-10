@@ -12,6 +12,7 @@
  */
 import test, { APIRequestContext, expect, Page } from '@playwright/test';
 import { Operation } from 'fast-json-patch';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -228,59 +229,67 @@ test.describe('Data Products - quick filters', { tag: '@Governance' }, () => {
   });
 
   test.describe('Certification filter', () => {
-    test('lists only certifications assigned to data products', async ({
-      page,
-    }) => {
-      await test.step('Navigate to the Data Products page', async () => {
-        await navigateToDataProducts(page);
-      });
+    test(
+      'lists only certifications assigned to data products',
+      migratedTo.browser(
+        'src/test/browser/domains/DataProductQuickFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Navigate to the Data Products page', async () => {
+          await navigateToDataProducts(page);
+        });
 
-      await test.step('Certification quick filter is available', async () => {
-        await expect(
-          page.getByTestId(`search-dropdown-${CERTIFICATION_FILTER.label}`)
-        ).toBeVisible();
-      });
+        await test.step('Certification quick filter is available', async () => {
+          await expect(
+            page.getByTestId(`search-dropdown-${CERTIFICATION_FILTER.label}`)
+          ).toBeVisible();
+        });
 
-      await test.step('Assigned certifications are searchable', async () => {
-        await resolveFilterOptionKey(
-          page,
-          CERTIFICATION_FILTER,
-          goldCertification.responseData.name
-        );
-        await resolveFilterOptionKey(
-          page,
-          CERTIFICATION_FILTER,
-          silverCertification.responseData.name
-        );
-        await page.keyboard.press('Escape');
-      });
-    });
+        await test.step('Assigned certifications are searchable', async () => {
+          await resolveFilterOptionKey(
+            page,
+            CERTIFICATION_FILTER,
+            goldCertification.responseData.name
+          );
+          await resolveFilterOptionKey(
+            page,
+            CERTIFICATION_FILTER,
+            silverCertification.responseData.name
+          );
+          await page.keyboard.press('Escape');
+        });
+      }
+    );
 
-    test('filtering by a certification narrows the listing', async ({
-      page,
-    }) => {
-      await test.step('Navigate to the Data Products page', async () => {
-        await navigateToDataProducts(page);
-      });
+    test(
+      'filtering by a certification narrows the listing',
+      migratedTo.browser(
+        'src/test/browser/domains/DataProductQuickFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Navigate to the Data Products page', async () => {
+          await navigateToDataProducts(page);
+        });
 
-      await test.step('Apply the gold certification filter', async () => {
-        const goldOptionKey = await resolveFilterOptionKey(
-          page,
-          CERTIFICATION_FILTER,
-          goldCertification.responseData.name
-        );
-        await applyFilter(page, goldOptionKey);
-      });
+        await test.step('Apply the gold certification filter', async () => {
+          const goldOptionKey = await resolveFilterOptionKey(
+            page,
+            CERTIFICATION_FILTER,
+            goldCertification.responseData.name
+          );
+          await applyFilter(page, goldOptionKey);
+        });
 
-      await test.step('Only the gold-certified data product remains', async () => {
-        await expect(
-          page.getByText(goldDataProduct.responseData.displayName)
-        ).toBeVisible();
-        await expect(
-          page.getByText(silverDataProduct.responseData.displayName)
-        ).toBeHidden();
-      });
-    });
+        await test.step('Only the gold-certified data product remains', async () => {
+          await expect(
+            page.getByText(goldDataProduct.responseData.displayName)
+          ).toBeVisible();
+          await expect(
+            page.getByText(silverDataProduct.responseData.displayName)
+          ).toBeHidden();
+        });
+      }
+    );
   });
 
   test.describe('Option casing', () => {
@@ -318,81 +327,91 @@ test.describe('Data Products - quick filters', { tag: '@Governance' }, () => {
       await afterAction();
     });
 
-    test('glossary term option keeps its original casing while the filter value stays lowercased', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'glossary term option keeps its original casing while the filter value stays lowercased',
+      migratedTo.browser(
+        'src/test/browser/domains/DataProductQuickFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      const termFQN = glossaryTerm.responseData.fullyQualifiedName;
+        const termFQN = glossaryTerm.responseData.fullyQualifiedName;
 
-      await navigateToDataProducts(page);
+        await navigateToDataProducts(page);
 
-      const optionKey =
-        await test.step('The dropdown option reads in the original casing', async () => {
-          const resolvedKey = await resolveFilterOptionKey(
-            page,
-            GLOSSARY_FILTER,
-            glossaryTerm.responseData.name
-          );
+        const optionKey =
+          await test.step('The dropdown option reads in the original casing', async () => {
+            const resolvedKey = await resolveFilterOptionKey(
+              page,
+              GLOSSARY_FILTER,
+              glossaryTerm.responseData.name
+            );
 
-          // The option is keyed by the lowercased bucket key — what the
-          // `top_hits` sub-aggregation adds is the label read from `_source`.
-          expect(resolvedKey).toBe(termFQN.toLowerCase());
+            // The option is keyed by the lowercased bucket key — what the
+            // `top_hits` sub-aggregation adds is the label read from `_source`.
+            expect(resolvedKey).toBe(termFQN.toLowerCase());
+            await expect(
+              page.getByTestId('drop-down-menu').getByTestId(resolvedKey)
+            ).toContainText(termFQN);
+
+            return resolvedKey;
+          });
+
+        await test.step('Applying the filter keeps the original casing on the chip', async () => {
+          await applyFilter(page, optionKey);
+
           await expect(
-            page.getByTestId('drop-down-menu').getByTestId(resolvedKey)
+            page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
           ).toContainText(termFQN);
-
-          return resolvedKey;
+          await expect(
+            page.getByText(goldDataProduct.responseData.displayName)
+          ).toBeVisible();
         });
 
-      await test.step('Applying the filter keeps the original casing on the chip', async () => {
+        await test.step('The URL carries the lowercased key, not the label', async () => {
+          expect(
+            new URL(page.url()).searchParams.get(GLOSSARY_FILTER.field)
+          ).toBe(optionKey);
+        });
+
+        await test.step('The casing survives a reload of the filtered URL', async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(
+            page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
+          ).toContainText(termFQN);
+        });
+      }
+    );
+
+    test(
+      'tag option keeps its original casing',
+      migratedTo.browser(
+        'src/test/browser/domains/DataProductQuickFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const tagFQN = classificationTag.responseData.fullyQualifiedName;
+
+        await navigateToDataProducts(page);
+
+        const optionKey = await resolveFilterOptionKey(
+          page,
+          TAG_FILTER,
+          classificationTag.responseData.name
+        );
+
+        expect(optionKey).toBe(tagFQN.toLowerCase());
+        await expect(
+          page.getByTestId('drop-down-menu').getByTestId(optionKey)
+        ).toContainText(tagFQN);
+
         await applyFilter(page, optionKey);
 
         await expect(
-          page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
-        ).toContainText(termFQN);
-        await expect(
-          page.getByText(goldDataProduct.responseData.displayName)
-        ).toBeVisible();
-      });
-
-      await test.step('The URL carries the lowercased key, not the label', async () => {
-        expect(
-          new URL(page.url()).searchParams.get(GLOSSARY_FILTER.field)
-        ).toBe(optionKey);
-      });
-
-      await test.step('The casing survives a reload of the filtered URL', async () => {
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-
-        await expect(
-          page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
-        ).toContainText(termFQN);
-      });
-    });
-
-    test('tag option keeps its original casing', async ({ page }) => {
-      const tagFQN = classificationTag.responseData.fullyQualifiedName;
-
-      await navigateToDataProducts(page);
-
-      const optionKey = await resolveFilterOptionKey(
-        page,
-        TAG_FILTER,
-        classificationTag.responseData.name
-      );
-
-      expect(optionKey).toBe(tagFQN.toLowerCase());
-      await expect(
-        page.getByTestId('drop-down-menu').getByTestId(optionKey)
-      ).toContainText(tagFQN);
-
-      await applyFilter(page, optionKey);
-
-      await expect(
-        page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
-      ).toContainText(tagFQN);
-    });
+          page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
+        ).toContainText(tagFQN);
+      }
+    );
   });
 });

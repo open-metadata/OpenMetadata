@@ -14,6 +14,7 @@ import { applyPatch, deepClone, Operation as JsonPatch } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreatePolicy } from '../../../generated/api/policies/createPolicy';
 import { CreateRole } from '../../../generated/api/teams/createRole';
+import { RbacPreferences } from '../../../generated/configuration/rbacPreferences';
 import {
   Effect,
   Operation,
@@ -252,6 +253,47 @@ export interface AccessControlServer {
   /** `<endpoint>:<name>?<query>` of each DELETE, in order. */
   deletes: string[];
 }
+
+/** Every surface of `/v1/rbac/preferences` present and off, as a fresh server answers. */
+export const RBAC_PREFERENCES_OFF: RbacPreferences = {
+  policyEnforcement: {
+    search: { enabled: false },
+    knowledgeGraph: { enabled: false },
+    listApis: { enabled: false },
+  },
+};
+
+export interface RbacPreferencesServer {
+  current: () => RbacPreferences;
+  /** JSON patch bodies, in order. */
+  patches: JsonPatch[][];
+}
+
+/**
+ * `/v1/rbac/preferences` the way RbacPreferencesResource answers it: GET returns the stored
+ * document, PATCH applies the JSON patch and returns the result.
+ */
+export const serveRbacPreferences = (
+  initial: RbacPreferences = RBAC_PREFERENCES_OFF
+): RbacPreferencesServer => {
+  let stored = deepClone(initial);
+  const server: RbacPreferencesServer = {
+    current: () => stored,
+    patches: [],
+  };
+  worker.use(
+    http.get('/api/v1/rbac/preferences', () => HttpResponse.json(stored)),
+    http.patch('/api/v1/rbac/preferences', async ({ request }) => {
+      const ops = (await request.json()) as JsonPatch[];
+      server.patches.push(ops);
+      stored = applyPatch(deepClone(stored), ops).newDocument;
+
+      return HttpResponse.json(stored);
+    })
+  );
+
+  return server;
+};
 
 /**
  * Roles, policies, users and teams the way RoleResource, PolicyResource,
@@ -534,6 +576,7 @@ export const serveAccessControl = ({
       return HttpResponse.json(next);
     })
   );
+  serveRbacPreferences();
 
   return server;
 };

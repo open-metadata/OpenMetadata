@@ -164,7 +164,10 @@ $$section
 - **Definition:** List of user principals who should have admin access.
 - **Example:** ["admin", "sysadmin", "john.doe"]
 - **Why it matters:** Grants administrative privileges to specific users.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 - **Security:** Ensure these users are trusted administrators.
 $$
 

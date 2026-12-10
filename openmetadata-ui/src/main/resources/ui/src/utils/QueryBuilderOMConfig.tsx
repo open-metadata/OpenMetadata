@@ -12,6 +12,7 @@
  */
 import type { BasicConfig } from '@react-awesome-query-builder/ui';
 import { BasicConfig as QbBasicConfig } from '@react-awesome-query-builder/ui';
+import { t } from './i18next/LocalUtil';
 import { isGlossaryTermQueryField } from './queryBuilderWidgets/glossaryTermQueryField';
 import GlossaryTermQueryWidget from './queryBuilderWidgets/GlossaryTermQueryWidget';
 import OMBooleanWidget from './queryBuilderWidgets/OMBooleanWidget';
@@ -35,7 +36,11 @@ export const OMConfig: BasicConfig = {
     // RAQB passes the same FieldProps shape (including setField) to both field and operator renderers, so the same
     // select component works for both.
     renderOperator: (props) => (
-      <OMFieldSelect dataTestId="advanced-search-operator-select" {...props} />
+      <OMFieldSelect
+        ariaLabel={t('label.operator')}
+        dataTestId="advanced-search-operator-select"
+        {...props}
+      />
     ),
     renderConjs: (props) => <OMConjs {...props} />,
   },

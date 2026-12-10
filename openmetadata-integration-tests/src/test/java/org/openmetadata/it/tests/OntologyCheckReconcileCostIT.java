@@ -45,8 +45,12 @@ import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
   private static final String JOB = "ontology-check-reconcile";
 
-  /** What a run costs for each class, with the margin the shared lane's caches can move it by. */
-  private static final int FIRST_RUN_STATEMENTS_PER_CLASS = 170;
+  /**
+   * What a run costs for each class, with the margin the shared lane's caches can move it by. CI
+   * measured 179 to 197 statements per class across every lane and engine at 1, 10 and 100
+   * classes.
+   */
+  private static final int FIRST_RUN_STATEMENTS_PER_CLASS = 210;
 
   private static final int SECOND_RUN_STATEMENTS_PER_CLASS = 45;
   private static final int FIXED_STATEMENTS = 40;

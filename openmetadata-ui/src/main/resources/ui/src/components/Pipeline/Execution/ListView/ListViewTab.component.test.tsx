@@ -14,6 +14,7 @@
 import { render, screen } from '@testing-library/react';
 import { StatusType } from '../../../../generated/entity/data/pipeline';
 import { EXECUTION_LIST_MOCK } from '../../../../mocks/PipelineVersion.mock';
+import { getTableViewData } from '../../../../utils/executionUtils';
 import ListView from './ListViewTab.component';
 
 jest.mock('../../../common/SearchBarComponent/SearchBar.component', () =>
@@ -29,6 +30,7 @@ jest.mock('../../../../utils/executionUtils', () => ({
 
 jest.mock('../../../../utils/date-time/DateTimeUtils', () => ({
   formatDateTime: jest.fn().mockImplementation((timestamp) => timestamp),
+  formatDuration: jest.fn().mockImplementation((ms) => `${ms}ms`),
   getCurrentMillis: jest.fn().mockImplementation(() => 1715404800000),
   getEpochMillisForPastDays: jest
     .fn()
@@ -39,10 +41,16 @@ jest.mock('../../../../utils/date-time/DateTimeUtils', () => ({
 
 const mockProps = {
   executions: EXECUTION_LIST_MOCK,
-  status: StatusType.Successful,
   loading: false,
   searchString: undefined,
   handleSearch: jest.fn(),
+  pagination: {
+    currentPage: 1,
+    pageSize: 15,
+    paging: { total: 30, after: 'oldest' },
+    pagingHandler: jest.fn(),
+    showPagination: true,
+  },
 };
 
 describe('Test ListViewTab Component', () => {
@@ -165,5 +173,31 @@ describe('Test ListViewTab Component', () => {
     expect(screen.getByText('1,234')).toBeInTheDocument();
     expect(screen.getAllByText('--')).toHaveLength(1);
     expect(screen.queryByText('label.rows-written')).not.toBeInTheDocument();
+  });
+
+  it('Should render the server pager under the table', () => {
+    render(<ListView {...mockProps} />);
+
+    expect(screen.getByTestId('pagination')).toBeInTheDocument();
+    expect(screen.getByTestId('previous')).toBeDisabled();
+    expect(screen.getByTestId('next')).toBeEnabled();
+  });
+
+  it('Should show the page the server filtered without filtering it again', () => {
+    const { getTableViewData: actualGetTableViewData } = jest.requireActual(
+      '../../../../utils/executionUtils'
+    );
+    (getTableViewData as jest.Mock).mockImplementation(actualGetTableViewData);
+
+    render(
+      <ListView
+        {...mockProps}
+        executions={[EXECUTION_LIST_MOCK[1]]}
+        searchString="not_a_listed_task"
+      />
+    );
+
+    expect(screen.getByText('dim_address_task')).toBeInTheDocument();
+    expect(screen.getByText('assert_table_exists')).toBeInTheDocument();
   });
 });

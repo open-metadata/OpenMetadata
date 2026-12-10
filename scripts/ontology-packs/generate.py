@@ -55,6 +55,22 @@ RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 CONCEPT_TYPES = {OWL + "Class", RDFS + "Class", SKOS + "Concept"}
+PROPERTY_TYPES = {
+    OWL + "ObjectProperty",
+    OWL + "DatatypeProperty",
+    OWL + "AnnotationProperty",
+    RDF + "Property",
+}
+# The vocabularies the RDF languages are written in. A pack that states a term of one of them does
+# not own it, so those terms never make a namespace of the pack.
+LANGUAGE_NAMESPACES = (
+    RDF,
+    RDFS,
+    OWL,
+    "http://www.w3.org/2001/XMLSchema#",
+)
+# A namespace with more than this many sub-namespaces is listed whole instead of one by one.
+MAX_SUB_NAMESPACES = 2
 EDGE_PREDICATES = {
     RDFS + "subClassOf",
     RDFS + "subPropertyOf",
@@ -302,6 +318,96 @@ def count(module: dict, data: bytes) -> tuple[int, int]:
     return count_rdfxml(data)
 
 
+def declared_turtle(text: str) -> set[str]:
+    types = CONCEPT_TYPES | PROPERTY_TYPES
+    return {
+        s
+        for s, p, o in TurtleScan(text).scan()
+        if p == RDF + "type" and o in types and _is_iri(s)
+    }
+
+
+def declared_rdfxml(data: bytes) -> set[str]:
+    """Every typed node of the document, nested ones included, because the importer reads those too."""
+    about = f"{{{RDF}}}about"
+    types = {t.replace("{", "").replace("}", "") for t in CONCEPT_TYPES | PROPERTY_TYPES}
+    tags = {f"{{{t.rpartition('#')[0]}#}}{t.rpartition('#')[2]}" for t in types}
+    declared: set[str] = set()
+    for node in ET.fromstring(data).iter():
+        subject = node.get(about)
+        if subject is None:
+            continue
+        typed = node.tag in tags
+        for child in node:
+            tag = child.tag.replace("{", "", 1).replace("}", "")
+            if tag == RDF + "type" and child.get(f"{{{RDF}}}resource") in types:
+                typed = True
+        if typed:
+            declared.add(subject)
+    return declared
+
+
+def declared_terms(module: dict, data: bytes) -> set[str]:
+    """IRIs of the classes and properties a module declares, as `count` reads classes."""
+    if payload_format(module) == "turtle":
+        return declared_turtle(data.decode("utf-8"))
+    return declared_rdfxml(data)
+
+
+def term_namespace(iri: str) -> str:
+    """The IRI up to and including its last `/` or `#`."""
+    return re.sub(r"[^/#]*$", "", iri)
+
+
+class _Node:
+    def __init__(self) -> None:
+        self.children: dict[str, _Node] = {}
+        self.holds_terms = False
+
+
+def _namespace_tree(namespaces: set[str]) -> dict[str, _Node]:
+    roots: dict[str, _Node] = {}
+    for namespace in namespaces:
+        match = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*://[^/]*/)(.*)$", namespace)
+        if not match:
+            raise GeneratorError(f"namespace {namespace!r} is not an absolute IRI ending in / or #")
+        node = roots.setdefault(match.group(1), _Node())
+        for segment in re.findall(r"[^/#]*[/#]", match.group(2)):
+            node = node.children.setdefault(segment, _Node())
+        node.holds_terms = True
+    return roots
+
+
+def _listed(prefix: str, node: _Node, is_root: bool) -> list[str]:
+    if node.holds_terms or (len(node.children) > MAX_SUB_NAMESPACES and not is_root):
+        return [prefix]
+    return [
+        namespace
+        for segment, child in sorted(node.children.items())
+        for namespace in _listed(prefix + segment, child, False)
+    ]
+
+
+def namespaces_of(terms: set[str]) -> list[str]:
+    """The IRI prefixes that cover every declared term of a pack.
+
+    Each term gives the namespace up to its last `/` or `#`. A namespace that another one extends
+    is replaced by it, a chain of single children is walked down to where terms start, and a
+    namespace with more than `MAX_SUB_NAMESPACES` sub-namespaces is listed whole. A host is never
+    listed whole unless a term sits directly under it.
+    """
+    own = {
+        term_namespace(term)
+        for term in terms
+        if not term.startswith(LANGUAGE_NAMESPACES)
+    }
+    return sorted(
+        namespace
+        for origin, node in _namespace_tree(own).items()
+        for namespace in _listed(origin, node, True)
+    )
+
+
 # ----------------------------------------------------------------------------- loading
 
 
@@ -347,9 +453,11 @@ def validate(sources: dict) -> None:
 
 def build_manifest(pack: dict, payloads: dict[str, bytes]) -> dict:
     modules = []
+    terms: set[str] = set()
     for module in pack["modules"]:
         data = payloads[payload_name(pack, module)]
         try:
+            terms |= declared_terms(module, data)
             concepts, relationships = count(module, data)
         except GeneratorError as error:
             raise GeneratorError(f"{pack['id']}/{module['id']}: {error}") from error
@@ -385,6 +493,7 @@ def build_manifest(pack: dict, payloads: dict[str, bytes]) -> dict:
         "sourceUrl": pack["sourceUrl"],
         "attribution": pack["attribution"],
         "bundled": True,
+        "namespaces": namespaces_of(terms),
         "modules": modules,
     }
     return manifest

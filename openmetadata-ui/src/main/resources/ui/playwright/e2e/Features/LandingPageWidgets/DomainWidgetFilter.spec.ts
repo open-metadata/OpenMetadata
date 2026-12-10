@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
@@ -76,64 +77,76 @@ test.afterAll('Cleanup', async ({ browser }) => {
 });
 
 test.describe.serial('Domain Widget Filter', () => {
-  test('Setup Domains widget on landing page', async ({ page }) => {
-    test.slow();
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'Setup Domains widget on landing page',
+    migratedTo.browser(
+      'src/test/browser/landing-page/CustomizeLandingPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await addAndVerifyWidget(
-      page,
-      'KnowledgePanel.Domains',
-      persona.responseData.name
-    );
-  });
+      await setUserDefaultPersona(page, persona.responseData.displayName);
+      await addAndVerifyWidget(
+        page,
+        'KnowledgePanel.Domains',
+        persona.responseData.name
+      );
+    }
+  );
 
-  test('Domains widget should show only selected domain when domain filter is active', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
-    const domainAId = String(domainA.responseData.id);
-    const domainBId = String(domainB.responseData.id);
+  test(
+    'Domains widget should show only selected domain when domain filter is active',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainWidgets.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
+      const domainAId = String(domainA.responseData.id);
+      const domainBId = String(domainB.responseData.id);
 
-    const domainWidget = await waitForLandingPageWidget(
-      page,
-      'KnowledgePanel.Domains'
-    );
+      const domainWidget = await waitForLandingPageWidget(
+        page,
+        'KnowledgePanel.Domains'
+      );
 
-    // The card lists one page of the estate's domains, so whether these two
-    // make that page depends on how many other specs have created domains.
-    // Both exist, though, so unfiltered it must list more than one.
-    await expect
-      .poll(() => domainWidget.locator('[data-testid^="domain-card-"]').count())
-      .toBeGreaterThan(1);
+      // The card lists one page of the estate's domains, so whether these two
+      // make that page depends on how many other specs have created domains.
+      // Both exist, though, so unfiltered it must list more than one.
+      await expect
+        .poll(() =>
+          domainWidget.locator('[data-testid^="domain-card-"]').count()
+        )
+        .toBeGreaterThan(1);
 
-    // Navigate to explore page where domain-dropdown is available in navbar
-    await redirectToExplorePage(page);
-    await waitForAllLoadersToDisappear(page);
+      // Navigate to explore page where domain-dropdown is available in navbar
+      await redirectToExplorePage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    await selectDomainFromNavbar(page, domainA.responseData);
+      await selectDomainFromNavbar(page, domainA.responseData);
 
-    // Navigate back to home page to verify widget filtering
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
+      // Navigate back to home page to verify widget filtering
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
 
-    const filteredDomainWidget = await waitForLandingPageWidget(
-      page,
-      'KnowledgePanel.Domains'
-    );
+      const filteredDomainWidget = await waitForLandingPageWidget(
+        page,
+        'KnowledgePanel.Domains'
+      );
 
-    await expect(
-      filteredDomainWidget.getByTestId(`domain-card-${domainAId}`)
-    ).toBeVisible();
-    await expect(
-      filteredDomainWidget.locator('[data-testid^="domain-card-"]')
-    ).toHaveCount(1);
-    await expect(
-      filteredDomainWidget.getByTestId(`domain-card-${domainBId}`)
-    ).not.toBeVisible();
-  });
+      await expect(
+        filteredDomainWidget.getByTestId(`domain-card-${domainAId}`)
+      ).toBeVisible();
+      await expect(
+        filteredDomainWidget.locator('[data-testid^="domain-card-"]')
+      ).toHaveCount(1);
+      await expect(
+        filteredDomainWidget.getByTestId(`domain-card-${domainBId}`)
+      ).not.toBeVisible();
+    }
+  );
 });

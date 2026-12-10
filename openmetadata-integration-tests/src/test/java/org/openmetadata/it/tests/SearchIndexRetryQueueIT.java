@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.Arrays;
@@ -35,6 +38,8 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
@@ -48,6 +53,10 @@ import org.openmetadata.service.util.LineageUtil;
 @Isolated("Owns the global retry queue and application worker lifecycle")
 @Execution(ExecutionMode.SAME_THREAD)
 class SearchIndexRetryQueueIT {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String LIVE_INDEXING_QUEUE_PATH =
+      "/v1/apps/name/SearchIndexingApplication/live-indexing-queue";
 
   private static CollectionDAO collectionDAO;
   private static SearchIndexRetryQueueDAO retryQueueDAO;
@@ -109,6 +118,69 @@ class SearchIndexRetryQueueIT {
             SearchIndexRetryQueue.STATUS_IN_PROGRESS,
             SearchIndexRetryQueue.STATUS_COMPLETED,
             SearchIndexRetryQueue.STATUS_FAILED));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live Indexing tab endpoint
+  // ---------------------------------------------------------------------------
+
+  /** The Search Indexing app's Live Indexing tab lists the queue through this endpoint. */
+  @Test
+  void testLiveIndexingQueueListsQueuedRecords(TestNamespace ns) throws Exception {
+    String entityId = UUID.randomUUID().toString();
+    String entityFqn = ns.prefix("rq") + ".failed_table";
+    // FAILED: a status the retry worker never claims, so the row stays put.
+    retryQueueDAO.upsert(
+        entityId,
+        entityFqn,
+        "Bulk request timeout after 60s",
+        SearchIndexRetryQueue.STATUS_FAILED,
+        "table");
+
+    try {
+      JsonNode page =
+          MAPPER.readTree(
+              SdkClients.adminClient()
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      LIVE_INDEXING_QUEUE_PATH + "?limit=1000&offset=0",
+                      null,
+                      RequestOptions.builder().build()));
+
+      JsonNode listed = null;
+      for (JsonNode record : page.path("data")) {
+        if (entityId.equals(record.path("entityId").asText())) {
+          listed = record;
+        }
+      }
+      assertNotNull(listed, "the queued record should be listed: " + page);
+      assertEquals(entityFqn, listed.path("entityFqn").asText());
+      assertEquals(SearchIndexRetryQueue.STATUS_FAILED, listed.path("status").asText());
+      assertEquals("table", listed.path("entityType").asText());
+      assertEquals("Bulk request timeout after 60s", listed.path("failureReason").asText());
+      assertTrue(page.path("paging").path("total").asInt() >= 1);
+    } finally {
+      retryQueueDAO.deleteByEntity(entityId, entityFqn);
+    }
+  }
+
+  @Test
+  void testLiveIndexingQueueIsOnlyForSearchIndexing() {
+    Exception error =
+        assertThrows(
+            Exception.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/apps/name/DataInsightsApplication/live-indexing-queue",
+                        null,
+                        RequestOptions.builder().build()));
+    assertTrue(
+        error.getMessage().contains("only available for SearchIndexingApplication"),
+        "another app's queue should be rejected, got: " + error.getMessage());
   }
 
   // ---------------------------------------------------------------------------

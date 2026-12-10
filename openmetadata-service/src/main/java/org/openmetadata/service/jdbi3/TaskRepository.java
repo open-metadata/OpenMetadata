@@ -101,6 +101,7 @@ import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
 import org.openmetadata.service.tasks.TaskIdGenerator;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -932,7 +933,7 @@ public class TaskRepository extends EntityRepository<Task> {
     return executeInTransaction(
         () -> {
           // The caller's snapshot may predate a comment or task edit that already committed.
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           Task original = JsonUtils.deepCopy(current, Task.class);
           appendComment(current, comment);
           PostCommitActionQueue.runOrDefer(() -> postUpdate(original, current));
@@ -940,7 +941,8 @@ public class TaskRepository extends EntityRepository<Task> {
         });
   }
 
-  private Task lockTaskForComment(Task task) {
+  /** The task's committed row, read under its row lock; call inside a transaction. */
+  Task lockCurrentTask(Task task) {
     UUID taskId = task.getId();
     Task current = dao.jsonToEntity(dao.findJsonByIdForUpdate(taskId, NON_DELETED), taskId);
     Fields fields = getFields("*");
@@ -1021,7 +1023,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task editComment(Task task, UUID commentId, String newMessage, String userName) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1041,7 +1043,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task deleteComment(Task task, UUID commentId, String userName, boolean isAdmin) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isAdmin && !isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1717,12 +1719,30 @@ public class TaskRepository extends EntityRepository<Task> {
     if (resolution == null) {
       throw new IllegalArgumentException("Resolution cannot be null");
     }
-    Task original = get(null, task.getId(), getFields("*"));
-    if (OntologyApprovalWorkflow.isReview(original)
-        && original.getStatus() == TaskEntityStatus.Cancelled
-        && resolution.getType() == TaskResolutionType.Cancelled) {
-      return original;
-    }
+    // Read under the row lock inside the transaction: a deadlock replay re-runs this body, and a
+    // writer that committed in between, such as an assignee cleanup, must be the base of the
+    // update, or its version check fails the resolve with 412.
+    return executeInTransaction(
+        () -> {
+          Task original = lockCurrentTask(task);
+          return isCancelledReviewCancelledAgain(original, resolution)
+              ? original
+              : resolveLockedTask(original, resolution, transition, updatedBy, reviewVotes);
+        });
+  }
+
+  private static boolean isCancelledReviewCancelledAgain(Task task, TaskResolution resolution) {
+    return OntologyApprovalWorkflow.isReview(task)
+        && task.getStatus() == TaskEntityStatus.Cancelled
+        && resolution.getType() == TaskResolutionType.Cancelled;
+  }
+
+  private Task resolveLockedTask(
+      Task original,
+      TaskResolution resolution,
+      TaskAvailableTransition transition,
+      String updatedBy,
+      List<TaskReviewVote> reviewVotes) {
     Task updated = JsonUtils.deepCopy(original, Task.class);
     updated.setStatus(mapResolutionToStatus(resolution.getType()));
     updated.setResolution(resolution);
@@ -1741,11 +1761,8 @@ public class TaskRepository extends EntityRepository<Task> {
                   resolution.getResolvedAt())));
     }
     applyTransitionTarget(updated, transition, resolution.getResolvedBy());
-    return executeInTransaction(
-        () -> {
-          Task resolved = persistLifecycleChange(original, updated, updatedBy);
-          return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
-        });
+    Task resolved = persistLifecycleChange(original, updated, updatedBy);
+    return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
   }
 
   private Task addIncidentResolutionComment(
@@ -1939,10 +1956,7 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public void closeApprovalTaskForEntity(
       String entityFqn, TaskEntityType taskType, String user, String comment) {
-    Task task = findOpenTaskByEntityAndType(entityFqn, taskType);
-    if (task != null) {
-      closeTask(task, user, comment);
-    }
+    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
   }
 
   /**
@@ -2015,9 +2029,33 @@ public class TaskRepository extends EntityRepository<Task> {
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    Task task = findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval);
+    closeUnlessResolving(
+        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+  }
+
+  /**
+   * A task being resolved is closed only if its resolution leaves it open
+   * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  private void closeUnlessResolving(Task task, String user, String comment) {
     if (task != null) {
-      closeTask(task, user, comment);
+      UUID taskId = task.getId();
+      Runnable close = () -> closeIfStillOpen(taskId, user, comment);
+      if (!TaskResolutionScope.deferClose(taskId, close)) {
+        close.run();
+      }
+    }
+  }
+
+  /**
+   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
+   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
+   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   */
+  private void closeIfStillOpen(UUID taskId, String user, String comment) {
+    Task current = findCommittedTask(taskId);
+    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+      closeTask(current, user, comment);
     }
   }
 

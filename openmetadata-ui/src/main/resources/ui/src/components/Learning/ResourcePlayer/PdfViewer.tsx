@@ -15,7 +15,7 @@ import { Box, Button, Typography } from '@openmetadata/ui-core-components';
 import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 
 interface PdfViewerProps {
   resource: LearningResource;
@@ -23,7 +23,7 @@ interface PdfViewerProps {
 
 export const PdfViewer = ({ resource }: PdfViewerProps) => {
   const { t } = useTranslation();
-  const pdfUrl = getSafeHttpUrl(resource.source.url);
+  const pdfUrl = getSafeEmbedUrl(resource.source.url);
 
   if (!pdfUrl) {
     return (

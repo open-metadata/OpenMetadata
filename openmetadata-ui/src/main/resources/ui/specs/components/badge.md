@@ -8,7 +8,7 @@
 | **Category** | Base / status |
 | **Status** | Stable |
 | **Styles** | [`badge.style.less`](../../src/components/common/Badge/badge.style.less) |
-| **Component** | `@openmetadata/ui-core-components` → `Badge`, `BadgeGroup` (new work); Ant Design `Badge` count (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Badge`, `BadgeGroup` (replaced the removed Ant Design `Badge`) |
 
 ## Overview
 

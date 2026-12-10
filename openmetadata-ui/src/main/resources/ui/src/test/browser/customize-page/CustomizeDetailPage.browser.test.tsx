@@ -609,6 +609,29 @@ describe('A persona’s customized details page', suiteTimeout(150_000), () => {
     }
   });
 
+  test('a renamed Data Product tab shows its new name, the others their own', async () => {
+    const store = await openEditor(byLabel('Data Product'));
+    await renameTab('documentation', 'Product Details');
+    await saveLayout('created');
+
+    expect(
+      savedPage(store, PageType.DataProduct)?.tabs?.find(
+        (tab) => tab.id === 'documentation'
+      )?.displayName
+    ).toBe('Product Details');
+
+    await switchToPersonaUser();
+    await byLabel('Data Product').open();
+
+    for (const name of [
+      'Product Details',
+      'Assets',
+      'Activity Feeds & Tasks',
+    ]) {
+      await expect.element(page.getByRole('tab', { name })).toBeVisible();
+    }
+  });
+
   test('a Glossary Term page opens on the tab moved first', async () => {
     const store = await openEditor(byLabel('Glossary Term'));
     await userEvent.dragAndDrop(

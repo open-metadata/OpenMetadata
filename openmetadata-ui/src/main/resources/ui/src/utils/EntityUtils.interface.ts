@@ -64,6 +64,7 @@ export enum FormattedPipelineServiceType {
   MicrosoftFabricPipeline = 'Microsoft Fabric Pipeline',
   Data360Pipeline = 'Salesforce Data 360 Pipeline',
   TableauPipeline = 'Tableau Pipeline',
+  Lobster = 'Lobster',
 }
 export enum FormattedSearchServiceType {
   CustomSearch = 'Custom Search',
@@ -89,6 +90,7 @@ export enum FormattedDatabaseServiceType {
   Doris = 'Doris',
   StarRocks = 'StarRocks',
   Druid = 'Druid',
+  DuckDB = 'DuckDB',
   DynamoDB = 'Dynamo DB',
   Exasol = 'Exasol',
   Glue = 'Glue',

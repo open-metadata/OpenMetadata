@@ -78,6 +78,8 @@ export const UserTeamSelectableList = ({
   options,
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
+  // What the picker selects: the preview header, its tags and the dialog name.
+  const getEntityLabel = () => label ?? t('label.owner-plural');
   const triggerRef = useRef<HTMLSpanElement>(null);
   // react-aria's Popover cannot position (and therefore keeps hidden) an
   // overlay whose isOpen is already true on the very first render, because
@@ -444,10 +446,10 @@ export const UserTeamSelectableList = ({
       <div className="tw:flex tw:flex-col tw:gap-2 tw:px-3 tw:py-3 tw:bg-secondary tw:border-b tw:border-primary">
         <Typography color="secondary" size="text-sm">
           {t('label.selected-entity', {
-            entity: label ?? t('label.owner-plural'),
+            entity: getEntityLabel(),
           })}
         </Typography>
-        <TagGroup label={label ?? t('label.owner-plural')} size="sm">
+        <TagGroup label={getEntityLabel()} size="sm">
           <TagList className="tw:flex tw:max-h-24 tw:flex-wrap tw:gap-1 tw:overflow-y-auto">
             {selectedUsers.map((user) => (
               <Tag id={user.id} key={user.id} onClose={() => onRemove(user.id)}>
@@ -541,6 +543,9 @@ export const UserTeamSelectableList = ({
     <>
       {triggerElement}
       <Popover
+        aria-label={t('label.select-entity', {
+          entity: getEntityLabel(),
+        })}
         containerClassName={classNames(
           'tw:max-h-[inherit] tw:overflow-y-auto tw:p-0',
           overlayClassName
