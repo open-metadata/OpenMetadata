@@ -15,7 +15,7 @@ PowerBI Models
 from datetime import datetime
 from typing import List, Optional, Union  # noqa: UP035
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing_extensions import Annotated  # noqa: UP035
 
 
@@ -46,6 +46,7 @@ class PowerBIUser(BaseModel):
     dataflowUserAccessRight: Optional[str] = None  # noqa: N815, UP045
     dashboardUserAccessRight: Optional[str] = None  # noqa: N815, UP045
     datamartUserAccessRight: Optional[str] = None  # noqa: N815, UP045
+    artifactUserAccessRight: str | None = None  # noqa: N815
 
 
 class PowerBIDashboard(BaseModel):
@@ -234,6 +235,14 @@ class UpstreaDataset(BaseModel):
     targetDatasetId: Optional[str] = None  # noqa: N815, UP045
 
 
+class ArtifactRelation(BaseModel):
+    """Scan link from an item to one it depends on, e.g. a semantic model to a Dataflow Gen2 with CI/CD"""
+
+    dependentOnArtifactId: str | None = None  # noqa: N815
+    workspaceId: str | None = None  # noqa: N815
+    relationType: str | None = None  # noqa: N815
+
+
 class UpstreamDatamart(BaseModel):
     groupId: Optional[str] = None  # noqa: N815, UP045
     targetDatamartId: Optional[str] = None  # noqa: N815, UP045
@@ -254,6 +263,7 @@ class Dataset(BaseModel):
     configuredBy: Optional[str] = None  # noqa: N815, UP045
     upstreamDataflows: Optional[List[UpstreaDataflow]] = []  # noqa: N815, UP006, UP045
     upstreamDatasets: Optional[List[UpstreaDataset]] = []  # noqa: N815, UP006, UP045
+    relations: list[ArtifactRelation] | None = []
 
 
 class DatasetResponse(BaseModel):
@@ -273,6 +283,16 @@ class Dataflow(BaseModel):
     users: Optional[List[PowerBIUser]] = []  # noqa: UP006, UP045
     modifiedBy: Optional[str] = None  # noqa: N815, UP045
     upstreamDataflows: Optional[List[UpstreaDataflow]] = []  # noqa: N815, UP006, UP045
+
+
+class FabricDataflow(Dataflow):
+    """
+    Dataflow Gen2 with CI/CD, a Fabric item. The admin scan lists it under the workspace's
+    `Dataflow` key with an `id` instead of `objectId`, and the admin export API rejects it.
+    Definition: https://learn.microsoft.com/en-us/rest/api/fabric/dataflow/items/get-dataflow-definition
+    """
+
+    id: str
 
 
 class Datamart(BaseModel):
@@ -296,6 +316,8 @@ class Group(BaseModel):
     Definition: https://learn.microsoft.com/en-us/rest/api/power-bi/groups/get-groups#group
     """
 
+    model_config = ConfigDict(populate_by_name=True)
+
     id: str
     name: Optional[str] = None  # noqa: UP045
     type: Optional[str] = None  # noqa: UP045
@@ -304,6 +326,7 @@ class Group(BaseModel):
     reports: Optional[List[PowerBIReport]] = []  # noqa: UP006, UP045
     datasets: Optional[List[Dataset]] = []  # noqa: UP006, UP045
     dataflows: Optional[List[Dataflow]] = []  # noqa: UP006, UP045
+    fabric_dataflows: list[FabricDataflow] | None = Field(default=[], alias="Dataflow")
     datamarts: Optional[List[Datamart]] = []  # noqa: UP006, UP045
 
 
