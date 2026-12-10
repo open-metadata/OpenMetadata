@@ -3,6 +3,7 @@ package org.openmetadata.service.tasks;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -14,18 +15,19 @@ import lombok.extern.slf4j.Slf4j;
  * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
  *
  * <p>The scope is held per server, not per thread, so a workflow step the engine runs on one of
- * its own threads while the resolution is still in progress defers its close too.
+ * its own threads while the resolution is still in progress defers its close too. Every resolution
+ * of a task holds the scope, and the deferred close waits for the last of them: two reviewers voting
+ * on the same task at once never run each other's close early.
  */
 @Slf4j
 public final class TaskResolutionScope implements AutoCloseable {
-  private static final Map<UUID, DeferredClose> RESOLVING = new ConcurrentHashMap<>();
+  private static final Map<UUID, Holders> RESOLVING = new ConcurrentHashMap<>();
 
   private final UUID taskId;
-  private final boolean owner;
 
   private TaskResolutionScope(final UUID taskId) {
     this.taskId = taskId;
-    this.owner = RESOLVING.putIfAbsent(taskId, new DeferredClose(null)) == null;
+    RESOLVING.merge(taskId, new Holders(1, null), Holders::joinedBy);
   }
 
   public static TaskResolutionScope open(final UUID taskId) {
@@ -37,21 +39,29 @@ public final class TaskResolutionScope implements AutoCloseable {
    * when the task is not being resolved and the caller has to close it now.
    */
   public static boolean deferClose(final UUID taskId, final Runnable close) {
-    return RESOLVING.computeIfPresent(taskId, (id, deferred) -> new DeferredClose(close)) != null;
+    return RESOLVING.computeIfPresent(taskId, (id, holders) -> holders.withClose(close)) != null;
   }
 
-  /** A nested scope for a task already being resolved leaves the deferred close to the outer one. */
+  /** The last resolution of the task to end runs the close deferred during any of them. */
   @Override
   public void close() {
-    if (owner) {
-      runDeferredClose(RESOLVING.remove(taskId));
-    }
+    final AtomicReference<Runnable> lastHolderClose = new AtomicReference<>();
+    RESOLVING.computeIfPresent(
+        taskId,
+        (id, holders) -> {
+          final Holders remaining = holders.withoutOne();
+          if (remaining == null) {
+            lastHolderClose.set(holders.close());
+          }
+          return remaining;
+        });
+    runDeferredClose(lastHolderClose.get());
   }
 
-  private void runDeferredClose(final DeferredClose deferred) {
-    if (deferred != null && deferred.close() != null) {
+  private void runDeferredClose(final Runnable close) {
+    if (close != null) {
       try {
-        deferred.close().run();
+        close.run();
       } catch (RuntimeException e) {
         // The resolution itself has already finished or failed; failing to close the task it left
         // open must not replace that result, so it is logged for the task to be closed by hand.
@@ -60,5 +70,19 @@ public final class TaskResolutionScope implements AutoCloseable {
     }
   }
 
-  private record DeferredClose(Runnable close) {}
+  /** How many resolutions of one task are in progress, and the close deferred until they end. */
+  private record Holders(int count, Runnable close) {
+    Holders joinedBy(final Holders other) {
+      return new Holders(count + other.count(), close);
+    }
+
+    Holders withClose(final Runnable deferredClose) {
+      return new Holders(count, deferredClose);
+    }
+
+    /** One holder fewer, or null once none is left. */
+    Holders withoutOne() {
+      return count > 1 ? new Holders(count - 1, close) : null;
+    }
+  }
 }

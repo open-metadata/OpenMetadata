@@ -83,6 +83,22 @@ class TaskResolutionScopeTest {
   }
 
   @Test
+  void overlappingResolutionsOfOneTaskCloseItOnlyAfterTheLastEnds() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final AtomicInteger closes = new AtomicInteger();
+    final TaskResolutionScope firstVote =
+        CompletableFuture.supplyAsync(() -> TaskResolutionScope.open(taskId)).join();
+    try (TaskResolutionScope decidingVote = TaskResolutionScope.open(taskId)) {
+      assertTrue(TaskResolutionScope.deferClose(taskId, closes::incrementAndGet));
+      CompletableFuture.runAsync(firstVote::close).join();
+      assertEquals(0, closes.get());
+      assertTrue(TaskResolutionScope.deferClose(taskId, closes::incrementAndGet));
+    }
+    assertEquals(1, closes.get());
+    assertFalse(TaskResolutionScope.deferClose(taskId, closes::incrementAndGet));
+  }
+
+  @Test
   void aCloseFromAnotherThreadDuringTheResolutionIsDeferredToo() {
     final UUID taskId = UUID.randomUUID();
     final AtomicInteger closes = new AtomicInteger();
