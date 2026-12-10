@@ -11,41 +11,41 @@
  *  limitations under the License.
  */
 import {
-  Box,
-  Button,
-  ButtonGroup,
-  ButtonGroupItem,
-  Divider,
-  Dropdown,
+    Box,
+    Button,
+    ButtonGroup,
+    ButtonGroupItem,
+    Divider,
+    Dropdown
 } from '@openmetadata/ui-core-components';
 import {
-  All,
-  CheckCircle02,
-  FilterLines,
-  ListConversation,
-  SuccessfulTests,
-  Task as TaskIcon,
-  TotalOccurrences,
-  UserSquare,
+    All,
+    CheckCircle02,
+    FilterLines,
+    ListConversation,
+    SuccessfulTests,
+    Task as TaskIcon,
+    TotalOccurrences,
+    UserSquare
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import {
-  lazy,
-  RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
+    lazy,
+    RefObject,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  COMMON_ICON_STYLES,
-  DEFAULT_DOMAIN_VALUE,
-  ICON_DIMENSION,
+    COMMON_ICON_STYLES,
+    DEFAULT_DOMAIN_VALUE,
+    ICON_DIMENSION
 } from '../../../constants/constants';
 import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
@@ -68,8 +68,8 @@ import { listConversations } from '../../../rest/conversationsAPI';
 import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
-  getEntityFeedLink,
-  getEntityUserLink,
+    getEntityFeedLink,
+    getEntityUserLink
 } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
@@ -88,13 +88,13 @@ import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedPro
 import { useLoadMoreWhenInView } from '../ActivityFeedProvider/useFeedLists';
 import './activity-feed-tab.less';
 import {
-  ActivityFeedLayoutType,
-  ActivityFeedTabLeftPanelProps,
-  ActivityFeedTabListProps,
-  ActivityFeedTabProps,
-  ActivityFeedTabRightPanelProps,
-  ActivityFeedTabs,
-  TaskFilterBarProps,
+    ActivityFeedLayoutType,
+    ActivityFeedTabLeftPanelProps,
+    ActivityFeedTabListProps,
+    ActivityFeedTabProps,
+    ActivityFeedTabRightPanelProps,
+    ActivityFeedTabs,
+    TaskFilterBarProps
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
 import { useActivityFeedTabLists } from './useActivityFeedTabLists';
@@ -295,7 +295,7 @@ const TaskFilterBar = ({
       : `${t('label.closed')} (${countData?.closedTaskCount ?? 0})`;
 
   return (
-    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap">
+    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap tw:px-5 tw:pt-5">
       <Dropdown.Root>
         <Button
           color="secondary"
@@ -456,7 +456,7 @@ const ActivityFeedTabRightPanel = ({
         {hasSelection && !loading
           ? content
           : !loading && (
-              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full">
+              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full tw:mt-9">
                 <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
                   <NoDataPlaceholder
                     data-testid="no-data-placeholder"
@@ -1048,11 +1048,14 @@ const ClassicActivityFeedTab = ({
 
   return (
     <div
-      className={classNames('activity-feed-tab', {
-        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
-        'two-panel-layout-container':
-          layoutType === ActivityFeedLayoutType.TWO_PANEL,
-      })}>
+      className={classNames(
+        'activity-feed-tab tw:flex tw:w-full tw:overflow-x-hidden',
+        {
+          'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
+          'two-panel-layout-container tw:gap-4':
+            layoutType === ActivityFeedLayoutType.TWO_PANEL,
+        }
+      )}>
       <ActivityFeedTabLeftPanel
         activeTab={activeTab}
         countData={countData.data}
