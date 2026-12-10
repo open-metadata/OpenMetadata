@@ -84,6 +84,34 @@ public final class RdfAccessFixtures implements AutoCloseable {
     return role("allow" + operation.value(), operation, resource, Rule.Effect.ALLOW);
   }
 
+  /** A role whose single policy holds every rule in {@code rules}, which must have distinct names. */
+  public Role roleWithRules(final String name, final List<Rule> rules) {
+    final Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy().withName(prefix + name + "Policy" + suffix).withRules(rules));
+    cleanup.push(() -> admin.policies().delete(policy.getId()));
+    final Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + name + "Role" + suffix)
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    cleanup.push(() -> admin.roles().delete(role.getId()));
+    return role;
+  }
+
+  public static Rule allowRule(
+      final String ruleName, final MetadataOperation operation, final String resource) {
+    return new Rule()
+        .withName(ruleName)
+        .withOperations(List.of(operation))
+        .withResources(List.of(resource))
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
   public Role denyRole(final MetadataOperation operation, final String resource) {
     return role("deny" + operation.value(), operation, resource, Rule.Effect.DENY, null);
   }
@@ -109,13 +137,36 @@ public final class RdfAccessFixtures implements AutoCloseable {
     return JwtAuthProvider.tokenFor(email, email, new String[] {}, TOKEN_TTL_SECONDS);
   }
 
-  /** A bot authorized on its own policies only; MCP has no impersonation header. */
-  public String botToken(final String name, final List<UUID> roleIds) {
-    return botToken(name, roleIds, false);
+  /** The login name {@link #userToken} gives the user created under {@code name}. */
+  public String userName(final String name) {
+    return (prefix + name + suffix).toLowerCase(Locale.ROOT);
   }
 
+  /** The login name {@link #botToken} gives the bot user created under {@code name}. */
+  public String botUserName(final String name) {
+    return prefix + name + suffix;
+  }
+
+  /** A bot authorized on its own policies only; MCP has no impersonation header. */
+  public String botToken(final String name, final List<UUID> roleIds) {
+    return botToken(name, roleIds, false, false);
+  }
+
+  /** A bot whose account is an administrator when {@code administrator} is set. */
   public String botToken(final String name, final List<UUID> roleIds, final boolean administrator) {
-    final String botUserName = prefix + name + suffix;
+    return botToken(name, roleIds, administrator, false);
+  }
+
+  /**
+   * A bot whose account is an administrator when {@code administrator} is set, and which may send
+   * the impersonation header when {@code allowImpersonation} is set.
+   */
+  public String botToken(
+      final String name,
+      final List<UUID> roleIds,
+      final boolean administrator,
+      final boolean allowImpersonation) {
+    final String botUserName = botUserName(name);
     final User botUser =
         admin
             .users()
@@ -137,7 +188,11 @@ public final class RdfAccessFixtures implements AutoCloseable {
     final Bot bot =
         admin
             .bots()
-            .create(new CreateBot().withName(botUserName + "_bot").withBotUser(botUser.getName()));
+            .create(
+                new CreateBot()
+                    .withName(botUserName + "_bot")
+                    .withBotUser(botUser.getName())
+                    .withAllowImpersonation(allowImpersonation));
     cleanup.push(() -> admin.bots().delete(bot.getId()));
     return admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
   }
