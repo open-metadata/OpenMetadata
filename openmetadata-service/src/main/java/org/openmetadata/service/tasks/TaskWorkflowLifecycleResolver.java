@@ -185,7 +185,11 @@ public final class TaskWorkflowLifecycleResolver {
       return null;
     }
 
-    return defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
+    // A Context Health fix runs on the generic custom-task workflow but is a metadata change
+    // (ADR:2026-12-10-a-context-health-fix-is-a-metadata-update-task-on-the-custom-workflow).
+    return taskType == TaskEntityType.ContextHealthFix
+        ? TaskCategory.MetadataUpdate
+        : defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
   }
 
   public static Object resolveTransitionFormSchema(
@@ -290,7 +294,8 @@ public final class TaskWorkflowLifecycleResolver {
           TierUpdate,
           DomainUpdate,
           Suggestion,
-          MetadataCompletion -> TaskCategory.MetadataUpdate;
+          MetadataCompletion,
+          ContextHealthFix -> TaskCategory.MetadataUpdate;
       case GlossaryApproval, RequestApproval -> TaskCategory.Approval;
       case DataAccessRequest -> TaskCategory.DataAccess;
       case IncidentResolution, TestCaseResolution -> TaskCategory.Incident;

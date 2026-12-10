@@ -512,6 +512,18 @@ class TaskWorkflowLifecycleResolverTest {
   }
 
   @Test
+  void contextHealthFixRunsTheCustomWorkflowAsAMetadataUpdate() {
+    assertEquals(
+        "CustomTaskWorkflow",
+        TaskWorkflowLifecycleResolver.defaultWorkflowDefinitionRef(
+            TaskEntityType.ContextHealthFix));
+    assertEquals(
+        TaskCategory.MetadataUpdate,
+        TaskWorkflowLifecycleResolver.resolveDefaultTaskCategory(
+            TaskEntityType.ContextHealthFix, null));
+  }
+
+  @Test
   void resolveBindingFallsBackToTypeDefaultWhenProvidedCategoryHasNoBuiltInSchema() {
     TaskFormSchemaRepository repository = mock(TaskFormSchemaRepository.class);
 
