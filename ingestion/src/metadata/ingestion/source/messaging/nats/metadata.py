@@ -69,7 +69,8 @@ _JS_STREAM_LIST = "$JS.API.STREAM.LIST"
 _JS_STREAM_MSG_GET = "$JS.API.STREAM.MSG.GET.{}"
 _JS_KV_MSG_GET = "$JS.API.STREAM.MSG.GET.KV_{}"
 _NS_TO_MS = 1_000_000.0
-_SAMPLE_SIZE = 10
+# Sequences read per stream: at least this many, and twice the sample count when that is
+# larger, so gaps and binary payloads do not cap a larger sample.
 _SAMPLE_SCAN_LIMIT = 100
 _SAMPLE_BYTE_LIMIT = 1024 * 1024
 _NO_MESSAGE_FOUND_ERROR = 10037
@@ -321,12 +322,14 @@ class NatsSource(MessagingServiceSource):
         if not last_seq:
             return []
 
+        count = self.sample_data_count
         messages = []
         sample_bytes = 0
-        start_seq = max(first_seq, last_seq - _SAMPLE_SCAN_LIMIT + 1)
+        scan_limit = max(_SAMPLE_SCAN_LIMIT, 2 * count)
+        start_seq = max(first_seq, last_seq - scan_limit + 1)
 
         for seq in range(last_seq, start_seq - 1, -1):
-            if len(messages) >= _SAMPLE_SIZE:
+            if len(messages) >= count:
                 break
             response = self.nats_client.request(
                 _JS_STREAM_MSG_GET.format(topic_details.topic_name),
