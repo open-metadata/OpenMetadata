@@ -32,6 +32,8 @@ export interface FeedRepliesTarget {
 export interface FeedReplies {
   replies: ConversationReply[];
   isLoading: boolean;
+  /** Every reply is read; until then `replies` may be only the row's latest. */
+  isComplete: boolean;
 }
 
 type CachedReplies = ConversationReply[] | undefined;
@@ -62,7 +64,7 @@ export const useFeedReplies = ({
   const rowReplies = activity ? undefined : getRowReplies(conversation);
   const queryKey = [...getThreadKey(threadId), threadVersion];
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isSuccess, isFetching } = useQuery({
     queryKey,
     queryFn: async () => {
       const read = await listAllThreadReplies(
@@ -79,10 +81,11 @@ export const useFeedReplies = ({
   });
 
   const replies = data ?? conversation?.replies;
+  const isComplete = isSuccess && !isFetching;
 
   return useMemo(
-    () => ({ replies: replies ?? [], isLoading }),
-    [replies, isLoading]
+    () => ({ replies: replies ?? [], isLoading, isComplete }),
+    [replies, isLoading, isComplete]
   );
 };
 

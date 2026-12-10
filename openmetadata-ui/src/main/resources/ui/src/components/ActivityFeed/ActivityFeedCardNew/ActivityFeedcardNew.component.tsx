@@ -557,7 +557,7 @@ const FeedCard = ({
   // An open conversation's footer counts the replies read for it.
   const footerConversation = useMemo(
     () =>
-      feed && thread
+      feed && thread?.isComplete
         ? {
             ...feed,
             replies: thread.replies,

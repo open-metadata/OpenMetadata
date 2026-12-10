@@ -33,6 +33,7 @@ import {
 import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { ReactionType } from '../../../generated/type/reaction';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
+import FeedCardFooterNew from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew';
 import ActivityFeedCardNew from './ActivityFeedcardNew.component';
 
 const mockDeleteAccess = jest.fn();
@@ -45,7 +46,10 @@ const mockFeedActions = {
   updateReactions: jest.fn(),
 };
 
-const mockFeedReplies = { activityReplies: [] as ConversationReply[] };
+const mockFeedReplies = {
+  activityReplies: [] as ConversationReply[],
+  isComplete: true,
+};
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
   useApplicationStore: () => ({
@@ -80,6 +84,7 @@ jest.mock('../ActivityFeedProvider/useFeedReplies', () => ({
       ? mockFeedReplies.activityReplies
       : conversation?.replies ?? [],
     isLoading: false,
+    isComplete: mockFeedReplies.isComplete,
   }),
 }));
 
@@ -215,6 +220,7 @@ describe('ActivityFeedCardNew', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFeedReplies.activityReplies = [];
+    mockFeedReplies.isComplete = true;
     mockDeleteAccess.mockReturnValue(Access.ConditionalAllow);
   });
 
@@ -598,6 +604,33 @@ describe('ActivityFeedCardNew', () => {
 
     expect(screen.queryByTestId('headerText')).not.toBeInTheDocument();
     expect(screen.getByTestId('entity-link')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'keeps the server count while the replies are still being read',
+      false,
+      12,
+    ],
+    ['counts the replies once every one is read', true, 1],
+  ])('open thread footer %s', (_, isComplete, replyCount) => {
+    mockFeedReplies.isComplete = isComplete;
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          isThreadPanel
+          showThread
+          feed={{ ...conversation, replyCount: 12, replies: [activityReply] }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(FeedCardFooterNew).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversation: expect.objectContaining({ replyCount }),
+      }),
+      expect.anything()
+    );
   });
 
   it('labels an activity event a conversation too', () => {

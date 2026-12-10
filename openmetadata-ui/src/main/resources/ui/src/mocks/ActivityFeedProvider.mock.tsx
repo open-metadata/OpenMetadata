@@ -262,7 +262,7 @@ export const DummyActivityDrawerComponent = ({
     selectedActivity,
     selectedThread,
   } = useActivityFeedProvider();
-  const { replies, isLoading } = useFeedReplies({
+  const { replies, isLoading, isComplete } = useFeedReplies({
     activity: selectedActivity,
     conversation: selectedThread,
   });
@@ -284,6 +284,7 @@ export const DummyActivityDrawerComponent = ({
       </button>
       <span data-testid="drawer-open">{String(isDrawerOpen)}</span>
       <span data-testid="posts-loading">{String(isLoading)}</span>
+      <span data-testid="replies-complete">{String(isComplete)}</span>
       <span data-testid="selected-activity-id">
         {selectedActivity?.id ?? 'none'}
       </span>

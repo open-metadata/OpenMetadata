@@ -688,6 +688,9 @@ describe('ActivityFeedProvider', () => {
         after: 'cursor-2',
       })
     );
+    await waitFor(() =>
+      expect(screen.getByTestId('replies-complete')).toHaveTextContent('true')
+    );
   });
 
   it('keeps the replies loading while a conversation drawer fetches them', async () => {
@@ -718,6 +721,37 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('posts-loading')).toHaveTextContent('true');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+  });
+
+  it("does not count a conversation's replies as read when reading them fails", async () => {
+    (listConversationReplies as jest.Mock).mockRejectedValueOnce(
+      new Error('boom')
+    );
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 12,
+              replies: [activityReply],
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('posts-loading')).toHaveTextContent('false')
+    );
+
+    expect(listConversationReplies).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+    expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1');
   });
 
   it('reads no replies for a conversation whose row already holds them all', async () => {
@@ -744,6 +778,7 @@ describe('ActivityFeedProvider', () => {
 
     expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('4');
     expect(screen.getByTestId('posts-loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('true');
     expect(listConversationReplies).not.toHaveBeenCalled();
   });
 
