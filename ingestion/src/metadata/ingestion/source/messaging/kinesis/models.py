@@ -120,3 +120,5 @@ class KinesisRecords(BaseModel):
     """
 
     Records: list[KinesisData] | None
+    NextShardIterator: str | None = None
+    MillisBehindLatest: int | None = None
