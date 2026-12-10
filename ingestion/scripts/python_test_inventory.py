@@ -1,0 +1,312 @@
+#  Copyright 2026 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  https://github.com/open-metadata/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+"""Map each ingestion test file to the import layer it tests and count weak assertions.
+
+A test's owner is the package in the highest `.importlinter` layer it imports, since tests
+import lower layers (generated models, utils) only as fixtures. Its expected directory mirrors
+that package under the suite root, so `metadata.profiler` tests belong in `unit/profiler/`.
+Connector adapters own at connector level (`ingestion.source.database.mysql`), and shared
+connector modules at connector-type level (`ingestion.source.database`).
+"""
+
+import argparse
+import ast
+import configparser
+import csv
+import sys
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+
+SUITES = ("unit", "integration")
+CONNECTORS = "ingestion.source"
+STATUSES = ("placed", "misplaced", "ambiguous", "unclassified")
+SMELLS = ("no_assertion", "mock_only", "weak_only", "heavy_mock")
+FIELDS = ("path", "owner", "layer", "also", "expected_dir", "status", "tests", *SMELLS)
+
+MOCK_ASSERTS = frozenset(
+    {
+        "assert_called",
+        "assert_called_once",
+        "assert_called_with",
+        "assert_called_once_with",
+        "assert_any_call",
+        "assert_has_calls",
+        "assert_not_called",
+        "assert_awaited",
+        "assert_awaited_once",
+        "assert_awaited_with",
+        "assert_awaited_once_with",
+        "assert_any_await",
+        "assert_has_awaits",
+        "assert_not_awaited",
+    }
+)
+WEAK_UNITTEST_ASSERTS = frozenset({"assertIsNotNone", "assertTrue", "assertIsInstance"})
+DELEGATED_PREFIXES = ("assert", "_assert", "check", "_check", "verify", "_verify")
+HEAVY_MOCK_TARGETS = 3
+
+
+def load_layers(root: Path) -> dict[str, int]:
+    """Return each layered package tail with its rank, 0 being the highest layer."""
+    parser = configparser.ConfigParser()
+    parser.read(root / ".importlinter")
+    lines = parser["importlinter:contract:layers"]["layers"].splitlines()
+    tails = [[tail.strip() for tail in line.split(":") if tail.strip()] for line in lines if line.strip()]
+    return {tail: rank for rank, group in enumerate(tails) for tail in group}
+
+
+def owning_package(module: str, layers: dict[str, int], sources: list[Path]) -> tuple[int, str, str] | None:
+    """Return (rank, layer tail, owning package) for a `metadata.*` module, or None if unlayered."""
+    parts = module.split(".")
+    match = None
+    if parts[0] == "metadata":
+        for end in range(len(parts), 1, -1):
+            tail = ".".join(parts[1:end])
+            if tail in layers:
+                package = tail
+                if tail == CONNECTORS:
+                    package = _connector_package(parts[end:], sources)
+                match = (layers[tail], tail, package)
+                break
+    return match
+
+
+def _connector_package(rest: list[str], sources: list[Path]) -> str:
+    roots = [source / CONNECTORS.replace(".", "/") for source in sources]
+    depth = next((n for n in (2, 1) if len(rest) >= n and any(root.joinpath(*rest[:n]).is_dir() for root in roots)), 0)
+    return ".".join([CONNECTORS, *rest[:depth]])
+
+
+def imported_modules(tree: ast.AST) -> set[str]:
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.add(node.module)
+    return modules
+
+
+def choose_owner(candidates: set[tuple[int, str, str]], relative: str) -> tuple[list[str], dict[str, str]]:
+    """Return the most specific packages of the highest layer the test imports, and their layer tails.
+
+    Connector tests drive their connector through the top layer (workflow, cli, sdk, ...), so that
+    layer does not own a test that also names a connector, unless the test already sits in the
+    entrypoint's directory.
+    """
+    connector_rank = next((rank for rank, tail, _ in candidates if tail == CONNECTORS), None)
+    if connector_rank is not None and not any(
+        _contains(package, relative) for rank, _, package in candidates if rank == 0
+    ):
+        candidates = {candidate for candidate in candidates if candidate[0] >= connector_rank}
+    owners: list[str] = []
+    tails: dict[str, str] = {}
+    if candidates:
+        top = min(rank for rank, _, _ in candidates)
+        tails = {package: tail for rank, tail, package in candidates if rank == top}
+        owners = sorted(p for p in tails if not any(other.startswith(p + ".") for other in tails))
+    return owners, tails
+
+
+def _contains(package: str, relative: str) -> bool:
+    suite = relative.split("/", 1)[0]
+    return relative.startswith(f"{suite}/{package.replace('.', '/')}/")
+
+
+def connector_names(sources: list[Path]) -> dict[str, str]:
+    """Map each connector directory name, unique across connector types, to its package."""
+    return {
+        path.name: f"{CONNECTORS}.{path.parent.name}.{path.name}"
+        for source in sources
+        for path in (source / CONNECTORS.replace(".", "/")).glob("*/*")
+        if path.is_dir() and not path.name.startswith("_")
+    }
+
+
+def classify_test(function: ast.AST) -> set[str]:
+    """Return the assertion smells of one test function."""
+    strong = weak = mock = False
+    patch_targets = 0
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assert):
+            if _is_weak_assert(node.test):
+                weak = True
+            else:
+                strong = True
+        elif isinstance(node, ast.Call):
+            name = _call_name(node)
+            if name in MOCK_ASSERTS:
+                mock = True
+            elif name in WEAK_UNITTEST_ASSERTS:
+                weak = True
+            elif name in ("raises", "warns") or name.startswith(DELEGATED_PREFIXES):
+                strong = True
+            elif name == "patch" and _first_arg_is_internal_target(node):
+                patch_targets += 1
+    smells = set()
+    if not (strong or weak or mock):
+        smells.add("no_assertion")
+    if mock and not (strong or weak):
+        smells.add("mock_only")
+    if weak and not (strong or mock):
+        smells.add("weak_only")
+    if patch_targets >= HEAVY_MOCK_TARGETS:
+        smells.add("heavy_mock")
+    return smells
+
+
+def _is_weak_assert(test: ast.expr) -> bool:
+    is_not_none = (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.IsNot)
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value is None
+    )
+    truthy = isinstance(test, (ast.Name, ast.Attribute))
+    is_instance = isinstance(test, ast.Call) and _call_name(test) == "isinstance"
+    return is_not_none or truthy or is_instance
+
+
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    name = ""
+    if isinstance(func, ast.Name):
+        name = func.id
+    elif isinstance(func, ast.Attribute):
+        name = func.attr
+    return name
+
+
+def _first_arg_is_internal_target(call: ast.Call) -> bool:
+    first = call.args[0] if call.args else None
+    return isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.startswith("metadata.")
+
+
+def collect_test_functions(tree: ast.Module) -> list[ast.AST]:
+    functions = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            functions.append(node)
+        elif isinstance(node, ast.ClassDef):
+            functions.extend(
+                item
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
+            )
+    return functions
+
+
+def describe(
+    path: Path, tests_root: Path, layers: dict[str, int], sources: list[Path], connectors: dict[str, str]
+) -> dict:
+    relative = path.relative_to(tests_root).as_posix()
+    tree = ast.parse(path.read_text(), filename=str(path))
+    candidates = {match for module in imported_modules(tree) if (match := owning_package(module, layers, sources))}
+    directories = relative.split("/")[:-1]
+    named = next((connectors[part] for part in directories if part in connectors), None)
+    if named and not any(tail == CONNECTORS for _, tail, _ in candidates):
+        candidates.add((layers[CONNECTORS], CONNECTORS, named))
+    # A test that gets its client from a fixture imports only models; its directory is the better signal.
+    by_name = {tail.rsplit(".", 1)[-1]: tail for tail in layers}
+    hints = [(layers[by_name[part]], by_name[part], by_name[part]) for part in directories if part in by_name]
+    if hints and (not candidates or min(hints)[0] < min(rank for rank, _, _ in candidates)):
+        candidates.add(min(hints))
+    owners, tails = choose_owner(candidates, relative)
+    placed = [owner for owner in owners if _contains(owner, relative)]
+    if not owners:
+        status, owner = "unclassified", ""
+    elif placed:
+        status, owner = "placed", placed[-1]
+    elif len(owners) == 1:
+        status, owner = "misplaced", owners[0]
+    else:
+        status, owner = "ambiguous", " ".join(owners)
+    suite = relative.split("/", 1)[0]
+    functions = collect_test_functions(tree)
+    smells = Counter(smell for function in functions for smell in classify_test(function))
+    return {
+        "path": relative,
+        "owner": owner,
+        "layer": " ".join(sorted({tails[o] for o in owner.split()})) if owner else "",
+        "also": " ".join(o for o in owners if o != owner and status == "placed"),
+        "expected_dir": f"{suite}/{owner.replace('.', '/')}" if status in ("placed", "misplaced") else "",
+        "status": status,
+        "tests": len(functions),
+        **{smell: smells[smell] for smell in SMELLS},
+    }
+
+
+def inventory(root: Path, tests_root: Path | None = None, sources: Sequence[Path] = ()) -> list[dict]:
+    """Describe every unit and integration test file, classified by `root`'s layer contract.
+
+    `tests_root` and `sources` describe an edition that overlays the `metadata` namespace,
+    such as Collate's ingestion-extension; `root/src/metadata` is always one of the sources.
+    """
+    layers = load_layers(root)
+    sources = [root / "src/metadata", *sources]
+    tests_root = tests_root or root / "tests"
+    connectors = connector_names(sources)
+    paths = sorted(
+        path
+        for suite in SUITES
+        for pattern in ("test_*.py", "*_test.py")
+        for path in (tests_root / suite).rglob(pattern)
+    )
+    return [describe(path, tests_root, layers, sources, connectors) for path in paths]
+
+
+def summarize(rows: list[dict]) -> str:
+    statuses = Counter(row["status"] for row in rows)
+    lines = ["## Placement", "", "| status | files |", "| --- | --- |"]
+    lines += [f"| {status} | {statuses[status]} |" for status in STATUSES]
+    lines += [
+        "",
+        "## By owning layer",
+        "",
+        "| layer | files | placed | misplaced | ambiguous |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    by_layer: dict[str, Counter] = {}
+    for row in rows:
+        if row["layer"]:
+            by_layer.setdefault(row["layer"], Counter())[row["status"]] += 1
+    for layer, counts in sorted(by_layer.items()):
+        total = sum(counts.values())
+        lines.append(f"| {layer} | {total} | {counts['placed']} | {counts['misplaced']} | {counts['ambiguous']} |")
+    lines += ["", "## Assertion smells", "", "| smell | tests | files |", "| --- | --- | --- |"]
+    for smell in SMELLS:
+        tests = sum(row[smell] for row in rows)
+        files = sum(1 for row in rows if row[smell])
+        lines.append(f"| {smell} | {tests} | {files} |")
+    lines.append(f"\n{len(rows)} files, {sum(row['tests'] for row in rows)} test functions.")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="ingestion directory")
+    parser.add_argument("--tests", type=Path, help="test directory of an overlay edition (default: ROOT/tests)")
+    parser.add_argument("--source", type=Path, action="append", default=[], help="overlay `metadata` source tree")
+    parser.add_argument("--csv", type=Path, help="write one row per test file here")
+    args = parser.parse_args()
+    rows = inventory(args.root, tests_root=args.tests, sources=args.source)
+    if args.csv:
+        with args.csv.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+    sys.stdout.write(summarize(rows))
+
+
+if __name__ == "__main__":
+    main()
