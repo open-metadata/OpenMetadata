@@ -172,7 +172,6 @@
         "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
-        "playwright/e2e/Pages/InputOutputPorts.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
@@ -255,9 +254,7 @@
         "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts",
-        "playwright/e2e/Features/Permissions/DomainPermissions.spec.ts",
-        "playwright/e2e/Features/Permissions/DataProductPermissions.spec.ts"
+        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
       ]
     },
     {
@@ -1102,7 +1099,9 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/AirflowMessageBanner/**",
         "openmetadata-ui/src/main/resources/ui/src/context/AirflowStatusProvider/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts"
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.test.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/applicationAPI.test.ts"
       ],
       "projects": ["chromium"],
       "specs": [
@@ -1420,8 +1419,7 @@
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
         "playwright/e2e/Features/AdvancedSearch.spec.ts",
-        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts"
+        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts"
       ]
     },
     {
@@ -2081,7 +2079,6 @@
         "playwright/e2e/Pages/DataContractSchemaContract.spec.ts",
         "playwright/e2e/Pages/DataContractSLAValidation.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts",
         "playwright/e2e/Pages/ODCSImportExport.spec.ts",
         "playwright/e2e/Pages/ODCSImportExportPermissions.spec.ts"
       ]
@@ -2383,7 +2380,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/ExplorePageRightPanel.spec.ts",
         "playwright/e2e/Pages/DataProducts.spec.ts"
       ]
     },
@@ -2560,6 +2556,16 @@
       ],
       "projects": ["chromium"],
       "specs": ["playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"]
+    },
+    {
+      "_comment": "Pipeline Executions tab: the server-paged run list, its status and task filters, and the tree view.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/Pipeline/Execution/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PipelineRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/pipelines/PipelineResource.java"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Pages/PipelineExecution.spec.ts"]
     }
   ]
 }

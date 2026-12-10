@@ -51,18 +51,21 @@ const SubPanel: React.FC<SubPanelProps> = ({
     [config, pathname, state]
   );
 
-  // Drop items the user isn't allowed to act on. Sections are kept even
-  // when emptied so a partially-gated group doesn't lose its header.
+  // Drop items the user isn't allowed to act on, and any section left without
+  // items, so no header shows over an empty list (as `filterSubNavConfig`
+  // does for persona hides).
   const sections = useMemo(
     () =>
-      config.sections.map((section) => ({
-        ...section,
-        items: section.items.filter(
-          ({ requiredPermission: required }) =>
-            !required ||
-            Boolean(permissions?.[required.resource]?.[required.operation])
-        ),
-      })),
+      config.sections
+        .map((section) => ({
+          ...section,
+          items: section.items.filter(
+            ({ requiredPermission: required }) =>
+              !required ||
+              Boolean(permissions?.[required.resource]?.[required.operation])
+          ),
+        }))
+        .filter((section) => section.items.length > 0),
     [config.sections, permissions]
   );
 
