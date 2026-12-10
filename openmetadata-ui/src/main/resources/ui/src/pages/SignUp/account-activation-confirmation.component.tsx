@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Box, Alert, Button, Card } from '@openmetadata/ui-core-components';
+import { Alert, Box, Button, Card } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
