@@ -1,10 +1,11 @@
 # The MCP callback needs the state of a pending login
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-25 (public OIDC clients)
+- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-25 (public OIDC clients) · v3 2026-12-09 (callback on another host)
 - **Deciders:** Vishnu Jain
-- **Guard:** `McpCallbackServletTest` (`doGet_idTokenWithoutState_returns400AndIssuesNoCode`)
-- **Related:** #29228, #36655, #38480, ADR:2026-10-23-mcp-sso-asks-consent-after-the-idp-round-trip
+- **Guard:** `McpCallbackServletTest` (`doGet_idTokenWithoutState_returns400AndIssuesNoCode`,
+  `doGet_answerOnAnotherHost_isPassedOnToTheMcpHost`)
+- **Related:** #29228, #36655, #38480, #39880, ADR:2026-10-23-mcp-sso-asks-consent-after-the-idp-round-trip
 
 ## Context
 
@@ -56,3 +57,21 @@ fails before consent. [Microsoft Entra authorization code flow](https://learn.mi
 
 `SsoMcpSignInChecksIT` exercises the provider exchange, the agent's first tool call and refusal
 by a browser-only provider registration.
+
+## Amendment: the OIDC callback on another host
+
+A confidential client's provider answers on `OIDC_CALLBACK`, but the pending login's host-only
+`OM_SESSION` cookie was set on the MCP base URL's host, where `/mcp/authorize` ran. When the two
+hosts differ, the callback found no pending login and every MCP sign-in failed (#39880).
+
+When the answer reaches `/mcp/callback` forwarded from `/callback`, the configured callback and MCP
+base URL origins differ, and this request's cookie names no pending login with that `state`, the
+server answers `303` to `<MCP base URL>/mcp/callback` with the provider's query unchanged. There the
+browser sends its cookie and `handleCallback` checks state, code and cookie as on a same-host login,
+so the login still completes only in the browser that started it
+(ADR:2026-11-03-a-saml-login-completes-in-the-browser-that-started-it). The relayed request arrives
+directly, not forwarded, so it is never passed on again. Same-host logins and public clients are
+unchanged.
+
+The provider's code passes through the MCP host's URL once, as it does for a public client. It is
+redeemed once, server side, with the client secret and the pending login's PKCE verifier.
