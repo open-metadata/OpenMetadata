@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -47,7 +49,7 @@ public class InheritedChangeFanOut implements JobHandler {
   // children start at the pace the job executor drains them rather than as one burst.
   static final long MAX_QUEUED_RUNS = 2_000;
   static final long BACKOFF_MILLIS = 10_000;
-  // A page that cannot be read or queued is retried this many times before the walk is given up.
+  // Reading a page, and queueing the next, is tried this many times before the walk is given up.
   static final int MAX_ATTEMPTS = 5;
 
   /** One entity type under the parent and the fields it can inherit from it. */
@@ -124,11 +126,35 @@ public class InheritedChangeFanOut implements JobHandler {
     final InheritedChangeDispatcher.Author author =
         new InheritedChangeDispatcher.Author(args.updatedBy(), args.triggeringBot());
     page.forEach(child -> startQuietly(scope.entityType(), child, change, author));
-    next(args, page).ifPresent(following -> enqueue(following, nextRunAt()));
+    next(args, page).ifPresent(InheritedChangeFanOut::queueNextPage);
   }
 
-  // A page that could not be read or queued is tried again later; after the last attempt the rest
-  // of the walk is given up, loudly.
+  // The page's entities have started, so a failure from here on must not run the page again: only
+  // the queueing is retried, and the walk stops loudly if it never succeeds.
+  private static void queueNextPage(final Args following) {
+    RuntimeException failure = null;
+    boolean queued = false;
+    for (int attempt = 1; attempt <= MAX_ATTEMPTS && !queued; attempt++) {
+      try {
+        enqueue(following, nextRunAt());
+        queued = true;
+      } catch (RuntimeException e) {
+        failure = e;
+        LockSupport.parkNanos(TimeUnit.SECONDS.toNanos(attempt));
+      }
+    }
+    if (!queued) {
+      LOG.error(
+          "Could not queue the next inherited-change page under {}; the walk stops at {}",
+          following.parentFqn(),
+          following.afterHash(),
+          failure);
+    }
+  }
+
+  // A page that could not be read is tried again later, before any of its entities started; after
+  // the
+  // last attempt the rest of the walk is given up, loudly.
   private static void retryOrGiveUp(final Args args, final RuntimeException failure) {
     if (args.attempt() + 1 < MAX_ATTEMPTS) {
       LOG.warn(
@@ -197,11 +223,19 @@ public class InheritedChangeFanOut implements JobHandler {
     }
   }
 
-  // Null runs the page as soon as a worker is free.
+  // Null runs the page as soon as a worker is free; when the engine's queue cannot be counted, the
+  // page waits as if it were full.
   private static Long nextRunAt() {
-    final long queued =
-        WorkflowHandler.getInstance().getManagementService().createJobQuery().count();
-    return queued > MAX_QUEUED_RUNS ? System.currentTimeMillis() + BACKOFF_MILLIS : null;
+    Long runAt = System.currentTimeMillis() + BACKOFF_MILLIS;
+    try {
+      final long queued =
+          WorkflowHandler.getInstance().getManagementService().createJobQuery().count();
+      runAt = queued > MAX_QUEUED_RUNS ? runAt : null;
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not count the engine's queued runs; pacing the next page: {}", e.getMessage());
+    }
+    return runAt;
   }
 
   private static void enqueue(final Args args, final Long runAt) {
