@@ -95,7 +95,7 @@ def test_find_view_traverses_nested_includes():
         }
     )
 
-    assert parser.find_view(view_name=ViewName("cats"), path=Includes("root.lkml")) is not None
+    assert parser.find_view(view_name=ViewName("cats"), path=Includes("root.lkml")).source_file == "leaf.lkml"
 
 
 @pytest.mark.parametrize("extension", [".lkml", ".lookml"])
@@ -108,7 +108,8 @@ def test_include_without_extension_is_resolved(extension):
         }
     )
 
-    assert parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml")) is not None
+    view = parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml"))
+    assert (view.name, view.sql_table_name) == ("cats", "public.cats")
 
 
 def test_wildcard_include_expands_from_the_file_tree():
@@ -120,7 +121,8 @@ def test_wildcard_include_expands_from_the_file_tree():
         }
     )
 
-    assert parser.find_view(view_name=ViewName("dogs"), path=Includes("cats.explore.lkml")) is not None
+    view = parser.find_view(view_name=ViewName("dogs"), path=Includes("cats.explore.lkml"))
+    assert view.source_file == "/views/dogs.view.lkml"
 
 
 def test_wildcard_include_without_extension_expands():
@@ -131,7 +133,8 @@ def test_wildcard_include_without_extension_expands():
         }
     )
 
-    assert parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml")) is not None
+    view = parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml"))
+    assert view.source_file == "/views/cats.view.lkml"
 
 
 def test_external_includes_are_never_read():
@@ -178,4 +181,5 @@ def test_unreadable_include_does_not_abort_the_search():
         }
     )
 
-    assert parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml")) is not None
+    view = parser.find_view(view_name=ViewName("cats"), path=Includes("cats.explore.lkml"))
+    assert view.source_file == "cats.view.lkml"

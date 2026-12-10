@@ -348,10 +348,14 @@ class TestDatasetDetailsNewFields:
 
 class TestResolverRegistry:
     def test_unknown_connector_class_falls_back_to_default(self):
-        assert isinstance(get_resolver("SomeRandomSink"), DefaultResolver)
+        resolver = get_resolver("SomeRandomSink")
+        assert isinstance(resolver, DefaultResolver)
+        assert resolver.target_service_type is None
 
     def test_empty_connector_class_falls_back_to_default(self):
-        assert isinstance(get_resolver(""), DefaultResolver)
+        resolver = get_resolver("")
+        assert isinstance(resolver, DefaultResolver)
+        assert resolver.target_service_type is None
 
     def test_fqcn_is_reduced_to_simple_name(self):
         resolver = get_resolver("com.snowflake.kafka.connector.SnowflakeSinkConnector")
@@ -406,7 +410,9 @@ class TestSnowflakeSinkResolver:
             SnowflakeSinkResolver,
         )
 
-        assert isinstance(get_resolver("SnowflakeSink"), SnowflakeSinkResolver)
+        resolver = get_resolver("SnowflakeSink")
+        assert isinstance(resolver, SnowflakeSinkResolver)
+        assert resolver.target_service_type == DatabaseServiceType.Snowflake
 
     def test_registered_under_self_managed_fqcn(self):
         from metadata.ingestion.source.pipeline.kafkaconnect.sinks.snowflake import (
@@ -415,10 +421,12 @@ class TestSnowflakeSinkResolver:
 
         resolver = get_resolver("com.snowflake.kafka.connector.SnowflakeSinkConnector")
         assert isinstance(resolver, SnowflakeSinkResolver)
+        assert resolver.target_service_type == DatabaseServiceType.Snowflake
 
     def test_registered_under_current_self_managed_fqcn(self):
         resolver = get_resolver("com.snowflake.kafka.connector.SnowflakeStreamingSinkConnector")
         assert isinstance(resolver, SnowflakeSinkResolver)
+        assert resolver.target_service_type == DatabaseServiceType.Snowflake
 
     def test_current_connector_preserves_generated_topic_name_by_default(self):
         config = {
@@ -693,9 +701,11 @@ class TestMappedTopicsSurviveAnEmptyTopicList:
         """The fallback must stay reachable: a self-managed sink naming its target through the
         generic config keys had lineage before this resolver existed and must keep it."""
         config = {k: v for k, v in REGEX_SUBSCRIPTION_CONFIG.items() if k != "snowflake.topic2table.map"}
-        with patch.object(DefaultResolver, "resolve_datasets", return_value=[]) as delegated:
-            get_resolver("SnowflakeSink").resolve_datasets(config, [])
+        fallback = KafkaConnectDatasetDetails(table="ORDERS")
+        with patch.object(DefaultResolver, "resolve_datasets", return_value=[fallback]) as delegated:
+            datasets = get_resolver("SnowflakeSink").resolve_datasets(config, [])
         delegated.assert_called_once()
+        assert datasets == [fallback]
 
 
 LITERAL_MAP_CONFIG = dict(BASE_SNOWFLAKE_CONFIG, **{"snowflake.topic2table.map": "prod.orders:ORDERS"})
@@ -875,10 +885,13 @@ class TestSourceDelegatesToResolver:
         )
         resolver = _new_source()._resolver_for(details)
         assert isinstance(resolver, DefaultResolver)
+        assert [dataset.table for dataset in resolver.resolve_datasets(details.config, details.topics)] == ["orders"]
 
     def test_missing_config_falls_back_to_default(self):
         details = KafkaConnectPipelineDetails(name="x", type="sink", config=None)
-        assert isinstance(_new_source()._resolver_for(details), DefaultResolver)
+        resolver = _new_source()._resolver_for(details)
+        assert isinstance(resolver, DefaultResolver)
+        assert resolver.target_service_type is None
 
     @staticmethod
     def _expand_selectors(config, available_topic_names):

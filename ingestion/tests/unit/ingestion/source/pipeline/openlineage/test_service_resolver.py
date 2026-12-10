@@ -253,7 +253,9 @@ class TestFindPipelineByNamespace:
         metadata = MagicMock()
         metadata.get_by_name.return_value = None
 
-        find_pipeline_by_namespace(metadata, self._make_event(namespace="my_airflow", name="etl_dag"))
+        result = find_pipeline_by_namespace(metadata, self._make_event(namespace="my_airflow", name="etl_dag"))
+
+        assert result is None
 
         from metadata.generated.schema.entity.data.pipeline import Pipeline
 

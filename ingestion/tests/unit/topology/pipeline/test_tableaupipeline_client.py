@@ -912,7 +912,9 @@ class TestFlowLineage:
     def test_probe_passes_on_a_valid_answer(self, tableau):
         tableau.graphql_response = {"data": {"flowsConnection": {"nodes": []}}}
 
-        _client().test_metadata_api()
+        assert _client().test_metadata_api() is None
+        [probe] = tableau.calls_to("/api/metadata/graphql")
+        assert "flowsConnection(first: 1)" in str(probe.body)
 
 
 class TestLifecycle:

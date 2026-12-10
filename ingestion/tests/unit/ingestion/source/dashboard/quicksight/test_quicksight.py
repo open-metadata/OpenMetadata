@@ -253,6 +253,8 @@ class QuickSightUnitTest(TestCase):
 
         # Test that owner information is processed when includeOwners is True
         self.assertTrue(self.quicksight.source_config.includeOwners)
+        # QuickSight does not resolve owners, so an enabled flag still yields none
+        assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
     @pytest.mark.order(5)
     def test_include_owners_flag_disabled(self):
@@ -264,6 +266,7 @@ class QuickSightUnitTest(TestCase):
 
         # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.quicksight.source_config.includeOwners)
+        assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
     @pytest.mark.order(6)
     def test_include_owners_flag_in_config(self):
@@ -283,10 +286,12 @@ class QuickSightUnitTest(TestCase):
         # Test with includeOwners = True
         self.quicksight.source_config.includeOwners = True
         self.assertTrue(self.quicksight.source_config.includeOwners)
+        assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
         # Test with includeOwners = False
         self.quicksight.source_config.includeOwners = False
         self.assertFalse(self.quicksight.source_config.includeOwners)
+        assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
     @pytest.mark.order(8)
     def test_yield_datamodel_uses_dataset_id(self):

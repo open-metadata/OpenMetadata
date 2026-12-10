@@ -75,9 +75,14 @@ def test_enter_after_exit_succeeds(state, ws_a, ws_b):
     assert state.current is ws_b
 
 
-def test_exit_is_idempotent(state):
+def test_exit_is_idempotent(state, ws_a):
+    state.enter(ws_a)
     state.exit()
     state.exit()
+
+    with pytest.raises(RuntimeError, match="No active workspace"):
+        _ = state.current
+    assert state.find_dataset("d_a1") is None
 
 
 # -- Per-workspace caches: populated on enter, cleared on exit -----------

@@ -37,3 +37,4 @@ def test_websocket_requires_certificate_verification():
         header={"Authorization": "Bearer secret"},
     )
     create_connection.return_value.recv.assert_called_once_with()
+    assert client.socket_connection is create_connection.return_value
