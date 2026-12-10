@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,21 +52,11 @@ class EntityCursorOffsetIT {
 
   @Test
   void getCursorAtOffset_matchesKeysetOrderingAndHandlesBoundaries(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
     // A token shared by every table this test creates, unique to this run, so a nameFilter
     // isolates exactly our rows even while other IT classes mutate table_entity in parallel.
     String token = "curoff" + ns.uniqueShortId();
     int count = 25;
-    for (int i = 0; i < count; i++) {
-      CreateTable request = new CreateTable();
-      request.setName(token + "tbl" + String.format("%02d", i));
-      request.setDatabaseSchema(schema.getFullyQualifiedName());
-      request.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").primaryKey().notNull().build()));
-      client.tables().create(request);
-    }
+    createTables(ns, token, count);
 
     ListFilter filter = new ListFilter(Include.NON_DELETED).addQueryParam("nameFilter", token);
 
@@ -86,5 +78,44 @@ class EntityCursorOffsetIT {
     assertNull(
         tableRepository.getCursorAtOffset(filter, count + 10),
         "offset past the end must return null, not an error");
+  }
+
+  /**
+   * The reindex coordinator seeds every partition from {@code getCursorsAtOffsets}, and a worker
+   * that misses that cache falls back to {@code getCursorAtOffset}; both must name the same row or
+   * the two paths would start a partition in different places. Offsets arrive unsorted, repeated,
+   * adjacent and past the end to cover every step of the forward walk.
+   */
+  @Test
+  void getCursorsAtOffsets_matchesTheOffsetLookupForEveryRequestedOffset(TestNamespace ns) {
+    String token = "curwalk" + ns.uniqueShortId();
+    int count = 25;
+    createTables(ns, token, count);
+    ListFilter filter = new ListFilter(Include.NON_DELETED).addQueryParam("nameFilter", token);
+
+    Map<Integer, String> cursors =
+        tableRepository.getCursorsAtOffsets(
+            filter, List.of(24, 0, 7, 3, 4, 7, 11, count, count + 10));
+
+    assertEquals(Set.of(0, 3, 4, 7, 11, 24), cursors.keySet(), "offsets past the end have none");
+    cursors.forEach(
+        (offset, cursor) ->
+            assertEquals(
+                tableRepository.getCursorAtOffset(filter, offset),
+                cursor,
+                "walked cursor at offset " + offset + " must match the offset lookup"));
+  }
+
+  private static void createTables(TestNamespace ns, String token, int count) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    for (int i = 0; i < count; i++) {
+      CreateTable request = new CreateTable();
+      request.setName(token + "tbl" + String.format("%02d", i));
+      request.setDatabaseSchema(schema.getFullyQualifiedName());
+      request.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").primaryKey().notNull().build()));
+      client.tables().create(request);
+    }
   }
 }
