@@ -27,9 +27,6 @@
  "integration/ingestion/ometa/test_ometa_dashboard_api.py": {
   "weak_only": 1
  },
- "integration/ingestion/ometa/test_ometa_data_contract_api.py": {
-  "no_assertion": 3
- },
  "integration/ingestion/ometa/test_ometa_database_api.py": {
   "weak_only": 1
  },
@@ -40,7 +37,7 @@
   "weak_only": 1
  },
  "integration/ingestion/ometa/test_ometa_life_cycle_api.py": {
-  "no_assertion": 3
+  "no_assertion": 1
  },
  "integration/ingestion/ometa/test_ometa_mlmodel_api.py": {
   "weak_only": 1
@@ -61,21 +58,17 @@
   "weak_only": 2
  },
  "integration/ingestion/ometa/test_ometa_table_api.py": {
-  "no_assertion": 4,
+  "no_assertion": 2,
   "weak_only": 1
  },
  "integration/ingestion/ometa/test_ometa_tags_mixin.py": {
   "weak_only": 3
  },
  "integration/ingestion/ometa/test_ometa_test_suite.py": {
-  "no_assertion": 4,
   "weak_only": 1
  },
  "integration/ingestion/ometa/test_ometa_topic_api.py": {
   "weak_only": 1
- },
- "integration/ingestion/ometa/test_ometa_user_api.py": {
-  "no_assertion": 5
  },
  "integration/ingestion/ometa/test_ometa_workflow_api.py": {
   "weak_only": 1
@@ -93,7 +86,6 @@
   "weak_only": 1
  },
  "integration/ingestion/source/database/informix/test_data_quality.py": {
-  "no_assertion": 1,
   "weak_only": 1
  },
  "integration/ingestion/source/database/informix/test_profiler.py": {
@@ -151,7 +143,6 @@
   "weak_only": 1
  },
  "integration/ingestion/source/pipeline/prefect/test_metadata.py": {
-  "no_assertion": 2,
   "weak_only": 1
  },
  "integration/ingestion/source/pipeline/tableaupipeline/test_metadata.py": {
@@ -173,7 +164,6 @@
   "weak_only": 1
  },
  "integration/sdk/test_sdk_integration.py": {
-  "no_assertion": 1,
   "weak_only": 1
  },
  "integration/test_suite/test_workflow.py": {
@@ -238,7 +228,6 @@
   "mock_only": 1
  },
  "unit/ingestion/connections/test_connection_lifecycle.py": {
-  "no_assertion": 1,
   "weak_only": 1
  },
  "unit/ingestion/connections/test_iam_token_refresh.py": {
@@ -684,7 +673,6 @@
   "weak_only": 1
  },
  "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect.py": {
-  "no_assertion": 1,
   "weak_only": 2
  },
  "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_snowflake_sink.py": {
@@ -739,9 +727,6 @@
   "mock_only": 1,
   "no_assertion": 1,
   "weak_only": 2
- },
- "unit/metadata/ingestion/connections/test_connection.py": {
-  "no_assertion": 1
  },
  "unit/metadata/ingestion/models/test_patch_request.py": {
   "weak_only": 1
@@ -840,7 +825,6 @@
   "mock_only": 1
  },
  "unit/sdk/data_quality/test_workflow_config_builder.py": {
-  "no_assertion": 2,
   "weak_only": 1
  },
  "unit/sdk/test_api_collection_entity.py": {
@@ -1017,11 +1001,7 @@
   "weak_only": 1
  },
  "unit/workflow/test_base_workflow.py": {
-  "mock_only": 1,
-  "no_assertion": 2
- },
- "unit/workflow/test_classification_workflow.py": {
-  "no_assertion": 2
+  "mock_only": 1
  },
  "unit/workflow/test_context_manager.py": {
   "weak_only": 1
