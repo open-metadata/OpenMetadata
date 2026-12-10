@@ -1,13 +1,13 @@
 # A soft-deleted hierarchy is restored async, and the page polls when its socket event is lost
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-10 (every service type; a late response is ignored; the page sets the restored state)
 - **Deciders:** sonika-shah
 - **Guard:** `useAsyncRestore.test.ts`; `restoreEntity` in `playwright/utils/entity.ts` (run by `ServiceEntity.spec.ts`)
 - **Related:** ADR:2026-12-01-a-glossary-move-dialog-polls-when-its-socket-event-is-lost
 
 ## Context
-Restoring a soft-deleted database service, database or schema restores its whole subtree. The
+Restoring a soft-deleted service (of any type), database or schema restores its whole subtree. The
 synchronous `PUT /<entities>/restore` did that in the request, which takes minutes at about 10k
 tables; any proxy with a shorter timeout answered 504 while the server kept going. The page then
 showed the proxy's HTML in a toast, stayed "Deleted", and a second click was rejected with 400
@@ -16,9 +16,12 @@ with a `jobId` and reports the end on `restoreEntityChannel`, to the requesting 
 best-effort event.
 
 ## Decision
-- Database service, database and schema pages restore with `async=true` through
-  `useAsyncRestore`. After the 202 the page shows that the restore is running and the restore
-  action is disabled.
+- Service pages of every service type, and database and schema pages, restore with `async=true`
+  through `useAsyncRestore`. After the 202 the page shows that the restore is running and the
+  restore action is disabled.
+- A restore response that arrives after the page switched to another entity is ignored. On
+  success the page sets the entity to not deleted; it never toggles the flag, since the outcome
+  can arrive minutes later, after something else already refreshed the entity.
 - The job ends on the `restoreEntityChannel` event with its `jobId`, or when the entity read with
   `include=all` is no longer deleted. The page reads it every **5 s, at most 120 times (10 min)**;
   the budget covers a large subtree while bounding the extra load to one light GET per interval.

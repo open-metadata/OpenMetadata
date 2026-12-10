@@ -12,6 +12,7 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { SOCKET_EVENTS } from '../../constants/constants';
+import { AsyncRestoreResponse } from '../../interface/entity/asyncRestore.interface';
 import {
   showErrorToast,
   showInfoToast,
@@ -362,6 +363,32 @@ describe('useAsyncRestore', () => {
 
     await sendRestoreEvent('COMPLETED');
 
+    expect(props.onRestored).not.toHaveBeenCalled();
+  });
+
+  it('ignores a restore response that arrives after the page switched to another entity', async () => {
+    let accept: ((value: AsyncRestoreResponse) => void) | undefined;
+    const { props, result, rerender } = setup({
+      restoreEntity: jest.fn(
+        () => new Promise<AsyncRestoreResponse>((resolve) => (accept = resolve))
+      ),
+    });
+    let accepted: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      accepted = result.current.handleRestore();
+    });
+
+    rerender({ ...props, entityId: 'db-2' });
+    await act(async () => {
+      accept?.({ jobId: JOB_ID, message: 'Restore initiated' });
+      await accepted;
+    });
+    await advancePolls(2);
+    await sendRestoreEvent('COMPLETED');
+
+    expect(result.current.isRestoring).toBe(false);
+    expect(showInfoToast).not.toHaveBeenCalled();
+    expect(props.fetchEntity).not.toHaveBeenCalled();
     expect(props.onRestored).not.toHaveBeenCalled();
   });
 });

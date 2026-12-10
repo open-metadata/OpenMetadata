@@ -36,7 +36,7 @@ export interface ManageButtonProps {
   /** antd-shaped `{ key, label, onClick, disabled }` entries; see `toManageMenuItems`. */
   extraDropdownContent?: Parameters<typeof toManageMenuItems>[0];
   onAnnouncementClick?: () => void;
-  /** Return true only after the entity has been restored successfully. */
+  /** Return true once the restore has been accepted or has finished; the modal closes on true. */
   onRestoreEntity?: () => Promise<boolean>;
   /** A restore is already running, so the restore action is disabled. */
   isRestoring?: boolean;

@@ -216,6 +216,7 @@ export const useAsyncRestore = <T extends RestorableEntity>(
   );
 
   const handleRestore = useCallback(async () => {
+    const { entityId } = latestProps.current;
     awaitingResponse.current = true;
     let response: AsyncRestoreResponse | T | undefined;
     let restoreError: AxiosError | undefined;
@@ -226,6 +227,12 @@ export const useAsyncRestore = <T extends RestorableEntity>(
     }
     awaitingResponse.current = false;
 
+    // The page moved to another entity while the request ran; this response is not about it.
+    if (entityId !== latestProps.current.entityId) {
+      bufferedEvents.current.clear();
+
+      return Boolean(response);
+    }
     if (isRestoreJob(response)) {
       startJob(response);
     } else if (response) {

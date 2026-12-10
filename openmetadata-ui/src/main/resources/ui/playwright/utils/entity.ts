@@ -2304,6 +2304,17 @@ export const restoreEntity = async (
       response.url().includes('/restore') &&
       response.request().method() === 'PUT'
   );
+  // A small restore can end before an assertion polls, so record whether the badge ever showed.
+  await page.evaluate(() => {
+    const flags = window as Window & { sawRestoringBadge?: boolean };
+    flags.sawRestoringBadge = false;
+    new MutationObserver((_, observer) => {
+      if (document.querySelector('[data-testid="restoring-badge"]')) {
+        flags.sawRestoringBadge = true;
+        observer.disconnect();
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
 
   await page.click('button:has-text("Restore")');
 
@@ -2322,6 +2333,14 @@ export const restoreEntity = async (
     timeout: isAsyncRestore ? ASYNC_RESTORE_TIMEOUT : undefined,
   });
   await expect(page.getByTestId('restoring-badge')).toBeHidden();
+  if (isAsyncRestore) {
+    const sawRestoringBadge = await page.evaluate(
+      () =>
+        (window as Window & { sawRestoringBadge?: boolean }).sawRestoringBadge
+    );
+
+    expect(sawRestoringBadge).toBe(true);
+  }
 };
 
 export const softDeleteEntity = async (

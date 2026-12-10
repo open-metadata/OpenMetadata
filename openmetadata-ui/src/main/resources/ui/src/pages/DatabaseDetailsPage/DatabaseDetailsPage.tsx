@@ -465,7 +465,7 @@ const DatabaseDetails: FunctionComponent = () => {
     return settingsUpdateHandler(updatedTableDetails);
   };
 
-  const handleToggleDelete = (version?: number) => {
+  const handleRestored = (version?: number) => {
     setDatabase((prev) => {
       if (!prev) {
         return prev;
@@ -473,7 +473,7 @@ const DatabaseDetails: FunctionComponent = () => {
 
       return {
         ...prev,
-        deleted: !prev?.deleted,
+        deleted: false,
         ...(version ? { version } : {}),
       };
     });
@@ -495,7 +495,7 @@ const DatabaseDetails: FunctionComponent = () => {
       restoreEntity: () => restoreDatabase(database?.id ?? '', { async: true }),
       fetchEntity: () =>
         getDatabaseDetailsByFQN(decodedDatabaseFQN, { include: Include.All }),
-      onRestored: (restored) => handleToggleDelete(restored.version),
+      onRestored: (restored) => handleRestored(restored.version),
     });
 
   const versionHandler = useCallback(() => {

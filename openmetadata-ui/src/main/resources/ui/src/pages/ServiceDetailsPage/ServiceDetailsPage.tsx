@@ -1500,7 +1500,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
-  const handleToggleDelete = useCallback((version?: number) => {
+  const handleRestored = useCallback((version?: number) => {
     setServiceDetails((prev) => {
       if (!prev) {
         return prev;
@@ -1508,13 +1508,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
       return {
         ...prev,
-        deleted: !prev?.deleted,
+        deleted: false,
         ...(version ? { version } : {}),
       };
     });
-
-    // toggle showDeleted to show the deleted child entities
-    handleShowDeleted(!showDeleted);
+    handleShowDeleted(false);
   }, []);
 
   const afterDeleteAction = useCallback(
@@ -1538,7 +1536,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
         getServiceByFQN(serviceCategory, decodedServiceFQN, {
           include: Include.All,
         }),
-      onRestored: (restored) => handleToggleDelete(restored.version),
+      onRestored: (restored) => handleRestored(restored.version),
     });
 
   const [isExtraInfoLoaded, setIsExtraInfoLoaded] = useState(false);

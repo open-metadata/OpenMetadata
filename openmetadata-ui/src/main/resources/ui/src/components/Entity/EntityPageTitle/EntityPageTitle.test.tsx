@@ -32,6 +32,19 @@ describe('EntityPageTitle', () => {
     expect(screen.getAllByTestId('diff-removed').length).toBeGreaterThan(0);
   });
 
+  it('shows the restoring badge beside the deleted badge only while a restore runs', () => {
+    const { rerender } = render(
+      <EntityPageTitle deleted restoring name="orders" />
+    );
+
+    expect(screen.getByTestId('deleted-badge')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('label.restoring');
+
+    rerender(<EntityPageTitle deleted name="orders" />);
+
+    expect(screen.queryByTestId('restoring-badge')).not.toBeInTheDocument();
+  });
+
   it('renders a plain name as the title when there is no display name', () => {
     render(<EntityPageTitle name="customer_orders" />);
 

@@ -827,5 +827,42 @@ describe('Test DatabaseDetails page', () => {
         ).not.toBeInTheDocument();
       });
     });
+
+    it('stays restored when a later restore outcome arrives for a page that is already restored', async () => {
+      const alreadyRestored = () => {
+        mockServerState.deleted = false;
+
+        return Promise.reject({
+          isAxiosError: true,
+          response: { status: 400, data: { message: 'not in deleted state' } },
+        });
+      };
+      (restoreDatabase as jest.Mock)
+        .mockImplementationOnce(alreadyRestored)
+        .mockImplementationOnce(alreadyRestored);
+      const { container } = renderWithQueryClient(
+        <MemoryRouter>
+          <DatabaseDetailsPage />
+        </MemoryRouter>
+      );
+
+      await findByTestId(container, 'deleted-badge');
+      for (let click = 0; click < 2; click++) {
+        await act(async () => {
+          fireEvent.click(await findByTestId(container, 'restore'));
+        });
+      }
+
+      await waitFor(() => {
+        expect(restoreDatabase).toHaveBeenCalledTimes(2);
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(RESTORE_POLL_INTERVAL_MS);
+      });
+
+      expect(
+        container.querySelector('[data-testid="deleted-badge"]')
+      ).not.toBeInTheDocument();
+    });
   });
 });

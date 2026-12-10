@@ -392,7 +392,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
     [databaseSchema, saveUpdatedDatabaseSchemaData, setDatabaseSchema, t]
   );
 
-  const handleToggleDelete = useCallback(
+  const handleRestored = useCallback(
     (version?: number) => {
       navigate('', {
         state: {
@@ -409,7 +409,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
 
         return {
           ...prev,
-          deleted: !prev?.deleted,
+          deleted: false,
           ...(version ? { version } : {}),
         };
       });
@@ -427,7 +427,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
         getDatabaseSchemaDetailsByFQN(decodedDatabaseSchemaFQN, {
           include: Include.All,
         }),
-      onRestored: (restored) => handleToggleDelete(restored.version),
+      onRestored: (restored) => handleRestored(restored.version),
     });
 
   const versionHandler = useCallback(() => {
