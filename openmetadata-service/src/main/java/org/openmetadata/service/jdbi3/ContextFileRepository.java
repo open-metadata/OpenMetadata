@@ -189,8 +189,12 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     fetchAndSetNeverExtracted(List.of(file), fields);
   }
 
+  // Only the allow-listed types read back as links, so an edge of any other type (e.g. a type later
+  // taken off the list) cannot fail every later PATCH of the file.
   private List<EntityReference> linkedAssets(UUID fileId) {
-    return findFrom(fileId, CONTEXT_FILE_ENTITY, Relationship.RELATED_TO, null);
+    return findFrom(fileId, CONTEXT_FILE_ENTITY, Relationship.RELATED_TO, null).stream()
+        .filter(asset -> LINKABLE_ASSET_TYPES.contains(asset.getType()))
+        .toList();
   }
 
   @Override
@@ -222,12 +226,15 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
   }
 
-  private Map<String, List<EntityReference>> relatedEntitiesByFileId(List<ContextFile> files) {
+  Map<String, List<EntityReference>> relatedEntitiesByFileId(List<ContextFile> files) {
     List<CollectionDAO.EntityRelationshipObject> edges =
         daoCollection
             .relationshipDAO()
             .findFromBatch(
-                entityListToStrings(files), Relationship.RELATED_TO.ordinal(), Include.NON_DELETED);
+                entityListToStrings(files), Relationship.RELATED_TO.ordinal(), Include.NON_DELETED)
+            .stream()
+            .filter(edge -> LINKABLE_ASSET_TYPES.contains(edge.getFromEntity()))
+            .toList();
     Map<UUID, EntityReference> assetsById = liveAssetsById(edges);
     Map<String, List<EntityReference>> assetsByFileId = new HashMap<>();
     edges.stream()

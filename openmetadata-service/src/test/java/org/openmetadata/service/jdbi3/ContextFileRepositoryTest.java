@@ -42,6 +42,7 @@ import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMappingLoader;
@@ -52,6 +53,7 @@ import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityRepository.Operation;
 import org.openmetadata.service.search.SearchConstants;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -66,6 +68,8 @@ class ContextFileRepositoryTest {
   private final CollectionDAO.AssetDAO assets = mock(CollectionDAO.AssetDAO.class);
   private final CollectionDAO.ContextFileContentDAO contents =
       mock(CollectionDAO.ContextFileContentDAO.class);
+  private final CollectionDAO.EntityRelationshipDAO relationships =
+      mock(CollectionDAO.EntityRelationshipDAO.class);
 
   @BeforeEach
   void setUp() {
@@ -73,6 +77,7 @@ class ContextFileRepositoryTest {
     when(dao.contextFileDAO()).thenReturn(mock(CollectionDAO.ContextFileDAO.class));
     when(dao.contextFileContentDAO()).thenReturn(contents);
     when(dao.assetDAO()).thenReturn(assets);
+    when(dao.relationshipDAO()).thenReturn(relationships);
     Entity.setCollectionDAO(dao);
     Jdbi jdbi = mock(Jdbi.class);
     when(jdbi.onDemand(CollectionDAO.class)).thenReturn(dao);
@@ -442,6 +447,49 @@ class ContextFileRepositoryTest {
     return uploadedWhileExtractionWasOff()
         .withExtractionStats(
             new ExtractionStats().withChunksTotal(1).withChunksProcessed(1).withPillsCreated(0));
+  }
+
+  @Test
+  void onlyDataAssetsAreReadBackAsLinks() {
+    ContextFile file = storedFile();
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference term = asset(Entity.GLOSSARY_TERM);
+    when(relationships.findFromBatch(
+            List.of(file.getId().toString()),
+            Relationship.RELATED_TO.ordinal(),
+            Include.NON_DELETED))
+        .thenReturn(List.of(edge(table, file), edge(term, file)));
+    EntityRelationshipRepository references = mock(EntityRelationshipRepository.class);
+    when(references.getEntityReferences(anyList(), eq(Include.NON_DELETED)))
+        .thenAnswer(
+            call ->
+                call.<List<EntityRelationshipRecord>>getArgument(0).stream()
+                    .map(
+                        record ->
+                            new EntityReference()
+                                .withId(record.getId())
+                                .withType(record.getType())
+                                .withName(record.getType()))
+                    .toList());
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(references);
+
+      List<EntityReference> linked =
+          repository.relatedEntitiesByFileId(List.of(file)).get(file.getId().toString());
+
+      assertEquals(List.of(table.getId()), linked.stream().map(EntityReference::getId).toList());
+    }
+  }
+
+  private static CollectionDAO.EntityRelationshipObject edge(
+      EntityReference asset, ContextFile file) {
+    return CollectionDAO.EntityRelationshipObject.builder()
+        .fromId(asset.getId().toString())
+        .fromEntity(asset.getType())
+        .toId(file.getId().toString())
+        .toEntity(ContextFileRepository.CONTEXT_FILE_ENTITY)
+        .relation(Relationship.RELATED_TO.ordinal())
+        .build();
   }
 
   @ParameterizedTest
