@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -65,6 +66,31 @@ public final class LineageDomainFilter {
       retainEdges(result, keep);
     }
     return result;
+  }
+
+  /**
+   * {@link #prune} for a filtered page, whose own edges are only tree links and which may leave the
+   * root out. A node the root reaches through visible nodes on the page itself is kept; only when a
+   * visible node is cut off on the page is {@code wholeLineage} asked for the nodes the root
+   * reaches on the whole lineage the page is cut from.
+   */
+  public static SearchLineageResult pruneFilteredPage(
+      SearchLineageResult page,
+      SubjectContext subjectContext,
+      String rootFqn,
+      Supplier<Set<String>> wholeLineage) {
+    if (shouldApply(subjectContext) && page != null && !nullOrEmpty(page.getNodes())) {
+      Set<String> visible = visibleNodes(page, subjectContext);
+      Set<String> keep =
+          page.getNodes().containsKey(rootFqn)
+              ? reachableFromRoot(page, visible, rootFqn)
+              : new HashSet<>();
+      if (!keep.containsAll(visible)) {
+        keep.addAll(wholeLineage.get());
+      }
+      retain(page, keep);
+    }
+    return page;
   }
 
   private static Set<String> visibleNodes(

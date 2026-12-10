@@ -50,7 +50,10 @@ whole lineage first.
   root out. This is the rule `filterPage` applies to entity-count pages
   (ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view, v2), whose graph is
   likewise walked without the node-level filter, and it checks up to 10,000 nodes, as the
-  aggregation does. A node it keeps whose drawn parent it hides is shown without an edge to it.
+  aggregation does. A page node the root reaches through visible nodes on the page itself is
+  settled there, since the page's edges are real; the whole lineage is walked only when a visible
+  node is cut off on the page (its drawn parent is hidden, or the page is a parent page). A node
+  it keeps whose drawn parent it hides is shown without an edge to it.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -78,12 +81,14 @@ request costs a whole-lineage walk of slim documents plus two searches; results 
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.
 
-For a non-admin, a filtered request also walks the whole lineage without its filter to decide
-what they may see: once for the view check, and once more for the domain check of a
-domain-restricted user, which the lineage cache serves when caching is on. A
-domain-restricted user's graph always carries a domain clause, so every load, expand and Load
-more of theirs takes the whole walk. Measured on a local server as admin (median of 7): a graph
-load took 44 ms without and 143 ms with the clause on 1,500 direct children, and 103 ms against
-385 ms on 5,100 nodes over two levels, where the filter options took 205 ms and a search 285 ms.
-That cost was accepted so that those users see every node of their domain, not one page of it.
+A non-admin's filtered request walks the whole lineage a second time only when a visible node is
+cut off on its page, which every parent page is. A domain-restricted user's graph always carries a
+domain clause, so every load, expand and Load more of theirs takes the whole walk. Measured on a
+local server (median of 7, the domain clause on every filtered load): on 1,500 direct children, a
+graph load took 39 ms without the clause and 113 ms with it as admin, 119 ms as a plain non-admin
+and 113 ms as a domain-restricted user; on 5,100 nodes over two levels, 40 ms without the clause
+and 281, 301 and 283 ms with it. Deciding visibility on the whole walk for every page, without
+first settling the page's own nodes, had cost 255 and 295 ms, and 613 and 811 ms. As admin, the
+filter options took 205 ms and a search 285 ms on 5,100 nodes. That cost was accepted so that those users
+see every node of their domain, not one page of it.
 Revisit if domain-scoped graph loads become a latency complaint.

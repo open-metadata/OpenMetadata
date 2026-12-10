@@ -81,6 +81,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -5363,22 +5364,24 @@ public class SearchRepository {
 
   /**
    * Keeps what the caller's domains let the root reach. A filtered page draws only each parent's
-   * links to its first children, and a page of a node's children leaves the root out, so its own
-   * edges cannot say what the root reaches: that is decided on the whole lineage the page is cut
+   * links to its first children, and a page of a node's children leaves the root out, so where its
+   * own edges cannot say what the root reaches, that is decided on the whole lineage the page is cut
    * from, walked from the root. Any other result is pruned on its own edges.
    */
   private SearchLineageResult pruneByDomain(
-      SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext)
-      throws IOException {
-    boolean decidedOnTheWalk =
-        AbstractLineageGraphBuilder.isFilteredPage(request)
-            && LineageDomainFilter.shouldApply(subjectContext)
-            && result != null
-            && !nullOrEmpty(result.getNodes());
-    return decidedOnTheWalk
-        ? LineageDomainFilter.retain(
-            result, lineageWalkedForPage(request, subjectContext).getNodes().keySet())
+      SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext) {
+    return AbstractLineageGraphBuilder.isFilteredPage(request)
+        ? LineageDomainFilter.pruneFilteredPage(
+            result, subjectContext, request.getFqn(), () -> walkedNodes(request, subjectContext))
         : LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+  }
+
+  private Set<String> walkedNodes(SearchLineageRequest page, SubjectContext subjectContext) {
+    try {
+      return lineageWalkedForPage(page, subjectContext).getNodes().keySet();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /**

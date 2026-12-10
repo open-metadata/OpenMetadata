@@ -201,9 +201,11 @@ public class SearchLineagePermissionFilter {
 
   /**
    * A filtered page draws only each parent's links to its first children, and a page of a node's
-   * children leaves the root out, so its own edges cannot say which of its nodes the root reaches
-   * through nodes the caller can view. That is decided on the whole lineage the page is cut from,
-   * walked from the root, and the page keeps only those of its nodes.
+   * children leaves the root out, so its own edges cannot always say which of its nodes the root
+   * reaches through nodes the caller can view. A node the root reaches through viewable nodes on the
+   * page itself is kept: those edges are real. Only when a viewable node is cut off on the page is
+   * the whole lineage the page is cut from walked from the root to decide it, and the page keeps
+   * the nodes that walk keeps.
    */
   public SearchLineageResult filterLineagePage(
       SecurityContext securityContext,
@@ -211,16 +213,31 @@ public class SearchLineagePermissionFilter {
       SearchLineageResult page,
       SearchLineageRequest request) {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
-      SearchLineageResult wholeLineage = lineageWalkedFor(request, subjectContext);
+      String rootFqn = request.getFqn();
+      Set<String> viewable =
+          visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn);
       Set<String> keep =
-          isEmpty(wholeLineage)
-              ? new HashSet<>()
-              : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
+          isRooted(page, rootFqn)
+              ? LineageDomainFilter.reachableFromRoot(page, viewable, rootFqn)
+              : new HashSet<>();
+      if (!keep.containsAll(viewable)) {
+        keep.addAll(reachableOnTheWalk(securityContext, request, subjectContext));
+      }
       // The caller was authorized to view the root before the page was read.
-      keep.add(request.getFqn());
+      keep.add(rootFqn);
       retainOnly(securityContext, page, keep);
     }
     return page;
+  }
+
+  private Set<String> reachableOnTheWalk(
+      SecurityContext securityContext,
+      SearchLineageRequest request,
+      SubjectContext subjectContext) {
+    SearchLineageResult wholeLineage = lineageWalkedFor(request, subjectContext);
+    return isEmpty(wholeLineage)
+        ? new HashSet<>()
+        : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
   }
 
   private static SearchLineageResult lineageWalkedFor(

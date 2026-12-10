@@ -20,6 +20,9 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
@@ -32,12 +35,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -84,6 +89,63 @@ class SearchLineagePermissionFilterTest {
     // The root is always kept; at most 1,000 of the 1,501 references are checked on a page.
     assertTrue(page.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
     assertEquals(1501, whole.getNodes().size());
+  }
+
+  /**
+   * A filtered page whose nodes the root reaches on the page itself is decided there: the whole
+   * lineage is walked only when a node the caller can view is cut off from the root on the page, as
+   * on a page of a node's children, which leaves the root out.
+   */
+  @Test
+  void aFilteredPageWalksTheWholeLineageOnlyWhenANodeIsCutOffOnThePage() throws Exception {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    SearchRepository previous = Entity.getSearchRepository();
+    SearchRepository search = mock(SearchRepository.class);
+    when(search.lineageWalkedForPage(any(), any())).thenReturn(wideGraph(3));
+    SearchLineageRequest rootPage = filteredPage(null);
+    SearchLineageRequest parentPage = filteredPage("svc.db.schema.t0");
+    SearchLineagePermissionFilter filter =
+        SearchLineagePermissionFilter.forWholeLineage(mock(Authorizer.class));
+    try {
+      Entity.setSearchRepository(search);
+
+      filter.filterLineagePage(mock(SecurityContext.class), restricted, wideGraph(3), rootPage);
+      verify(search, never()).lineageWalkedForPage(any(), any());
+
+      filter.filterLineagePage(
+          mock(SecurityContext.class), restricted, childrenOf("svc.db.schema.t0"), parentPage);
+      verify(search, times(1)).lineageWalkedForPage(any(), any());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  private static SearchLineageRequest filteredPage(String parentFqn) {
+    return new SearchLineageRequest()
+        .withFqn(ROOT)
+        .withPreservePaths(true)
+        .withParentFqn(parentFqn)
+        .withQueryFilter(
+            "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"serviceType\":\"Mysql\"}}]}}}");
+  }
+
+  /** A page of {@code parentFqn}'s children: it holds the parent and a child, not the root. */
+  private static SearchLineageResult childrenOf(String parentFqn) {
+    String child = parentFqn + "_child";
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(parentFqn, tableNode(parentFqn));
+    nodes.put(child, tableNode(child));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put(
+        parentFqn + "->" + child,
+        new EsLineageData()
+            .withFromEntity(new RelationshipRef().withFullyQualifiedName(parentFqn))
+            .withToEntity(new RelationshipRef().withFullyQualifiedName(child)));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(edges);
   }
 
   // This registration is global and never torn down, so the stand-in answers the indexing policy
