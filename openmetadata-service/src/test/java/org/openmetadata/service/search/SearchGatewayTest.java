@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -56,14 +57,21 @@ class SearchGatewayTest {
   private FakeEngine engine;
   private RBACConditionEvaluator evaluator;
   private SearchGateway gateway;
+  private SearchRepository previousSearchRepository;
 
   @BeforeEach
   void setUp() {
+    previousSearchRepository = withSnapshotIndex();
     engine = new FakeEngine();
     evaluator = mock(RBACConditionEvaluator.class);
     when(evaluator.compileCachedPredicate(any()))
         .thenReturn(new CompiledPredicate(RowPredicate.TRUE, true));
     gateway = gateway(evaluator);
+  }
+
+  @AfterEach
+  void tearDown() {
+    Entity.setSearchRepository(previousSearchRepository);
   }
 
   private SearchGateway gateway(RBACConditionEvaluator rbac) {
@@ -301,6 +309,8 @@ class SearchGatewayTest {
     SearchRepository repository = mock(SearchRepository.class);
     when(repository.getClusterAlias()).thenReturn("");
     when(repository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    when(repository.getKnownIndexNames())
+        .thenReturn(Set.of(Entity.TABLE, USER_INDEX, DISABLED_INDEX, "table_search_index"));
     Entity.setSearchRepository(repository);
     return previous;
   }

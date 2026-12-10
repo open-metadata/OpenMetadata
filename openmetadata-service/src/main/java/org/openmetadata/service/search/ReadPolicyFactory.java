@@ -39,6 +39,12 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * {@link ReadPolicy}.
  */
 public final class ReadPolicyFactory {
+  private static final String MIXED_INDEXES_REFUSED =
+      "The index expression reaches both the Data Insights snapshot indexes and live indexes, which"
+          + " are filtered differently; read them separately";
+  private static final String UNRECOGNISED_INDEX_REFUSED =
+      "Search access control accepts only entity index names, their aliases and the Data Insights"
+          + " snapshot indexes";
   private final RBACConditionEvaluator rbacConditionEvaluator;
   private final FieldVisibility fieldVisibility;
   private final BooleanSupplier accessControlEnabled;
@@ -79,40 +85,38 @@ public final class ReadPolicyFactory {
             operation.memoryStatuses(),
             operation.pinnedMemoryAnchors(),
             decision);
-    return switch (DataInsightCopyIndexes.reach(operation.index(), clusterAlias())) {
+    boolean filtered = isFiltered(scope, decision);
+    return switch (classify(operation.index())) {
       case NONE -> policy;
-      case COPY_ONLY -> forSnapshot(scope, policy, decision);
-      case MIXED -> requireUnfiltered(scope, policy, decision, operation.index());
+      case COPY_ONLY -> forSnapshot(scope, policy, filtered);
+      case MIXED -> requireUnfiltered(filtered, policy, MIXED_INDEXES_REFUSED);
+      case UNRECOGNISED -> requireUnfiltered(filtered, policy, UNRECOGNISED_INDEX_REFUSED);
     };
   }
 
-  private static String clusterAlias() {
+  private static DataInsightCopyIndexes.Reach classify(String index) {
     SearchRepository searchRepository = Entity.getSearchRepository();
-    return searchRepository == null ? null : searchRepository.getClusterAlias();
+    String clusterAlias = searchRepository == null ? null : searchRepository.getClusterAlias();
+    Set<String> liveNames =
+        searchRepository == null ? Set.of() : searchRepository.getKnownIndexNames();
+    return DataInsightCopyIndexes.reach(index, clusterAlias, liveNames);
   }
 
   /**
    * The caller's policy rewritten for the snapshot copy. The audit-report and context-memory leaves
    * are left out: the copy holds neither kind of document.
    */
-  private ReadPolicy forSnapshot(
-      AccessScope scope, ReadPolicy livePolicy, SearchAccessDecision decision) {
+  private ReadPolicy forSnapshot(AccessScope scope, ReadPolicy livePolicy, boolean filtered) {
     DataInsightSnapshotPolicy.Rewrite rewrite =
-        isFiltered(scope, decision)
+        filtered
             ? snapshotRewrite(((AccessScope.User) scope).subject())
             : DataInsightSnapshotPolicy.Rewrite.UNRESTRICTED;
     return new ReadPolicy(livePolicy.rows(), livePolicy.hiddenFields(), rewrite.exact(), rewrite);
   }
 
-  private ReadPolicy requireUnfiltered(
-      AccessScope scope, ReadPolicy policy, SearchAccessDecision decision, String index) {
-    if (isFiltered(scope, decision)) {
-      throw SearchException.withStatus(
-          Response.Status.FORBIDDEN,
-          "Index '"
-              + index
-              + "' reaches both the Data Insights snapshot indexes and live indexes, which are"
-              + " filtered differently; read them separately");
+  private static ReadPolicy requireUnfiltered(boolean filtered, ReadPolicy policy, String refusal) {
+    if (filtered) {
+      throw SearchException.withStatus(Response.Status.FORBIDDEN, refusal);
     }
     return policy;
   }

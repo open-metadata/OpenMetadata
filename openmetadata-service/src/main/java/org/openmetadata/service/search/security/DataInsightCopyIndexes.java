@@ -12,148 +12,180 @@
  */
 package org.openmetadata.service.search.security;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.Set;
 
 /**
  * Which part of a read's index expression is the Data Insights snapshot copy. A read's policy
  * rendering is chosen from the indexes it can reach, not from the kind of read
  * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
+ *
+ * <p>Only names the server manages are recognised: entity indexes and their aliases, and the copy's
+ * own names and patterns. Anything else (a name the server does not manage, a pattern outside the
+ * copy, engine syntax such as date math or a remote cluster) is {@link Reach#UNRECOGNISED}, so the
+ * caller's filter is never chosen from a guess about what the engine will resolve.
  */
 public final class DataInsightCopyIndexes {
+  /** Longer expressions are not classified; a filtered read naming one is refused. */
+  public static final int MAX_EXPRESSION_LENGTH = 4096;
+
   private static final String COPY_PREFIX = "di-data-assets";
-  private static final String BACKING_INDEX_PREFIX = ".ds-";
   private static final String INDEX_SEPARATOR = ",";
-  private static final String EXCLUSION_PREFIX = "-";
+  private static final char EXCLUSION_MARK = '-';
   private static final String ALL_INDICES = "_all";
-  private static final String SAMPLE_BACKING_SUFFIX = "-2026.01.01-000001";
+  private static final String LIVE_CLUSTER_SEPARATOR = "_";
+  private static final String COPY_CLUSTER_SEPARATOR = "-";
 
   /** How much of an index expression is the snapshot copy. */
   public enum Reach {
-    /** No name or pattern can reach the copy. */
+    /** Every name is a live index or alias the server manages. */
     NONE,
-    /** Every name or pattern reaches the copy only. */
+    /** Every name or pattern is the copy's. */
     COPY_ONLY,
-    /** Some name or pattern reaches the copy, and some reaches live indexes too. */
-    MIXED
+    /** The expression reaches the copy and live indexes, or names no index and so reaches all. */
+    MIXED,
+    /** Some part is not a name the server manages, or the expression is too long to classify. */
+    UNRECOGNISED
   }
 
-  private enum TokenReach {
+  private enum PartReach {
     LIVE,
     COPY,
-    BOTH
+    EVERYTHING,
+    UNKNOWN
   }
 
   private DataInsightCopyIndexes() {}
 
   /**
    * The reach of {@code index}, a comma-separated list of names and patterns, with or without the
-   * {@code clusterAlias} prefix. A pattern that could match a copy name and does not start with the
-   * copy's prefix may reach live indexes too, so it counts as both.
+   * {@code clusterAlias} prefix. {@code liveNames} are the live names the server manages, without
+   * the prefix. Runs in time linear in the length of {@code index}.
    */
-  public static Reach reach(String index, String clusterAlias) {
+  public static Reach reach(String index, String clusterAlias, Set<String> liveNames) {
+    Reach reach;
+    if (index != null && index.length() > MAX_EXPRESSION_LENGTH) {
+      reach = Reach.UNRECOGNISED;
+    } else {
+      reach =
+          combine(
+              index == null ? new String[0] : index.split(INDEX_SEPARATOR),
+              clusterAlias,
+              liveNames);
+    }
+    return reach;
+  }
+
+  private static Reach combine(String[] parts, String clusterAlias, Set<String> liveNames) {
     boolean reachesCopy = false;
     boolean reachesLive = false;
-    for (String token : tokens(index)) {
-      TokenReach tokenReach = reachOf(token, clusterAlias);
-      reachesCopy |= tokenReach != TokenReach.LIVE;
-      reachesLive |= tokenReach != TokenReach.COPY;
-    }
-    Reach reach = Reach.NONE;
-    if (reachesCopy) {
-      reach = reachesLive ? Reach.MIXED : Reach.COPY_ONLY;
-    }
-    return reach;
-  }
-
-  private static List<String> tokens(String index) {
-    List<String> tokens = new ArrayList<>();
-    for (String token : index == null ? new String[0] : index.split(INDEX_SEPARATOR)) {
-      String trimmed = token.trim();
-      if (!trimmed.isEmpty() && !trimmed.startsWith(EXCLUSION_PREFIX)) {
-        tokens.add(trimmed);
+    boolean unknown = false;
+    boolean named = false;
+    for (String part : parts) {
+      String name = part.trim();
+      if (!name.isEmpty() && name.charAt(0) != EXCLUSION_MARK) {
+        PartReach partReach = reachOf(name, clusterAlias, liveNames);
+        named = true;
+        unknown |= partReach == PartReach.UNKNOWN;
+        reachesCopy |= partReach == PartReach.COPY || partReach == PartReach.EVERYTHING;
+        reachesLive |= partReach == PartReach.LIVE || partReach == PartReach.EVERYTHING;
+      } else if (!name.isEmpty()) {
+        unknown |= !hasIndexCharactersOnly(name.substring(1));
       }
     }
-    return tokens;
+    return summarise(named, unknown, reachesCopy, reachesLive);
   }
 
-  private static TokenReach reachOf(String token, String clusterAlias) {
-    String name = streamName(token, clusterAlias).toLowerCase(Locale.ROOT);
-    TokenReach reach;
-    if (ALL_INDICES.equals(name)) {
-      reach = TokenReach.BOTH;
-    } else if (!isPattern(name)) {
-      reach = isCopyName(name) ? TokenReach.COPY : TokenReach.LIVE;
-    } else if (isCopyName(literalPrefix(name))) {
-      reach = TokenReach.COPY;
+  private static Reach summarise(
+      boolean named, boolean unknown, boolean reachesCopy, boolean reachesLive) {
+    Reach reach;
+    if (unknown) {
+      reach = Reach.UNRECOGNISED;
+    } else if (!named || (reachesCopy && reachesLive)) {
+      reach = Reach.MIXED;
     } else {
-      reach = matchesACopyName(token, clusterAlias) ? TokenReach.BOTH : TokenReach.LIVE;
+      reach = reachesCopy ? Reach.COPY_ONLY : Reach.NONE;
     }
     return reach;
   }
 
-  private static boolean isCopyName(String name) {
-    return name.startsWith(COPY_PREFIX);
+  private static PartReach reachOf(String name, String clusterAlias, Set<String> liveNames) {
+    PartReach reach;
+    if (!hasIndexCharactersOnly(name)) {
+      reach = PartReach.UNKNOWN;
+    } else if (ALL_INDICES.equals(name) || isOnlyWildcards(name)) {
+      reach = PartReach.EVERYTHING;
+    } else if (isCopyName(literalPrefix(name), clusterAlias)) {
+      reach = PartReach.COPY;
+    } else if (isManagedLiveName(name, clusterAlias, liveNames)) {
+      reach = PartReach.LIVE;
+    } else {
+      reach = PartReach.UNKNOWN;
+    }
+    return reach;
   }
 
-  /** The data stream a name belongs to: without its backing-index prefix and cluster alias. */
-  private static String streamName(String token, String clusterAlias) {
-    String name =
-        token.startsWith(BACKING_INDEX_PREFIX)
-            ? token.substring(BACKING_INDEX_PREFIX.length())
-            : token;
-    return withoutClusterAlias(name, clusterAlias);
+  /**
+   * Letters, digits, {@code _ - . * ?}: what an index name or a plain wildcard can hold. Date math
+   * ({@code <...>}), remote clusters ({@code cluster:index}) and other engine syntax fall outside.
+   */
+  private static boolean hasIndexCharactersOnly(String name) {
+    boolean valid = !name.isEmpty() && name.charAt(0) != '.';
+    for (int i = 0; valid && i < name.length(); i++) {
+      char character = name.charAt(i);
+      valid =
+          Character.isLetterOrDigit(character)
+              || character == '_'
+              || character == '-'
+              || character == '.'
+              || character == '*'
+              || character == '?';
+    }
+    return valid;
+  }
+
+  private static boolean isOnlyWildcards(String name) {
+    boolean onlyWildcards = true;
+    for (int i = 0; onlyWildcards && i < name.length(); i++) {
+      onlyWildcards = name.charAt(i) == '*' || name.charAt(i) == '?';
+    }
+    return onlyWildcards;
   }
 
   private static boolean isPattern(String name) {
     return name.indexOf('*') >= 0 || name.indexOf('?') >= 0;
   }
 
-  private static String literalPrefix(String pattern) {
-    int star = pattern.indexOf('*');
-    int question = pattern.indexOf('?');
-    int end = star < 0 ? question : (question < 0 ? star : Math.min(star, question));
-    return pattern.substring(0, end);
-  }
-
-  private static boolean matchesACopyName(String pattern, String clusterAlias) {
-    Pattern glob = globToRegex(pattern.toLowerCase(Locale.ROOT));
-    return copySampleNames(clusterAlias).stream().anyMatch(name -> glob.matcher(name).matches());
-  }
-
-  /** Every name a copy index or its backing index can have, with and without the cluster alias. */
-  private static List<String> copySampleNames(String clusterAlias) {
-    List<String> prefixes = new ArrayList<>(List.of(""));
-    if (clusterAlias != null && !clusterAlias.isEmpty()) {
-      prefixes.add(clusterAlias.toLowerCase(Locale.ROOT) + "-");
+  /** The part of a name before its first wildcard: every name it can match starts with it. */
+  private static String literalPrefix(String name) {
+    int end = name.length();
+    for (int i = 0; i < name.length() && end == name.length(); i++) {
+      end = name.charAt(i) == '*' || name.charAt(i) == '?' ? i : end;
     }
-    List<String> names = new ArrayList<>();
-    for (String prefix : prefixes) {
-      for (String type : DataInsightSnapshotFields.snapshotTypes()) {
-        String stream = prefix + COPY_PREFIX + "-" + type.toLowerCase(Locale.ROOT);
-        names.add(stream);
-        names.add(BACKING_INDEX_PREFIX + stream + SAMPLE_BACKING_SUFFIX);
-      }
-    }
-    return names;
+    return name.substring(0, end);
   }
 
-  private static Pattern globToRegex(String glob) {
-    StringBuilder regex = new StringBuilder();
-    for (char character : glob.toCharArray()) {
-      switch (character) {
-        case '*' -> regex.append(".*");
-        case '?' -> regex.append('.');
-        default -> regex.append(Pattern.quote(String.valueOf(character)));
-      }
-    }
-    return Pattern.compile(regex.toString());
+  private static boolean isCopyName(String literalPrefix, String clusterAlias) {
+    String copyPrefix =
+        hasClusterAlias(clusterAlias)
+            ? clusterAlias + COPY_CLUSTER_SEPARATOR + COPY_PREFIX
+            : COPY_PREFIX;
+    return literalPrefix.startsWith(COPY_PREFIX) || literalPrefix.startsWith(copyPrefix);
   }
 
-  private static String withoutClusterAlias(String name, String clusterAlias) {
-    String prefix = clusterAlias == null || clusterAlias.isEmpty() ? null : clusterAlias + "-";
+  private static boolean isManagedLiveName(
+      String name, String clusterAlias, Set<String> liveNames) {
+    String withoutPrefix = withoutLiveClusterPrefix(name, clusterAlias);
+    return !isPattern(name)
+        && !withoutPrefix.startsWith(COPY_PREFIX)
+        && liveNames.contains(withoutPrefix);
+  }
+
+  private static String withoutLiveClusterPrefix(String name, String clusterAlias) {
+    String prefix = hasClusterAlias(clusterAlias) ? clusterAlias + LIVE_CLUSTER_SEPARATOR : null;
     return prefix != null && name.startsWith(prefix) ? name.substring(prefix.length()) : name;
+  }
+
+  private static boolean hasClusterAlias(String clusterAlias) {
+    return clusterAlias != null && !clusterAlias.isEmpty();
   }
 }

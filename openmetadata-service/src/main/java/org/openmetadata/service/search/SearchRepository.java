@@ -1227,6 +1227,11 @@ public class SearchRepository {
     return SearchIndexUtils.getIndexOrAliasName(name, entityIndexMap, aliasIndexMap, clusterAlias);
   }
 
+  /** Every index and alias name the server manages, without the cluster prefix. */
+  public Set<String> getKnownIndexNames() {
+    return knownIndexNames;
+  }
+
   /** @see SearchIndexUtils#unknownIndexNames(String, Set, String) */
   public List<String> unknownIndexNames(String resolvedIndex) {
     return SearchIndexUtils.unknownIndexNames(resolvedIndex, knownIndexNames, clusterAlias);

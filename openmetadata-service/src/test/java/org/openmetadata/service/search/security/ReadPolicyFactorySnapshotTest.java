@@ -80,6 +80,14 @@ class ReadPolicyFactorySnapshotTest {
     SearchRepository searchRepository = mock(SearchRepository.class);
     when(searchRepository.getClusterAlias()).thenReturn("");
     when(searchRepository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    when(searchRepository.getKnownIndexNames())
+        .thenReturn(
+            Set.of(
+                Entity.TABLE,
+                "table_search_index",
+                "all",
+                "dataAsset",
+                "di-data-assets-testcaseresult"));
     Entity.setSearchRepository(searchRepository);
     evaluator =
         new RBACConditionEvaluator(new OpenSearchQueryBuilderFactory(), emptyTree(), List::of);
@@ -135,12 +143,21 @@ class ReadPolicyFactorySnapshotTest {
   }
 
   @Test
-  void aFilteredReadOfTheCopyAndLiveIndexesTogetherIsRefused() {
+  void aFilteredReadOfAnythingButKnownLiveNamesOrTheCopyIsRefused() {
     AccessScope restricted = AccessScope.forUser(subject(allowAll(), denyUnowned(Entity.TABLE)));
     SubjectContext adminSubject = subject(allowAll());
     when(adminSubject.isAdmin()).thenReturn(true);
 
-    for (String index : List.of("di-data-assets-*,table_search_index", "*", "_all", "d*")) {
+    for (String index :
+        List.of(
+            "di-data-assets-*,table_search_index",
+            "*",
+            "_all",
+            "d*",
+            ",",
+            "<di-data-assets-table>",
+            ".ds-di-data-assets-table-2026.12.10-000001",
+            "*:di-data-assets-table")) {
       SearchException error =
           assertThrows(
               SearchException.class, () -> factory(true).forRead(restricted, search(index)));
@@ -230,6 +247,11 @@ class ReadPolicyFactorySnapshotTest {
         List.of(allowAll(), deny("!isReviewer()", Entity.DATA_PRODUCT)));
     fixtures.put(
         "resource deny on schema", List.of(allowAll(), deny(null, Entity.DATABASE_SCHEMA)));
+    fixtures.put(
+        "domain-only access (DomainOnlyAccessPolicy)",
+        List.of(
+            rule(Rule.Effect.ALLOW, "hasDomain()", Entity.ALL_RESOURCES),
+            deny("!hasDomain()", Entity.ALL_RESOURCES)));
 
     List<String> refused = new ArrayList<>();
     fixtures.forEach(
@@ -240,7 +262,11 @@ class ReadPolicyFactorySnapshotTest {
         });
 
     assertEquals(
-        List.of("owner deny on all", "tag deny on table", "reviewer deny on data product"),
+        List.of(
+            "owner deny on all",
+            "tag deny on table",
+            "reviewer deny on data product",
+            "domain-only access (DomainOnlyAccessPolicy)"),
         refused,
         refused.size() + " of " + fixtures.size() + " fixture policies are refused");
   }
