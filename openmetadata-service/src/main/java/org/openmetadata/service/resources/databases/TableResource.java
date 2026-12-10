@@ -85,7 +85,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.jdbi3.TableRepository.ColumnTagFilter;
+import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
@@ -2103,7 +2103,14 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Return only columns without a description (null or blank). Combines with the"
+                      + " other filters with AND; a nested match is returned under its ancestors.")
+          @QueryParam("missingDescription")
+          @DefaultValue("false")
+          boolean missingDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextById(id);
@@ -2118,7 +2125,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             sortBy,
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, missingDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2206,7 +2213,14 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Return only columns without a description (null or blank). Combines with the"
+                      + " other filters with AND; a nested match is returned under its ancestors.")
+          @QueryParam("missingDescription")
+          @DefaultValue("false")
+          boolean missingDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
@@ -2221,7 +2235,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             sortBy,
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, missingDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2242,8 +2256,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         viewPermissionFilter, securityContext, table, fieldsParam);
   }
 
-  private ColumnTagFilter parseColumnTagFilters(String tags, String glossaryTerms) {
-    return new ColumnTagFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms));
+  private ColumnFilter parseColumnFilters(
+      String tags, String glossaryTerms, boolean missingDescription) {
+    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), missingDescription);
   }
 
   private Set<String> parseFqnCsv(String csv) {
