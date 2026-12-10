@@ -127,6 +127,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Cache Maven dependencies
         uses: actions/cache@v6
         with:
@@ -366,6 +369,9 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
 
       - name: Cache Maven dependencies
         uses: actions/cache@v6

@@ -3,7 +3,7 @@ services:
   fuseki:
     # The published OpenMetadata Fuseki image (built in open-metadata/jena), pinned to its
     # immutable <version>-<commit> tag. See docs/rdf-fuseki-image-release.md.
-    image: openmetadata/fuseki:6.3.0-9e53975
+    image: openmetadata/fuseki:6.3.0-bae34d7
     container_name: fuseki-standalone
     hostname: fuseki
     ports:

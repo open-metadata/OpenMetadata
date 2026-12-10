@@ -62,6 +62,7 @@ import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.rdf.RdfLiveWrite;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
@@ -99,6 +100,7 @@ public class RdfLiveProjectionIT {
             .withAppId(APP_ID)
             .withAppName("RdfIndexApp")
             .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true))
             .withTimestamp(System.currentTimeMillis())
             .withStartTime(System.currentTimeMillis())
             .withExtension(STATUS);

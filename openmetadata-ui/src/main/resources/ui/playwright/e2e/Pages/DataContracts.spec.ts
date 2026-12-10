@@ -100,6 +100,7 @@ import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { selectOnDemandSchedule } from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
 import { submitTestCaseForm } from '../../utils/testCases';
+import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
 
 // Define entities that support Data Contracts
@@ -140,7 +141,7 @@ const entitySupportsSchema = (entityType: string): boolean => {
 /**
  * The editor half of `Create Data Contract and validate for <type>`, per entity
  * type (keyed by `getType()`). Table keeps running here for its data quality
- * run; API Collection, Database and Database Schema have no browser test yet.
+ * run, so it is left out; its lifecycle file still covers the persona test.
  */
 const DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS: Record<string, string> =
   Object.fromEntries(
@@ -159,6 +160,9 @@ const DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS: Record<string, string> =
       ['File', 'File'],
       ['Spreadsheet', 'Spreadsheet'],
       ['Worksheet', 'Worksheet'],
+      ['Api Collection', 'ApiCollection'],
+      ['Database', 'Database'],
+      ['Database Schema', 'DatabaseSchema'],
     ].map(([type, file]) => [
       type,
       `src/test/browser/data-contracts/DataContractLifecycle.${file}.browser.test.tsx`,
@@ -186,6 +190,8 @@ test.describe('Data Contracts', () => {
     const entity = new EntityClass();
     const entityType = entity.getType();
     const lifecycleTest = DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS[entityType];
+    // Table stays in Playwright: its contract's quality tests run through a
+    // real ingestion pipeline, which waitForDataContractExecution waits out.
     const testDetails = entitySupportsQuality(entityType)
       ? { tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag] }
       : lifecycleTest
@@ -1597,7 +1603,13 @@ test.describe('Data Contracts', () => {
         state: 'visible',
       });
 
-      await page.getByTestId('contract-run-now-button').click();
+      // The run stores a Running result before its outcome; reloading before the validate call
+      // returns can show Running for good.
+      await clickAndWaitFor(
+        page,
+        page.getByTestId('contract-run-now-button'),
+        '/api/v1/dataContracts/*/validate'
+      );
 
       await reloadContractPage(page);
 
@@ -2515,6 +2527,10 @@ dataContractEntities.forEach((EntityClass) => {
 
     testPersona(
       'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
+      migratedTo.browser(
+        DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS[entityType] ??
+          'src/test/browser/data-contracts/DataContractLifecycle.Table.browser.test.tsx'
+      ),
       async ({ page }) => {
         testPersona.slow(true);
         const { apiContext } = await getApiContext(page);

@@ -847,11 +847,7 @@ export const ContextRuleEditor = ({
 
   const { formDrawer, openDrawer, closeDrawer, isOpen } =
     useFormDrawerWithHook<ContextRule>({
-      closeOnBackdrop: false,
       form: formBody,
-      header: {
-        className: 'tw:border-b tw:border-secondary tw:mt-0 tw:px-6! tw:py-5!',
-      },
       hookForm: form,
       submitLabel: t('label.save-rule'),
       title: (

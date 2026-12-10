@@ -455,8 +455,9 @@ select
 table_name as table_name,
 created as created_at
 from {account_usage}.tables
-where table_schema = '{schema_name}'
-and table_catalog = '{database_name}'
+where table_schema = {schema_name}
+and table_catalog = {database_name}
+and deleted is null
 """
 )
 

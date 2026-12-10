@@ -8,6 +8,7 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.DataModel;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableJoins;
@@ -148,17 +149,13 @@ public class TableService extends EntityServiceBase<Table> {
    * @param updateColumn UpdateColumn request with fields to update
    * @return Updated Column
    */
-  public org.openmetadata.schema.type.Column updateColumn(
+  public Column updateColumn(
       String columnFqn, org.openmetadata.schema.api.data.UpdateColumn updateColumn)
       throws OpenMetadataException {
     String encodedFqn = URLEncoder.encode(columnFqn, StandardCharsets.UTF_8);
     RequestOptions options = RequestOptions.builder().queryParam("entityType", "table").build();
     return httpClient.execute(
-        HttpMethod.PUT,
-        "/v1/columns/name/" + encodedFqn,
-        updateColumn,
-        org.openmetadata.schema.type.Column.class,
-        options);
+        HttpMethod.PUT, "/v1/columns/name/" + encodedFqn, updateColumn, Column.class, options);
   }
 
   // ===================================================================

@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 
@@ -224,11 +225,8 @@ public class CustomProperties {
 
       if (entity instanceof Table) {
         return (T) client.tables().update(entityId.toString(), (Table) entity);
-      } else if (entity instanceof org.openmetadata.schema.entity.data.Glossary) {
-        return (T)
-            client
-                .glossaries()
-                .update(entityId.toString(), (org.openmetadata.schema.entity.data.Glossary) entity);
+      } else if (entity instanceof Glossary) {
+        return (T) client.glossaries().update(entityId.toString(), (Glossary) entity);
       }
       // Add more entity types as needed
 

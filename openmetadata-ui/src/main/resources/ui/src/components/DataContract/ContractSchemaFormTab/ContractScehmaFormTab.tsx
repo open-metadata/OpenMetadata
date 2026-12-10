@@ -412,7 +412,10 @@ export const ContractSchemaFormTab: React.FC<{
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         render: (_: unknown, record: Column | Field) => (
-          <Typography className="schema-table-name tw:text-primary">
+          <Typography
+            className="schema-table-name"
+            color="secondary"
+            weight="medium">
             {getEntityName(record)}
           </Typography>
         ),

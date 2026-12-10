@@ -26,6 +26,11 @@ class IndexMappingNestedFieldConsistencyTest {
   private static final String TESTS_SCHEMA_DIR = "json/schema/tests/";
   private static final String RESOLUTION_STATUS_ENTITY = "testCaseResolutionStatus";
   private static final String RESOLUTION_DETAILS_FIELD = "testCaseResolutionStatusDetails";
+  private static final String SEARCH_ALL_ALIAS = "all";
+  private static final String COLUMN_ENTITY = "tableColumn";
+  private static final String OWNERS_FIELD = "owners";
+  private static final String OWNER_DISPLAY_NAME_FIELD = "ownerDisplayName";
+  private static final String KEYWORD_TYPE = "keyword";
   private static Map<String, JsonNode> allMappings;
 
   @BeforeAll
@@ -330,6 +335,44 @@ class IndexMappingNestedFieldConsistencyTest {
           }
           return true;
         });
+  }
+
+  @Test
+  void ownedIndexesInTheAllAliasMapOwnerDisplayNameAsKeyword() {
+    List<String> violations = new ArrayList<>();
+    for (Map.Entry<String, IndexMapping> entry :
+        IndexMappingLoader.getInstance().getIndexMapping().entrySet()) {
+      if (isOwnedSearchAllIndex(entry.getKey(), entry.getValue())) {
+        collectOwnerDisplayNameViolations(entry.getKey(), violations);
+      }
+    }
+    assertTrue(
+        violations.isEmpty(),
+        "SearchIndex.populateCommonFields writes ownerDisplayName into every entity doc, and the "
+            + "default search settings aggregate on it across the 'all' alias. A mapping that "
+            + "omits it lets the engine map it as text, which fails the aggregation shard and "
+            + "turns an empty search into a 500. Violations: "
+            + violations);
+  }
+
+  /** Column docs are built by ColumnSearchIndex, which writes no ownerDisplayName. */
+  private static boolean isOwnedSearchAllIndex(String entity, IndexMapping indexMapping) {
+    return !COLUMN_ENTITY.equals(entity)
+        && indexMapping.getParentAliases(null) != null
+        && indexMapping.getParentAliases(null).contains(SEARCH_ALL_ALIAS);
+  }
+
+  private static void collectOwnerDisplayNameViolations(String entity, List<String> violations) {
+    for (String language : LANGUAGES) {
+      JsonNode mapping = allMappings.get(entity + "[" + language + "]");
+      JsonNode properties = mapping == null ? null : getTopLevelProperties(mapping);
+      if (properties != null
+          && properties.has(OWNERS_FIELD)
+          && !KEYWORD_TYPE.equals(
+              properties.path(OWNER_DISPLAY_NAME_FIELD).path("type").asText())) {
+        violations.add(entity + "[" + language + "]");
+      }
+    }
   }
 
   private static JsonNode getTopLevelProperties(JsonNode root) {

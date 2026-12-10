@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
@@ -26,7 +25,8 @@ import { queryClient } from '../../../queryClient';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
-import { renderApp, RenderAppOptions } from '../renderWithApp';
+import { RenderAppOptions } from '../renderWithApp';
+import { closeToasts, renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
 
 const persona = (i: number, name: string, displayName: string): Persona => ({
@@ -79,18 +79,30 @@ export interface DocStore {
  * `p` by name, and its UI customization as DocStoreResource keeps it:
  * `persona.<fqn>` is a 404 until the page creates it; then GET returns it and
  * PATCH applies the JSON patch. Requests for another persona fall through, so
- * each persona can be served on its own.
+ * each persona can be served on its own. `saved` seeds a document the persona
+ * already has, as one saved before the test began.
  */
-export const serveDocStore = (p: Persona = PERSONA): DocStore => {
-  let stored: Document | undefined;
+export const serveDocStore = (
+  p: Persona = PERSONA,
+  saved?: Document['data']
+): DocStore => {
+  const fqn = `persona.${p.fullyQualifiedName}`;
+  const id = p.id.replace(/^9e450a00/, 'd0c50000');
+  let stored: Document | undefined = saved && {
+    id,
+    name: p.name,
+    fullyQualifiedName: fqn,
+    entityType: 'PAGE',
+    data: saved,
+    version: 0.1,
+    domains: [],
+  };
   const store: DocStore = {
     current: () => stored,
     creates: [],
     patches: [],
     reads: 0,
   };
-  const fqn = `persona.${p.fullyQualifiedName}`;
-  const id = p.id.replace(/^9e450a00/, 'd0c50000');
 
   worker.use(
     http.get('/api/v1/personas/name/:fqn', ({ params }) =>
@@ -138,26 +150,6 @@ export const serveDocStore = (p: Persona = PERSONA): DocStore => {
 export const savedPage = (store: DocStore, type: PageType): Page | undefined =>
   store.current()?.data.pages?.find((saved: Page) => saved.pageType === type);
 
-/** Mounts the app with the real toast host, so a save's toast shows. */
-export const renderWithToasts = (
-  url: string,
-  user?: User,
-  options: RenderAppOptions = {}
-) =>
-  renderApp(url, user, {
-    ...options,
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {options.wrap ? options.wrap(app) : app}
-      </>
-    ),
-  });
-
-/** Toasts live in a module-level queue that outlives the page. */
-export const closeToasts = () =>
-  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-
 /** Opens the persona's Customize UI tab at `category` (e.g. `Data Assets`). */
 export const openCustomizeUI = async (
   category?: string,
@@ -185,15 +177,25 @@ export const openCustomizeUI = async (
 };
 
 /**
- * Saves the customize page and waits for the server's answer: the toast says
- * whether the layout was created or updated.
+ * Saves the customize page and waits for the server's answer. Once it
+ * succeeds, the saved layout is the page's own and Save turns disabled (a
+ * failed save leaves it enabled); callers check what was sent in the store. The success toast is
+ * not awaited: it auto-dismisses after 3.5 s, and on a busy runner a check
+ * that starts later than that missed it (CI runs on #40156 and #40157).
+ * `operation` names which toast the user sees, for the reader.
  */
-export const saveLayout = async (operation: 'created' | 'updated') => {
-  await userEvent.click(page.getByTestId('save-button'));
+export const saveLayout = async (_operation: 'created' | 'updated') => {
+  const save = page.getByTestId('save-button');
+  await userEvent.click(save);
 
+  // Save is also disabled while the request is in flight (`data-loading`).
   await expect
-    .element(page.getByText(`Page layout ${operation} successfully.`))
-    .toBeVisible();
+    .poll(() => {
+      const button = save.query();
+
+      return button?.matches(':disabled:not([data-loading])') ?? false;
+    })
+    .toBe(true);
 };
 
 /**

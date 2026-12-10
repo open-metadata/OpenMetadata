@@ -18,6 +18,8 @@ import { worker } from '../msw';
  * way they do against a real backend:
  * - list endpoints: EntityRepository cursor paging, paging.after / paging.before
  *   are opaque strings and either is absent at the matching end;
+ * - search-backed list endpoints (`.../search/list`): ResultList offset paging,
+ *   paging.offset / paging.limit / paging.total;
  * - /search/query: Elasticsearch hits with from/size and hits.total.value.
  */
 
@@ -40,6 +42,16 @@ export const cursorPage = <T>(items: T[], url: URL) => {
       ...(start > 0 ? { before: encodeCursor(start) } : {}),
       ...(end < items.length ? { after: encodeCursor(end) } : {}),
     },
+  };
+};
+
+export const offsetPage = <T>(items: T[], url: URL) => {
+  const offset = Number(url.searchParams.get('offset') ?? 0);
+  const limit = Number(url.searchParams.get('limit') ?? 10);
+
+  return {
+    data: items.slice(offset, offset + limit),
+    paging: { offset, limit, total: items.length },
   };
 };
 

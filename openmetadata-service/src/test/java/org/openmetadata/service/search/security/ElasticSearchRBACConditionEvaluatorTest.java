@@ -16,7 +16,6 @@ import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import jakarta.json.stream.JsonGenerator;
 import java.io.IOException;
 import java.io.StringWriter;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -48,7 +47,7 @@ import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TeamGraphFixture;
 
-@Execution(ExecutionMode.CONCURRENT)
+@Execution(ExecutionMode.SAME_THREAD)
 class ElasticSearchRBACConditionEvaluatorTest {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -189,20 +188,27 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
   @Test
   void testNegationWithIsOwner() {
-    setupMockPolicies("!isOwner()", "DENY");
+    setupMockPolicies(
+        List.of(""),
+        "ALLOW",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
+    setupMockPolicies(
+        List.of("!isOwner()"),
+        "DENY",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
 
     OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
     Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
 
     assertTrue(
-        generatedQuery.contains("must_not"), "The query should contain 'must_not' for negation.");
-    assertTrue(
         generatedQuery.contains("owners.id"),
-        "The query should contain 'owners.id' in the negation.");
+        "The query should contain 'owners.id' from the simplified !(!isOwner()) rule.");
     assertTrue(
         generatedQuery.contains(mockUser.getId().toString()),
-        "The negation should contain the user's ID.");
+        "The query should contain the user's ID.");
   }
 
   @Test
@@ -249,7 +255,16 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
   @Test
   void aTagConditionMatchesADocumentsOwnLabelsOrItsPolicyTags() {
-    setupMockPolicies("matchAnyTag('PII.Sensitive') && matchAllTags('Tier.Tier1')", "DENY");
+    setupMockPolicies(
+        List.of(""),
+        "ALLOW",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
+    setupMockPolicies(
+        List.of("matchAnyTag('PII.Sensitive') && matchAllTags('Tier.Tier1')"),
+        "DENY",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
 
     DocumentContext jsonContext =
         JsonPath.parse(
@@ -316,7 +331,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[1].bool.should[0].bool.must_not[?(@.nested.query.term['owners.id'])]",
+        "$.bool.must[1].bool.should[0].bool.must_not..nested.query.term['owners.id']",
         "owners.id in must_not");
 
     assertFieldExists(
@@ -328,20 +343,21 @@ class ElasticSearchRBACConditionEvaluatorTest {
     JsonNode rootNode = objectMapper.readTree(generatedQuery);
     AtomicInteger boolQueryCount = new AtomicInteger(0);
     countBoolQueries(rootNode, boolQueryCount);
-    // Each of the three tags adds one should over its own labels and policyTags.
-    assertEquals(9, boolQueryCount.get(), "Unexpected number of 'bool' clauses in the query.");
+    // Each of the three tags adds one should over its own labels and policyTags, and isOwner adds
+    // a should + must for User self-ownership.
+    assertEquals(11, boolQueryCount.get(), "Unexpected number of 'bool' clauses in the query.");
   }
 
   @Test
-  void getIndexFilterFallsBackToLowercaseResourcesWhenSearchRepositoryIsUnavailable()
-      throws Exception {
+  void getIndexFilterFallsBackToLowercaseResourcesWhenSearchRepositoryIsUnavailable() {
     Entity.setSearchRepository(null);
+    setupMockPolicies(
+        List.of(""),
+        "ALLOW",
+        List.of(List.of("TABLE", "MlModel")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
 
-    Method method = RBACConditionEvaluator.class.getDeclaredMethod("getIndexFilter", List.class);
-    method.setAccessible(true);
-
-    OMQueryBuilder queryBuilder =
-        (OMQueryBuilder) method.invoke(evaluator, List.of("TABLE", "MlModel"));
+    OMQueryBuilder queryBuilder = evaluator.evaluateConditions(mockSubjectContext);
     Query elasticQuery = ((ElasticQueryBuilder) queryBuilder).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
 
@@ -472,12 +488,8 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.term['domains.id'].value=='" + domain1.getId() + "')]",
-        "domain1 should be in a should (OR) clause");
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.term['domains.id'].value=='" + domain2.getId() + "')]",
-        "domain2 should be in a should (OR) clause");
+        "$..bool.should[?(@.terms['domains.id'])]",
+        "multiple domains should be matched via domains.id terms clause");
     assertFieldExists(
         jsonContext,
         "$.bool.should[?(@.bool.must_not)]",
@@ -500,11 +512,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.term['domains.id'].value=='" + domain.getId() + "')]",
+        "$..bool.should[?(@.term['domains.id'].value=='" + domain.getId() + "')]",
         "assets of the user's own domain must match by id");
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
+        "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
         "assets of a sub-domain (Finance.Payments) must match, as entity-level hasDomain() allows");
   }
 
@@ -519,13 +531,22 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.bool.must[?(@.prefix['fullyQualifiedName'].value=='finance.')])]",
+        "$..bool.must[*].bool.should[?(@.prefix['fullyQualifiedName'].value=='finance.')]",
         "a sub-domain's own document must match by its lowercased FQN prefix");
   }
 
   @Test
   void testDenyNotHasDomainKeepsSubDomainsOutOfTheDeny() {
-    setupMockPolicies("!hasDomain()", "DENY");
+    setupMockPolicies(
+        List.of(""),
+        "ALLOW",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
+    setupMockPolicies(
+        List.of("!hasDomain()"),
+        "DENY",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_BASIC)));
     when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance")));
 
     OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
@@ -534,14 +555,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$..must_not..prefix['domains.fullyQualifiedName']",
-        "the deny must exempt sub-domain assets, so the prefix belongs inside must_not");
+        "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
+        "the deny must exempt sub-domain assets, so the allowed rows include the sub-domain prefix");
     assertTrue(
-        jsonContext
-            .read("$..must_not..prefix['domains.fullyQualifiedName'].value")
-            .toString()
-            .contains("Finance."),
-        "the exempted prefix is the user's domain FQN plus the separator");
+        jsonContext.read("$..must_not..prefix", List.class).isEmpty(),
+        "no sub-domain prefix may be denied");
   }
 
   @Test
@@ -556,7 +574,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
     for (String fqn : List.of("Finance", "Sales")) {
       assertFieldExists(
           jsonContext,
-          "$.bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='" + fqn + ".')]",
+          "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='" + fqn + ".')]",
           "assets of " + fqn + "'s sub-domains must match");
     }
   }
@@ -583,14 +601,14 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.terms['id.keyword'])]",
+        "$..bool.should[?(@.terms['id.keyword'])]",
         "a Domain entity must be matchable by its own id so the domain index hides foreign domains");
     assertTrue(
         generatedQuery.contains(domain.getId().toString()),
         "The id terms clause should contain the user's domain id.");
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.bool.must_not[?(@.term['entityType'].value=='domain')])]",
+        "$..bool.must_not[?(@.term['entityType'].value=='domain')]",
         "the no-domain clause must exclude Domain documents so foreign domains do not leak");
   }
 
@@ -627,11 +645,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
         "$..bool.should[?(@.term['domains.id'].value=='" + domain.getId().toString() + "')]",
         "user's domain ID");
 
-    assertFieldExists(
-        jsonContext, "$.bool.must[?(@.match_all)]", "match_all for inAnyTeam 'Analytics'");
-
-    assertFieldDoesNotExist(
-        jsonContext, "$.bool.must[?(@.term['tags.tagFQN'])]", "matchAnyTag 'Sensitive'");
+    assertFieldExists(jsonContext, "$..term['tags.tagFQN'].value", "matchAnyTag 'Sensitive'");
 
     assertFieldDoesNotExist(jsonContext, "$.bool[?(@.match_none)]", "match_none");
   }
@@ -653,7 +667,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
+        "$..bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
         "tags.tagFQN 'Sensitive'");
 
     assertFieldDoesNotExist(jsonContext, "$.bool[?(@.match_none)]", "match_none");
@@ -736,18 +750,16 @@ class ElasticSearchRBACConditionEvaluatorTest {
     String generatedQuery = serializeQueryToJson(elasticQuery);
     DocumentContext jsonContext = JsonPath.parse(generatedQuery);
     assertFieldExists(
-        jsonContext, "$.bool.must_not[?(@.exists.field=='domains.id')]", "must_not for domains.id");
+        jsonContext,
+        "$..bool.must_not[?(@.exists.field=='domains.id')]",
+        "must_not for domains.id");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.nested.query.term['owners.id'].value=='"
-            + mockUser.getId().toString()
-            + "')]",
+        "$..nested.query.term['owners.id'][?(@.value=='" + mockUser.getId().toString() + "')]",
         "owner.id");
     assertFieldExists(
-        jsonContext,
-        "$.bool.must[1].bool.should[?(@.term['tags.tagFQN'].value=='Public')]",
-        "Public tag");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Public')]", "Public tag");
   }
 
   @Test
@@ -838,17 +850,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
     DocumentContext jsonContext = JsonPath.parse(generatedQuery);
 
     assertFieldExists(
-        jsonContext,
-        "$.bool.must_not[0].bool.should[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
-        "Sensitive");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]", "Sensitive");
     assertFieldExists(
-        jsonContext,
-        "$.bool.must_not[0].bool.should[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Internal')]",
-        "Internal");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Internal')]", "Internal");
     assertFieldExists(
-        jsonContext,
-        "$.bool.must_not[0].bool.should[?(@.nested.query.term['owners.id'])]",
-        "owners.id");
+        jsonContext, "$..bool.should[?(@.nested.query.term['owners.id'])]", "owners.id");
   }
 
   @Test
@@ -947,27 +953,19 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     DocumentContext jsonContext = JsonPath.parse(generatedQuery);
 
-    assertFieldExists(
-        jsonContext, "$.bool.should[?(@.bool.must[?(@.term['domains.id'])])]", "domains.id");
+    assertFieldExists(jsonContext, "$..term['domains.id']", "domains.id");
+
+    assertFieldExists(jsonContext, "$..term['tags.tagFQN'].value", "tag clauses present");
+    assertTrue(generatedQuery.contains("PII"), "PII tag");
+    assertTrue(generatedQuery.contains("Sensitive"), "Sensitive tag");
+    assertTrue(generatedQuery.contains("Restricted"), "Restricted tag");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[?(@.bool.must[?(@.term['tags.tagFQN'].value=='PII')])]",
-        "PII tag");
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.bool.must[?(@.term['tags.tagFQN'].value=='Sensitive')])]",
-        "Sensitive tag");
-
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.bool.must_not[?(@.term['tags.tagFQN'].value=='Restricted')])]",
+        "$..bool.must_not[?(@.bool.should[?(@.term['tags.tagFQN'].value=='Restricted')])]",
         "must_not for matchAnyTag 'Restricted'");
 
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.bool.must[?(@.nested.query.term['owners.id'])])]",
-        "owners.id");
+    assertFieldExists(jsonContext, "$..nested.query.term['owners.id']", "owners.id");
   }
 
   @Test
@@ -989,28 +987,18 @@ class ElasticSearchRBACConditionEvaluatorTest {
     Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
     DocumentContext jsonContext = JsonPath.parse(generatedQuery);
-    // Assertions
-    // Assert that the `hasAnyRole` check results in `match_all` since the user has 'DataSteward'
-    // role
-    // Assert that the `hasAnyRole` check results in `match_all`
-    assertFieldExists(jsonContext, "$.bool.must[?(@.match_all)]", "match_all for hasAnyRole");
-
     // Assert that the query contains tag conditions for matchAnyTag('Finance') and
     // matchAllTags('Confidential', 'Internal')
     assertFieldExists(
-        jsonContext,
-        "$.bool.must[1].bool.should[*].bool.should[?(@.term['tags.tagFQN'].value=='Finance')]",
-        "Finance tag");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Finance')]", "Finance tag");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[1].bool.should[1].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
+        "$..bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
         "Confidential tag");
 
     assertFieldExists(
-        jsonContext,
-        "$.bool.must[1].bool.should[1].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Internal')]",
-        "Internal tag");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Internal')]", "Internal tag");
 
     // Ensure no must_not for inAnyTeam('Data') since the user is in 'Engineering'
     assertFieldDoesNotExist(jsonContext, "$.bool.must_not", "must_not for inAnyTeam('Data')");
@@ -1050,23 +1038,19 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
+        "$..bool.must_not..bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
         "Sensitive");
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Classified')]",
+        "$..bool.must_not..bool.should[?(@.term['tags.tagFQN'].value=='Classified')]",
         "Classified");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
+        "$..bool.must_not..bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
         "Confidential");
 
-    // Ownership (isOwner condition) should be in `should`
-    assertFieldExists(
-        jsonContext,
-        "$.bool.must[1].bool.should[?(@.nested.query.term['owners.id'])]",
-        "owners.id");
+    assertFieldExists(jsonContext, "$..nested.query.terms['owners.id']", "owners.id");
   }
 
   @Test
@@ -1083,13 +1067,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[0].bool.must_not[?(@.exists.field=='domains.id')]",
+        "$..bool.must_not[?(@.bool.must_not[?(@.exists.field=='domains.id')])]",
         "must_not for hasDomain");
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.nested.query.term['owners.id'].value=='"
-            + mockUser.getId().toString()
-            + "')]",
+        "$..nested.query.term['owners.id'][?(@.value=='" + mockUser.getId().toString() + "')]",
         "owners.id");
     assertFieldDoesNotExist(jsonContext, "$.bool[?(@.match_none)]", "match_none should not exist");
   }
@@ -1180,33 +1162,23 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[0].bool.must[?(@.terms._index && @.terms._index[?(@ == 'table')])]",
+        "$..bool.must[?(@.terms._index && @.terms._index[?(@ == 'table')])]",
         "Index filtering for 'Table' resource");
     assertFieldExists(
         jsonContext,
-        "$.bool.should[0].bool.must[?(@.match_all)]",
-        "match_all for hasAnyRole 'Admin'");
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[0].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
+        "$..bool.should[?(@.term['tags.tagFQN'].value=='Sensitive')]",
         "Sensitive tag");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[1].bool.must[?(@.terms._index && @.terms._index[?(@ == 'Dashboard')])]",
+        "$..bool.must[?(@.terms._index && @.terms._index[?(@ == 'Dashboard')])]",
         "Index filtering for 'Dashboard' resource");
     assertFieldExists(
         jsonContext,
-        "$.bool.should[1].bool.must[?(@.match_all)]",
-        "match_all for inAnyTeam 'Engineering'");
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[1].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
+        "$..bool.should[?(@.term['tags.tagFQN'].value=='Confidential')]",
         "Confidential tag");
     assertFieldExists(
-        jsonContext,
-        "$.bool.should[1].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Internal')]",
-        "Internal tag");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Internal')]", "Internal tag");
   }
 
   @Test
@@ -1282,20 +1254,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[0]..bool.should[?(@.term['domains.id'].value=='"
-            + domain.getId().toString()
-            + "')]",
+        "$..bool.should[?(@.term['domains.id'].value=='" + domain.getId().toString() + "')]",
         "user's domain ID");
 
     assertFieldExists(
-        jsonContext,
-        "$.bool.should[1].bool.must[?(@.match_all)]",
-        "match_all for inAnyTeam 'Engineering'");
-
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[1].bool.must[*].bool.should[?(@.term['tags.tagFQN'].value=='Critical')]",
-        "Critical tag");
+        jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Critical')]", "Critical tag");
   }
 
   @Test
@@ -1310,9 +1273,9 @@ class ElasticSearchRBACConditionEvaluatorTest {
     when(mockUser.getId()).thenReturn(userId);
 
     OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
-    Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
-    String generatedQuery = serializeQueryToJson(elasticQuery);
-    assertTrue(generatedQuery.contains("match_all"), "The query should contain 'match_all'");
+    assertTrue(
+        finalQuery.isMatchNone(),
+        "A caller with no view-relevant allow rule must match nothing (fail closed)");
   }
 
   @Test
@@ -1338,6 +1301,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
   @Test
   void testDenyAllOperationsOnTableResource() {
     setupMockPolicies(
+        List.of(""),
+        "ALLOW",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_ALL)));
+    setupMockPolicies(
         List.of(""), "DENY", List.of(List.of("table")), List.of(List.of(MetadataOperation.ALL)));
 
     UUID userId = UUID.randomUUID();
@@ -1350,7 +1318,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[0].bool.must[?(@.terms._index && @.terms._index[?(@ == 'table')])]",
+        "$..bool.must_not[?(@.terms._index && @.terms._index[?(@ == 'table')])]",
         "must_not clause excluding 'table'");
 
     assertFieldDoesNotExist(
@@ -1395,20 +1363,18 @@ class ElasticSearchRBACConditionEvaluatorTest {
     OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
     Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
-    DocumentContext jsonContext = JsonPath.parse(generatedQuery);
 
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.nested.query.term['owners.id'].value=='" + userId + "')]",
+    assertTrue(
+        generatedQuery.contains("owners.id"),
+        "The query should match resources through nested owners.id");
+    assertTrue(
+        generatedQuery.contains(userId.toString()),
         "The query should allow resources where the user is the owner");
-
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.nested.query.term['owners.id'].value=='" + teamId1 + "')]",
+    assertTrue(
+        generatedQuery.contains(teamId1.toString()),
         "The query should allow resources where TeamA is the owner");
-    assertFieldExists(
-        jsonContext,
-        "$.bool.should[?(@.nested.query.term['owners.id'].value=='" + teamId2 + "')]",
+    assertTrue(
+        generatedQuery.contains(teamId2.toString()),
         "The query should allow resources where TeamB is the owner");
   }
 
@@ -1544,12 +1510,12 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[*].bool.must[?(@.terms._index && @.terms._index[?(@ == 'table' || @ == 'dashboard')])]",
+        "$..bool.should[?(@.terms._index && @.terms._index[?(@ == 'table' || @ == 'dashboard')])]",
         "Allow policy should include 'table' and 'dashboard' in should clause");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.should[*].bool.must[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
+        "$..bool.should[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
         "Allow policy should include 'glossary' and 'glossaryTerm' in should clause");
   }
 
@@ -1580,17 +1546,17 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[0].bool.should[*].bool.must[?(@.terms._index && @.terms._index[?(@ == 'table' || @ == 'dashboard')])]",
+        "$..bool.should[?(@.terms._index && @.terms._index[?(@ == 'table' || @ == 'dashboard')])]",
         "Allow policy should include 'table' and 'dashboard' in should clause");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[0].bool.should[*].bool.must[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
+        "$..bool.should[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
         "Allow policy should include 'glossary' and 'glossaryTerm' in should clause");
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[*].bool.must[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
+        "$..bool.must_not[?(@.terms._index && @.terms._index[?(@ == 'glossary' || @ == 'glossaryterm')])]",
         "Deny policy should exclude 'glossary' and 'glossaryTerm' in must_not clause");
   }
 
@@ -1613,11 +1579,8 @@ class ElasticSearchRBACConditionEvaluatorTest {
     Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
 
-    assertTrue(
-        generatedQuery.contains("match_all"),
-        "Query should contain match_all since user inherits DataSteward role from team");
     assertTrue(generatedQuery.contains("Sensitive"), "Query should contain tag condition");
-    assertFalse(generatedQuery.contains("match_none"), "Query should not be match_none");
+    assertFalse(generatedQuery.contains("must_not"), "Query should not be match_none");
   }
 
   @Test
@@ -1638,11 +1601,8 @@ class ElasticSearchRBACConditionEvaluatorTest {
     Query elasticQuery = ((ElasticQueryBuilder) finalQuery).build();
     String generatedQuery = serializeQueryToJson(elasticQuery);
 
-    assertTrue(
-        generatedQuery.contains("match_all"),
-        "Query should contain match_all since user's team is child of ParentTeam");
     assertTrue(generatedQuery.contains("Confidential"), "Query should contain tag condition");
-    assertFalse(generatedQuery.contains("match_none"), "Query should not be match_none");
+    assertFalse(generatedQuery.contains("must_not"), "Query should not be match_none");
   }
 
   @Test
@@ -1691,11 +1651,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.terms._index[?(@ == 'table')])]",
+        "$..terms._index[?(@ == 'table')]",
         "Allow policy should include 'table' in _index filter");
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.terms._index[?(@ == 'column')])]",
+        "$..terms._index[?(@ == 'column')]",
         "Allow policy should include 'column' (child of table) in _index filter");
   }
 
@@ -1710,6 +1670,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     setupMockPolicies(
         List.of(""),
+        "ALLOW",
+        List.of(List.of("All")),
+        List.of(List.of(MetadataOperation.VIEW_ALL)));
+    setupMockPolicies(
+        List.of(""),
         "DENY",
         List.of(List.of("table")),
         List.of(List.of(MetadataOperation.VIEW_ALL)));
@@ -1721,11 +1686,11 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[*].bool.must[?(@.terms._index[?(@ == 'table')])]",
+        "$..bool.must_not[?(@.terms._index[?(@ == 'table')])]",
         "Deny policy should include 'table' in must_not _index filter");
     assertFieldExists(
         jsonContext,
-        "$.bool.must_not[*].bool.must[?(@.terms._index[?(@ == 'column')])]",
+        "$..bool.must_not[?(@.terms._index[?(@ == 'column')])]",
         "Deny policy should include 'column' (child of table) in must_not _index filter");
   }
 

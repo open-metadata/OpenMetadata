@@ -12,7 +12,7 @@
  */
 import {
   Code01,
-  Database01,
+  Database,
   FileCode01,
   FolderCode,
   LayersThree01,
@@ -125,7 +125,7 @@ export const FILTER_ICONS: Partial<
 > = {
   [ServiceConnectionFilterPatternFields.API_COLLECTION_FILTER_PATTERN]:
     FileCode01,
-  [ServiceConnectionFilterPatternFields.DATABASE_FILTER_PATTERN]: Database01,
+  [ServiceConnectionFilterPatternFields.DATABASE_FILTER_PATTERN]: Database,
   [ServiceConnectionFilterPatternFields.DIRECTORY_FILTER_PATTERN]: FolderCode,
   [ServiceConnectionFilterPatternFields.FILE_FILTER_PATTERN]: FileCode01,
   [ServiceConnectionFilterPatternFields.SCHEMA_FILTER_PATTERN]: LayersThree01,

@@ -18,7 +18,6 @@ export type ActivityThreadPanelView = 'tasks' | 'conversations';
 export interface ActivityThreadPanelProp
   extends HTMLAttributes<HTMLDivElement> {
   threadLink: string;
-  initialView?: ActivityThreadPanelView;
   open?: boolean;
   onCancel?: () => void;
 }
@@ -27,5 +26,4 @@ export interface ActivityThreadPanelBodyProp
   extends HTMLAttributes<HTMLDivElement>,
     Pick<ActivityThreadPanelProp, 'threadLink' | 'onCancel'> {
   view: ActivityThreadPanelView;
-  showHeader?: boolean;
 }

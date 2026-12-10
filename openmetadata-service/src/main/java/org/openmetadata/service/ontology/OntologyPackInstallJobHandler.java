@@ -162,12 +162,15 @@ public final class OntologyPackInstallJobHandler implements JobHandler {
 
   private CreateOntologyChangeSet reconcile(
       final OntologyPackInstallJobArguments arguments, final List<OntologyPackModule> modules) {
+    final String packId = arguments.getPackId();
     final Model model = models.load(modules);
     try {
       return snapshot.readUnlocked(
           arguments.getOntologyId(),
           ignored -> {},
-          working -> new NativeOntologyRdfImporter().reconcileUnbounded(model, working));
+          working ->
+              new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix(packId))
+                  .reconcileUnbounded(model, working));
     } finally {
       model.close();
     }

@@ -21,7 +21,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Role as RoleIcon,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -367,7 +367,7 @@ const RolesDetailPage = () => {
                   {t('label.go-back')}
                 </Button>
               }
-              icon={<Database01 />}
+              icon={<Database />}
               title={t('message.no-entity-found-for-name', {
                 entity: t('label.role'),
                 name: fqn,
@@ -428,7 +428,7 @@ const RolesDetailPage = () => {
               </Tabs.List>
               {tabItems.map(({ key, children }) => (
                 <Tabs.Panel
-                  className="tw:rounded-xl tw:bg-primary"
+                  className="tw:rounded-xl tw:bg-surface"
                   id={key}
                   key={key}>
                   {children}

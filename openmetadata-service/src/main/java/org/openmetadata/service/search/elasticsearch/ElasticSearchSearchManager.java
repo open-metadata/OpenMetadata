@@ -12,7 +12,6 @@ import static org.openmetadata.service.search.SearchClient.ENTITY_RELATIONSHIP_D
 import static org.openmetadata.service.search.SearchClient.ENTITY_RELATIONSHIP_DIRECTION_RELATED_ENTITY;
 import static org.openmetadata.service.search.SearchClient.FIELDS_TO_REMOVE_ENTITY_RELATIONSHIP;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
-import static org.openmetadata.service.search.SearchUtils.shouldApplyRbacConditions;
 import static org.openmetadata.service.util.FullyQualifiedName.getParentFQN;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -54,7 +53,6 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -85,6 +83,9 @@ import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.QueryFilterShape;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
+import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchEngineErrors;
 import org.openmetadata.service.search.SearchEntityTypeCounts;
 import org.openmetadata.service.search.SearchManagementClient;
@@ -99,12 +100,12 @@ import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.search.nlq.NLQService;
-import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
-import org.openmetadata.service.search.security.ContextMemoryAnchorPins;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
-import org.openmetadata.service.search.security.PrivateSearchFields;
+import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -119,7 +120,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   private final ElasticsearchClient client;
   private final boolean isClientAvailable;
   private final String clusterAlias;
-  private final RBACConditionEvaluator rbacConditionEvaluator;
+  private final ReadPolicyFactory readPolicies;
   private final ContextMemorySearchVisibility contextMemoryVisibility =
       new ContextMemorySearchVisibility(new ElasticQueryBuilderFactory());
   private final AuditReportSearchVisibility auditReportVisibility =
@@ -150,183 +151,160 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       NLQService nlqService) {
     this.client = client;
     this.isClientAvailable = client != null;
-    this.rbacConditionEvaluator = rbacConditionEvaluator;
+    this.readPolicies = ReadPolicyFactory.withDefaultVisibility(rbacConditionEvaluator);
     this.clusterAlias = clusterAlias;
     this.nlqService = nlqService;
   }
 
-  @Override
-  public Response search(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
-      throws IOException {
+  Response executeSearch(ReadOperation.Search operation, ReadPolicy policy) throws IOException {
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
-    return doSearch(request, subjectContext, searchSettings, clusterAlias);
+    return doSearch(operation.request(), policy, searchSettings, clusterAlias);
   }
 
-  @Override
-  public Response previewSearch(
-      org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
-      SearchSettings searchSettings)
+  Response executePreviewSearch(ReadOperation.PreviewSearch operation, ReadPolicy policy)
       throws IOException {
-    return doSearch(request, subjectContext, searchSettings, clusterAlias);
+    return doSearch(operation.request(), policy, operation.searchSettings(), clusterAlias);
   }
 
-  @Override
-  public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
+  Response executeSearchBySourceUrl(ReadOperation.SourceUrlLookup operation, ReadPolicy policy)
       throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
+    requireClientAvailable();
     Query sourceUrlQuery =
-        Query.of(q -> q.bool(b -> b.must(m -> m.term(t -> t.field("sourceUrl").value(sourceUrl)))));
+        Query.of(
+            q ->
+                q.bool(
+                    b ->
+                        b.must(
+                            m -> m.term(t -> t.field("sourceUrl").value(operation.sourceUrl())))));
     SearchRequest searchRequest =
         SearchRequest.of(
             s ->
                 s.index(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS))
-                    .query(
-                        restrictToOrgWideMemories(
-                            ElasticRbacQueries.withAccessPolicies(
-                                sourceUrlQuery, subjectContext, rbacConditionEvaluator),
-                            subjectContext)));
-
-    Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
-    SearchResponse<JsonData> response;
-    try {
-      response = client.search(searchRequest, JsonData.class);
-    } finally {
-      if (searchTimerSample != null) {
-        RequestLatencyContext.endSearchOperation(searchTimerSample);
-      }
-    }
-    String responseJson = serializeSearchResponse(response);
-    return Response.status(OK).entity(responseJson).build();
+                    .query(scopedOutsideRequestBuilder(sourceUrlQuery, policy)));
+    return executeSearchRequest(searchRequest);
   }
 
-  @Override
-  public Response searchByField(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      SubjectContext subjectContext)
+  Response executeSearchByField(ReadOperation.FieldLookup lookup, ReadPolicy policy)
       throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
+    requireClientAvailable();
+    Response response;
+    if (lookup.options().equals(ReadOperation.FieldOptions.simple(lookup.options().deleted()))) {
+      response = executeSimpleFieldSearch(lookup, policy);
+    } else {
+      response =
+          executeSceneSearch(
+              fieldLookupQuery(lookup), lookup.index(), lookup.page(), lookup.options(), policy);
     }
+    return response;
+  }
+
+  private Response executeSimpleFieldSearch(ReadOperation.FieldLookup lookup, ReadPolicy policy)
+      throws IOException {
+    Boolean deleted = lookup.options().deleted();
     Query query =
         Query.of(
             q ->
                 q.bool(
                     b ->
-                        b.must(m -> m.wildcard(w -> w.field(fieldName).value(fieldValue)))
+                        b.must(m -> m.wildcard(w -> w.field(lookup.field()).value(lookup.value())))
                             .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
     SearchRequest.Builder request =
         new SearchRequest.Builder()
-            .index(Entity.getSearchRepository().getIndexOrAliasName(index))
-            .from(from)
-            .size(size)
-            .query(
-                restrictToOrgWideMemories(
-                    ElasticRbacQueries.withAccessPolicies(
-                        query, subjectContext, rbacConditionEvaluator),
-                    subjectContext));
-    List<String> sourceExcludes = PrivateSearchFields.sourceExcludes(subjectContext, index, null);
+            .index(Entity.getSearchRepository().getIndexOrAliasName(lookup.index()))
+            .from(lookup.page().from())
+            .size(lookup.page().size())
+            .query(scopedOutsideRequestBuilder(query, policy));
+    List<String> sourceExcludes = List.copyOf(policy.hiddenFields());
     if (!sourceExcludes.isEmpty()) {
       request.source(source -> source.filter(filter -> filter.excludes(sourceExcludes)));
     }
     return executeSearchRequest(request.build());
   }
 
-  @Override
-  public Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
-      boolean trackTotalHits)
-      throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
+  private Query fieldLookupQuery(ReadOperation.FieldLookup lookup) {
+    String requiredExistsField = lookup.options().requiredExistsField();
     List<Query> mustQueries = new ArrayList<>();
     mustQueries.add(
-        Query.of(q -> q.wildcard(w -> w.field(fieldName).value(fieldValue).caseInsensitive(true))));
+        Query.of(
+            q ->
+                q.wildcard(
+                    w -> w.field(lookup.field()).value(lookup.value()).caseInsensitive(true))));
     if (!nullOrEmpty(requiredExistsField)) {
       mustQueries.add(Query.of(q -> q.exists(e -> e.field(requiredExistsField))));
     }
-    Query query =
-        Query.of(
-            q ->
-                q.bool(
-                    b ->
-                        b.must(mustQueries)
-                            .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
-
-    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits);
+    return notDeletedOrAsRequested(mustQueries, lookup.options().deleted());
   }
 
-  @Override
-  public Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
+  Response executeSearchByTerms(ReadOperation.TermsLookup lookup, ReadPolicy policy)
       throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
+    requireClientAvailable();
+    List<FieldValue> values = lookup.values().stream().map(FieldValue::of).toList();
+    Query terms =
+        Query.of(q -> q.terms(t -> t.field(lookup.field()).terms(tv -> tv.value(values))));
+    return executeSceneSearch(
+        notDeletedOrAsRequested(List.of(terms), lookup.options().deleted()),
+        lookup.index(),
+        lookup.page(),
+        lookup.options(),
+        policy);
+  }
 
-    List<FieldValue> values = fieldValues.stream().map(FieldValue::of).toList();
-    Query query =
-        Query.of(
-            q ->
-                q.bool(
-                    b ->
-                        b.must(
-                                m ->
-                                    m.terms(
-                                        t ->
-                                            t.field(fieldName).terms(terms -> terms.value(values))))
-                            .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
-
-    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits);
+  private static Query notDeletedOrAsRequested(List<Query> mustQueries, Boolean deleted) {
+    return Query.of(
+        q ->
+            q.bool(
+                b ->
+                    b.must(mustQueries)
+                        .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
   }
 
   private Response executeSceneSearch(
       Query query,
       String index,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
+      ReadOperation.Page page,
+      ReadOperation.FieldOptions options,
+      ReadPolicy policy)
       throws IOException {
     ElasticSearchRequestBuilder requestBuilder =
         new ElasticSearchRequestBuilder()
-            .query(restrictToOrgWideMemories(query))
-            .from(from)
-            .size(size)
+            .query(query)
+            .from(page.from())
+            .size(page.size())
             .sort(SORT_FIELD_NAME_KEYWORD, SortOrder.Asc, SORT_TYPE_KEYWORD)
-            .trackTotalHits(trackTotalHits);
-    if (!nullOrEmpty(sourceIncludes)) {
-      requestBuilder.fetchSource(sourceIncludes.toArray(String[]::new), new String[0]);
+            .trackTotalHits(options.trackTotalHits());
+    applyReadPolicy(requestBuilder, policy);
+    Set<String> sourceExcludes = policy.hiddenFields();
+    if (!options.sourceIncludes().isEmpty() || !sourceExcludes.isEmpty()) {
+      requestBuilder.fetchSource(
+          options.sourceIncludes().toArray(String[]::new), sourceExcludes.toArray(String[]::new));
     }
-    SearchRequest searchRequest =
-        requestBuilder.build(Entity.getSearchRepository().getIndexOrAliasName(index));
-    return executeSearchRequest(searchRequest);
+    return executeSearchRequest(
+        requestBuilder.build(Entity.getSearchRepository().getIndexOrAliasName(index)));
+  }
+
+  private void requireClientAvailable() throws IOException {
+    if (!isClientAvailable) {
+      throw new IOException("Elasticsearch client is not available");
+    }
+  }
+
+  /**
+   * ANDs {@code policy} into the builder's query. A user policy carries the audit-report and
+   * context-memory leaves, so the builder's org-wide-only defaults are switched off only then; a
+   * system read keeps them.
+   */
+  private void applyReadPolicy(ElasticSearchRequestBuilder requestBuilder, ReadPolicy policy) {
+    requestBuilder.query(ElasticRbacQueries.applyPolicy(requestBuilder.query(), policy));
+    if (policy.appliesCallerVisibility()) {
+      requestBuilder.auditReportVisibilityResolved().contextMemoryVisibilityResolved();
+    }
+  }
+
+  private Query scopedOutsideRequestBuilder(Query query, ReadPolicy policy) {
+    return policy.appliesCallerVisibility()
+        ? ElasticRbacQueries.applyPolicy(query, policy)
+        : restrictToOrgWideMemories(query);
   }
 
   private Response executeSearchRequest(SearchRequest searchRequest) throws IOException {
@@ -381,36 +359,25 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     return hasMappedField(children, path, index + 1);
   }
 
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString)
+  SearchResultListMapper executeListWithOffset(ReadOperation.OffsetPage page, ReadPolicy policy)
       throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
+    requireClientAvailable();
+    ReadOperation.OffsetSpec spec = page.spec();
     ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
 
-    // Handle query building
-    if (!nullOrEmpty(q)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
+    if (!nullOrEmpty(page.query())) {
       // freeText: the */search/list endpoints document `q` as a term to match, unlike
       // /v1/search/query whose `q` is a Lucene expression. Only the data quality branches
       // read the flag today, so this does not change any other index's behaviour.
       requestBuilder =
-          searchBuilderFactory.getSearchSourceBuilderV2(index, q, offset, limit, false, true, true);
+          getSearchBuilderFactory()
+              .getSearchSourceBuilderV2(
+                  page.index(), page.query(), spec.offset(), spec.limit(), false, true, true);
     }
 
-    // Handle queryString parameter (raw ES query DSL)
-    if (!nullOrEmpty(queryString)) {
+    if (!nullOrEmpty(page.queryString())) {
       try {
-        String queryToProcess = EsUtils.parseJsonQuery(queryString);
+        String queryToProcess = EsUtils.parseJsonQuery(page.queryString());
         Query query = Query.of(qb -> qb.withJson(new StringReader(queryToProcess)));
         requestBuilder.query(query);
       } catch (Exception e) {
@@ -418,65 +385,18 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       }
     }
 
-    // Apply filter
-    if (!nullOrEmpty(filter) && !filter.equals("{}")) {
-      applySearchFilter(filter, requestBuilder);
+    if (!nullOrEmpty(page.filter()) && !page.filter().equals("{}")) {
+      applySearchFilter(page.filter(), requestBuilder);
     }
 
-    return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
-  }
+    requestBuilder.mergeSourceExcludes(policy.hiddenFields());
+    ReadPolicy listing =
+        ContextMemorySearchVisibility.isMemoryListingIndex(page.index())
+            ? withListingAnchors(policy, page.index(), requestBuilder)
+            : policy;
+    applyReadPolicy(requestBuilder, listing);
 
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString,
-      SubjectContext subjectContext,
-      List<ContextMemoryStatus> statuses)
-      throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
-    ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
-
-    if (!nullOrEmpty(q)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
-      // freeText: the */search/list endpoints document `q` as a term to match, unlike
-      // /v1/search/query whose `q` is a Lucene expression. Only the data quality branches
-      // read the flag today, so this does not change any other index's behaviour.
-      requestBuilder =
-          searchBuilderFactory.getSearchSourceBuilderV2(index, q, offset, limit, false, true, true);
-    }
-
-    if (!nullOrEmpty(queryString)) {
-      try {
-        String queryToProcess = EsUtils.parseJsonQuery(queryString);
-        Query query = Query.of(qb -> qb.withJson(new StringReader(queryToProcess)));
-        requestBuilder.query(query);
-      } catch (Exception e) {
-        LOG.warn("Error parsing queryString parameter, ignoring: {}", e.getMessage());
-      }
-    }
-
-    if (!nullOrEmpty(filter) && !filter.equals("{}")) {
-      applySearchFilter(filter, requestBuilder);
-    }
-
-    applyRbacCondition(
-        subjectContext,
-        requestBuilder,
-        statuses,
-        ContextMemoryAnchorPins.ofQueryFilters(filter),
-        ContextMemorySearchVisibility.isMemoryListingIndex(index)
-            ? matchingListingAnchors(index, requestBuilder, subjectContext, statuses)
-            : null);
-
-    return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
+    return doListWithOffset(spec.limit(), spec.offset(), page.index(), spec.sort(), requestBuilder);
   }
 
   @NotNull
@@ -654,7 +574,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    */
   ElasticSearchRequestBuilder buildNlqRequestBuilder(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       String transformedQuery)
       throws IOException {
     ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
@@ -664,15 +584,14 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     requestBuilder.size(request.getSize());
 
     // Applies RBAC and the ContextMemory visibility filter, as the fallback search does.
-    applyMemoryVisibilityAndQueryFilter(request, subjectContext, requestBuilder, true);
+    applyPolicyAndQueryFilter(request, policy, requestBuilder, true);
     // Strip any clusterAlias prefix first, the same way doSearch does — the deleted filter compares
     // this against the dataAsset/all aliases.
     String indexName = Entity.getSearchRepository().getIndexNameWithoutAlias(request.getIndex());
     applyDeletedFilter(requestBuilder, request, indexName);
-    String[] privateFields =
-        toArrayOrNull(PrivateSearchFields.sourceExcludes(subjectContext, request.getIndex(), null));
-    if (privateFields != null) {
-      requestBuilder.fetchSource(null, privateFields);
+    String[] hiddenFields = toArrayOrNull(List.copyOf(policy.hiddenFields()));
+    if (hiddenFields != null) {
+      requestBuilder.fetchSource(null, hiddenFields);
     }
     return requestBuilder;
   }
@@ -687,84 +606,40 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    * searches keep the pinned-anchor rule, and so does the memory bucket of a count over several
    * indexes ({@code listsMemoryAnchors} false), so its total matches what that search lists. The
    * query filter goes first because the anchors are collected from the memories the full query
-   * matches. RBAC is applied here too, as {@code applyRbacCondition} does on every search.
-   * ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging
+   * matches. ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging
    */
-  private void applyMemoryVisibilityAndQueryFilter(
+  private void applyPolicyAndQueryFilter(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       ElasticSearchRequestBuilder requestBuilder,
       boolean listsMemoryAnchors)
       throws IOException {
     if (listsMemoryAnchors
         && ContextMemorySearchVisibility.isMemoryOnlySearch(request.getIndex())) {
-      final List<ContextMemoryStatus> statuses = ContextMemorySearchVisibility.SEARCHABLE_STATUSES;
       applyQueryFilter(requestBuilder, request);
-      applyRbacCondition(
-          subjectContext,
-          requestBuilder,
-          statuses,
-          List.of(),
-          matchingListingAnchors(request.getIndex(), requestBuilder, subjectContext, statuses));
+      applyReadPolicy(
+          requestBuilder, withListingAnchors(policy, request.getIndex(), requestBuilder));
     } else {
-      applyRbacCondition(subjectContext, requestBuilder, ContextMemoryAnchorPins.of(request));
+      applyReadPolicy(requestBuilder, policy);
       applyQueryFilter(requestBuilder, request);
     }
   }
 
-  private void applyRbacCondition(
-      SubjectContext subjectContext,
-      ElasticSearchRequestBuilder requestBuilder,
-      Collection<String> pinnedAnchorIds) {
-    applyRbacCondition(
-        subjectContext,
-        requestBuilder,
-        ContextMemorySearchVisibility.SEARCHABLE_STATUSES,
-        pinnedAnchorIds);
-  }
-
-  private void applyRbacCondition(
-      SubjectContext subjectContext,
-      ElasticSearchRequestBuilder requestBuilder,
-      List<ContextMemoryStatus> statuses,
-      Collection<String> pinnedAnchorIds) {
-    applyRbacCondition(subjectContext, requestBuilder, statuses, pinnedAnchorIds, null);
-  }
-
-  private void applyRbacCondition(
-      SubjectContext subjectContext,
-      ElasticSearchRequestBuilder requestBuilder,
-      List<ContextMemoryStatus> statuses,
-      Collection<String> pinnedAnchorIds,
-      Collection<String> matchingAnchorIds) {
-    if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-      OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-      if (rbacQueryBuilder != null) {
-        Query rbacQuery = ((ElasticQueryBuilder) rbacQueryBuilder).buildV2();
-        Query existingQuery = requestBuilder.query();
-        if (existingQuery != null) {
-          Query combinedQuery =
-              Query.of(
-                  qb ->
-                      qb.bool(
-                          b -> {
-                            b.must(existingQuery);
-                            b.filter(rbacQuery);
-                            return b;
-                          }));
-          requestBuilder.query(combinedQuery);
-        } else {
-          requestBuilder.query(rbacQuery);
-        }
-      }
+  /**
+   * The policy with its memory leaf listing the anchors the {@code listing} query matches; a read
+   * without a caller's memory leaf (system scope) is returned as it is.
+   */
+  private ReadPolicy withListingAnchors(
+      ReadPolicy policy, String index, ElasticSearchRequestBuilder listing) throws IOException {
+    Optional<ContextMemoryVisibleTo> memory = policy.memoryVisibility();
+    ReadPolicy anchored = policy;
+    if (memory.isPresent()) {
+      anchored =
+          policy.withMemoryListingAnchors(
+              matchingListingAnchors(
+                  index, listing, memory.get().subject(), memory.get().statuses()));
     }
-    OMQueryBuilder memoryVisibility =
-        matchingAnchorIds != null
-            ? contextMemoryVisibility.buildListingVisibilityFilter(
-                subjectContext, statuses, matchingAnchorIds)
-            : contextMemoryVisibility.buildVisibilityFilter(
-                subjectContext, statuses, pinnedAnchorIds);
-    applyContextMemoryVisibility(subjectContext, requestBuilder, memoryVisibility);
+    return anchored;
   }
 
   Set<String> matchingListingAnchors(
@@ -837,15 +712,11 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   /**
    * ANDs the org-wide-only ContextMemory filter into a query built outside {@link
-   * ElasticSearchRequestBuilder} (which applies the same default in its {@code build}). These paths
-   * take no {@link SubjectContext}, so they cannot tell whose restricted memory a document is and
-   * must fail closed. Non-memory documents are unaffected.
+   * ElasticSearchRequestBuilder} (which applies the same default in its {@code build}). A system
+   * read has no caller to decide whose restricted memory a document is, so it must fail closed.
+   * Non-memory documents are unaffected.
    */
   private Query restrictToOrgWideMemories(Query query) {
-    return restrictToOrgWideMemories(query, null);
-  }
-
-  private Query restrictToOrgWideMemories(Query query, SubjectContext subjectContext) {
     Query memoryFilter =
         ((ElasticQueryBuilder)
                 new ElasticQueryBuilderFactory()
@@ -853,80 +724,39 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                     .must(
                         List.of(
                             contextMemoryVisibility.buildOrgWideOnlyFilter(),
-                            auditReportVisibility.buildVisibilityFilter(subjectContext))))
+                            auditReportVisibility.buildVisibilityFilter(null))))
             .buildV2();
     return query == null
         ? memoryFilter
         : Query.of(q -> q.bool(b -> b.must(query).filter(memoryFilter)));
   }
 
-  /**
-   * Enforces ContextMemory shareConfig visibility on search results for non-admin subjects. Applied
-   * independently of {@code shouldApplyRbacConditions} because memory visibility is a per-memory
-   * privacy guarantee, not an RBAC policy — disabling RBAC search filtering must not expose private
-   * memories. Non-memory documents are left untouched.
-   */
-  private void applyContextMemoryVisibility(
-      SubjectContext subjectContext,
-      ElasticSearchRequestBuilder requestBuilder,
-      List<ContextMemoryStatus> statuses,
-      Collection<String> pinnedAnchorIds) {
-    OMQueryBuilder visibilityBuilder =
-        contextMemoryVisibility.buildVisibilityFilter(subjectContext, statuses, pinnedAnchorIds);
-    applyContextMemoryVisibility(subjectContext, requestBuilder, visibilityBuilder);
-  }
-
-  private void applyContextMemoryVisibility(
-      SubjectContext subjectContext,
-      ElasticSearchRequestBuilder requestBuilder,
-      OMQueryBuilder visibilityBuilder) {
-    requestBuilder
-        .filter(
-            ((ElasticQueryBuilder) auditReportVisibility.buildVisibilityFilter(subjectContext))
-                .buildV2())
-        .auditReportVisibilityResolved();
-    if (visibilityBuilder != null) {
-      requestBuilder.filter(((ElasticQueryBuilder) visibilityBuilder).buildV2());
-    }
-    // Admins skip visibility but keep the status filter. An unidentifiable subject is NOT
-    // resolved, so ElasticSearchRequestBuilder#build falls back to its org-wide-only default
-    // instead of running the search unfiltered.
-    if (contextMemoryVisibility.isSubjectResolvable(subjectContext)) {
-      requestBuilder.contextMemoryVisibilityResolved();
-    }
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter)
-      throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
+  SearchResultListMapper executeListWithDeepPagination(
+      ReadOperation.DeepPage page, ReadPolicy policy) throws IOException {
+    requireClientAvailable();
+    ReadOperation.DeepSpec spec = page.spec();
+    int size = spec.cursor().size();
+    Object[] searchAfter = spec.cursor().searchAfter();
+    SearchSortFilter searchSortFilter = spec.sort();
+    String index = page.index();
     ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
 
-    // Handle query building
-    if (!nullOrEmpty(query)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
-      requestBuilder = searchBuilderFactory.getSearchSourceBuilderV2(index, query, 0, size);
+    if (!nullOrEmpty(page.query())) {
+      requestBuilder =
+          getSearchBuilderFactory().getSearchSourceBuilderV2(index, page.query(), 0, size);
     }
 
-    // Handle field filtering
-    if (fields != null && fields.length > 0) {
-      requestBuilder.fetchSource(fields, null);
+    if (page.fields() != null && page.fields().length > 0) {
+      requestBuilder.fetchSource(page.fields(), new String[0]);
     }
 
-    // Apply filter
-    if (filter != null && !filter.isEmpty()) {
-      applySearchFilter(filter, requestBuilder);
+    if (page.filter() != null && !page.filter().isEmpty()) {
+      applySearchFilter(page.filter(), requestBuilder);
     }
+
+    // Merged after applySearchFilter so a caller's _source override cannot strip the hidden fields
+    requestBuilder.mergeSourceExcludes(policy.hiddenFields());
+    applyReadPolicy(requestBuilder, policy);
 
     // Set basic parameters
     requestBuilder.timeout("30s");
@@ -1045,7 +875,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    */
   @Override
   public Response searchWithNLQ(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) {
+    ReadPolicy policy = readPolicies.forRead(scope, new ReadOperation.Search(request));
     LOG.info("Searching with NLQ: {}", request.getQuery());
 
     if (nlqService != null) {
@@ -1053,14 +884,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         String transformedQuery = nlqService.transformNaturalLanguageQuery(request, null);
         if (transformedQuery == null) {
           LOG.info("Failed to get Transformed NLQ query");
-          return fallbackToBasicSearch(request, subjectContext);
+          return fallbackToBasicSearch(request, policy);
         }
-        if (PrivateSearchFields.namesPrivateField(
-            subjectContext, request.getIndex(), transformedQuery)) {
-          LOG.info("NLQ query names a field the caller may not search; using keyword search");
-          return fallbackToBasicSearch(request, subjectContext);
-        }
-
         LOG.debug("Transformed NLQ query: {}", transformedQuery);
 
         // Start search operation timing
@@ -1068,7 +893,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
             org.openmetadata.service.monitoring.RequestLatencyContext.startSearchOperation();
 
         ElasticSearchRequestBuilder requestBuilder =
-            buildNlqRequestBuilder(request, subjectContext, transformedQuery);
+            buildNlqRequestBuilder(request, policy, transformedQuery);
 
         // Add aggregations for NLQ query
         addAggregationsToNLQQuery(requestBuilder, request.getIndex());
@@ -1095,18 +920,17 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
             .build();
       } catch (Exception e) {
         LOG.error("Error transforming or executing NLQ query: {}", e.getMessage(), e);
-        return fallbackToBasicSearch(request, subjectContext);
+        return fallbackToBasicSearch(request, policy);
       }
     } else {
-      return fallbackToBasicSearch(request, subjectContext);
+      return fallbackToBasicSearch(request, policy);
     }
   }
 
   @Override
   public Response searchWithDirectQuery(
-      org.openmetadata.schema.search.SearchRequest request,
-      org.openmetadata.service.security.policyevaluator.SubjectContext subjectContext)
-      throws IOException {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) throws IOException {
+    ReadPolicy policy = readPolicies.forRead(scope, new ReadOperation.Search(request));
     if (!isClientAvailable) {
       throw new IOException("ElasticSearch client is not available");
     }
@@ -1128,37 +952,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         }
       }
 
-      // Apply RBAC constraints
-      if (SearchUtils.shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-        OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-        if (rbacQueryBuilder != null) {
-          Query rbacQuery =
-              ((org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder)
-                      rbacQueryBuilder)
-                  .buildV2();
-          Query existingQuery = requestBuilder.query();
-          if (existingQuery != null) {
-            Query combinedQuery =
-                Query.of(
-                    q ->
-                        q.bool(
-                            b -> {
-                              b.must(existingQuery);
-                              b.filter(rbacQuery);
-                              return b;
-                            }));
-            requestBuilder.query(combinedQuery);
-          } else {
-            requestBuilder.query(rbacQuery);
-          }
-        }
-      }
-
-      applyContextMemoryVisibility(
-          subjectContext,
-          requestBuilder,
-          ContextMemorySearchVisibility.SEARCHABLE_STATUSES,
-          ContextMemoryAnchorPins.of(request));
+      requestBuilder.mergeSourceExcludes(policy.hiddenFields());
+      applyReadPolicy(requestBuilder, policy);
 
       // Add aggregations if needed
       ElasticSearchSourceBuilderFactory factory = getSearchBuilderFactory();
@@ -1217,12 +1012,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn,
-      int upstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      SubjectContext subjectContext)
+      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     Map<String, Object> responseMap = new HashMap<>();
     Set<EsLineageData> edges = new HashSet<>();
     Set<Map<String, Object>> nodes = new HashSet<>();
@@ -1485,7 +1277,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   public Response doSearch(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       SearchSettings searchSettings,
       String clusterAlias)
       throws IOException {
@@ -1493,14 +1285,13 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     try {
       SearchResponse<JsonData> searchResponse =
-          executeRankedSearch(request, subjectContext, searchSettings, clusterAlias);
+          executeRankedSearch(request, policy, searchSettings, clusterAlias);
 
       if (!Boolean.TRUE.equals(request.getIsHierarchy())) {
         String responseJson = serializeSearchResponse(searchResponse);
         return Response.status(OK).entity(responseJson).build();
       } else {
-        List<?> response =
-            buildSearchHierarchy(request, searchResponse, clusterAlias, subjectContext);
+        List<?> response = buildSearchHierarchy(request, searchResponse, clusterAlias, policy);
         return Response.status(OK).entity(response).build();
       }
 
@@ -1513,11 +1304,11 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     }
   }
 
-  public Response getEntityTypeCounts(
-      org.openmetadata.schema.search.SearchRequest request,
-      String index,
-      SubjectContext subjectContext)
+  Response executeCountByType(ReadOperation.CountByType operation, ReadPolicy policy)
       throws IOException {
+    requireClientAvailable();
+    org.openmetadata.schema.search.SearchRequest request = operation.request();
+    String index = operation.index();
     SearchSettings settings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     try {
@@ -1526,11 +1317,11 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
               (perType, configured) ->
                   prepareCountQuery(
                       perType,
-                      subjectContext,
+                      policy,
                       configured,
                       ContextMemorySearchVisibility.isMemoryOnlySearch(index)),
-              (body, indexes) -> executeCountAggregation(body, indexes, subjectContext),
-              hint -> doSearch(hint, subjectContext, settings, clusterAlias))
+              (body, indexes) -> executeCountAggregation(body, indexes, policy),
+              hint -> doSearch(hint, policy, settings, clusterAlias))
           .search(request, index, settings);
     } catch (ElasticsearchException e) {
       throw buildSearchException(e);
@@ -1539,22 +1330,21 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   private ObjectNode prepareCountQuery(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       SearchSettings settings,
       boolean listsMemoryAnchors)
       throws IOException {
     SearchRequest prepared =
-        buildSearchRequestBuilder(
-                request, subjectContext, settings, clusterAlias, listsMemoryAnchors)
+        buildSearchRequestBuilder(request, policy, settings, clusterAlias, listsMemoryAnchors)
             .build(request.getIndex());
     return SearchEntityTypeCounts.toJson(
         client._transport().jsonpMapper().jsonProvider(),
         generator -> prepared.serialize(generator, client._transport().jsonpMapper()));
   }
 
-  private ObjectNode executeCountAggregation(
-      ObjectNode body, String index, SubjectContext subjectContext) throws IOException {
-    SearchRequest request = countRequest(body, index, subjectContext);
+  private ObjectNode executeCountAggregation(ObjectNode body, String index, ReadPolicy policy)
+      throws IOException {
+    SearchRequest request = countRequest(body, index, policy);
     Timer.Sample timer = RequestLatencyContext.startSearchOperation();
     try {
       SearchResponse<JsonData> response = client.search(request, JsonData.class);
@@ -1568,7 +1358,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     }
   }
 
-  private SearchRequest countRequest(ObjectNode body, String index, SubjectContext subjectContext) {
+  private SearchRequest countRequest(ObjectNode body, String index, ReadPolicy policy) {
     ElasticSearchRequestBuilder builder =
         new ElasticSearchRequestBuilder()
             .query(readCountJson(body.path("query"), Query._DESERIALIZER))
@@ -1577,7 +1367,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
             .fetchSource(false)
             .trackTotalHits(false)
             .timeout("30s")
-            .preference(SearchUtils.searchPreferenceFor(subjectContext))
+            .preference(SearchUtils.searchPreferenceFor(policy.subject()))
             .contextMemoryVisibilityResolved()
             .auditReportVisibilityResolved();
     body.path("aggs")
@@ -1611,7 +1401,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    */
   private SearchResponse<JsonData> executeRankedSearch(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       SearchSettings searchSettings,
       String clusterAlias)
       throws IOException {
@@ -1620,10 +1410,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         searchSettings,
         (settings, window) ->
             executeSearchRequest(
-                SearchRankingHelper.windowed(request, window),
-                subjectContext,
-                settings,
-                clusterAlias),
+                SearchRankingHelper.windowed(request, window), policy, settings, clusterAlias),
         ElasticSearchSearchManager::hitIdentifiers);
   }
 
@@ -1647,12 +1434,12 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   private SearchResponse<JsonData> executeSearchRequest(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       SearchSettings searchSettings,
       String clusterAlias)
       throws IOException {
     ElasticSearchRequestBuilder requestBuilder =
-        buildSearchRequestBuilder(request, subjectContext, searchSettings, clusterAlias, true);
+        buildSearchRequestBuilder(request, policy, searchSettings, clusterAlias, true);
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     try {
       return client.search(requestBuilder.build(request.getIndex()), JsonData.class);
@@ -1663,14 +1450,13 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     }
   }
 
-  @Override
-  public SearchResultListMapper searchForExport(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
-      throws IOException {
+  SearchResultListMapper executeSearchForExport(
+      ReadOperation.SearchForExport operation, ReadPolicy policy) throws IOException {
+    org.openmetadata.schema.search.SearchRequest request = operation.request();
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     ElasticSearchRequestBuilder requestBuilder =
-        buildSearchRequestBuilder(request, subjectContext, searchSettings, clusterAlias, true);
+        buildSearchRequestBuilder(request, policy, searchSettings, clusterAlias, true);
     return completeResults(requestBuilder.build(request.getIndex()), request.getIndex());
   }
 
@@ -1789,7 +1575,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   private ElasticSearchRequestBuilder buildSearchRequestBuilder(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      ReadPolicy policy,
       SearchSettings searchSettings,
       String clusterAlias,
       boolean listsMemoryAnchors)
@@ -1800,9 +1586,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     String indexName = Entity.getSearchRepository().getIndexNameWithoutAlias(request.getIndex());
     ElasticSearchSourceBuilderFactory searchBuilderFactory =
-        new ElasticSearchSourceBuilderFactory(
-            searchSettings,
-            PrivateSearchFields.matchesPrivateFields(subjectContext, request.getIndex()));
+        new ElasticSearchSourceBuilderFactory(searchSettings);
 
     ElasticSearchRequestBuilder requestBuilder =
         searchBuilderFactory.getSearchSourceBuilderV2(
@@ -1816,7 +1600,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       requestBuilder.highlighter(null);
     }
 
-    requestBuilder.preference(SearchUtils.searchPreferenceFor(subjectContext));
+    requestBuilder.preference(SearchUtils.searchPreferenceFor(policy.subject()));
 
     LOG.debug(
         "Elasticsearch query for index '{}' with sanitized query '{}': {}",
@@ -1824,9 +1608,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         request.getQuery(),
         requestBuilder.query());
 
-    // Apply RBAC query
-    applyMemoryVisibilityAndQueryFilter(
-        request, subjectContext, requestBuilder, listsMemoryAnchors);
+    // Apply the caller policy and the query filter
+    applyPolicyAndQueryFilter(request, policy, requestBuilder, listsMemoryAnchors);
 
     // Apply post filter
     if (!nullOrEmpty(request.getPostFilter())) {
@@ -1877,15 +1660,14 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     // Build hierarchy query if needed
     if (Boolean.TRUE.equals(request.getIsHierarchy())) {
-      requestBuilder = buildHierarchyQuery(request, requestBuilder, clusterAlias, subjectContext);
+      requestBuilder = buildHierarchyQuery(request, requestBuilder, clusterAlias, policy);
     }
 
     // Handle fetch source; a fetched source never carries a field the caller may not read
     String[] includeFields = toArrayOrNull(request.getIncludeSourceFields());
     String[] excludeFields =
         toArrayOrNull(
-            PrivateSearchFields.sourceExcludes(
-                subjectContext, request.getIndex(), request.getExcludeSourceFields()));
+            FieldVisibility.mergeExcludes(request.getExcludeSourceFields(), policy.hiddenFields()));
 
     if (Boolean.FALSE.equals(request.getFetchSource())
         && includeFields == null
@@ -1923,7 +1705,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       org.openmetadata.schema.search.SearchRequest request,
       ElasticSearchRequestBuilder requestBuilder,
       String clusterAlias,
-      SubjectContext subjectContext)
+      ReadPolicy policy)
       throws IOException {
 
     String indexName = request.getIndex();
@@ -1987,8 +1769,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     // should clause, where minimumShouldMatch(1) lets a name/displayName phrase match satisfy the
     // query without it. Re-AND the memory guard so hierarchy search cannot become a bypass.
     Query originalQuery =
-        restrictToOrgWideMemories(
-            hierarchyConstrained(baseQueryBuilder.build(), request, subjectContext));
+        restrictToOrgWideMemories(hierarchyConstrained(baseQueryBuilder.build(), request, policy));
     requestBuilder.query(originalQuery);
 
     // Add fqnParts aggregation to fetch parent terms
@@ -2041,7 +1822,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                                               pb ->
                                                   pb.should(parentTermQueries)
                                                       .minimumShouldMatch("1")));
-                          b.should(hierarchyConstrained(parentTerms, request, subjectContext));
+                          b.should(hierarchyConstrained(parentTerms, request, policy));
                           if (indexName.equalsIgnoreCase(glossaryTermIndex)) {
                             b.must(m -> m.match(ma -> ma.field("entityStatus").query("Approved")));
                           }
@@ -2064,7 +1845,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       org.openmetadata.schema.search.SearchRequest request,
       SearchResponse<JsonData> searchResponse,
       String clusterAlias,
-      SubjectContext subjectContext) {
+      ReadPolicy policy) {
     List<?> response = new ArrayList<>();
 
     String indexName = request.getIndex();
@@ -2079,7 +1860,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     if (indexName.equalsIgnoreCase(glossaryTermIndex)
         || indexName.equalsIgnoreCase(glossaryTermAlias)) {
-      response = buildGlossaryTermSearchHierarchy(request, searchResponse, subjectContext);
+      response = buildGlossaryTermSearchHierarchy(request, searchResponse, policy);
     } else if (indexName.equalsIgnoreCase(domainIndex) || indexName.equalsIgnoreCase(domainAlias)) {
       response = buildDomainSearchHierarchy(searchResponse);
     }
@@ -2089,7 +1870,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   private List<EntityHierarchy> buildGlossaryTermSearchHierarchy(
       org.openmetadata.schema.search.SearchRequest request,
       SearchResponse<JsonData> searchResponse,
-      SubjectContext subjectContext) {
+      ReadPolicy policy) {
     Map<String, EntityHierarchy> termMap = new LinkedHashMap<>();
     Map<String, EntityHierarchy> rootTerms = new LinkedHashMap<>();
 
@@ -2113,7 +1894,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       termMap.putIfAbsent(term.getFullyQualifiedName(), term);
     }
 
-    addMissingParents(request, termMap, subjectContext);
+    addMissingParents(request, termMap, policy);
     termMap.putAll(rootTerms);
 
     termMap
@@ -2160,9 +1941,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    * find any other domain. A policy that yields no filter matches nothing.
    */
   private Query hierarchyConstrained(
-      Query query,
-      org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext) {
+      Query query, org.openmetadata.schema.search.SearchRequest request, ReadPolicy policy) {
     List<Query> filters = new ArrayList<>();
     if (!nullOrEmpty(request.getDeleted())) {
       filters.add(
@@ -2171,14 +1950,14 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     }
     Query filtered =
         filters.isEmpty() ? query : Query.of(q -> q.bool(b -> b.must(query).filter(filters)));
-    return ElasticRbacQueries.withAccessPolicies(filtered, subjectContext, rbacConditionEvaluator);
+    return ElasticRbacQueries.applyPolicy(filtered, policy);
   }
 
   // A hit whose parent ranked below the page cut would otherwise be dropped from the tree
   private void addMissingParents(
       org.openmetadata.schema.search.SearchRequest request,
       Map<String, EntityHierarchy> termMap,
-      SubjectContext subjectContext) {
+      ReadPolicy policy) {
     List<FieldValue> missing =
         termMap.keySet().stream()
             .flatMap(fqn -> parentTermFqns(fqn).stream())
@@ -2187,7 +1966,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
             .map(FieldValue::of)
             .toList();
     if (!missing.isEmpty()) {
-      for (EntityHierarchy parent : fetchApprovedTermsByFqn(request, missing, subjectContext)) {
+      for (EntityHierarchy parent : fetchApprovedTermsByFqn(request, missing, policy)) {
         parent.setChildren(new ArrayList<>());
         termMap.putIfAbsent(parent.getFullyQualifiedName(), parent);
       }
@@ -2197,15 +1976,13 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   private List<EntityHierarchy> fetchApprovedTermsByFqn(
       org.openmetadata.schema.search.SearchRequest request,
       List<FieldValue> fqns,
-      SubjectContext subjectContext) {
+      ReadPolicy policy) {
     Query byFqn =
         Query.of(q -> q.terms(t -> t.field("fullyQualifiedName").terms(tv -> tv.value(fqns))));
     Query approved = Query.of(q -> q.match(m -> m.field("entityStatus").query("Approved")));
     Query parents =
         hierarchyConstrained(
-            Query.of(q -> q.bool(b -> b.filter(List.of(byFqn, approved)))),
-            request,
-            subjectContext);
+            Query.of(q -> q.bool(b -> b.filter(List.of(byFqn, approved)))), request, policy);
     try {
       return client
           .search(s -> s.index(request.getIndex()).size(fqns.size()).query(parents), JsonData.class)
@@ -2272,10 +2049,12 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    * the configured fields, boosts, filters and clause budget of /search/query.
    */
   private Response fallbackToBasicSearch(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
+      org.openmetadata.schema.search.SearchRequest request, ReadPolicy policy) {
     try {
       LOG.debug("Falling back to keyword search for NLQ: {}", request.getQuery());
-      return search(request, subjectContext);
+      SearchSettings settings =
+          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
+      return doSearch(request, policy, settings, clusterAlias);
     } catch (Exception e) {
       LOG.error("Error in fallback search: {}", e.getMessage(), e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

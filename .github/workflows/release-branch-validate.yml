@@ -86,6 +86,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Cache Maven dependencies
         if: steps.files.outputs.any == 'true'
         uses: actions/cache@v6
@@ -228,7 +231,7 @@ jobs:
 
       - name: Set up Node
         if: steps.files.outputs.any == 'true'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: "${{ env.UI_WORKING_DIRECTORY }}/.nvmrc"
           cache: yarn

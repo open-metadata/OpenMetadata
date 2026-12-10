@@ -84,6 +84,47 @@ describe('ExpandableCard', () => {
     });
   });
 
+  describe('hideHeader and bodyClassName', () => {
+    it('hides the title row and its toggle when hideHeader is set', () => {
+      render(
+        <ExpandableCard hideHeader cardProps={mockCardProps}>
+          <div data-testid="test-content">Test Content</div>
+        </ExpandableCard>
+      );
+
+      expect(screen.queryByText('Test Card')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('expand-collapse-icon')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('test-content')).toBeInTheDocument();
+    });
+
+    it('replaces the default body padding with bodyClassName', () => {
+      render(
+        <ExpandableCard bodyClassName="tw:p-0" cardProps={mockCardProps}>
+          <div data-testid="test-content">Test Content</div>
+        </ExpandableCard>
+      );
+
+      const body = screen.getByTestId('test-content').parentElement;
+
+      expect(body).toHaveClass('expandable-card-body', 'tw:p-0');
+      expect(body).not.toHaveClass('tw:p-5');
+    });
+
+    it('keeps the default body padding without bodyClassName', () => {
+      render(
+        <ExpandableCard cardProps={mockCardProps}>
+          <div data-testid="test-content">Test Content</div>
+        </ExpandableCard>
+      );
+
+      expect(screen.getByTestId('test-content').parentElement).toHaveClass(
+        'tw:p-5'
+      );
+    });
+  });
+
   describe('Expand/Collapse Functionality', () => {
     it('toggles expansion state on button click', async () => {
       render(

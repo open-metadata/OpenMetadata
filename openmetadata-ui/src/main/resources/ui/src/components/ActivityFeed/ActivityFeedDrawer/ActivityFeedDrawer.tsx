@@ -18,9 +18,9 @@ import { useTranslation } from 'react-i18next';
 import { FEED_DRAWER_WIDTH } from '../../../constants/Feeds.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { useCloseOnNavigation } from '../../../hooks/useCloseOnNavigation';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import ActivityPanelBody from '../ActivityFeedPanel/ActivityPanelBody';
-import FeedPanelBodyV1 from '../ActivityFeedPanel/FeedPanelBodyV1';
+import FeedItemDetail from '../ActivityFeedPanel/FeedItemDetail';
 import FeedPanelHeader from '../ActivityFeedPanel/FeedPanelHeader';
 import TaskPanelHeader from '../ActivityFeedPanel/TaskPanelHeader';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
@@ -51,14 +51,6 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
     useActivityFeedProvider();
   useCloseOnNavigation(hideDrawer);
 
-  const entityType = useMemo(() => {
-    if (selectedTask?.about?.type) {
-      return selectedTask.about.type as EntityType;
-    }
-
-    return EntityType.TABLE;
-  }, [selectedTask]);
-
   const panel = useMemo((): { header: ReactNode; body: ReactNode } | null => {
     if (selectedTask) {
       return {
@@ -73,7 +65,7 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
           <TaskTabNew
             isForFeedTab
             isOpenInDrawer
-            entityType={entityType}
+            entityType={getTaskEntityType(selectedTask) ?? EntityType.TABLE}
             task={selectedTask}
           />
         ),
@@ -90,7 +82,7 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
     if (selectedActivity) {
       return {
         header,
-        body: <ActivityPanelBody activity={selectedActivity} />,
+        body: <FeedItemDetail activity={selectedActivity} />,
       };
     }
 
@@ -98,19 +90,13 @@ const ActivityFeedDrawer: FC<ActivityFeedDrawerProps> = ({
       return {
         header,
         body: (
-          <FeedPanelBodyV1
-            isForFeedTab
-            isOpenInDrawer
-            isThreadPanel
-            showThread
-            feed={selectedThread}
-          />
+          <FeedItemDetail className="tw:mx-4 tw:mb-4" feed={selectedThread} />
         ),
       };
     }
 
     return null;
-  }, [selectedTask, selectedActivity, selectedThread, entityType, hideDrawer]);
+  }, [selectedTask, selectedActivity, selectedThread, hideDrawer]);
 
   if (!panel) {
     return null;

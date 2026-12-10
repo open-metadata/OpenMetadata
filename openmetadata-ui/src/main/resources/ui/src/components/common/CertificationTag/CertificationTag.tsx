@@ -65,7 +65,7 @@ const CertificationTag = ({
       <Tooltip
         excludeTriggerFromTabOrder
         title={getTagTooltip(name, certification.tagLabel.description)}
-        triggerClassName="tw:inline-flex">
+        triggerClassName="tw:inline-flex tw:w-fit">
         <Link
           className={classNames('d-flex items-center tw:leading-0', {
             'certification-tag-with-name  gap-1': showName,

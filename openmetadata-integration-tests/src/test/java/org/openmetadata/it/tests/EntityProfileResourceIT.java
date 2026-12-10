@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,17 +27,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateEntityProfile;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.DmlOperationType;
@@ -47,6 +55,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
@@ -65,6 +74,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 public class EntityProfileResourceIT {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+  private static final double PROFILED_ROWS = 2500.0;
 
   @Test
   void testAddTableProfile(TestNamespace ns) throws Exception {
@@ -669,6 +679,106 @@ public class EntityProfileResourceIT {
     assertNotNull(response);
     assertTrue(response.contains("email"));
     assertFalse(response.contains("1000.0") || response.contains("\"valuesCount\":1000"));
+  }
+
+  /**
+   * What the Profiler tab and the test case page read for a Data Consumer and a Data Steward: the
+   * latest table profile, a column's profile, the test case and its results. Each must come back
+   * with the seeded values; masking applies only to PII-tagged columns, and none is tagged here.
+   */
+  @Test
+  void testDataConsumerAndStewardCanReadTableColumnProfilesAndTestResults(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    // Short names: the test case's basic suite FQN nests the whole table FQN.
+    Table table = ShortStackFactory.table(ns);
+    long timestamp = System.currentTimeMillis();
+    CreateTableProfile profile =
+        new CreateTableProfile()
+            .withTableProfile(
+                new TableProfile()
+                    .withTimestamp(timestamp)
+                    .withRowCount(PROFILED_ROWS)
+                    .withColumnCount(5.0))
+            .withColumnProfile(
+                List.of(
+                    new ColumnProfile()
+                        .withName("id")
+                        .withTimestamp(timestamp)
+                        .withValuesCount(PROFILED_ROWS)
+                        .withNullCount(0.0)));
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/tables/" + table.getId() + "/tableProfile", profile, Table.class);
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("profiler_rows"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    admin
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(timestamp)
+                .withTestCaseStatus(TestCaseStatus.Failed)
+                .withResult("Found 2500 rows"));
+
+    SharedEntities shared = SharedEntities.get();
+    for (Role role : List.of(shared.DATA_CONSUMER_ROLE, shared.DATA_STEWARD_ROLE)) {
+      assertReadsSeededProfilesAndResults(
+          clientWithRole(ns, role), table, testCase, timeWindow(timestamp));
+    }
+  }
+
+  private static void assertReadsSeededProfilesAndResults(
+      OpenMetadataClient reader, Table table, TestCase testCase, RequestOptions window) {
+    String tableFqn = table.getFullyQualifiedName();
+    Table latest =
+        reader
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/tables/" + tableFqn + "/tableProfile/latest",
+                null,
+                Table.class);
+    assertEquals(PROFILED_ROWS, latest.getProfile().getRowCount());
+    JsonNode columnProfiles =
+        readData(reader, "/v1/tables/" + tableFqn + ".id/columnProfile", window);
+    assertEquals(PROFILED_ROWS, columnProfiles.path(0).path("valuesCount").asDouble());
+    assertEquals(
+        testCase.getId(), reader.testCases().getByName(testCase.getFullyQualifiedName()).getId());
+    JsonNode results =
+        readData(
+            reader,
+            "/v1/dataQuality/testCases/testCaseResults/" + testCase.getFullyQualifiedName(),
+            window);
+    assertEquals(TestCaseStatus.Failed.value(), results.path(0).path("testCaseStatus").asText());
+  }
+
+  private static JsonNode readData(OpenMetadataClient reader, String path, RequestOptions options) {
+    return JsonUtils.readTree(
+            reader.getHttpClient().executeForString(HttpMethod.GET, path, null, options))
+        .path("data");
+  }
+
+  private static RequestOptions timeWindow(long timestamp) {
+    return RequestOptions.builder()
+        .queryParam("startTs", String.valueOf(timestamp - 1000))
+        .queryParam("endTs", String.valueOf(timestamp + 1000))
+        .build();
+  }
+
+  private static OpenMetadataClient clientWithRole(TestNamespace ns, Role role) {
+    String name = "profile_reader_" + ns.uniqueShortId();
+    String email = name + "@test.om.org";
+    SdkClients.adminClient()
+        .users()
+        .create(new CreateUser().withName(name).withEmail(email).withRoles(List.of(role.getId())));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   private Table createTestTable(TestNamespace ns) {

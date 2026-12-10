@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 /**
- * Rolls back an entity to its previous approved version. Always rolls back to the most
- * recent 'Approved' status.
+ * In an approval workflow, undoes the reviewed changes and restores the last recorded
+ * approval or rejection. Outside an approval workflow, rolls back to the last approved
+ * version.
  */
 export interface RollbackEntityTask {
     config?: NodeConfiguration;

@@ -5,9 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyDouble;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -47,6 +44,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -129,10 +127,7 @@ class CompanyContextToolTest {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(any()))
           .thenReturn(mock(SubjectContext.class));
-      ArgumentCaptor<Integer> fromCaptor = ArgumentCaptor.forClass(Integer.class);
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
-          .thenReturn(response);
+      when(vectorService.searchFileMemories(any())).thenReturn(response);
 
       Map<String, Object> params = new HashMap<>();
       params.put("query", "refund policy");
@@ -140,17 +135,10 @@ class CompanyContextToolTest {
 
       tool.execute(mock(Authorizer.class), mock(CatalogSecurityContext.class), params);
 
-      verify(vectorService)
-          .search(
-              anyString(),
-              anyMap(),
-              anyInt(),
-              fromCaptor.capture(),
-              anyInt(),
-              anyDouble(),
-              any(),
-              any());
-      assertEquals(40, fromCaptor.getValue());
+      ArgumentCaptor<VectorSearchParameters> search =
+          ArgumentCaptor.forClass(VectorSearchParameters.class);
+      verify(vectorService).searchFileMemories(search.capture());
+      assertEquals(40, search.getValue().from());
     }
   }
 
@@ -173,8 +161,7 @@ class CompanyContextToolTest {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
           .thenReturn(mock(SubjectContext.class));
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
+      when(vectorService.searchFileMemories(any()))
           .thenReturn(new VectorSearchResponse(1L, List.of(hit)));
 
       Map<String, Object> params = new HashMap<>();
@@ -208,32 +195,26 @@ class CompanyContextToolTest {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
           .thenReturn(subjectContext);
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
-          .thenReturn(response);
+      when(vectorService.searchFileMemories(any())).thenReturn(response);
 
       Map<String, Object> params = new HashMap<>();
       params.put("query", "refund policy");
 
       tool.execute(mock(Authorizer.class), securityContext, params);
 
-      ArgumentCaptor<Map<String, List<String>>> filters = ArgumentCaptor.forClass(Map.class);
-      ArgumentCaptor<SubjectContext> subject = ArgumentCaptor.forClass(SubjectContext.class);
-      verify(vectorService)
-          .search(
-              anyString(),
-              filters.capture(),
-              anyInt(),
-              anyInt(),
-              anyInt(),
-              anyDouble(),
-              any(),
-              subject.capture());
+      ArgumentCaptor<VectorSearchParameters> search =
+          ArgumentCaptor.forClass(VectorSearchParameters.class);
+      verify(vectorService).searchFileMemories(search.capture());
+      Map<String, List<String>> filters = search.getValue().filters();
 
-      assertEquals(subjectContext, subject.getValue());
-      assertEquals(List.of("FileExtraction"), filters.getValue().get("sourceType"));
-      assertEquals(List.of("Shared"), filters.getValue().get("visibility"));
-      assertEquals(List.of("Approved"), filters.getValue().get("entityStatus"));
+      assertEquals(subjectContext, search.getValue().subjectContext());
+      assertEquals(List.of(Entity.CONTEXT_MEMORY), filters.get("entityType"));
+      assertEquals(
+          List.of(ContextMemorySourceType.FILE_EXTRACTION.value()), filters.get("sourceType"));
+      assertEquals(
+          List.of(MemoryVisibility.ENTITY.value(), MemoryVisibility.SHARED.value()),
+          filters.get("visibility"));
+      assertEquals(List.of(ContextMemoryStatus.APPROVED.value()), filters.get("entityStatus"));
     }
   }
 
