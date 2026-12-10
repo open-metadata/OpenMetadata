@@ -21,7 +21,7 @@ export interface SchemaColumnFilter {
 export interface SchemaColumnFilterParams {
   tags?: string;
   glossaryTerms?: string;
-  missingDescription?: boolean;
+  hasDescription?: boolean;
 }
 
 /** Column search params for the active header filters; empty when none is set. */
@@ -32,7 +32,7 @@ export const getColumnFilterParams = ({
 }: SchemaColumnFilter): SchemaColumnFilterParams => ({
   ...(isEmpty(tags) ? {} : { tags: tags.join(',') }),
   ...(isEmpty(glossaryTerms) ? {} : { glossaryTerms: glossaryTerms.join(',') }),
-  ...(missingDescription ? { missingDescription } : {}),
+  ...(missingDescription ? { hasDescription: false } : {}),
 });
 
 /** The last page holding any of `total` rows; page 1 when there are none. */

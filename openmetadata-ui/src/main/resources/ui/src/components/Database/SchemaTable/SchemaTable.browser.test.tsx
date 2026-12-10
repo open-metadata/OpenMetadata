@@ -64,7 +64,7 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
     http.get('/api/v1/tables/name/:fqn/columns/search', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const q = params.get('q') ?? '';
-      const missingDescription = params.get('missingDescription') === 'true';
+      const missingDescription = params.get('hasDescription') === 'false';
 
       return respond(
         request,
@@ -307,7 +307,7 @@ describe('Table page › Schema tab (UI integration)', () => {
     const last = calls[calls.length - 1];
 
     expect(last.path).toMatch(/\/columns\/search$/);
-    expect(last.params.get('missingDescription')).toBe('true');
+    expect(last.params.get('hasDescription')).toBe('false');
     expect(last.params.get('offset')).toBe('0');
     expect(rows()).toHaveLength(2);
   });
@@ -321,8 +321,8 @@ describe('Table page › Schema tab (UI integration)', () => {
     await showOnlyColumnsWithNoDescription();
 
     await expect
-      .poll(() => columns.searches.at(-1)?.get('missingDescription'))
-      .toBe('true');
+      .poll(() => columns.searches.at(-1)?.get('hasDescription'))
+      .toBe('false');
 
     await describeColumn('order_col_001');
 
@@ -386,8 +386,8 @@ describe('Table page › Schema tab (UI integration)', () => {
     await showOnlyColumnsWithNoDescription();
 
     await expect
-      .poll(() => columns.searches.at(-1)?.get('missingDescription'))
-      .toBe('true');
+      .poll(() => columns.searches.at(-1)?.get('hasDescription'))
+      .toBe('false');
 
     const searchesBefore = columns.searches.length;
     columns.current()[0].description = 'Documented from the detail panel';
@@ -398,7 +398,7 @@ describe('Table page › Schema tab (UI integration)', () => {
       .element(page.getByText('order_col_001'))
       .not.toBeInTheDocument();
     expect(columns.searches.length).toBeGreaterThan(searchesBefore);
-    expect(columns.searches.at(-1)?.get('missingDescription')).toBe('true');
+    expect(columns.searches.at(-1)?.get('hasDescription')).toBe('false');
   });
 
   test('page size change re-requests with the new limit from page 1', async () => {
