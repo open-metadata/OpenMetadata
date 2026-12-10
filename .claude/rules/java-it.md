@@ -37,7 +37,9 @@ private schema cloned from the migrated server schema, with only the tables it n
 `CREATE TABLE ... LIKE`, PostgreSQL `CREATE TABLE ... (LIKE ... INCLUDING ALL)`), through its own
 `Jdbi`. It never uses `Entity.getJdbi` or the server's tables, owns all its data, and runs
 concurrently. Where an in-memory fake of the adapter exists, the store test runs the fake's contract
-suite against the real adapter, so the fake cannot drift. This is how new SQL runs on both databases
+suite against the real adapter, so the fake cannot drift. The clone copies columns, keys and
+indexes, not foreign keys, seeded rows, views or functions: a store that depends on one of those
+recreates it in its schema. This is how new SQL runs on both databases
 (`REVIEW.md`). (Sources: Fowler, "IntegrationTest", narrow integration tests; Fowler,
 "ContractTest".)
 

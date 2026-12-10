@@ -36,11 +36,13 @@ structure; E1 and E3 do not apply to it, and it names the decision it guards.
   costly to wrap (for example Flowable's `DelegateExecution`), and its assertions are on results,
   not calls. No `mockStatic`, `mockConstruction`, `setAccessible` or `lenient()`. Interim, until
   the interface for the static `Entity` lookups exists: `mockStatic(Entity)` may stay in a legacy
-  class that does not grow; never in a new class.
+  class that does not grow, with a comment linking the issue for that interface; never in a new
+  class.
 - U2. No containers, no static writes, no sleeps; under 100 ms per test method on a warm JVM
   (class setup a JVM pays once is exempt). Interim: a static written through a public API, because
-  the production design requires it, is reset in `@AfterEach`, and the test names the production
-  static that forces it.
+  the production design requires it, is reset in `@AfterEach`; the class runs its methods on one
+  thread (`@Execution(SAME_THREAD)`) unless the static is per thread, and it names the production
+  static and links the issue that removes it.
 - U3. No new file under `org.openmetadata.it.tests`, and no test file under
   `org.openmetadata.service..` in a test module. Do not grow a legacy test file by 100 lines or
   more in one PR. Interim exception: a class or helper split out of an existing legacy class, to
@@ -58,8 +60,9 @@ structure; E1 and E3 do not apply to it, and it names the decision it guards.
   endpoints under `/v1/test-support/`, SQL instrumentation per request, an interface for the static
   `Entity` lookups; for example a test-profile endpoint that wakes a consumer); any other seam
   needs a decision record first. A collaborator that production passes through a constructor or
-  factory is not a test seam (a `MeterRegistry`, a `Clock`, a sleeper, a queue). Banned: overloads,
-  setters, members or branches only tests reach.
+  factory is not a test seam (a `MeterRegistry`, a `Clock`, a sleeper, a queue), as long as
+  production passes it from its own wiring. Banned: overloads, default values, setters, members or
+  branches only tests reach.
 
 ## A test earns its place
 
