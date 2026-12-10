@@ -19,6 +19,7 @@ import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { Task, TaskStatusGroup } from '../../../rest/tasksAPI';
 import {
+  ACTIVITY_PAGE_SIZE,
   FeedList,
   getFeedConversationParams,
   useFeedActivity,
@@ -86,8 +87,8 @@ export const useActivityFeedTabLists = ({
   const hasEntity = Boolean(fqn);
 
   const conversationParams = useMemo(
-    () =>
-      getFeedConversationParams({
+    () => ({
+      ...getFeedConversationParams({
         filterType,
         entityType,
         fqn,
@@ -95,6 +96,8 @@ export const useActivityFeedTabLists = ({
         currentUserId: currentUser?.id,
         startTs,
       }),
+      limit: ACTIVITY_PAGE_SIZE,
+    }),
     [filterType, entityType, fqn, profileUserId, currentUser?.id, startTs]
   );
 

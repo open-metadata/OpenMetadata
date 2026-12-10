@@ -28,6 +28,7 @@ import {
   getInboxDateRange,
   INBOX_DATE_RANGE_OPTIONS,
 } from '../../discovery/personal-space/InboxPage/inbox.utils';
+import { ACTIVITY_PAGE_SIZE } from '../ActivityFeedProvider/useFeedLists';
 import { ActivityFeedTab } from './ActivityFeedTab.component';
 import {
   ActivityFeedLayoutType,
@@ -503,6 +504,7 @@ describe('ActivityFeedTab', () => {
             filterType: undefined,
             userId: undefined,
             startTs: expect.any(Number),
+            limit: ACTIVITY_PAGE_SIZE,
           },
           expect.objectContaining({ enabled: true })
         )
