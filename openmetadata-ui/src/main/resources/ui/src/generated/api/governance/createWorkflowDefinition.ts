@@ -706,10 +706,12 @@ export interface TriggerConfiguration {
      */
     include?: string[];
     /**
-     * Also start this workflow for an entity when a field it inherits changes on a parent, for
-     * example a glossary's domains for its terms or a database's owners for its tables. The
-     * entity is judged as if it had changed that field: include, exclude and the filter apply,
-     * reading the inherited values. Runs only in Default approval mode.
+     * Applies only to entities that inherit from a parent, such as a table from its schema, a
+     * glossary term from its glossary or a subdomain from its domain. When the parent changes a
+     * field the entity inherits, this workflow also starts for the entity, judged as if it had
+     * changed that field: include, exclude and the filter apply, reading the inherited values.
+     * An entity that sets the field itself, or has no parent, is not started. Runs only in
+     * Default approval mode.
      */
     startOnInheritedChanges?: boolean;
     /**
