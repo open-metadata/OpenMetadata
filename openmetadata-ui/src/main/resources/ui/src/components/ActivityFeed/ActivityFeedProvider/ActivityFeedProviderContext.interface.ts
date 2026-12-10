@@ -55,7 +55,7 @@ export interface FeedActions {
     message: string,
     activity: ActivityEvent
   ) => Promise<void>;
-  fetchUpdatedThread: (id: string, isTask?: boolean) => Promise<void>;
+  fetchUpdatedTask: (id: string) => Promise<void>;
   updateFeed: (
     threadId: string,
     postId: string,

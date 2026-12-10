@@ -47,7 +47,7 @@ const mockEntityPermissions = {
 };
 
 const mockFeedActions = {
-  fetchUpdatedThread: jest.fn(),
+  fetchUpdatedTask: jest.fn(),
 };
 const mockAddStatuses = jest.fn();
 
@@ -325,10 +325,7 @@ describe('useTestCaseIncidentHeader', () => {
       await result.current.handleSeverityUpdate(Severities.Severity1);
     });
 
-    expect(mockFeedActions.fetchUpdatedThread).toHaveBeenCalledWith(
-      task.id,
-      true
-    );
+    expect(mockFeedActions.fetchUpdatedTask).toHaveBeenCalledWith(task.id);
   });
 
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {

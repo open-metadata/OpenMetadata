@@ -47,7 +47,7 @@ import {
   listConversations,
   patchConversationReply,
 } from '../../../rest/conversationsAPI';
-import { listMyVisibleTasks } from '../../../rest/tasksAPI';
+import { addTaskComment, listMyVisibleTasks } from '../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import ActivityFeedProvider, {
@@ -872,7 +872,7 @@ const getAssigneeNames = (task?: Task) =>
 
 const TaskReassignConsumer = () => {
   const { selectedTask, setActiveTask } = useActivityFeedProvider();
-  const { updateTask } = useFeedActions();
+  const { updateTask, postFeed } = useFeedActions();
   const { items: tasks } = useFeedTasks({});
 
   return (
@@ -892,6 +892,9 @@ const TaskReassignConsumer = () => {
           updateTask({ id: 'other-task', assignees: [] } as unknown as Task)
         }>
         update other
+      </button>
+      <button onClick={() => postFeed('A comment', 'other-task', true)}>
+        comment other
       </button>
       <output data-testid="list-assignees">{getAssigneeNames(tasks[0])}</output>
       <output data-testid="selected-assignees">
@@ -942,6 +945,23 @@ describe('updateTask keeps the open task drawer in sync', () => {
 
     fireEvent.click(screen.getByText('update other'));
 
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      'userA,teamB'
+    );
+  });
+
+  it('leaves the open drawer alone when a different task is commented on', async () => {
+    (addTaskComment as jest.Mock).mockResolvedValueOnce({
+      id: 'other-task',
+      assignees: [],
+    });
+    await renderAndOpenTask();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('comment other'));
+    });
+
+    expect(addTaskComment).toHaveBeenCalledWith('other-task', 'A comment');
     expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
       'userA,teamB'
     );

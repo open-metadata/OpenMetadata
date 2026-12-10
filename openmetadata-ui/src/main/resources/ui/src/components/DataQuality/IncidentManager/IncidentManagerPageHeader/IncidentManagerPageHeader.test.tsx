@@ -44,7 +44,7 @@ const mockEntityPermissions = {
 };
 
 const mockFeedActions = {
-  fetchUpdatedThread: jest.fn(),
+  fetchUpdatedTask: jest.fn(),
 };
 const mockAddStatuses = jest.fn();
 

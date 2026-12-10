@@ -35,7 +35,6 @@ import {
   createConversationReply,
   deleteConversation,
   deleteConversationReply,
-  getConversation,
   patchConversation,
   patchConversationReply,
   removeConversationReaction,
@@ -135,13 +134,8 @@ export const useFeedActions = (): FeedActions => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { currentUser } = useApplicationStore();
-  const {
-    setActiveTask,
-    setActiveThread,
-    updateSelectedThread,
-    updateSelectedTask,
-    updateSelectedActivity,
-  } = useActivityFeedProvider();
+  const { updateSelectedThread, updateSelectedTask, updateSelectedActivity } =
+    useActivityFeedProvider();
   const currentUserId = currentUser?.id;
 
   const updateTask = useCallback(
@@ -178,22 +172,16 @@ export const useFeedActions = (): FeedActions => {
     [queryClient]
   );
 
-  const fetchUpdatedThread = useCallback(
-    async (id: string, isTask?: boolean) => {
+  const fetchUpdatedTask = useCallback(
+    async (id: string) => {
       try {
-        if (isTask) {
-          const res = await getTaskById(id, { fields: TASK_LIST_FIELDS });
-          updateTask(res.data);
-        } else {
-          const conversation = await getConversation(id);
-          setActiveThread(conversation);
-          updateCachedConversation(queryClient, id, () => conversation);
-        }
+        const res = await getTaskById(id, { fields: TASK_LIST_FIELDS });
+        updateTask(res.data);
       } catch {
         // no need to show error toast
       }
     },
-    [queryClient, setActiveThread, updateTask]
+    [updateTask]
   );
 
   // Here value is the post message and id can be thread id or post id.
@@ -205,11 +193,7 @@ export const useFeedActions = (): FeedActions => {
 
       try {
         if (isTask) {
-          const updatedTask = await addTaskComment(id, value);
-          setActiveTask(updatedTask);
-          updateCachedTasks(queryClient, (tasks) =>
-            replaceById(tasks, updatedTask)
-          );
+          updateTask(await addTaskComment(id, value));
         } else {
           const reply = await createConversationReply(id, { message: value });
           addCachedReply(queryClient, id, reply);
@@ -226,7 +210,7 @@ export const useFeedActions = (): FeedActions => {
         );
       }
     },
-    [currentUserId, queryClient, setActiveTask, t]
+    [currentUserId, queryClient, updateTask, t]
   );
 
   const postActivityComment = useCallback(
@@ -358,7 +342,7 @@ export const useFeedActions = (): FeedActions => {
       deleteFeed,
       postFeed,
       postActivityComment,
-      fetchUpdatedThread,
+      fetchUpdatedTask,
       updateFeed,
       updateReactions,
       updateActivityReaction,
@@ -368,7 +352,7 @@ export const useFeedActions = (): FeedActions => {
       deleteFeed,
       postFeed,
       postActivityComment,
-      fetchUpdatedThread,
+      fetchUpdatedTask,
       updateFeed,
       updateReactions,
       updateActivityReaction,

@@ -140,7 +140,7 @@ export const useTestCaseIncidentHeader = ({
     fqn: string;
     dimensionKey?: string;
   }>();
-  const { fetchUpdatedThread } = useFeedActions();
+  const { fetchUpdatedTask } = useFeedActions();
   const incidentTaskId = incidentTask?.id;
   const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
   // Read only: the incident tab's task view loads the history.
@@ -151,10 +151,10 @@ export const useTestCaseIncidentHeader = ({
     (status: TestCaseResolutionStatus) => {
       addStatuses([status]);
       if (incidentTaskId) {
-        void fetchUpdatedThread(incidentTaskId, true);
+        void fetchUpdatedTask(incidentTaskId);
       }
     },
-    [addStatuses, fetchUpdatedThread, incidentTaskId]
+    [addStatuses, fetchUpdatedTask, incidentTaskId]
   );
 
   const { ownerDisplayName, ownerRef } = useMemo(() => {

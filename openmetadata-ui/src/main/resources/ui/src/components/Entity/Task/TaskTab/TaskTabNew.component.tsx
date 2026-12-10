@@ -390,7 +390,7 @@ export const TaskTabNew = ({
   const [editablePayload, setEditablePayload] = useState<TaskPayload>();
   const { isAdminUser } = useAuth();
   const { setActiveTask } = useActivityFeedProvider();
-  const { postFeed, updateTask, fetchUpdatedThread } = useFeedActions();
+  const { postFeed, updateTask, fetchUpdatedTask } = useFeedActions();
   const incidentStateId = getIncidentStateId(task);
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId);
@@ -782,7 +782,7 @@ export const TaskTabNew = ({
     const latest = refreshed?.data?.[0];
     if (latest) {
       addStatuses([latest]);
-      await fetchUpdatedThread(task.id, true);
+      await fetchUpdatedTask(task.id);
     }
   };
 
@@ -819,7 +819,7 @@ export const TaskTabNew = ({
       await refreshIncidentStatus();
 
       if (taskRemainsOpen) {
-        await fetchUpdatedThread(task.id, true);
+        await fetchUpdatedTask(task.id);
       } else {
         rest.onAfterClose?.();
       }
@@ -1851,7 +1851,7 @@ export const TaskTabNew = ({
               onDelete={async () => {
                 try {
                   await deleteTaskComment(task.id, comment.id);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   // The REST helpers throw without surfacing anything of their
                   // own. Rethrow after toasting so the card leaves the
@@ -1865,7 +1865,7 @@ export const TaskTabNew = ({
               onEdit={async (message) => {
                 try {
                   await editTaskComment(task.id, comment.id, message);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   showErrorToast(error as AxiosError);
 
@@ -1877,7 +1877,7 @@ export const TaskTabNew = ({
         })}
       </div>
     );
-  }, [task, closeFeedEditor, currentUser, fetchUpdatedThread]);
+  }, [task, closeFeedEditor, currentUser, fetchUpdatedTask]);
 
   useEffect(() => {
     closeFeedEditor();
