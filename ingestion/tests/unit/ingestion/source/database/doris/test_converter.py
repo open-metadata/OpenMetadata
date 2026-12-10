@@ -230,8 +230,10 @@ def test_money_and_bit_types_are_mapped(mock_schema, mock_database, service_type
 
     assert not isinstance(amount_type, undetermined_type)
     assert isinstance(amount_type, sqlalchemy.NUMERIC)
+    assert type(amount_type) is sqlalchemy.NUMERIC
     assert not isinstance(flag_type, undetermined_type)
     assert isinstance(flag_type, sqlalchemy.BOOLEAN)
+    assert type(flag_type) is sqlalchemy.BOOLEAN
 
 
 @mark.parametrize("mapper", [MssqlMapTypes, AzureSqlMapTypes])

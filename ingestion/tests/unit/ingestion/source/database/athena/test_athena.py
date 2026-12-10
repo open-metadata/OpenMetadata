@@ -1014,8 +1014,10 @@ class TestAthenaColumnDeduplication:
         )
 
         with patch("metadata.ingestion.source.database.athena.utils.logger.warning") as warning:
-            get_columns(self._dialect(metadata), MagicMock(), "sample_table")
+            result = get_columns(self._dialect(metadata), MagicMock(), "sample_table")
 
+        assert [col["name"] for col in result] == ["time_period"]
+        assert result[0]["dialect_options"]["awsathena_partition"] is True
         warning.assert_called_once_with(
             "Table '%s': dropping duplicate Athena column '%s' (type %s); keeping the first definition",
             "sample_table",

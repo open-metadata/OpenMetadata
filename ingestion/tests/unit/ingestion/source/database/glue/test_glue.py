@@ -325,6 +325,22 @@ class GlueUnitTest(TestCase):
         self.assertFalse(is_iceberg_2)
         self.assertFalse(is_iceberg_3)
 
+        # The source applies the same detection when listing a table's columns: only an
+        # Iceberg table drops a field Glue flags as retired (iceberg.field.current=false).
+        storage = StorageDetails(
+            Columns=[
+                GlueColumn(Name="id", Type="int"),
+                GlueColumn(Name="retired", Type="int", Parameters={"iceberg.field.current": "false"}),
+            ]
+        )
+        for table, expected_columns in [
+            (GlueTable(Name="iceberg", Parameters=TableParameters(table_type="ICEBERG")), ["id"]),
+            (GlueTable(Name="external", Parameters=TableParameters(table_type="EXTERNAL_TABLE")), ["id", "retired"]),
+            (GlueTable(Name="no_params", Parameters=None), ["id", "retired"]),
+        ]:
+            self.glue_source.context.get().__dict__["table_data"] = table
+            self.assertEqual([column.Name for column in self.glue_source._iter_columns(storage)], expected_columns)
+
     def _custom_db_name_source(self, pages):
         """A source configured with a custom databaseName, reading the given catalog pages."""
         with patch(

@@ -207,4 +207,5 @@ def test_query_log_file_needs_no_audit_log():
 
     source.prepare()
 
+    assert source.status.warnings == []
     source.engine.connect.assert_not_called()

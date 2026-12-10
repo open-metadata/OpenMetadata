@@ -694,6 +694,10 @@ class DatalakeGCSUnitTest(TestCase):
             OpenMetadataWorkflowConfig.model_validate(mock_multiple_project_id).workflowConfig.openMetadataServerConfig,
         )
 
+        source = self.datalake_source_multiple_project_id
+        source.context.get().__dict__["database_service"] = MOCK_DATABASE_SERVICE.name.root
+        assert list(source.get_database_names()) == ["project_id", "project_id2"]
+
     def test_gcs_schema_filer(self):
         self.datalake_source.client._client.list_buckets = lambda: MOCK_GCS_SCHEMA
         assert list(self.datalake_source.get_database_schema_names()) == EXPECTED_GCS_SCHEMA

@@ -372,8 +372,9 @@ def test_get_owner_ref_uses_as_json_payload(monkeypatch):
     source._filter_owner_name = DatabricksSource._filter_owner_name.__get__(source)
     source.owner_resolver = Mock()
 
-    DatabricksSource.get_owner_ref(source, "tbl")
+    owner_ref = DatabricksSource.get_owner_ref(source, "tbl")
 
+    assert owner_ref is source.owner_resolver.get_owner_ref.return_value
     source.owner_resolver.get_owner_ref.assert_called_once_with("data_team")
 
 

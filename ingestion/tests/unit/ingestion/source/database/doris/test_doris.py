@@ -78,7 +78,11 @@ class DorisUnitTest(TestCase):
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.connection")
     def test_close_connection(self, engine, connection):
         connection.return_value = True
+        self.assertIsNotNone(self.doris_source.engine)
         self.doris_source.close()
+        self.assertIsNone(self.doris_source.engine)
+        self.assertIsNone(self.doris_source.connection_obj)
+        self.assertEqual(self.doris_source._connection_map, {})
 
     def test_qualified_identifier_escapes_catalog_names(self):
         preparer = MySQLDialect().identifier_preparer
