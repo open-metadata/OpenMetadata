@@ -31,6 +31,12 @@ const RUNNING_EXPORT: CsvAsyncJob = {
   total: 18,
 };
 
+const COMPLETED_EXPORT: CsvAsyncJob = {
+  ...RUNNING_EXPORT,
+  status: 'COMPLETED',
+  progress: 18,
+};
+
 const RUNNING_IMPORT: CsvAsyncJob = {
   jobId: 'tray-import-running',
   operation: 'IMPORT',
@@ -42,10 +48,14 @@ const RUNNING_IMPORT: CsvAsyncJob = {
 };
 
 /**
- * `GET /csvAsyncJobs` answers with whatever `jobs` holds at the time;
- * `/cancel` and `/result` record their calls.
+ * `GET /csvAsyncJobs` answers with whatever `jobs` holds at the time, or with
+ * `later.jobs` from list request number `later.from` on; `/cancel` and
+ * `/result` record their calls.
  */
-const serveJobs = (initial: CsvAsyncJob[]) => {
+const serveJobs = (
+  initial: CsvAsyncJob[],
+  later?: { from: number; jobs: CsvAsyncJob[] }
+) => {
   const server = {
     jobs: initial,
     listRequests: 0,
@@ -55,8 +65,9 @@ const serveJobs = (initial: CsvAsyncJob[]) => {
   worker.use(
     http.get('/api/v1/csvAsyncJobs', () => {
       server.listRequests += 1;
+      const useLater = later && server.listRequests >= later.from;
 
-      return HttpResponse.json(server.jobs);
+      return HttpResponse.json(useLater ? later.jobs : server.jobs);
     }),
     http.put('/api/v1/csvAsyncJobs/:jobId/cancel', ({ params }) => {
       const jobId = String(params.jobId);
@@ -251,19 +262,19 @@ describe('CSV jobs tray', suiteTimeout(120_000), () => {
   // job; the tray re-reads the jobs a moment after an action, so a job that
   // finishes just after it still completes without any socket event.
   test('reaches Completed from the follow-up read, without a websocket event', async () => {
-    const server = serveJobs([RUNNING_EXPORT]);
+    // Reads: 1 mount, 2 open, 3 the announce, 4 its follow-up 2 s later.
+    const server = serveJobs([RUNNING_EXPORT], {
+      from: 4,
+      jobs: [COMPLETED_EXPORT],
+    });
     await mountTray(server);
     await openTray();
 
     // Opening the tray reads the jobs; wait for that read before counting.
     await expect.poll(() => server.listRequests).toBe(2);
-
-    announceJob();
-
-    await expect.poll(() => server.listRequests).toBe(3);
     await expect.element(items('-running')).toBeVisible();
 
-    server.jobs = [{ ...RUNNING_EXPORT, status: 'COMPLETED', progress: 18 }];
+    announceJob();
 
     await expect.element(items('-success')).toBeVisible();
     await expect
@@ -274,18 +285,22 @@ describe('CSV jobs tray', suiteTimeout(120_000), () => {
   });
 
   test('opens itself for the download when a minimised job completes', async () => {
-    const server = serveJobs([RUNNING_EXPORT]);
+    // Reads: 1 mount, 2 the announce, 3 its follow-up 2 s later.
+    const server = serveJobs([RUNNING_EXPORT], {
+      from: 3,
+      jobs: [COMPLETED_EXPORT],
+    });
     await mountTray(server);
-    announceJob();
 
-    await expect.poll(() => server.listRequests).toBe(2);
     await expect.element(popover()).not.toBeInTheDocument();
 
-    server.jobs = [{ ...RUNNING_EXPORT, status: 'COMPLETED', progress: 18 }];
+    announceJob();
 
     await expect.element(popover()).toBeVisible();
     await expect
       .element(page.getByRole('button', { name: /download/i }))
       .toBeVisible();
+
+    expect(server.listRequests).toBe(3);
   });
 });

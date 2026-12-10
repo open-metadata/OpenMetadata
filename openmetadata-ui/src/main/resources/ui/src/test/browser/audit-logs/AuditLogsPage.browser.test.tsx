@@ -302,8 +302,17 @@ describe('Settings › Audit Logs', suiteTimeout(180_000), () => {
     // Every listed row matches both filters.
     await expect.poll(() => rows().all().length).toBe(15);
 
-    for (const badge of page.getByTestId('entity-type-badge').all()) {
-      await expect.element(badge).toHaveTextContent('Table');
+    for (const row of rows().all()) {
+      await expect
+        .element(
+          row
+            .getByTestId('item-header')
+            .getByRole('link', { name: 'admin', exact: true })
+        )
+        .toBeVisible();
+      await expect
+        .element(row.getByTestId('entity-type-badge'))
+        .toHaveTextContent('Table');
     }
 
     await userEvent.click(page.getByTestId('remove-filter-user'));
@@ -469,6 +478,7 @@ describe('Settings › Audit Logs › Export', suiteTimeout(180_000), () => {
       .toBe(1);
 
     expect(downloads?.files[0]).toMatch(/^audit_logs_\d{8}_\d{6}\.json$/);
+    expect(exported).toHaveLength(1);
     expect(JSON.parse(await exported[0].text())).toEqual(ENTRIES.slice(0, 2));
     expect(server.results).toEqual(['42']);
 
@@ -481,6 +491,7 @@ describe('Settings › Audit Logs › Export', suiteTimeout(180_000), () => {
   });
 
   test('exports with the search and filters on the page', async () => {
+    downloads = recordDownloads();
     const server = serveAuditLogExport([]);
     const requests = await openAuditLogs();
     await searchFor(requests, 'admin');
@@ -494,6 +505,10 @@ describe('Settings › Audit Logs › Export', suiteTimeout(180_000), () => {
 
     expect(server.exports[0].get('q')).toBe('admin');
     expect(server.exports[0].get('entityType')).toBe('table');
+    // Let the modal finish polling and downloading before teardown.
+    await expect
+      .element(exportModal(), { timeout: scaled(20_000) })
+      .not.toBeInTheDocument();
   });
 });
 

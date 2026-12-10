@@ -58,17 +58,31 @@ const expectPageView = (event: WebAnalyticEventData, path: string) => {
   });
 };
 
+const navLink = (name: string) =>
+  page.getByRole('navigation').getByRole('link', { name, exact: true });
+
+/** The nav items each shell's user clicks, in order. */
 const SHELLS = [
   {
     mode: DefaultAppMode.AI,
     from: '/observability/data-quality',
-    clicks: ['Incidents'],
+    clicks: [
+      () =>
+        page
+          .getByTestId('app-shell-sidebar')
+          .getByRole('link', { name: 'Incidents', exact: true }),
+    ],
     to: '/observability/incident-manager',
   },
   {
     mode: DefaultAppMode.Classic,
     from: '/my-data',
-    clicks: ['Observability', 'Data Quality'],
+    // The Observability group opens from a <summary>, which has no role.
+    clicks: [
+      () =>
+        page.getByTestId('side-bar-observability').getByTestId('observability'),
+      () => navLink('Data Quality'),
+    ],
     to: '/data-quality',
   },
 ];
@@ -88,8 +102,8 @@ describe('Page views', suiteTimeout(180_000), () => {
         .poll(() => pageViews(events), { timeout: scaled(90_000) })
         .toEqual([from]);
 
-      for (const name of clicks) {
-        const item = page.getByText(name, { exact: true }).first();
+      for (const navItem of clicks) {
+        const item = navItem();
 
         await expect.element(item).toBeVisible();
 
