@@ -239,7 +239,7 @@ class EntityCsvTableBatchTest {
         Arrays.fill(fields, "");
         fields[0] = column.getName();
         fields[2] = "edited";
-        fields[12] = CsvBatchBoundary.COLUMN_ROW_TYPE;
+        fields[12] = CsvRecordOrderer.COLUMN_ROW_TYPE;
         fields[13] = column.getFullyQualifiedName();
         fields[15] = "VARCHAR";
         fields[17] = "255";

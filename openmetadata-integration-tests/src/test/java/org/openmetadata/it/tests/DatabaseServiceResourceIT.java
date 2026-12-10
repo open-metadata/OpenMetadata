@@ -1671,19 +1671,12 @@ public class DatabaseServiceResourceIT
     // Only the column rows of the foreign table, so the table-level check does not run
     String exported = exportCsvRecursive(otherService.getFullyQualifiedName());
     String displayName = rewritten ? "Rewritten column name" : "Original column name";
-    List<String> lines =
-        exported.replace("Original column name", displayName)
-            .lines()
-            .toList();
+    List<String> lines = exported.replace("Original column name", displayName).lines().toList();
     String columnRows =
         lines.getFirst()
             + "\n"
             + String.join(
-                "\n",
-                lines.stream()
-                    .skip(1)
-                    .filter(line -> line.contains(displayName))
-                    .toList());
+                "\n", lines.stream().skip(1).filter(line -> line.contains(displayName)).toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
