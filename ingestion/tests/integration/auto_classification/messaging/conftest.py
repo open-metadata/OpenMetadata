@@ -32,6 +32,7 @@ from _openmetadata_testutils.factories.metadata.generated.schema.type.recognizer
     RecognizerFactory,
 )
 from _openmetadata_testutils.ometa import int_admin_ometa
+from ingestion.tests.integration.ingestion.source.messaging.kafka.conftest import CustomKafkaContainer
 from metadata.generated.schema.api.classification.createClassification import (
     CreateClassificationRequest,
 )
@@ -64,7 +65,6 @@ from metadata.parsers.json_schema_parser import parse_json_schema
 from metadata.workflow.classification import AutoClassificationWorkflow
 
 from ....utils.classification import snapshot_classification, snapshot_tag  # noqa: TID252
-from ...kafka.conftest import CustomKafkaContainer  # noqa: TID252
 
 PII_TOPIC_NAME = "test-pii-customers"
 NON_PII_TOPIC_NAME = "test-non-pii-orders"
