@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T03:24:11Z",
+  "generatedAt": "2026-12-10T03:29:27Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "46098833241",
-      "sourceSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
-      "recordedAt": "2026-11-28T03:20:45Z"
-    },
     {
       "runId": "46216597406",
       "sourceSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
@@ -53,6 +48,11 @@
       "runId": "47736857843",
       "sourceSha": "419dcdb6bb642f602d6e69424b1017f587098ca6",
       "recordedAt": "2026-12-07T03:24:11Z"
+    },
+    {
+      "runId": "48458604872",
+      "sourceSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
+      "recordedAt": "2026-12-10T03:29:27Z"
     }
   ],
   "entries": {
@@ -106,16 +106,6 @@
       "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
       "hardFailure": false
     },
-    "ImportExport :: Pages/ODCSImportExport.spec.ts :: ODCS Import/Export \u203a Import ODCS with SLA, modify SLA via UI, export and verify SLA changes": {
-      "observations": [
-        "46098833241"
-      ],
-      "project": "ImportExport",
-      "file": "Pages/ODCSImportExport.spec.ts",
-      "title": "ODCS Import/Export \u203a Import ODCS with SLA, modify SLA via UI, export and verify SLA changes",
-      "lastSeenSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
-      "hardFailure": true
-    },
     "ImportExport :: Pages/ODCSImportExport.spec.ts :: ODCS Import/Export \u203a Import ODCS with markdown description and verify proper rendering": {
       "observations": [
         "47253068359"
@@ -129,25 +119,27 @@
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
         "47468443497",
-        "47599086011"
+        "47599086011",
+        "48458604872"
       ],
       "project": "Ingestion",
       "file": "Features/DataQuality/AddTestCaseNewFlow.spec.ts",
       "title": "Add TestCase New Flow \u203a Add Column Test Case",
-      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
+      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
         "46216597406",
         "47468443497",
-        "47599086011"
+        "47599086011",
+        "48458604872"
       ],
       "project": "Ingestion",
       "file": "Flow/ServiceForm.spec.ts",
       "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
-      "hardFailure": true
+      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
+      "hardFailure": false
     },
     "IntakeForm :: Pages/IntakeForm.spec.ts :: IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API": {
       "observations": [
@@ -177,6 +169,16 @@
       "file": "Features/AIMode/PersonaSettings.spec.ts",
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
       "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
+      "hardFailure": false
+    },
+    "chromium :: Features/ContextCenterArchive.spec.ts :: Context Center - Archive Page \u203a full document lifecycle: folder expand icon, upload, delete, restore, and permanent delete": {
+      "observations": [
+        "48458604872"
+      ],
+      "project": "chromium",
+      "file": "Features/ContextCenterArchive.spec.ts",
+      "title": "Context Center - Archive Page \u203a full document lifecycle: folder expand icon, upload, delete, restore, and permanent delete",
+      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
     "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
@@ -211,7 +213,6 @@
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex": {
       "observations": [
-        "46098833241",
         "46216597406"
       ],
       "project": "chromium",
@@ -293,10 +294,7 @@
   },
   "stableIds": [
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
-    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
-  ],
-  "hardFailureStableIds": [
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly"
-  ]
+  ],
+  "hardFailureStableIds": []
 }
