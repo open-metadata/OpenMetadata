@@ -9,11 +9,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -34,10 +38,12 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.ExtractionStats;
+import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
@@ -447,6 +453,37 @@ class ContextFileRepositoryTest {
     return uploadedWhileExtractionWasOff()
         .withExtractionStats(
             new ExtractionStats().withChunksTotal(1).withChunksProcessed(1).withPillsCreated(0));
+  }
+
+  @Test
+  void aFoldersContentsLeaveOutItsFilesLinkedAssets() {
+    Jdbi jdbi = mock(Jdbi.class);
+    CollectionDAO dao = mock(CollectionDAO.class);
+    when(jdbi.onDemand(CollectionDAO.class)).thenReturn(dao);
+    when(dao.folderDAO()).thenReturn(mock(CollectionDAO.FolderDAO.class));
+    FolderRepository folders = spy(new FolderRepository(jdbi));
+    Folder folder = new Folder().withId(UUID.randomUUID());
+    doReturn(List.of(asset(ContextFileRepository.CONTEXT_FILE_ENTITY)))
+        .when(folders)
+        .findTo(
+            folder.getId(),
+            FolderRepository.FOLDER_ENTITY,
+            Relationship.CONTAINS,
+            ContextFileRepository.CONTEXT_FILE_ENTITY);
+    ContextFileRepository files = spy(repository);
+    doReturn(List.of()).when(files).get(isNull(), anyList(), any(Fields.class), any());
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityRepository(ContextFileRepository.CONTEXT_FILE_ENTITY))
+          .thenReturn(files);
+
+      folders.getChildFileEntities(folder);
+
+      ArgumentCaptor<Fields> read = ArgumentCaptor.forClass(Fields.class);
+      verify(files).get(isNull(), anyList(), read.capture(), any());
+      assertFalse(read.getValue().contains(ContextFileRepository.FIELD_RELATED_ENTITIES));
+      assertTrue(read.getValue().contains(Entity.FIELD_OWNERS));
+    }
   }
 
   @Test
