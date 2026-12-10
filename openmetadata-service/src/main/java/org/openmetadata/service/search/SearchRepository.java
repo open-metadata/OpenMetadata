@@ -5032,6 +5032,16 @@ public class SearchRepository {
     return getSearchGateway().search(request, AccessScope.forUser(subjectContext));
   }
 
+  /** Runs a keyword search using the enforcement decision already captured by the server caller. */
+  public Response search(
+      SearchRequest request,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException {
+    return getSearchGateway()
+        .search(request, AccessScope.forUser(subjectContext), searchAccessDecision);
+  }
+
   /**
    * Whether {@code index} names only the column index while column indexing is off. Such a search
    * gets an empty result rather than a missing-index error: the index is gone on purpose, and
