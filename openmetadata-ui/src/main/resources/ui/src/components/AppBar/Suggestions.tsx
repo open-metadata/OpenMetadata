@@ -12,12 +12,12 @@
  */
 
 import { Button, Typography } from '@openmetadata/ui-core-components';
+import { Suggestions02 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isEmpty, isString } from 'lodash';
 import Qs from 'qs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconSuggestionsBlue } from '../../assets/svg/ic-suggestions-blue.svg';
 import { PAGE_SIZE_BASE } from '../../constants/constants';
 import {
   APICollectionSource,
@@ -420,7 +420,7 @@ const Suggestions = ({
             data-testid="nlp-suggestions-button"
             iconLeading={
               <div className="nlp-button w-6 h-6 flex-center">
-                <IconSuggestionsBlue />
+                <Suggestions02 className="tw:text-fg-brand-primary" size={14} />
               </div>
             }
             key={query}

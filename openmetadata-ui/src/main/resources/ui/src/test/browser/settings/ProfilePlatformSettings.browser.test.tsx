@@ -921,19 +921,9 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
     const settings = serveSetting('searchSettings', SEARCH_SETTINGS);
     await openPage('search', 'search-settings');
 
-    await userEvent.click(
-      page.getByTestId('enable-roles-polices-in-search-switch')
-    );
-
-    await expect.poll(() => settings.puts.length).toBe(1);
-
-    const saved = settings.puts[0].config_value;
-
-    expect(saved.globalSettings.enableAccessControl).toBe(true);
-    // The whole document is saved, not just the changed flag.
-    expect(saved.assetTypeConfigurations).toEqual(
-      SEARCH_SETTINGS.assetTypeConfigurations
-    );
+    await expect
+      .element(page.getByTestId('enable-roles-polices-in-search-switch'))
+      .not.toBeInTheDocument();
 
     await userEvent.click(
       page.getByTestId('global-setting-edit-maxResultHits')
@@ -950,10 +940,16 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       page.getByTestId('global-setting-save-maxResultHits')
     );
 
-    await expect.poll(() => settings.puts.length).toBe(2);
+    await expect.poll(() => settings.puts.length).toBe(1);
 
-    expect(settings.puts[1].config_value.globalSettings).toEqual(
-      expect.objectContaining({ maxResultHits: 500, enableAccessControl: true })
+    const saved = settings.puts[0].config_value;
+
+    expect(saved.globalSettings).toEqual(
+      expect.objectContaining({ maxResultHits: 500 })
+    );
+    // The whole document is saved, not just the changed limit.
+    expect(saved.assetTypeConfigurations).toEqual(
+      SEARCH_SETTINGS.assetTypeConfigurations
     );
     await expect
       .element(page.getByTestId('global-setting-value-maxResultHits'))

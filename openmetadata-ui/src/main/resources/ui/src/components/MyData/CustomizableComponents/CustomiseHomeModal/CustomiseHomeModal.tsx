@@ -41,7 +41,6 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
 import HeaderTheme from '../../HeaderTheme/HeaderTheme';
 import AllWidgetsContent from '../AllWidgetsContent/AllWidgetsContent';
-import './customise-home-modal.less';
 import { CustomiseHomeModalProps } from './CustomiseHomeModal.interface';
 
 const CustomiseHomeModal = ({
@@ -254,7 +253,9 @@ const CustomiseHomeModal = ({
             <div
               className={classNames(
                 'sidebar-option border-radius-xs cursor-pointer d-flex items-center tw:gap-1.5',
-                isWidgetItem && 'sidebar-widget-item tw:hover:bg-primary_hover',
+                isWidgetItem
+                  ? 'sidebar-widget-item tw:py-2 tw:pr-4 tw:pl-6 tw:hover:bg-primary_hover'
+                  : 'tw:px-4 tw:py-2.5',
                 selectedKey === item.key
                   ? 'active tw:bg-brand-primary tw:text-brand-primary'
                   : 'tw:text-secondary'
@@ -352,14 +353,16 @@ const CustomiseHomeModal = ({
           onClose={onClose}>
           {/* Fixed height: the sidebar and content columns scroll on their own. */}
           <Dialog.Content className="customise-home-modal-body tw:h-[70vh] tw:max-h-none tw:flex-row tw:gap-1 tw:p-0 tw:sm:px-0">
-            <div className="sidebar p-box tw:overflow-y-auto">
+            <div className="sidebar p-box tw:max-w-62.5 tw:min-w-45 tw:flex-[1_1_250px] tw:overflow-y-auto">
               {sidebarOptions}
             </div>
             <Divider
               className="tw:h-auto tw:self-stretch"
               orientation="vertical"
             />
-            <div className="content p-box tw:overflow-y-auto" ref={contentRef}>
+            <div
+              className="content p-box tw:min-w-0 tw:flex-[3_1_600px] tw:overflow-y-auto"
+              ref={contentRef}>
               {selectedKey === CustomiseHomeModalSelectedKey.ALL_WIDGETS &&
               isFetchingWidgets ? (
                 <Box align="center" className="tw:h-full" justify="center">

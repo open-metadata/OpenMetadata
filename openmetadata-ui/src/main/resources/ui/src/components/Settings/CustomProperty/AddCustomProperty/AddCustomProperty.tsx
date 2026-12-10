@@ -19,13 +19,13 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Column } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
 import { FocusEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { CHILD_FIELD_APPLIES_TO } from '../../../../constants/CustomProperty.constants';
 import { GlobalSettingsMenuCategory } from '../../../../constants/GlobalSettings.constants';
 import {
   CUSTOM_PROPERTY_CATEGORY,
@@ -88,6 +88,7 @@ const AddCustomProperty = ({
     entityType: EntityType;
   }>();
   const entityType = entityTypeProp ?? entityTypeParam;
+  const appliesTo = CHILD_FIELD_APPLIES_TO[entityType];
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [fetchedTypeDetail, setTypeDetail] = useState<Type>();
@@ -212,7 +213,7 @@ const AddCustomProperty = ({
           form={form}
           propertyTypes={propertyTypes}
           typeAddon={
-            entityType === EntityType.TABLE_COLUMN && (
+            appliesTo && (
               <Box direction="col" gap={1}>
                 <Typography size="text-sm" weight="medium">
                   {t('label.applies-to')}
@@ -223,8 +224,8 @@ const AddCustomProperty = ({
                   data-testid="applies-to"
                   size="md"
                   type="pill-color">
-                  <Column size={14} />
-                  {t('label.table-column')}
+                  <appliesTo.icon size={14} />
+                  {t(appliesTo.labelKey)}
                 </Badge>
               </Box>
             )

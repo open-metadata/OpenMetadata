@@ -17,7 +17,7 @@ import {
   Skeleton,
   Table,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database as DatabaseIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, split, toLower } from 'lodash';
 import { DateTime } from 'luxon';
 import { DateRangeObject } from 'Models';
@@ -315,7 +315,7 @@ const DimensionalityTab = () => {
               i18nKey="message.no-dimension-description"
             />
           }
-          icon={<Database01 />}
+          icon={<DatabaseIcon />}
         />
       </div>
     );
