@@ -143,8 +143,10 @@ jest.mock('../RelatedDataAssets/RelatedDataAssets', () =>
 
 let mockNextTier: { tagFQN: string } | undefined;
 
-jest.mock('../../common/TierSection/TierSection', () =>
-  jest.fn(
+jest.mock('../../common/TierSection/TierSection', () => {
+  const { useState } = jest.requireActual('react');
+
+  return jest.fn(
     ({
       hasPermission,
       tier,
@@ -153,17 +155,26 @@ jest.mock('../../common/TierSection/TierSection', () =>
       hasPermission: boolean;
       tier?: { tagFQN: string };
       onTierUpdate: (tier?: { tagFQN: string }) => void;
-    }) => (
-      <button
-        data-can-edit={String(hasPermission)}
-        data-testid="tier-section"
-        data-tier={tier?.tagFQN}
-        onClick={() => onTierUpdate(mockNextTier)}>
-        tier
-      </button>
-    )
-  )
-);
+    }) => {
+      // Like the real section, it shows the pick before the save returns.
+      const [shown, setShown] = useState(tier);
+
+      return (
+        <button
+          data-can-edit={String(hasPermission)}
+          data-shown={shown?.tagFQN ?? 'none'}
+          data-testid="tier-section"
+          data-tier={tier?.tagFQN}
+          onClick={() => {
+            setShown(mockNextTier);
+            onTierUpdate(mockNextTier);
+          }}>
+          tier
+        </button>
+      );
+    }
+  );
+});
 
 jest.mock('../AttachmentWidget/AttachmentWidget', () =>
   jest.fn(() => <div data-testid="attachment-widget" />)
@@ -702,6 +713,21 @@ describe('KnowledgePageDetailRightPanel — tier', () => {
 
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ tags: [pii, { tagFQN: 'Tier.Tier2' }] })
+    );
+  });
+
+  it('shows the stored tier again when the save fails', async () => {
+    mockNextTier = { tagFQN: 'Tier.Tier2' };
+    // The article save shows its own error and leaves the article as it was.
+    renderWithTier({ EditAll: true, EditTier: true });
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('tier-section')).toHaveAttribute(
+        'data-shown',
+        'Tier.Tier1'
+      )
     );
   });
 

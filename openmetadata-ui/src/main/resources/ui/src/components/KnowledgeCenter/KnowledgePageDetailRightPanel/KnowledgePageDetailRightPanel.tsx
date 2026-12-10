@@ -13,7 +13,7 @@
 import { Card, Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { EntityTags } from 'Models';
-import { FC, useCallback, useMemo } from 'react';
+import { FC, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
 import { ReviewerLabelV2 } from '../../../components/DataAssets/ReviewerLabelV2/ReviewerLabelV2';
@@ -105,15 +105,20 @@ const KnowledgePageDetailRightPanel: FC<KnowledgePageDetailRightPanelProps> = ({
 
   // TierSection is given no entityType, so it hands the pick up instead of patching on its own;
   // saving through onUpdate keeps the article's version and draft in step, as for data products.
+  // The section shows the pick before the save returns, so remount it afterwards to show the
+  // stored tier (e.g. the old one again when the save failed).
+  const [tierRevision, setTierRevision] = useState(0);
   const handleTierUpdate = useCallback(
-    (newTier?: TagLabel) =>
-      onUpdate({
+    async (newTier?: TagLabel) => {
+      await onUpdate({
         ...data,
         tags: [
           ...getTagsWithoutTier(data?.tags ?? []),
           ...(newTier ? [newTier] : []),
         ],
-      }),
+      });
+      setTierRevision((revision) => revision + 1);
+    },
     [data, onUpdate]
   );
 
@@ -140,7 +145,7 @@ const KnowledgePageDetailRightPanel: FC<KnowledgePageDetailRightPanelProps> = ({
         <TierSection
           entityId={data?.id}
           hasPermission={canEditTier}
-          key={`tier-${data?.id}-${tier?.tagFQN ?? 'no-tier'}`}
+          key={`tier-${data?.id}-${tier?.tagFQN ?? 'no-tier'}-${tierRevision}`}
           tags={data?.tags}
           tier={tier}
           onTierUpdate={handleTierUpdate}
