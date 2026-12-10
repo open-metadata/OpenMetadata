@@ -60,6 +60,7 @@ public final class FilteredLineagePage {
     for (EsLineageData edge : edges(walk.getUpstreamEdges())) {
       link(upstream, depthByFqn, toFqn(edge), fromFqn(edge), -1);
     }
+    adoptOrphans(rootFqn, depthByFqn, downstream, upstream);
     Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream);
     retainKept(downstream, kept);
     retainKept(upstream, kept);
@@ -148,6 +149,33 @@ public final class FilteredLineagePage {
     if (awayFromRoot) {
       childrenByParent.computeIfAbsent(parent, k -> new TreeSet<>()).add(child);
     }
+  }
+
+  /**
+   * A walk rooted on a pipeline or stored procedure reaches its first nodes through edges that only
+   * name the root as their pipeline, so no edge links them to it: the tables its edges write sit at
+   * depth 0 upstream, and a first-level node may have no parent edge. Those hang off the root.
+   */
+  private static void adoptOrphans(
+      String rootFqn,
+      Map<String, Integer> depthByFqn,
+      Map<String, SortedSet<String>> downstream,
+      Map<String, SortedSet<String>> upstream) {
+    Set<String> withDownstreamParent = new HashSet<>();
+    Set<String> withUpstreamParent = new HashSet<>();
+    downstream.values().forEach(withDownstreamParent::addAll);
+    upstream.values().forEach(withUpstreamParent::addAll);
+    depthByFqn.forEach(
+        (fqn, depth) -> {
+          boolean upstreamOrphan = (depth == 0 || depth == -1) && !withUpstreamParent.contains(fqn);
+          boolean downstreamOrphan = depth == 1 && !withDownstreamParent.contains(fqn);
+          if (!fqn.equals(rootFqn) && upstreamOrphan) {
+            upstream.computeIfAbsent(rootFqn, k -> new TreeSet<>()).add(fqn);
+          }
+          if (downstreamOrphan) {
+            downstream.computeIfAbsent(rootFqn, k -> new TreeSet<>()).add(fqn);
+          }
+        });
   }
 
   private static Set<String> kept(

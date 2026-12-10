@@ -31,8 +31,12 @@ whole lineage first.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
-  and view permission exactly as `/getLineage` does, so it never counts or names a node the graph
-  would hide. The graph's filter dropdown uses it.
+  and view permission as `/getLineage` does, so it never counts or names a node the graph would
+  hide. Because it covers the whole lineage, it checks up to 10,000 nodes for a non-admin, the
+  ceiling of ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request, not the 1,000 a page
+  of search lineage checks. The graph's filter dropdown uses it.
+- A walked node with no edge from the level above (the tables a pipeline or stored procedure root
+  writes, which an edge names only as its pipeline) hangs off the root.
 - The graph's search box finds matches with that aggregation over `fullyQualifiedName` and
   `displayName`, and draws a match that is not loaded yet by asking `/getLineage` for the root
   narrowed to the match's `fullyQualifiedName`, which is therefore a node-level filter field.
@@ -43,3 +47,10 @@ A filter finds every match within the depth, so the graph and Impact Analysis ag
 request costs a whole-lineage walk of slim documents plus two searches; results of filtered
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.
+
+A domain-restricted user's graph always carries a domain clause, so every load, expand and Load
+more of theirs takes the whole walk. Measured on a local server as admin (median of 7): a graph
+load took 44 ms without and 143 ms with the clause on 1,500 direct children, and 103 ms against
+385 ms on 5,100 nodes over two levels, where the filter options took 205 ms and a search 285 ms.
+That cost was accepted so that those users see every node of their domain, not one page of it.
+Revisit if domain-scoped graph loads become a latency complaint.

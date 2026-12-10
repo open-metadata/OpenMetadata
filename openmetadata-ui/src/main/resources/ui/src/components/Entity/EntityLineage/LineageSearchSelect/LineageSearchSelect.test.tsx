@@ -90,6 +90,7 @@ const mockDefaultStoreValue = {
   entityType: EntityType.TABLE,
   lineageConfig: { upstreamDepth: 1, downstreamDepth: 2 },
   timeFilter: { startTime: 100, endTime: 200 },
+  selectedQuickFilters: [],
 };
 
 const mockRevealNode = jest.fn();
@@ -267,7 +268,8 @@ describe('LineageSearchSelect', () => {
         startTime: 100,
         endTime: 200,
       },
-      'far'
+      'far',
+      undefined
     );
 
     await user.click(await screen.findByTestId('option-far'));

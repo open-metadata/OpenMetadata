@@ -12,7 +12,9 @@
  */
 
 import { get, omit, pick } from 'lodash';
+import type { ExploreQuickFilterField } from '../../components/Explore/ExplorePage.interface';
 import type { ColumnLevelLineageNode } from '../../components/Lineage/Lineage.interface';
+import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
 import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import type { Column } from '../../generated/entity/data/table';
 import type { TagLabel } from '../../generated/type/tagLabel';
@@ -27,6 +29,7 @@ import type {
   TableSearchSource,
 } from '../../interface/search.interface';
 import type { QueryFieldInterface } from '../../pages/ExplorePage/ExplorePage.interface';
+import { getQuickFilterQuery } from '../ExplorePureUtils';
 
 const buildColumnTagMap = <T>(
   entityData: T & { columns?: Column[] }
@@ -262,3 +265,98 @@ export const getLineageSearchMatches = (
 
   return Array.from(matches.values());
 };
+
+/**
+ * The domain the lineage graph is scoped to: the active domain of a
+ * domain-restricted user, or none.
+ */
+export const getLineageDomainScope = (
+  isDomainRestricted: boolean,
+  activeDomain: string
+): string | undefined =>
+  isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE
+    ? activeDomain
+    : undefined;
+
+const getDomainClause = (domain: string): QueryFieldInterface => ({
+  bool: {
+    should: [
+      { term: { 'domains.fullyQualifiedName': domain } },
+      {
+        prefix: { 'domains.fullyQualifiedName': `${domain}.` },
+      } as QueryFieldInterface,
+    ],
+    minimum_should_match: 1,
+  },
+});
+
+/** The query that keeps only assets of `domain` and its sub-domains. */
+export const getLineageDomainQuery = (
+  domain?: string
+): Record<string, unknown> | undefined =>
+  domain ? { query: { bool: { must: [getDomainClause(domain)] } } } : undefined;
+
+/**
+ * The lineage graph's query filter: the selected quick filters, scoped to
+ * `domain` when there is one. The canvas, its search and its filter options
+ * all narrow the lineage with it.
+ */
+export const getLineageQueryFilter = (
+  selectedQuickFilters: ExploreQuickFilterField[],
+  domain?: string
+): string => {
+  const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
+  if (!domain) {
+    return JSON.stringify(quickFilterQuery) ?? '';
+  }
+  const existingMust = quickFilterQuery?.query?.bool?.must;
+  let mustArray: QueryFieldInterface[] = [];
+  if (Array.isArray(existingMust)) {
+    mustArray = [...existingMust];
+  } else if (existingMust) {
+    mustArray = [existingMust];
+  }
+
+  return JSON.stringify({
+    query: {
+      bool: {
+        ...quickFilterQuery?.query?.bool,
+        must: [...mustArray, getDomainClause(domain)],
+      },
+    },
+  });
+};
+
+/**
+ * What a graph search reveal adds to the drawn lineage: its edges not already
+ * drawn, marked as revealed, and its nodes not already drawn, with no child
+ * counts. A reveal returns one node and its path, so its counts are not the
+ * graph's, and its edges are not a page the server paged.
+ */
+export const getRevealAdditions = (
+  drawn: {
+    nodes: Record<string, NodeData>;
+    edges: Record<string, EdgeDetails>;
+  },
+  revealed: {
+    nodes: Record<string, NodeData>;
+    edges: Record<string, EdgeDetails>;
+  }
+) => ({
+  nodes: Object.fromEntries(
+    Object.entries(revealed.nodes)
+      .filter(([fqn]) => !(fqn in drawn.nodes))
+      .map(([fqn, node]) => [
+        fqn,
+        {
+          ...node,
+          paging: { entityDownstreamCount: 0, entityUpstreamCount: 0 },
+        },
+      ])
+  ),
+  edges: Object.fromEntries(
+    Object.entries(revealed.edges)
+      .filter(([key]) => !(key in drawn.edges))
+      .map(([key, edge]) => [key, { ...edge, revealed: true }])
+  ),
+});

@@ -94,6 +94,28 @@ class FilteredLineagePageTest {
   }
 
   @Test
+  void pipelineRootKeepsTheTablesItsEdgesWriteAndTheirMatchingInputs() {
+    // A pipeline's walk: the table its edge writes comes back at depth 0, linked to the pipeline
+    // only because the edge names it; that table's inputs are one level further upstream.
+    Walk walk = new Walk().node("output", 0).upstream("input", "output", -1);
+    walk.node("other_output", 0);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("input"));
+
+    assertEquals(Map.of(ROOT, 0, "output", 0, "input", -1), page.select(0, 50));
+    assertEquals(1, page.upstreamCount(ROOT));
+  }
+
+  @Test
+  void firstLevelNodeWithoutAParentEdgeHangsOffTheRoot() {
+    Walk walk = new Walk().node("written", 1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("written"));
+
+    assertEquals(Map.of(ROOT, 0, "written", 1), page.select(0, 50));
+  }
+
+  @Test
   void noMatchShowsOnlyTheRoot() {
     Walk walk = new Walk().downstream(ROOT, "a", 1).upstream("b", ROOT, -1);
 
@@ -119,6 +141,11 @@ class FilteredLineagePageTest {
             .withNodes(new HashMap<>(Map.of(ROOT, new NodeInformation().withNodeDepth(0))))
             .withUpstreamEdges(new HashMap<>())
             .withDownstreamEdges(new HashMap<>());
+
+    Walk node(String fqn, int depth) {
+      result.getNodes().putIfAbsent(fqn, new NodeInformation().withNodeDepth(depth));
+      return this;
+    }
 
     Walk downstream(String from, String to, int toDepth) {
       result.getNodes().putIfAbsent(to, new NodeInformation().withNodeDepth(toDepth));

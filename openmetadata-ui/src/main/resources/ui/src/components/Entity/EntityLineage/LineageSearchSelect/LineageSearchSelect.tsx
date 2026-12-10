@@ -37,12 +37,17 @@ import {
   ZOOM_TRANSITION_DURATION,
 } from '../../../../constants/Lineage.constants';
 import { LineagePlatformView } from '../../../../hooks/lineage/types';
+import { useDomainStore } from '../../../../hooks/useDomainStore';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
 import { LineageSearchMatch } from '../../../../interface/lineage.interface';
 import { searchLineageNodes } from '../../../../rest/lineageAPI';
 import { EntityIconSize } from '../../../../utils/EntityIconUtils';
 import { getEntityChildrenAndLabel } from '../../../../utils/EntityLineageNodeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  getLineageDomainScope,
+  getLineageQueryFilter,
+} from '../../../../utils/Lineage/LineagePureUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
 import { useLineageHandlers } from '../../../Lineage/Lineage/LineageHandlersContext';
@@ -94,6 +99,7 @@ const LineageSearchSelect = () => {
     upstreamDepth,
     downstreamDepth,
     timeFilter,
+    selectedQuickFilters,
   } = useLineageStore(
     useShallow((s) => ({
       reactFlowInstance: s.reactFlowInstance,
@@ -106,7 +112,17 @@ const LineageSearchSelect = () => {
       upstreamDepth: s.lineageConfig.upstreamDepth,
       downstreamDepth: s.lineageConfig.downstreamDepth,
       timeFilter: s.timeFilter,
+      selectedQuickFilters: s.selectedQuickFilters,
     }))
+  );
+  const { activeDomain, isDomainRestricted } = useDomainStore();
+  const graphQueryFilter = useMemo(
+    () =>
+      getLineageQueryFilter(
+        selectedQuickFilters ?? [],
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      ),
+    [selectedQuickFilters, isDomainRestricted, activeDomain]
   );
   // Nodes of the whole lineage that match the typed text, found on the server.
   // Those not drawn yet are offered below the drawn matches.
@@ -227,7 +243,8 @@ const LineageSearchSelect = () => {
             startTime: timeFilter?.startTime,
             endTime: timeFilter?.endTime,
           },
-          value
+          value,
+          graphQueryFilter || undefined
         );
         if (requestId === remoteRequestRef.current) {
           setRemoteOptions(matches.map(getMatchOption));
@@ -246,6 +263,7 @@ const LineageSearchSelect = () => {
       downstreamDepth,
       timeFilter?.startTime,
       timeFilter?.endTime,
+      graphQueryFilter,
     ]
   );
 

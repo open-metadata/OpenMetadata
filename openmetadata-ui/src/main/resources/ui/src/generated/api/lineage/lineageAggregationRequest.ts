@@ -18,7 +18,9 @@
 export interface LineageAggregationRequest {
     /**
      * The aggregation to run over the lineage's entities. Its query further narrows them, for
-     * example to the values already selected in other filters.
+     * example to the values already selected in other filters. The query must be a search query
+     * object, given whole ({"query": {...}}) or as its inner query; a plain-text query is
+     * refused.
      */
     aggregation: AggregationRequest;
     /**
@@ -55,7 +57,9 @@ export interface LineageAggregationRequest {
 
 /**
  * The aggregation to run over the lineage's entities. Its query further narrows them, for
- * example to the values already selected in other filters.
+ * example to the values already selected in other filters. The query must be a search query
+ * object, given whole ({"query": {...}}) or as its inner query; a plain-text query is
+ * refused.
  *
  * Request body for performing field aggregations with optional top_hits sub-aggregation.
  */

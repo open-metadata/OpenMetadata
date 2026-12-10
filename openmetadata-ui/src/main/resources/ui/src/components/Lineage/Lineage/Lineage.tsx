@@ -37,10 +37,7 @@ import {
   ReactFlowInstance,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import {
-  DEFAULT_DOMAIN_VALUE,
-  FULLSCREEN_QUERY_PARAM_KEY,
-} from '../../../constants/constants';
+import { FULLSCREEN_QUERY_PARAM_KEY } from '../../../constants/constants';
 import {
   ExportTypes,
   LINEAGE_EXPORT_SELECTOR,
@@ -84,10 +81,6 @@ import {
   NodeData,
 } from '../../../interface/lineage.interface';
 import {
-  QueryFieldInterface,
-  QueryFilterInterface,
-} from '../../../interface/queryFilter.interface';
-import {
   exportLineageAsync,
   getDataQualityLineage,
   getLineageDataByFQN,
@@ -125,7 +118,6 @@ import {
 } from '../../../utils/EntityLineagePureUtils';
 import { updateNodeType } from '../../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import {
   updateCanvasEdgesOfStoredEdge,
   updateLineageEdgesOfStoredEdge,
@@ -133,8 +125,11 @@ import {
 } from '../../../utils/Lineage/edgeDetailsUpdate.utils';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
 import {
+  getLineageDomainScope,
+  getLineageQueryFilter,
   getLoadMoreConfig,
   getQueryFilterWithFqn,
+  getRevealAdditions,
 } from '../../../utils/Lineage/LineagePureUtils';
 import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../../utils/TableClassBase';
@@ -638,46 +633,14 @@ export const Lineage = ({
     );
   }, [timeFilter.startTime, timeFilter.endTime, navigate]);
 
-  const queryFilter = useMemo(() => {
-    const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
-    const shouldScopeToDomain =
-      isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE;
-
-    if (!shouldScopeToDomain) {
-      return JSON.stringify(quickFilterQuery) ?? '';
-    }
-
-    const domainClause: QueryFieldInterface = {
-      bool: {
-        should: [
-          { term: { 'domains.fullyQualifiedName': activeDomain } },
-          {
-            prefix: { 'domains.fullyQualifiedName': `${activeDomain}.` },
-          } as QueryFieldInterface,
-        ],
-        minimum_should_match: 1,
-      },
-    };
-
-    const existingMust = quickFilterQuery?.query?.bool?.must;
-    let mustArray: QueryFieldInterface[] = [];
-    if (Array.isArray(existingMust)) {
-      mustArray = [...existingMust];
-    } else if (existingMust) {
-      mustArray = [existingMust];
-    }
-
-    const scopedQuery: QueryFilterInterface = {
-      query: {
-        bool: {
-          ...quickFilterQuery?.query?.bool,
-          must: [...mustArray, domainClause],
-        },
-      },
-    };
-
-    return JSON.stringify(scopedQuery);
-  }, [selectedQuickFilters, activeDomain, isDomainRestricted]);
+  const queryFilter = useMemo(
+    () =>
+      getLineageQueryFilter(
+        selectedQuickFilters,
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      ),
+    [selectedQuickFilters, activeDomain, isDomainRestricted]
+  );
 
   // Keep local entity/entityType/entityFqn state in sync with the props the
   // mount point (EntityLineageTab / PlatformLineage) supplies; `updateEntityData`
@@ -1490,7 +1453,7 @@ export const Lineage = ({
 
   // A search match outside the drawn nodes: ask the root's lineage narrowed to
   // that node, which comes back with its path, and draw it on what is there.
-  // Drawn nodes win the merge, so the root keeps its unfiltered child count.
+  // Only what is not drawn is added, marked so Load more keeps its offset.
   const revealNode = useCallback(
     async (fqn: string) => {
       try {
@@ -1502,15 +1465,30 @@ export const Lineage = ({
           startTime: timeFilter.startTime,
           endTime: timeFilter.endTime,
         });
+        // The drawn graph, without its Load more nodes: parsing below makes
+        // fresh ones from the counts, as a Load more does.
+        const drawnNodes = mapNodesByFqn(
+          (entityLineage.nodes ?? []).filter(
+            (node) => node.type !== EntityLineageNodeType.LOAD_MORE
+          )
+        );
+        const downstream = getRevealAdditions(
+          { nodes: drawnNodes, edges: lineageData?.downstreamEdges ?? {} },
+          { nodes: res.nodes, edges: res.downstreamEdges }
+        );
+        const upstream = getRevealAdditions(
+          { nodes: drawnNodes, edges: lineageData?.upstreamEdges ?? {} },
+          { nodes: {}, edges: res.upstreamEdges }
+        );
         const merged = {
-          nodes: { ...res.nodes, ...mapNodesByFqn(entityLineage.nodes ?? []) },
+          nodes: { ...drawnNodes, ...downstream.nodes },
           downstreamEdges: {
             ...lineageData?.downstreamEdges,
-            ...res.downstreamEdges,
+            ...downstream.edges,
           },
           upstreamEdges: {
             ...lineageData?.upstreamEdges,
-            ...res.upstreamEdges,
+            ...upstream.edges,
           },
         };
         const { nodes: newNodes, edges: newEdges } = parseLineageData(
@@ -1520,17 +1498,12 @@ export const Lineage = ({
         );
         const updatedEntityLineage = {
           entity: entityLineage.entity,
-          nodes: computeUniqueNodes(entityLineage.nodes, newNodes),
-          edges: uniqWith(
-            [...(entityLineage.edges ?? []), ...newEdges],
-            isEqual
+          nodes: Array.from(
+            new Map(newNodes.map((node) => [node.id, node])).values()
           ),
+          edges: uniqWith(newEdges, isEqual),
         };
-        setLineageData((prev) => ({
-          nodes: prev?.nodes ?? {},
-          downstreamEdges: merged.downstreamEdges,
-          upstreamEdges: merged.upstreamEdges,
-        }));
+        setLineageData(merged);
         setEntityLineage(updatedEntityLineage);
         await redrawLineage(updatedEntityLineage, fqn);
       } catch (error) {

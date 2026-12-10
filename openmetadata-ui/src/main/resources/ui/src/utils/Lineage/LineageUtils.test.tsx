@@ -19,9 +19,13 @@ import { LabelType, State, TagSource } from '../../generated/type/tagLabel';
 import { NodeData } from '../../interface/lineage.interface';
 import { TableSearchSource } from '../../interface/search.interface';
 import {
+  getLineageDomainQuery,
+  getLineageDomainScope,
+  getLineageQueryFilter,
   getLineageSearchMatches,
   getLoadMoreConfig,
   getQueryFilterWithFqn,
+  getRevealAdditions,
   getSearchNameEsQuery,
   prepareColumnLevelNodesFromEdges,
   prepareDownstreamColumnLevelNodesFromDownstreamEdges,
@@ -1141,5 +1145,85 @@ describe('getLineageSearchMatches', () => {
         },
       ])
     ).toEqual([]);
+  });
+});
+
+describe('getRevealAdditions', () => {
+  const node = (fqn: string, count: number) => ({
+    entity: { id: fqn, type: 'table', fullyQualifiedName: fqn },
+    paging: { entityDownstreamCount: count },
+  });
+  const edge = (from: string, to: string) => ({
+    fromEntity: { id: from, type: 'table', fullyQualifiedName: from },
+    toEntity: { id: to, type: 'table', fullyQualifiedName: to },
+  });
+
+  it('adds only what is not drawn, marking edges and clearing node counts', () => {
+    const additions = getRevealAdditions(
+      { nodes: { root: node('root', 13) }, edges: { e1: edge('root', 'a') } },
+      {
+        nodes: { root: node('root', 1), far: node('far', 4) },
+        edges: { e1: edge('root', 'a'), e2: edge('root', 'far') },
+      }
+    );
+
+    expect(additions.nodes).toEqual({
+      far: {
+        ...node('far', 4),
+        paging: { entityDownstreamCount: 0, entityUpstreamCount: 0 },
+      },
+    });
+    expect(additions.edges).toEqual({
+      e2: { ...edge('root', 'far'), revealed: true },
+    });
+  });
+});
+
+describe('getLineageQueryFilter', () => {
+  const service = [
+    {
+      key: 'serviceType',
+      label: 'Service Type',
+      value: [{ key: 'looker', label: 'Looker' }],
+    },
+  ];
+
+  it('scopes the selected filters to the domain and its sub-domains', () => {
+    expect(JSON.parse(getLineageQueryFilter(service, 'Sales'))).toEqual({
+      query: {
+        bool: {
+          must: [
+            { bool: { should: [{ term: { serviceType: 'looker' } }] } },
+            {
+              bool: {
+                should: [
+                  { term: { 'domains.fullyQualifiedName': 'Sales' } },
+                  { prefix: { 'domains.fullyQualifiedName': 'Sales.' } },
+                ],
+                minimum_should_match: 1,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it('is the selected filters alone without a domain', () => {
+    expect(JSON.parse(getLineageQueryFilter(service))).toEqual({
+      query: {
+        bool: {
+          must: [{ bool: { should: [{ term: { serviceType: 'looker' } }] } }],
+        },
+      },
+    });
+    expect(getLineageQueryFilter([])).toBe('');
+  });
+
+  it('scopes only a domain-restricted user with a chosen domain', () => {
+    expect(getLineageDomainScope(true, 'Sales')).toBe('Sales');
+    expect(getLineageDomainScope(false, 'Sales')).toBeUndefined();
+    expect(getLineageDomainScope(true, 'All Domains')).toBeUndefined();
+    expect(getLineageDomainQuery()).toBeUndefined();
   });
 });

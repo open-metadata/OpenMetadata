@@ -104,12 +104,14 @@ const LINEAGE_SEARCH_SOURCE_FIELDS = [
 const LINEAGE_SEARCH_SIZE = 20;
 
 /**
- * Nodes of the whole lineage whose name or display name contains `text`,
- * found on the server rather than among the nodes already drawn.
+ * Nodes of the whole lineage whose name or display name contains `text` and
+ * that match `query` (the graph's own filter), found on the server rather than
+ * among the nodes already drawn.
  */
 export const searchLineageNodes = async (
   scope: Omit<LineageAggregationRequest, 'aggregation'>,
-  text: string
+  text: string,
+  query?: string
 ) => {
   const responses = await Promise.all(
     LINEAGE_SEARCH_FIELDS.map((fieldName) =>
@@ -117,6 +119,7 @@ export const searchLineageNodes = async (
         index: 'all',
         fieldName,
         fieldValue: text,
+        query,
         size: LINEAGE_SEARCH_SIZE,
         sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
         topHits: { size: 1 },

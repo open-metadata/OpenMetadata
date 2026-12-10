@@ -144,6 +144,34 @@ describe('parseLineageData', () => {
     ]);
   });
 
+  it('does not count an edge a search revealed as a loaded child', () => {
+    const { nodes } = parseLineageData(
+      lineage(
+        [
+          tableNode(ROOT, 0, { entityDownstreamCount: 3 }),
+          tableNode('svc.a', 1),
+          tableNode('svc.far', 1),
+        ],
+        [
+          lineageEdge(ROOT, 'svc.a'),
+          lineageEdge(ROOT, 'svc.far', { revealed: true }),
+        ]
+      ),
+      ROOT,
+      ROOT
+    );
+
+    const loadMore = nodes.find(
+      (node) => node.type === EntityLineageNodeType.LOAD_MORE
+    );
+
+    expect(loadMore?.pagination_data).toEqual({
+      index: 1,
+      parentId: `id-${ROOT}`,
+      childrenLength: 2,
+    });
+  });
+
   it('adds a load-more node for each side that has fewer edges than its paging count', () => {
     const { nodes, edges } = parseLineageData(
       lineage(

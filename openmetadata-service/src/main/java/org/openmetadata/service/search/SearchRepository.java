@@ -5409,15 +5409,28 @@ public class SearchRepository {
         must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
     fqnHashes.forEach(hashes::add);
     if (!nullOrEmpty(query)) {
-      JsonNode parsed = JsonUtils.readTree(query);
-      if (parsed.has("query")) {
-        must.add(parsed.get("query"));
-      } else if (!parsed.isEmpty()) {
-        throw new BadRequestException(
-            "aggregation.query must be a search query object, such as {\"query\": {...}}");
+      JsonNode parsed = parseQueryObject(query);
+      JsonNode inner = parsed.has("query") ? parsed.get("query") : parsed;
+      if (!inner.isEmpty()) {
+        must.add(inner);
       }
     }
     return root.toString();
+  }
+
+  /** A search query object, given whole ({@code {"query": {...}}}) or as its inner query. */
+  private static JsonNode parseQueryObject(String query) {
+    JsonNode parsed = null;
+    try {
+      parsed = JsonUtils.readTree(query);
+    } catch (RuntimeException e) {
+      // Not JSON: reported below with the other shapes this endpoint does not take.
+    }
+    if (parsed == null || !parsed.isObject()) {
+      throw new BadRequestException(
+          "aggregation.query must be a search query object, such as {\"query\": {...}}");
+    }
+    return parsed;
   }
 
   public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {

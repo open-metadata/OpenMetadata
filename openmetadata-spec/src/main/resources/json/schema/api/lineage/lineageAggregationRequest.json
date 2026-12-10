@@ -40,7 +40,7 @@
       "$ref": "../../type/basic.json#/definitions/timestamp"
     },
     "aggregation": {
-      "description": "The aggregation to run over the lineage's entities. Its query further narrows them, for example to the values already selected in other filters.",
+      "description": "The aggregation to run over the lineage's entities. Its query further narrows them, for example to the values already selected in other filters. The query must be a search query object, given whole ({\"query\": {...}}) or as its inner query; a plain-text query is refused.",
       "$ref": "../../search/aggregationRequest.json"
     }
   },

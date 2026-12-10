@@ -232,7 +232,7 @@ describe('lineageAPI', () => {
     });
     const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
 
-    const matches = await searchLineageNodes(scope, 'view');
+    const matches = await searchLineageNodes(scope, 'view', '{"query":{}}');
 
     expect(matches).toEqual([source]);
     expect(mockPost.mock.calls.map(([, body]) => body)).toEqual(
@@ -242,6 +242,7 @@ describe('lineageAPI', () => {
           index: 'all',
           fieldName,
           fieldValue: '.*view.*',
+          query: '{"query":{}}',
           topHits: { size: 1 },
         }),
       }))

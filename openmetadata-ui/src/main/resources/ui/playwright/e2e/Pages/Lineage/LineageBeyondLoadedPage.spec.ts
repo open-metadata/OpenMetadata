@@ -171,5 +171,52 @@ test.describe.serial(
         target.entityResponseData.fullyQualifiedName
       );
     });
+
+    test('Load more after a search loads every remaining parent', async ({
+      page,
+    }) => {
+      await openRootLineage(page);
+      const searchRes = page.waitForResponse('/api/v1/lineage/aggregate');
+      await page
+        .getByTestId('lineage-search')
+        .getByRole('combobox')
+        .fill(target.entity.name);
+      await searchRes;
+      await page
+        .getByTestId(`option-${target.entityResponseData.fullyQualifiedName}`)
+        .click();
+      await expectLineageNodeVisible(
+        page,
+        target.entityResponseData.fullyQualifiedName
+      );
+      // Picking a result opens its details; close them to reach the canvas.
+      await page.getByTestId('drawer-close-icon').click();
+
+      // The search drew one parent out of order; every page must still load
+      // the parents it has not drawn, and Load more must go away at the end.
+      // There is one Load more node, under the root.
+      const loadMore = page.getByText(/^Load more \(/);
+      for (let page_ = 0; page_ < OTHER_PARENTS; page_++) {
+        await fitToScreen(page);
+        if ((await loadMore.count()) === 0) {
+          break;
+        }
+        const pageRes = page.waitForResponse('/api/v1/lineage/getLineage/*');
+        await loadMore.click();
+        await pageRes;
+        await waitForAllLoadersToDisappear(page);
+      }
+
+      await fitToScreen(page);
+
+      await expect(loadMore).toHaveCount(0);
+
+      for (const parent of [...others, target]) {
+        await expectLineageNodeVisible(
+          page,
+          parent.entityResponseData.fullyQualifiedName
+        );
+      }
+    });
   }
 );

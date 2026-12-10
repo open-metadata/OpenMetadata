@@ -107,6 +107,7 @@ public class LineageResource {
   private final LineageHydrator hydrator;
   private final LineagePermissionFilter lineagePermissionFilter;
   private final SearchLineagePermissionFilter searchLineagePermissionFilter;
+  private final SearchLineagePermissionFilter wholeLineagePermissionFilter;
   private final LineageSceneResolver sceneResolver;
 
   public LineageResource(Authorizer authorizer) {
@@ -115,6 +116,7 @@ public class LineageResource {
     this.hydrator = new LineageHydrator(authorizer);
     this.lineagePermissionFilter = new LineagePermissionFilter(authorizer);
     this.searchLineagePermissionFilter = new SearchLineagePermissionFilter(authorizer);
+    this.wholeLineagePermissionFilter = SearchLineagePermissionFilter.forWholeLineage(authorizer);
     this.sceneResolver = new LineageSceneResolver(hydrator);
   }
 
@@ -1190,7 +1192,7 @@ public class LineageResource {
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
-        searchLineagePermissionFilter.filter(
+        wholeLineagePermissionFilter.filter(
             securityContext,
             subjectContext,
             Entity.getSearchRepository()

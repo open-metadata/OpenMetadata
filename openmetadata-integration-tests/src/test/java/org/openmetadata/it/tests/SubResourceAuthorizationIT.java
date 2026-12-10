@@ -54,6 +54,7 @@ import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateCustomMetric;
 import org.openmetadata.schema.dataInsight.kpi.Kpi;
 import org.openmetadata.schema.dataInsight.type.KpiTargetType;
@@ -749,6 +750,71 @@ public class SubResourceAuthorizationIT {
     assertEquals(lowerFqns(open), bucketKeys(denied, request));
     assertHttpStatusFor(
         denied, 403, HttpMethod.POST, "/v1/lineage/aggregate", fqnAggregation(sensitive));
+  }
+
+  /**
+   * A user limited to their domains gets filter options only from the assets of the lineage they
+   * can reach in it: not an asset of another domain, nor one reachable only through it.
+   */
+  @Test
+  void lineageAggregate_leavesOutAssetsOutsideTheCallersDomains(TestNamespace ns) {
+    Domain allowed = createDomain(ns, "agg_allowed");
+    Domain foreign = createDomain(ns, "agg_foreign");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTableInDomain(ns, schema, "dom_root", allowed);
+    Table outside = createTableInDomain(ns, schema, "dom_outside", foreign);
+    Table behind = createTableInDomain(ns, schema, "dom_behind", allowed);
+    addLineage(behind, outside);
+    addLineage(outside, root);
+    String email = ns.shortPrefix("domonly") + "@test.openmetadata.org";
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(ns.shortPrefix("domonly"))
+                .withEmail(email)
+                .withDomains(List.of(allowed.getFullyQualifiedName()))
+                .withRoles(
+                    List.of(
+                        SdkClients.adminClient()
+                            .roles()
+                            .getByName("DomainOnlyAccessRole")
+                            .getId())));
+    OpenMetadataClient restricted = SdkClients.createClient(email, email, new String[] {});
+    LineageAggregationRequest request = fqnAggregation(root);
+    Awaitility.await("the admin aggregate names every node of the lineage")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                bucketKeys(SdkClients.adminClient(), request)
+                    .containsAll(lowerFqns(root, outside, behind)));
+
+    assertEquals(lowerFqns(root), bucketKeys(restricted, request));
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDomainType(DomainType.AGGREGATE)
+                .withDescription("Lineage aggregate domain scope"));
+  }
+
+  private static Table createTableInDomain(
+      TestNamespace ns, DatabaseSchema schema, String baseName, Domain domain) {
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix(baseName))
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
+                .withDomains(List.of(domain.getFullyQualifiedName())));
   }
 
   private static LineageAggregationRequest fqnAggregation(Table root) {

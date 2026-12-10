@@ -70,6 +70,12 @@ export interface EdgeDetails {
    * the stored edge it came from (see getEdgeEndpointsKey). Not stored itself.
    */
   tempHopOf?: string;
+  /**
+   * Set on an edge a graph search drew rather than a page of children: it is
+   * not counted as a loaded child, so "Load more" keeps asking for the offset
+   * the server pages by. A page that returns the edge replaces it. Not stored.
+   */
+  revealed?: boolean;
   createdAt?: number;
   createdBy?: string;
   updatedAt?: number;

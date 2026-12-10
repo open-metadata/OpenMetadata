@@ -53,6 +53,7 @@ import { SearchIndex } from '../../../enums/search.enum';
 import { LineageDirection } from '../../../generated/api/lineage/entityCountLineageRequest';
 import type { LineageTimeRange } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useDomainStore } from '../../../hooks/useDomainStore';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
@@ -62,7 +63,11 @@ import {
   postLineageAggregateFieldOptions,
 } from '../../../rest/lineageAPI';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
+import {
+  getLineageDomainQuery,
+  getLineageDomainScope,
+  getSearchNameEsQuery,
+} from '../../../utils/Lineage/LineagePureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
@@ -115,9 +120,17 @@ const CustomControls: FC<{
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
 
-  // Impact Analysis narrows filter options to the rows of its table.
+  const { activeDomain, isDomainRestricted } = useDomainStore();
+
+  // Impact Analysis narrows filter options to the rows of its table. The graph
+  // narrows them to its domain scope; the server covers the rest of the lineage.
   const queryFilter = useMemo(() => {
-    if (!queryFilterNodeIds?.length) {
+    if (!queryFilterNodeIds) {
+      return getLineageDomainQuery(
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      );
+    }
+    if (!queryFilterNodeIds.length) {
       return undefined;
     }
 
@@ -132,7 +145,7 @@ const CustomControls: FC<{
         },
       },
     };
-  }, [queryFilterNodeIds]);
+  }, [queryFilterNodeIds, isDomainRestricted, activeDomain]);
 
   // The graph holds only the nodes loaded so far, so it asks the server for
   // filter options over its whole lineage instead.

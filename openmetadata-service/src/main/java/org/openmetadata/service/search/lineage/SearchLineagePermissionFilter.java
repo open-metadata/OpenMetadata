@@ -61,8 +61,9 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  *   <li>a kept node's {@code upstreamLineage} keeps only entries from assets the caller can view.
  * </ul>
  *
- * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past {@link
- * #MAX_FILTERED_REFERENCES} is hidden unchecked. Admins see everything.
+ * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past the
+ * filter's ceiling ({@link #MAX_FILTERED_REFERENCES} unless built with {@link #forWholeLineage}) is
+ * hidden unchecked. Admins see everything.
  * ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
  */
 @Slf4j
@@ -80,10 +81,27 @@ public class SearchLineagePermissionFilter {
   private static final EntityReference UNRESOLVABLE =
       new EntityReference().withId(new UUID(0L, 0L)).withType("unresolvable");
 
+  /**
+   * The ceiling for a request that covers a whole lineage rather than one page of it, such as the
+   * lineage filter options: ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request.
+   */
+  private static final int MAX_WHOLE_LINEAGE_REFERENCES = 10000;
+
   private final ViewPermissionFilter viewFilter;
+  private final int maxReferences;
 
   public SearchLineagePermissionFilter(Authorizer authorizer) {
+    this(authorizer, MAX_FILTERED_REFERENCES);
+  }
+
+  private SearchLineagePermissionFilter(Authorizer authorizer, int maxReferences) {
     this.viewFilter = new ViewPermissionFilter(authorizer);
+    this.maxReferences = maxReferences;
+  }
+
+  /** A filter for a request that covers a whole lineage within its depths, not one page of it. */
+  public static SearchLineagePermissionFilter forWholeLineage(Authorizer authorizer) {
+    return new SearchLineagePermissionFilter(authorizer, MAX_WHOLE_LINEAGE_REFERENCES);
   }
 
   /**
@@ -320,12 +338,12 @@ public class SearchLineagePermissionFilter {
   private Set<UUID> viewableIds(
       SecurityContext securityContext, Collection<EntityReference> references) {
     List<EntityReference> checkable = new ArrayList<>(references);
-    if (checkable.size() > MAX_FILTERED_REFERENCES) {
+    if (checkable.size() > maxReferences) {
       LOG.warn(
           "Search lineage names {} assets; authorizing the first {} and hiding the rest unchecked",
           checkable.size(),
-          MAX_FILTERED_REFERENCES);
-      checkable = checkable.subList(0, MAX_FILTERED_REFERENCES);
+          maxReferences);
+      checkable = checkable.subList(0, maxReferences);
     }
     return checkable.isEmpty() ? Set.of() : viewFilter.viewableIds(securityContext, checkable);
   }

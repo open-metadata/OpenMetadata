@@ -394,6 +394,9 @@ const countEdgesByEndpoint = (
 ) => {
   const counts = new Map<string, number>();
   Object.values(edges).forEach((edge) => {
+    if (edge.revealed) {
+      return;
+    }
     const id = edge[endpoint].id;
     counts.set(id, (counts.get(id) ?? 0) + 1);
   });

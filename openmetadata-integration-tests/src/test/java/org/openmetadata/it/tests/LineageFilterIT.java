@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.openmetadata.it.util.UriTestUtils.assertHttpStatusFor;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -23,11 +24,13 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -37,6 +40,7 @@ import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.domains.DataProduct;
@@ -45,6 +49,7 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -109,6 +114,9 @@ public class LineageFilterIT {
   private Table wideSnow;
   private Table nearUp;
   private Table farUp;
+  private Pipeline pipeline;
+  private Table pipelineInput;
+  private Table pipelineOutput;
 
   @BeforeAll
   void setUp() {
@@ -140,6 +148,7 @@ public class LineageFilterIT {
     addEdge(root, mid);
     List.of(snowLeaf, pgLeaf, topicLeaf).forEach(leaf -> addEdge(mid, leaf));
     setUpWideGraph(ns);
+    setUpPipelineGraph(ns);
     awaitIndexedGraph();
   }
 
@@ -155,6 +164,43 @@ public class LineageFilterIT {
     farUp = createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "far_up", "id");
     addEdge(farUp, nearUp);
     addEdge(nearUp, wideRoot);
+  }
+
+  /** A pipeline's lineage: its edge writes a Postgres table from a Snowflake one. */
+  private void setUpPipelineGraph(TestNamespace ns) {
+    pipeline =
+        client
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("etl"))
+                    .withService(
+                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+    pipelineInput = createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "etl_in", "id");
+    pipelineOutput =
+        createTable(ns, DatabaseServiceTestFactory.createPostgres(ns), "etl_out", "id");
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(pipelineInput.getEntityReference())
+                        .withToEntity(pipelineOutput.getEntityReference())
+                        .withLineageDetails(
+                            new LineageDetails().withPipeline(pipeline.getEntityReference()))));
+  }
+
+  @Test
+  void getLineage_pipelineRootFilter_keepsTheTableItWritesAndTheMatchingInput() {
+    JsonNode lineage = pipelineLineage(termFilter("serviceType", "Snowflake"));
+
+    assertEquals(
+        Set.of(
+            pipeline.getFullyQualifiedName(),
+            pipelineInput.getFullyQualifiedName(),
+            pipelineOutput.getFullyQualifiedName()),
+        nodeFqns(lineage));
   }
 
   @Test
@@ -192,6 +238,18 @@ public class LineageFilterIT {
 
     assertEquals(fqns(wideRoot, wideSnow), nodeFqns(downstream));
     assertEquals(fqns(wideRoot, nearUp, farUp), nodeFqns(upstream));
+  }
+
+  @Test
+  void aggregate_takesABareQueryObjectAndRefusesPlainText() {
+    assertEquals(
+        Map.of("snowflake", 2), serviceTypeBuckets("{\"term\":{\"serviceType\":\"Snowflake\"}}"));
+    assertHttpStatusFor(
+        client,
+        400,
+        HttpMethod.POST,
+        AGGREGATE_PATH,
+        aggregationRequest("serviceType", ".*", "serviceType:Snowflake"));
   }
 
   @Test
@@ -429,7 +487,23 @@ public class LineageFilterIT {
             () ->
                 everyNode.equals(canvasNodes(null))
                     && nodeFqns(wideLineage("2", "1", null, "100")).size()
-                        == WIDE_POSTGRES_CHILDREN + 4);
+                        == WIDE_POSTGRES_CHILDREN + 4
+                    && nodeFqns(pipelineLineage(null))
+                        .contains(pipelineInput.getFullyQualifiedName()));
+  }
+
+  private JsonNode pipelineLineage(String queryFilter) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", pipeline.getFullyQualifiedName())
+            .queryParam("type", "pipeline")
+            .queryParam("upstreamDepth", "1")
+            .queryParam("downstreamDepth", "0")
+            .queryParam("includeDeleted", "false");
+    if (queryFilter != null) {
+      options.queryParam("query_filter", queryFilter);
+    }
+    return get(GET_LINEAGE_PATH, options.build());
   }
 
   private JsonNode wideLineage(String upstreamDepth, String downstreamDepth, String queryFilter) {
@@ -478,21 +552,29 @@ public class LineageFilterIT {
   }
 
   private Map<String, Integer> buckets(String field, String fieldValue, String query) {
-    LineageAggregationRequest request =
-        new LineageAggregationRequest()
-            .withFqn(wideRoot.getFullyQualifiedName())
-            .withType("table")
-            .withUpstreamDepth(2)
-            .withDownstreamDepth(1)
-            .withAggregation(
-                new AggregationRequest()
-                    .withIndex("all")
-                    .withFieldName(field)
-                    .withFieldValue(fieldValue)
-                    .withQuery(query)
-                    .withSize(20));
+    LineageAggregationRequest request = aggregationRequest(field, fieldValue, query);
     String response =
         client.getHttpClient().executeForString(HttpMethod.POST, AGGREGATE_PATH, request);
+    return bucketCounts(response);
+  }
+
+  private LineageAggregationRequest aggregationRequest(
+      String field, String fieldValue, String query) {
+    return new LineageAggregationRequest()
+        .withFqn(wideRoot.getFullyQualifiedName())
+        .withType("table")
+        .withUpstreamDepth(2)
+        .withDownstreamDepth(1)
+        .withAggregation(
+            new AggregationRequest()
+                .withIndex("all")
+                .withFieldName(field)
+                .withFieldValue(fieldValue)
+                .withQuery(query)
+                .withSize(20));
+  }
+
+  private static Map<String, Integer> bucketCounts(String response) {
     Map<String, Integer> buckets = new HashMap<>();
     JsonUtils.readTree(response)
         .path("aggregations")

@@ -14,20 +14,33 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
 
 class SearchLineagePermissionFilterTest {
   private static final String ROOT = "svc.db.schema.root";
@@ -44,6 +57,90 @@ class SearchLineagePermissionFilterTest {
 
     assertEquals(Set.of(ROOT), view.getNodes().keySet());
     assertEquals(0, view.getUpstreamEdges().size());
+  }
+
+  /**
+   * The table repository is registered here, as {@code LineagePermissionFilterTest} does, rather
+   * than borrowed from whatever ran first: {@code Entity}'s type map is static.
+   */
+  @BeforeAll
+  static void registerRepository() {
+    Entity.registerEntity(Table.class, Entity.TABLE, viewableTables());
+  }
+
+  @Test
+  void aWholeLineageRequestChecksUpToTenThousandNodesAndAPageRequestUpToOneThousand() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    Authorizer authorizer = mock(Authorizer.class);
+
+    SearchLineageResult page =
+        new SearchLineagePermissionFilter(authorizer)
+            .filter(mock(SecurityContext.class), restricted, wideGraph(1500), ROOT);
+    SearchLineageResult whole =
+        SearchLineagePermissionFilter.forWholeLineage(authorizer)
+            .filter(mock(SecurityContext.class), restricted, wideGraph(1500), ROOT);
+
+    // The root is always kept; at most 1,000 of the 1,501 references are checked on a page.
+    assertTrue(page.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
+    assertEquals(1501, whole.getNodes().size());
+  }
+
+  // This registration is global and never torn down, so the stand-in answers the indexing policy
+  // hooks the way the real repository does, as LineagePermissionFilterTest's does.
+  private static TableRepository viewableTables() {
+    TableRepository tables = mock(TableRepository.class);
+    when(tables.isSearchIndexable(any())).thenReturn(true);
+    when(tables.isVectorEmbeddable(any())).thenReturn(true);
+    when(tables.getEntityType()).thenReturn(Entity.TABLE);
+    when(tables.getFields(anyString())).thenReturn(Fields.EMPTY_FIELDS);
+    when(tables.get(isNull(), anyList(), any(Fields.class), any(Include.class)))
+        .thenAnswer(
+            invocation -> {
+              List<UUID> ids = invocation.getArgument(1);
+              return ids.stream()
+                  .map(
+                      id ->
+                          new Table()
+                              .withId(id)
+                              .withName("t_" + id)
+                              .withFullyQualifiedName("svc.db.sch.t_" + id))
+                  .toList();
+            });
+    return tables;
+  }
+
+  /** The root with {@code count} downstream tables, each identifiable by id and type. */
+  private static SearchLineageResult wideGraph(int count) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(ROOT, tableNode(ROOT));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    for (int i = 0; i < count; i++) {
+      String fqn = "svc.db.schema.t" + i;
+      nodes.put(fqn, tableNode(fqn));
+      edges.put(
+          ROOT + "->" + fqn,
+          new EsLineageData()
+              .withFromEntity(new RelationshipRef().withFullyQualifiedName(ROOT))
+              .withToEntity(new RelationshipRef().withFullyQualifiedName(fqn)));
+    }
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(edges);
+  }
+
+  private static NodeInformation tableNode(String fqn) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "fullyQualifiedName",
+                    fqn,
+                    "id",
+                    UUID.nameUUIDFromBytes(fqn.getBytes()).toString(),
+                    "entityType",
+                    Entity.TABLE)));
   }
 
   // HIDDEN carries no id, so the filter cannot identify it and leaves it out without asking the
