@@ -899,6 +899,7 @@ export { ServiceIconPubsub } from './ServiceIconPubsub';
 export { ServiceIconRill } from './ServiceIconRill';
 export { ServiceIconSftp } from './ServiceIconSftp';
 export { ServiceIconSharepoint } from './ServiceIconSharepoint';
+export { ServiceIconSolr } from './ServiceIconSolr';
 export { ServiceRestApi } from './ServiceRestApi';
 export { Silver } from './Silver';
 export { Slack } from './Slack';

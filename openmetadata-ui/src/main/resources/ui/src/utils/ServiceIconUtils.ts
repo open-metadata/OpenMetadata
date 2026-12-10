@@ -28,6 +28,7 @@ import mlflow from '@openmetadata/ui-core-components/svg/icons-custom/service-ic
 import pubsub from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-pubsub.svg';
 import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
 import sftp from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-sftp.svg';
+import solr from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-solr.svg';
 import restservice from '@openmetadata/ui-core-components/svg/icons-custom/service-rest-api.svg';
 import teradata from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
 import athena from '../assets/img/service-icon-athena.webp';
@@ -256,6 +257,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   // Search services
   elasticsearch: elasticsearch,
   opensearch: opensearch,
+  solr: solr,
 
   // Metadata services
   amundsen: amundsen,
