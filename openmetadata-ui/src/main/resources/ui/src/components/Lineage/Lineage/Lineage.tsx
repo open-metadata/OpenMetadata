@@ -132,7 +132,10 @@ import {
   withSavedEdgeDetails,
 } from '../../../utils/Lineage/edgeDetailsUpdate.utils';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
-import { getLoadMoreDepth } from '../../../utils/Lineage/LineagePureUtils';
+import {
+  getLoadMoreConfig,
+  getQueryFilterWithFqn,
+} from '../../../utils/Lineage/LineagePureUtils';
 import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -1485,6 +1488,76 @@ export const Lineage = ({
     [entityLineage, edges, removeNodeById, removeEdgesBySourceTarget]
   );
 
+  // A search match outside the drawn nodes: ask the root's lineage narrowed to
+  // that node, which comes back with its path, and draw it on what is there.
+  // Drawn nodes win the merge, so the root keeps its unfiltered child count.
+  const revealNode = useCallback(
+    async (fqn: string) => {
+      try {
+        const res = await getLineageDataByFQN({
+          fqn: entityFqn,
+          entityType: entityType ?? '',
+          config: lineageConfig,
+          queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
+          startTime: timeFilter.startTime,
+          endTime: timeFilter.endTime,
+        });
+        const merged = {
+          nodes: { ...res.nodes, ...mapNodesByFqn(entityLineage.nodes ?? []) },
+          downstreamEdges: {
+            ...lineageData?.downstreamEdges,
+            ...res.downstreamEdges,
+          },
+          upstreamEdges: {
+            ...lineageData?.upstreamEdges,
+            ...res.upstreamEdges,
+          },
+        };
+        const { nodes: newNodes, edges: newEdges } = parseLineageData(
+          merged,
+          entityFqn,
+          entityFqn
+        );
+        const updatedEntityLineage = {
+          entity: entityLineage.entity,
+          nodes: computeUniqueNodes(entityLineage.nodes, newNodes),
+          edges: uniqWith(
+            [...(entityLineage.edges ?? []), ...newEdges],
+            isEqual
+          ),
+        };
+        setLineageData((prev) => ({
+          nodes: prev?.nodes ?? {},
+          downstreamEdges: merged.downstreamEdges,
+          upstreamEdges: merged.upstreamEdges,
+        }));
+        setEntityLineage(updatedEntityLineage);
+        await redrawLineage(updatedEntityLineage, fqn);
+      } catch (error) {
+        showErrorToast(
+          error as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.lineage-data-lowercase'),
+          })
+        );
+      }
+    },
+    [
+      entityFqn,
+      entityType,
+      lineageConfig,
+      queryFilter,
+      timeFilter.startTime,
+      timeFilter.endTime,
+      entityLineage,
+      lineageData?.downstreamEdges,
+      lineageData?.upstreamEdges,
+      setEntityLineage,
+      redrawLineage,
+      t,
+    ]
+  );
+
   const selectLoadMoreNode = useCallback(
     async (node: Node) => {
       const { pagination_data, direction } = node.data.node;
@@ -1498,17 +1571,12 @@ export const Lineage = ({
 
       try {
         const parentDepth = parentNode.data.node.nodeDepth ?? 0;
-        const depth = getLoadMoreDepth(
+        const config = getLoadMoreConfig(
+          lineageConfig,
+          direction,
           !isEmpty(queryFilter),
-          direction === LineageDirection.Upstream
-            ? lineageConfig.upstreamDepth
-            : lineageConfig.downstreamDepth,
           parentDepth
         );
-        const config: LineageConfig = {
-          ...lineageConfig,
-          ...getDirectionalDepthConfig(direction, depth),
-        };
 
         const res = await getLineageDataByFQN({
           fqn: parentNode.data.node.fullyQualifiedName,
@@ -2229,6 +2297,7 @@ export const Lineage = ({
     onInitReactFlow,
     onNodesChange,
     refetchLineage,
+    revealNode,
   };
   const latestHandlersRef = useRef(currentHandlers);
   latestHandlersRef.current = currentHandlers;
@@ -2249,6 +2318,7 @@ export const Lineage = ({
       onInitReactFlow: (...args) => latest().onInitReactFlow(...args),
       onNodesChange: (...args) => latest().onNodesChange(...args),
       refetchLineage: (...args) => latest().refetchLineage(...args),
+      revealNode: (...args) => latest().revealNode(...args),
     };
   }, []);
 

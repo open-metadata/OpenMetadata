@@ -5361,32 +5361,45 @@ public class SearchRepository {
   }
 
   /**
-   * The request's aggregation, narrowed to the entities of the lineage: every entity the lineage
-   * graph reaches within the request's depths, as the caller may see it, not one page of it.
+   * What a lineage aggregation walk reads: the graph walk's fields, plus the domains the domain
+   * filter checks.
    */
-  public AggregationRequest scopeAggregationToLineage(
+  private static final Set<String> AGGREGATION_WALK_FIELDS =
+      Stream.concat(
+              AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS.stream(),
+              Stream.of("domains.fullyQualifiedName"))
+          .collect(Collectors.toUnmodifiableSet());
+
+  /**
+   * The lineage a lineage aggregation covers: every entity the lineage graph reaches within the
+   * request's depths, not one page of it, with the caller's domain restriction applied. The caller
+   * still applies the view-permission filter before scoping an aggregation to it.
+   */
+  public SearchLineageResult lineageToAggregate(
       LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
       throws IOException {
-    SearchLineageResult lineage =
-        searchLineage(
-            new SearchLineageRequest()
-                .withFqn(request.getFqn())
-                .withUpstreamDepth(request.getUpstreamDepth())
-                .withDownstreamDepth(request.getDownstreamDepth())
-                .withIncludeDeleted(request.getIncludeDeleted())
-                .withIsConnectedVia(isConnectedVia)
-                .withLayerFrom(0)
-                .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-                .withIncludeSourceFields(
-                    new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
-                .withStartTime(request.getStartTime())
-                .withEndTime(request.getEndTime()),
-            subjectContext);
+    return searchLineage(
+        new SearchLineageRequest()
+            .withFqn(request.getFqn())
+            .withUpstreamDepth(request.getUpstreamDepth())
+            .withDownstreamDepth(request.getDownstreamDepth())
+            .withIncludeDeleted(request.getIncludeDeleted())
+            .withIsConnectedVia(isConnectedVia)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS))
+            .withStartTime(request.getStartTime())
+            .withEndTime(request.getEndTime()),
+        subjectContext);
+  }
+
+  /** The aggregation, narrowed to the entities of the lineage. */
+  public static AggregationRequest scopeAggregationToLineage(
+      AggregationRequest aggregation, SearchLineageResult lineage) {
     List<String> fqnHashes =
         lineage.getNodes().keySet().stream().map(FullyQualifiedName::buildHash).toList();
-    AggregationRequest aggregation =
-        JsonUtils.deepCopy(request.getAggregation(), AggregationRequest.class);
-    return aggregation.withQuery(withinFqnHashes(aggregation.getQuery(), fqnHashes));
+    AggregationRequest scoped = JsonUtils.deepCopy(aggregation, AggregationRequest.class);
+    return scoped.withQuery(withinFqnHashes(scoped.getQuery(), fqnHashes));
   }
 
   private static String withinFqnHashes(String query, List<String> fqnHashes) {

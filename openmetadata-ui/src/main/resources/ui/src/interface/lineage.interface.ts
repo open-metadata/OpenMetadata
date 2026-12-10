@@ -168,3 +168,13 @@ export type EntityChildrenItem =
   | Flatten<SearchIndexField>;
 
 export type EntityChildren = EntityChildrenItem[];
+
+/** A node the lineage graph's search found on the server, drawn or not. */
+export interface LineageSearchMatch {
+  id?: string;
+  fullyQualifiedName: string;
+  name?: string;
+  displayName?: string;
+  entityType?: string;
+  serviceType?: string;
+}

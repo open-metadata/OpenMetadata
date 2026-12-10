@@ -27,6 +27,7 @@ import {
   getLineagePagingData,
   getLineageScene,
   postLineageAggregateFieldOptions,
+  searchLineageNodes,
 } from './lineageAPI';
 
 jest.mock('./axiosClient', () => ({
@@ -210,5 +211,40 @@ describe('lineageAPI', () => {
         size: 10,
       },
     });
+  });
+
+  it('searchLineageNodes searches names and display names over the lineage', async () => {
+    const source = { fullyQualifiedName: 'svc.view', name: 'view' };
+    mockPost.mockResolvedValue({
+      data: {
+        aggregations: {
+          'sterms#fullyQualifiedName': {
+            buckets: [
+              {
+                key: 'svc.view',
+                doc_count: 1,
+                'top_hits#top': { hits: { hits: [{ _source: source }] } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
+
+    const matches = await searchLineageNodes(scope, 'view');
+
+    expect(matches).toEqual([source]);
+    expect(mockPost.mock.calls.map(([, body]) => body)).toEqual(
+      ['fullyQualifiedName', 'displayName.keyword'].map((fieldName) => ({
+        ...scope,
+        aggregation: expect.objectContaining({
+          index: 'all',
+          fieldName,
+          fieldValue: '.*view.*',
+          topHits: { size: 1 },
+        }),
+      }))
+    );
   });
 });

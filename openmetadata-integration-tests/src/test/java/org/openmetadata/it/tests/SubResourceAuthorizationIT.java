@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,6 +50,7 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
@@ -73,6 +75,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
@@ -714,6 +717,75 @@ public class SubResourceAuthorizationIT {
     }
     String graph = denied.getHttpClient().executeForString(HttpMethod.GET, paths.getFirst(), null);
     assertTrue(graph.contains(open.getFullyQualifiedName()), graph);
+  }
+
+  /**
+   * The lineage filter options must leave out what the lineage graph leaves out: a neighbour the
+   * caller cannot view, and an asset reachable only through it. A root the caller cannot view is a
+   * 403, as on the graph.
+   */
+  @Test
+  void lineageAggregate_leavesOutNeighboursTheCallerCannotView(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table open = createTable(ns, schema, "agg_open", List.of());
+    Table sensitive = createTable(ns, schema, "agg_sensitive", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "agg_behind", List.of());
+    addLineage(behind, sensitive);
+    addLineage(sensitive, open);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("aggregate"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    LineageAggregationRequest request = fqnAggregation(open);
+    Set<String> everyNode = lowerFqns(open, sensitive, behind);
+    Awaitility.await("the admin aggregate names every node of the lineage")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> bucketKeys(SdkClients.adminClient(), request).containsAll(everyNode));
+
+    assertEquals(lowerFqns(open), bucketKeys(denied, request));
+    assertHttpStatusFor(
+        denied, 403, HttpMethod.POST, "/v1/lineage/aggregate", fqnAggregation(sensitive));
+  }
+
+  private static LineageAggregationRequest fqnAggregation(Table root) {
+    return new LineageAggregationRequest()
+        .withFqn(root.getFullyQualifiedName())
+        .withType("table")
+        .withUpstreamDepth(2)
+        .withDownstreamDepth(0)
+        .withAggregation(
+            new AggregationRequest()
+                .withIndex("all")
+                .withFieldName("fullyQualifiedName")
+                .withFieldValue(".*")
+                .withSize(10));
+  }
+
+  private static Set<String> bucketKeys(
+      OpenMetadataClient client, LineageAggregationRequest request) {
+    String response =
+        client.getHttpClient().executeForString(HttpMethod.POST, "/v1/lineage/aggregate", request);
+    Set<String> keys = new HashSet<>();
+    JsonUtils.readTree(response)
+        .path("aggregations")
+        .forEach(
+            aggregation ->
+                aggregation
+                    .path("buckets")
+                    .forEach(bucket -> keys.add(bucket.path("key").asText())));
+    return keys;
+  }
+
+  private static Set<String> lowerFqns(Table... tables) {
+    Set<String> fqns = new HashSet<>();
+    for (Table table : tables) {
+      fqns.add(table.getFullyQualifiedName().toLowerCase(Locale.ROOT));
+    }
+    return fqns;
   }
 
   /**

@@ -82,6 +82,7 @@ import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -1188,9 +1189,15 @@ public class LineageResource {
     authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchLineageResult lineage =
+        searchLineagePermissionFilter.filter(
+            securityContext,
+            subjectContext,
+            Entity.getSearchRepository()
+                .lineageToAggregate(request, isConnectedVia(request.getType()), subjectContext),
+            request.getFqn());
     AggregationRequest aggregation =
-        Entity.getSearchRepository()
-            .scopeAggregationToLineage(request, isConnectedVia(request.getType()), subjectContext);
+        SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
     return TestCaseSearchMasker.maskAggregation(
         aggregation,
         authorizer,

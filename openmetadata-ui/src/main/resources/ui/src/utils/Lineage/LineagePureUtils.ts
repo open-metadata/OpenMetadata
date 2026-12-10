@@ -16,8 +16,16 @@ import type { ColumnLevelLineageNode } from '../../components/Lineage/Lineage.in
 import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import type { Column } from '../../generated/entity/data/table';
 import type { TagLabel } from '../../generated/type/tagLabel';
-import type { EdgeDetails, NodeData } from '../../interface/lineage.interface';
-import type { TableSearchSource } from '../../interface/search.interface';
+import type {
+  EdgeDetails,
+  LineageConfig,
+  LineageSearchMatch,
+  NodeData,
+} from '../../interface/lineage.interface';
+import type {
+  Aggregations,
+  TableSearchSource,
+} from '../../interface/search.interface';
 import type { QueryFieldInterface } from '../../pages/ExplorePage/ExplorePage.interface';
 
 const buildColumnTagMap = <T>(
@@ -187,13 +195,70 @@ export const getSearchNameEsQuery = (
 };
 
 /**
- * How many levels a "Load more" asks for below a parent. A filtered graph keeps a
- * child when it matches or leads to a match within the graph's depth, so the next
- * page of children is asked with the depth left below the parent; that keeps it
- * the same set the parent's count was taken from. Unfiltered, one level.
+ * The config a "Load more" asks with, below a parent in one direction. A
+ * filtered graph keeps a child when it matches or leads to a match within the
+ * graph's depth, so the next page of children is asked with the depth left
+ * below the parent; that keeps it the same set the parent's count was taken
+ * from. Unfiltered, one level.
  */
-export const getLoadMoreDepth = (
+export const getLoadMoreConfig = (
+  lineageConfig: LineageConfig,
+  direction: LineageDirection,
   isFiltered: boolean,
-  graphDepth: number,
   parentDepth = 0
-): number => (isFiltered ? Math.max(1, graphDepth - Math.abs(parentDepth)) : 1);
+): LineageConfig => {
+  const isUpstream = direction === LineageDirection.Upstream;
+  const graphDepth = isUpstream
+    ? lineageConfig.upstreamDepth
+    : lineageConfig.downstreamDepth;
+  const depth = isFiltered
+    ? Math.max(1, graphDepth - Math.abs(parentDepth))
+    : 1;
+
+  return {
+    ...lineageConfig,
+    upstreamDepth: isUpstream ? depth : 0,
+    downstreamDepth: isUpstream ? 0 : depth,
+  };
+};
+
+/**
+ * The graph's query filter, narrowed to the node with `fqn`. The server walks
+ * the whole lineage for it and returns that node with its path from the root.
+ */
+export const getQueryFilterWithFqn = (
+  queryFilter: string,
+  fqn: string
+): string => {
+  const parsed = queryFilter ? JSON.parse(queryFilter) : {};
+  const must: QueryFieldInterface[] = parsed?.query?.bool?.must ?? [];
+
+  return JSON.stringify({
+    query: {
+      bool: { must: [...must, { term: { fullyQualifiedName: fqn } }] },
+    },
+  });
+};
+
+/** The documents each bucket of a lineage search aggregation names, once each. */
+export const getLineageSearchMatches = (
+  aggregationsList: Aggregations[]
+): LineageSearchMatch[] => {
+  const matches = new Map<string, LineageSearchMatch>();
+  aggregationsList.forEach((aggregations) =>
+    Object.values(aggregations ?? {}).forEach(({ buckets }) =>
+      (buckets ?? []).forEach((bucket) => {
+        const source = (
+          bucket['top_hits#top'] as
+            | { hits?: { hits?: Array<{ _source?: LineageSearchMatch }> } }
+            | undefined
+        )?.hits?.hits?.[0]?._source;
+        if (source?.fullyQualifiedName) {
+          matches.set(source.fullyQualifiedName, source);
+        }
+      })
+    )
+  );
+
+  return Array.from(matches.values());
+};

@@ -17,6 +17,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { LineageLayer } from '../../../../generated/settings/settings';
 import { LineagePlatformView } from '../../../../hooks/lineage/types';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
+import { searchLineageNodes } from '../../../../rest/lineageAPI';
 import { useLineageHandlers } from '../../../Lineage/Lineage/LineageHandlersContext';
 import LineageSearchSelect from './LineageSearchSelect';
 
@@ -85,7 +86,17 @@ const mockDefaultStoreValue = {
   setActiveLayer: jest.fn(),
   zoomValue: 1,
   setSelectedColumn: mockColumnClick,
+  entityFqn: '',
+  entityType: EntityType.TABLE,
+  lineageConfig: { upstreamDepth: 1, downstreamDepth: 2 },
+  timeFilter: { startTime: 100, endTime: 200 },
 };
+
+const mockRevealNode = jest.fn();
+
+jest.mock('../../../../rest/lineageAPI', () => ({
+  searchLineageNodes: jest.fn().mockResolvedValue([]),
+}));
 
 jest.mock('../../../Lineage/Lineage/LineageHandlersContext', () => ({
   useLineageHandlers: jest.fn(),
@@ -123,6 +134,7 @@ describe('LineageSearchSelect', () => {
     });
     (useLineageHandlers as jest.Mock).mockImplementation(() => ({
       onNodeClick: mockNodeClick,
+      revealNode: mockRevealNode,
     }));
     setStoreState({ ...mockDefaultStoreValue }, true);
   });
@@ -234,6 +246,57 @@ describe('LineageSearchSelect', () => {
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(mockColumnClick).toHaveBeenLastCalledWith('');
     expect(screen.queryByTestId('combobox-clear')).not.toBeInTheDocument();
+  });
+
+  it('offers a match from the whole lineage that is not drawn, and draws it when picked', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      { fullyQualifiedName: 'far', name: 'far' },
+    ]);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'far');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(searchLineageNodes).toHaveBeenCalledWith(
+      {
+        fqn: 'root',
+        type: EntityType.TABLE,
+        upstreamDepth: 1,
+        downstreamDepth: 2,
+        startTime: 100,
+        endTime: 200,
+      },
+      'far'
+    );
+
+    await user.click(await screen.findByTestId('option-far'));
+
+    expect(mockRevealNode).toHaveBeenCalledWith('far');
+    expect(mockNodeClick).not.toHaveBeenCalled();
+
+    const farNode = {
+      data: { node: { fullyQualifiedName: 'far', name: 'far' } },
+      position: { x: 500, y: 500 },
+    };
+    setStoreState({ nodes: [...mockedNodes, farNode] });
+
+    expect(mockNodeClick).toHaveBeenCalledWith(farNode);
+  });
+
+  it('lists a server match that is already drawn only once', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      { fullyQualifiedName: 'test1', name: 'test1' },
+      { fullyQualifiedName: 'test9', name: 'test9' },
+    ]);
+    setStoreState({ entityFqn: 'root' });
+    render(<LineageSearchSelect />);
+    await openDropdown();
+    await user.type(screen.getByRole('combobox'), 'test');
+    await act(async () => jest.advanceTimersByTime(DEBOUNCE_TIMEOUT));
+
+    expect(await screen.findByTestId('option-test9')).toBeInTheDocument();
+    expect(screen.getAllByTestId('option-test1')).toHaveLength(1);
   });
 
   it('should not render when platform lineage is enabled', () => {

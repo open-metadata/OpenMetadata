@@ -35,6 +35,7 @@ import {
   LineagePagingInfo,
 } from '../interface/lineage.interface';
 import { SearchResponse } from '../interface/search.interface';
+import { getLineageSearchMatches } from '../utils/Lineage/LineagePureUtils';
 import APIClient from './axiosClient';
 import { getWildcardAggregationRequest } from './miscAPI';
 
@@ -88,6 +89,43 @@ export const postLineageAggregateFieldOptions = (
   return APIClient.post<SearchResponse<ExploreSearchIndex>>(
     '/lineage/aggregate',
     body
+  );
+};
+
+const LINEAGE_SEARCH_FIELDS = ['fullyQualifiedName', 'displayName.keyword'];
+const LINEAGE_SEARCH_SOURCE_FIELDS = [
+  'id',
+  'name',
+  'displayName',
+  'fullyQualifiedName',
+  'entityType',
+  'serviceType',
+];
+const LINEAGE_SEARCH_SIZE = 20;
+
+/**
+ * Nodes of the whole lineage whose name or display name contains `text`,
+ * found on the server rather than among the nodes already drawn.
+ */
+export const searchLineageNodes = async (
+  scope: Omit<LineageAggregationRequest, 'aggregation'>,
+  text: string
+) => {
+  const responses = await Promise.all(
+    LINEAGE_SEARCH_FIELDS.map((fieldName) =>
+      postLineageAggregateFieldOptions(scope, {
+        index: 'all',
+        fieldName,
+        fieldValue: text,
+        size: LINEAGE_SEARCH_SIZE,
+        sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
+        topHits: { size: 1 },
+      })
+    )
+  );
+
+  return getLineageSearchMatches(
+    responses.map((response) => response.data.aggregations)
   );
 };
 

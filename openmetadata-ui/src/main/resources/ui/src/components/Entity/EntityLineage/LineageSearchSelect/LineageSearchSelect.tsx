@@ -38,6 +38,8 @@ import {
 } from '../../../../constants/Lineage.constants';
 import { LineagePlatformView } from '../../../../hooks/lineage/types';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
+import { LineageSearchMatch } from '../../../../interface/lineage.interface';
+import { searchLineageNodes } from '../../../../rest/lineageAPI';
 import { EntityIconSize } from '../../../../utils/EntityIconUtils';
 import { getEntityChildrenAndLabel } from '../../../../utils/EntityLineageNodeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
@@ -51,9 +53,31 @@ type LineageSearchOption = SelectItemType & {
   content: ReactNode;
 };
 
+/** A server match not drawn yet, shown like a drawn node's option. */
+const getMatchOption = (match: LineageSearchMatch): LineageSearchOption => ({
+  id: match.fullyQualifiedName,
+  label: getEntityName(match),
+  content: (
+    <Box
+      align="center"
+      data-testid={`option-${match.fullyQualifiedName}`}
+      gap={1}>
+      <img
+        alt={match.serviceType}
+        height="16px"
+        src={serviceUtilClassBase.getServiceTypeLogo(match)}
+        width="16px"
+      />
+      <Typography ellipsis size="text-sm">
+        {getEntityName(match)}
+      </Typography>
+    </Box>
+  ),
+});
+
 const LineageSearchSelect = () => {
   const { t } = useTranslation();
-  const { onNodeClick } = useLineageHandlers();
+  const { onNodeClick, revealNode } = useLineageHandlers();
   // `nodes` itself is read when needed, not subscribed to: it changes every
   // drag frame. The id key changes only when nodes are added or removed.
   const nodeIdsKey = useLineageStore((s) =>
@@ -65,6 +89,11 @@ const LineageSearchSelect = () => {
     isPlatformLineage,
     platformView,
     setSelectedColumn,
+    entityFqn,
+    entityType,
+    upstreamDepth,
+    downstreamDepth,
+    timeFilter,
   } = useLineageStore(
     useShallow((s) => ({
       reactFlowInstance: s.reactFlowInstance,
@@ -72,8 +101,18 @@ const LineageSearchSelect = () => {
       isPlatformLineage: s.isPlatformLineage,
       platformView: s.platformView,
       setSelectedColumn: s.setSelectedColumn,
+      entityFqn: s.entityFqn,
+      entityType: s.entityType,
+      upstreamDepth: s.lineageConfig.upstreamDepth,
+      downstreamDepth: s.lineageConfig.downstreamDepth,
+      timeFilter: s.timeFilter,
     }))
   );
+  // Nodes of the whole lineage that match the typed text, found on the server.
+  // Those not drawn yet are offered below the drawn matches.
+  const [remoteOptions, setRemoteOptions] = useState<LineageSearchOption[]>([]);
+  const remoteRequestRef = useRef(0);
+  const pendingRevealRef = useRef<string>();
   const [allOptions, setAllOptions] = useState<LineageSearchOption[]>([]);
   const [renderedOptions, setRenderedOptions] = useState<LineageSearchOption[]>(
     []
@@ -170,6 +209,70 @@ const LineageSearchSelect = () => {
     return Array.from(optionsMap.values());
   }, []);
 
+  const searchRemoteOptions = useCallback(
+    async (value: string) => {
+      const requestId = ++remoteRequestRef.current;
+      if (!value || !entityFqn) {
+        setRemoteOptions([]);
+
+        return;
+      }
+      try {
+        const matches = await searchLineageNodes(
+          {
+            fqn: entityFqn,
+            type: entityType,
+            upstreamDepth,
+            downstreamDepth,
+            startTime: timeFilter?.startTime,
+            endTime: timeFilter?.endTime,
+          },
+          value
+        );
+        if (requestId === remoteRequestRef.current) {
+          setRemoteOptions(matches.map(getMatchOption));
+        }
+      } catch {
+        // The drawn matches still show; a failed server search adds none.
+        if (requestId === remoteRequestRef.current) {
+          setRemoteOptions([]);
+        }
+      }
+    },
+    [
+      entityFqn,
+      entityType,
+      upstreamDepth,
+      downstreamDepth,
+      timeFilter?.startTime,
+      timeFilter?.endTime,
+    ]
+  );
+
+  const debouncedSearchRemoteOptions = useMemo(
+    () => debounce(searchRemoteOptions, DEBOUNCE_TIMEOUT),
+    [searchRemoteOptions]
+  );
+
+  useEffect(() => {
+    return () => {
+      debouncedSearchRemoteOptions.cancel();
+    };
+  }, [debouncedSearchRemoteOptions]);
+
+  // Drawn matches first, then the server's matches that are not drawn.
+  const displayedOptions = useMemo(() => {
+    if (!searchValue) {
+      return renderedOptions;
+    }
+    const drawnIds = new Set(allOptions.map((option) => option.id));
+
+    return [
+      ...renderedOptions,
+      ...remoteOptions.filter((option) => !drawnIds.has(option.id)),
+    ];
+  }, [allOptions, remoteOptions, renderedOptions, searchValue]);
+
   const filterOptions = useCallback(
     (value: string) => setRenderedOptions(getVisibleOptions(allOptions, value)),
     [allOptions]
@@ -222,8 +325,14 @@ const LineageSearchSelect = () => {
       setSearchValue('');
       setRenderedOptions(allOptions.slice(0, INITIAL_NODE_ITEMS_LENGTH));
       debouncedFilterOptions.cancel();
+      debouncedSearchRemoteOptions.cancel();
     },
-    [allOptions, debouncedFilterOptions, refreshOptions]
+    [
+      allOptions,
+      debouncedFilterOptions,
+      debouncedSearchRemoteOptions,
+      refreshOptions,
+    ]
   );
 
   const onOptionSelect = useCallback(
@@ -256,12 +365,37 @@ const LineageSearchSelect = () => {
           duration: ZOOM_TRANSITION_DURATION,
           zoom: zoomValue,
         });
+      } else if (remoteOptions.some((option) => option.id === value)) {
+        // Not drawn yet: draw it with its path; the effect below selects it
+        // once it is in the store.
+        pendingRevealRef.current = value;
+        revealNode(value ?? '');
       } else {
         setSelectedColumn(value ?? '');
       }
     },
-    [onNodeClick, reactFlowInstance, setSelectedColumn, zoomValue]
+    [
+      onNodeClick,
+      reactFlowInstance,
+      remoteOptions,
+      revealNode,
+      setSelectedColumn,
+      zoomValue,
+    ]
   );
+
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    const isDrawn = useLineageStore
+      .getState()
+      .nodes.some(
+        (node: Node) => node.data.node.fullyQualifiedName === pending
+      );
+    if (pending && isDrawn) {
+      pendingRevealRef.current = undefined;
+      onOptionSelect(pending);
+    }
+  }, [nodeIdsKey, onOptionSelect]);
 
   // Both inputValue and value are controlled, so react-aria never
   // rewrites the input itself: it re-emits the current key on blur/close to
@@ -273,7 +407,8 @@ const LineageSearchSelect = () => {
 
       return;
     }
-    const option = allOptions.find((opt) => opt.id === id) ?? null;
+    const option =
+      [...allOptions, ...remoteOptions].find((opt) => opt.id === id) ?? null;
     setSelectedOption(option);
     setInputValue(option?.label ?? '');
     onOptionSelect(id ?? undefined);
@@ -283,6 +418,8 @@ const LineageSearchSelect = () => {
     setInputValue(value);
     setSearchValue(value);
     debouncedFilterOptions(value);
+    debouncedSearchRemoteOptions(value);
+    pendingRevealRef.current = undefined;
     if (!value && selectedOption) {
       setSelectedOption(null);
       onOptionSelect();
@@ -305,7 +442,7 @@ const LineageSearchSelect = () => {
       emptyState={t('label.no-data-found')}
       fontSize="sm"
       inputValue={inputValue}
-      items={renderedOptions}
+      items={displayedOptions}
       placeholder={t('label.search-entity', {
         entity: t('label.lineage'),
       })}
@@ -315,7 +452,7 @@ const LineageSearchSelect = () => {
       onChange={handleSelectionChange}
       onInputChange={handleInputChange}
       onOpenChange={handleOpenChange}>
-      <Collection items={renderedOptions}>
+      <Collection items={displayedOptions}>
         {(option) => (
           <Select.Item id={option.id} textValue={option.label}>
             {option.content}

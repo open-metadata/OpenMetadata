@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -183,15 +184,33 @@ public class LineageFilterIT {
   }
 
   @Test
+  void getLineage_fqnFilter_revealsANodeOutsideThePageWithItsPath() {
+    JsonNode downstream =
+        wideLineage("0", "1", termFilter("fullyQualifiedName", wideSnow.getFullyQualifiedName()));
+    JsonNode upstream =
+        wideLineage("2", "0", termFilter("fullyQualifiedName", farUp.getFullyQualifiedName()));
+
+    assertEquals(fqns(wideRoot, wideSnow), nodeFqns(downstream));
+    assertEquals(fqns(wideRoot, nearUp, farUp), nodeFqns(upstream));
+  }
+
+  @Test
+  void aggregate_searchByNameFindsANodeOutsideThePage() {
+    assertEquals(
+        Set.of(wideSnow.getFullyQualifiedName().toLowerCase(Locale.ROOT)),
+        buckets("fullyQualifiedName", ".*wide_snow.*", "").keySet());
+  }
+
+  @Test
   void aggregate_countsEveryEntityOfTheLineageNotOnlyAPage() {
     assertEquals(
-        Map.of("postgres", WIDE_POSTGRES_CHILDREN + 1, "snowflake", 1), serviceTypeBuckets(""));
+        Map.of("postgres", WIDE_POSTGRES_CHILDREN + 2, "snowflake", 2), serviceTypeBuckets(""));
   }
 
   @Test
   void aggregate_narrowsToTheOtherSelectedFilters() {
     assertEquals(
-        Map.of("snowflake", 1), serviceTypeBuckets(termFilter("serviceType", "Snowflake")));
+        Map.of("snowflake", 2), serviceTypeBuckets(termFilter("serviceType", "Snowflake")));
   }
 
   @Test
@@ -455,19 +474,23 @@ public class LineageFilterIT {
   }
 
   private Map<String, Integer> serviceTypeBuckets(String query) {
+    return buckets("serviceType", ".*", query);
+  }
+
+  private Map<String, Integer> buckets(String field, String fieldValue, String query) {
     LineageAggregationRequest request =
         new LineageAggregationRequest()
             .withFqn(wideRoot.getFullyQualifiedName())
             .withType("table")
-            .withUpstreamDepth(0)
+            .withUpstreamDepth(2)
             .withDownstreamDepth(1)
             .withAggregation(
                 new AggregationRequest()
                     .withIndex("all")
-                    .withFieldName("serviceType")
-                    .withFieldValue(".*")
+                    .withFieldName(field)
+                    .withFieldValue(fieldValue)
                     .withQuery(query)
-                    .withSize(10));
+                    .withSize(20));
     String response =
         client.getHttpClient().executeForString(HttpMethod.POST, AGGREGATE_PATH, request);
     Map<String, Integer> buckets = new HashMap<>();

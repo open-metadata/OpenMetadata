@@ -103,10 +103,7 @@ public final class FilteredLineagePage {
     Set<String> next = new LinkedHashSet<>();
     for (String parent : level) {
       for (String child : childrenOf(childrenByParent, parent)) {
-        if (next.size() >= size) {
-          return new ArrayList<>(next);
-        }
-        if (!shown.containsKey(child)) {
+        if (next.size() < size && !shown.containsKey(child)) {
           next.add(child);
         }
       }

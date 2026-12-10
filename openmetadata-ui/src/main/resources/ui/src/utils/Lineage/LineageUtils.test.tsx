@@ -13,12 +13,15 @@
 
 import { EImpactLevel } from '../../components/LineageTable/LineageTable.interface';
 import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
+import { PipelineViewMode } from '../../generated/configuration/lineageSettings';
 import { DataType } from '../../generated/entity/data/table';
 import { LabelType, State, TagSource } from '../../generated/type/tagLabel';
 import { NodeData } from '../../interface/lineage.interface';
 import { TableSearchSource } from '../../interface/search.interface';
 import {
-  getLoadMoreDepth,
+  getLineageSearchMatches,
+  getLoadMoreConfig,
+  getQueryFilterWithFqn,
   getSearchNameEsQuery,
   prepareColumnLevelNodesFromEdges,
   prepareDownstreamColumnLevelNodesFromDownstreamEdges,
@@ -1044,19 +1047,99 @@ describe('LineageUtils', () => {
   });
 });
 
-describe('getLoadMoreDepth', () => {
+describe('getLoadMoreConfig', () => {
+  const graph = {
+    upstreamDepth: 2,
+    downstreamDepth: 3,
+    nodesPerLayer: 50,
+    pipelineViewMode: PipelineViewMode.Node,
+  };
+
   it('asks one level below the parent when the graph is not filtered', () => {
-    expect(getLoadMoreDepth(false, 3, 1)).toBe(1);
+    expect(
+      getLoadMoreConfig(graph, LineageDirection.Downstream, false, 1)
+    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 1 });
   });
 
-  it('asks the depth left below the parent when the graph is filtered', () => {
-    expect(getLoadMoreDepth(true, 3, 0)).toBe(3);
-    expect(getLoadMoreDepth(true, 3, 1)).toBe(2);
-    expect(getLoadMoreDepth(true, 3, -2)).toBe(1);
+  it('asks the downstream depth left below the parent when filtered', () => {
+    expect(
+      getLoadMoreConfig(graph, LineageDirection.Downstream, true, 1)
+    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 2 });
+    expect(getLoadMoreConfig(graph, LineageDirection.Downstream, true)).toEqual(
+      { ...graph, upstreamDepth: 0, downstreamDepth: 3 }
+    );
+  });
+
+  it('asks the upstream depth left below an upstream parent when filtered', () => {
+    expect(
+      getLoadMoreConfig(graph, LineageDirection.Upstream, true, -1)
+    ).toEqual({ ...graph, upstreamDepth: 1, downstreamDepth: 0 });
   });
 
   it('asks at least one level for a parent at or past the graph depth', () => {
-    expect(getLoadMoreDepth(true, 3, 3)).toBe(1);
-    expect(getLoadMoreDepth(true, 2, -4)).toBe(1);
+    expect(
+      getLoadMoreConfig(graph, LineageDirection.Downstream, true, 3)
+    ).toEqual({ ...graph, upstreamDepth: 0, downstreamDepth: 1 });
+  });
+});
+
+describe('getQueryFilterWithFqn', () => {
+  it('adds the node to the filters already selected', () => {
+    const selected = JSON.stringify({
+      query: { bool: { must: [{ term: { serviceType: 'looker' } }] } },
+    });
+
+    expect(JSON.parse(getQueryFilterWithFqn(selected, 'svc.view'))).toEqual({
+      query: {
+        bool: {
+          must: [
+            { term: { serviceType: 'looker' } },
+            { term: { fullyQualifiedName: 'svc.view' } },
+          ],
+        },
+      },
+    });
+  });
+
+  it('narrows an unfiltered graph to the node', () => {
+    expect(JSON.parse(getQueryFilterWithFqn('', 'svc.view'))).toEqual({
+      query: { bool: { must: [{ term: { fullyQualifiedName: 'svc.view' } }] } },
+    });
+  });
+});
+
+describe('getLineageSearchMatches', () => {
+  const bucket = (source: Record<string, string>) => ({
+    key: source.fullyQualifiedName.toLowerCase(),
+    doc_count: 1,
+    'top_hits#top': { hits: { hits: [{ _source: source }] } },
+  });
+
+  it('returns each matched document once, keeping its case', () => {
+    const view = { fullyQualifiedName: 'Svc.View', name: 'View' };
+    const other = { fullyQualifiedName: 'Svc.Other', displayName: 'View B' };
+
+    expect(
+      getLineageSearchMatches([
+        { 'sterms#fullyQualifiedName': { buckets: [bucket(view)] } },
+        {
+          'sterms#displayName.keyword': {
+            buckets: [bucket(view), bucket(other)],
+          },
+        },
+      ])
+    ).toEqual([view, other]);
+  });
+
+  it('skips buckets without a document', () => {
+    expect(
+      getLineageSearchMatches([
+        {
+          'sterms#fullyQualifiedName': {
+            buckets: [{ key: 'x', doc_count: 1 }],
+          },
+        },
+      ])
+    ).toEqual([]);
   });
 });
