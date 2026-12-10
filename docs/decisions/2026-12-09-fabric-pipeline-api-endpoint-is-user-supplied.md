@@ -23,11 +23,12 @@ free-text API endpoint field.
 
 ## Decision
 
-`microsoftFabricPipelineConnection` has an optional `apiEndpoint` string that defaults to
-`https://api.fabric.microsoft.com`. The value is the REST base URL without a version path. The
-connector removes a trailing `/`, appends `/v1/...`, and sends every Fabric REST call there,
-including long-running-operation polls. The connector does not build the private link host itself.
-The OAuth token scope stays `https://api.fabric.microsoft.com/.default` whatever the endpoint is.
+`microsoftFabricPipelineConnection` has an optional `apiEndpoint` string with no schema default.
+When it is unset, the connector uses `https://api.fabric.microsoft.com`. The value is the REST base
+URL without a version path. The connector removes a trailing `/` and a trailing `/v1`, appends
+`/v1/...`, and sends every Fabric REST call there, including long-running-operation polls. The
+connector does not build the private link host itself. The OAuth token scope stays
+`https://api.fabric.microsoft.com/.default` whatever the endpoint is.
 
 ## Consequences
 
@@ -37,5 +38,7 @@ The OAuth token scope stays `https://api.fabric.microsoft.com/.default` whatever
 - The user must type the private link host correctly. A wrong host fails as a connection error,
   so the connector docs link to Microsoft's description of the host format.
 - An ingestion runner older than this field rejects a connection that carries it
-  (`additionalProperties: false`), so a hybrid runner must be upgraded with the server.
+  (`additionalProperties: false`). The field has no schema default, so the server and the form
+  do not write it onto connections that never set it, and those keep working on an older hybrid
+  runner. Upgrade a hybrid runner with the server before setting the field.
 - Revisit by adding a derived-host toggle if users keep getting the host wrong.
