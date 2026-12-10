@@ -235,17 +235,16 @@ describe('lineageAPI', () => {
     const matches = await searchLineageNodes(scope, 'view', '{"query":{}}');
 
     expect(matches).toEqual([source]);
-    expect(mockPost.mock.calls.map(([, body]) => body)).toEqual(
-      ['fullyQualifiedName', 'displayName.keyword'].map((fieldName) => ({
-        ...scope,
-        aggregation: expect.objectContaining({
-          index: 'all',
-          fieldName,
-          fieldValue: '.*view.*',
-          query: '{"query":{}}',
-          topHits: { size: 1 },
-        }),
-      }))
-    );
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      ...scope,
+      aggregation: expect.objectContaining({
+        index: 'all',
+        fieldName: 'fullyQualifiedName',
+        fieldValue: '.*',
+        query: expect.stringContaining('*view*'),
+        topHits: { size: 1 },
+      }),
+    });
   });
 });

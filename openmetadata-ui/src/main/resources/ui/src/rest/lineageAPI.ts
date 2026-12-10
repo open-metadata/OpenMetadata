@@ -35,7 +35,10 @@ import {
   LineagePagingInfo,
 } from '../interface/lineage.interface';
 import { SearchResponse } from '../interface/search.interface';
-import { getLineageSearchMatches } from '../utils/Lineage/LineagePureUtils';
+import {
+  getLineageSearchMatches,
+  getLineageSearchQuery,
+} from '../utils/Lineage/LineagePureUtils';
 import APIClient from './axiosClient';
 import { getWildcardAggregationRequest } from './miscAPI';
 
@@ -92,7 +95,6 @@ export const postLineageAggregateFieldOptions = (
   );
 };
 
-const LINEAGE_SEARCH_FIELDS = ['fullyQualifiedName', 'displayName.keyword'];
 const LINEAGE_SEARCH_SOURCE_FIELDS = [
   'id',
   'name',
@@ -106,30 +108,25 @@ const LINEAGE_SEARCH_SIZE = 20;
 /**
  * Nodes of the whole lineage whose name or display name contains `text` and
  * that match `query` (the graph's own filter), found on the server rather than
- * among the nodes already drawn.
+ * among the nodes already drawn. One request per search: a terms aggregation on
+ * the FQN, narrowed by a query matching either field.
  */
 export const searchLineageNodes = async (
   scope: Omit<LineageAggregationRequest, 'aggregation'>,
   text: string,
   query?: string
 ) => {
-  const responses = await Promise.all(
-    LINEAGE_SEARCH_FIELDS.map((fieldName) =>
-      postLineageAggregateFieldOptions(scope, {
-        index: 'all',
-        fieldName,
-        fieldValue: text,
-        query,
-        size: LINEAGE_SEARCH_SIZE,
-        sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
-        topHits: { size: 1 },
-      })
-    )
-  );
+  const response = await postLineageAggregateFieldOptions(scope, {
+    index: 'all',
+    fieldName: 'fullyQualifiedName',
+    fieldValue: '',
+    query: getLineageSearchQuery(text, query),
+    size: LINEAGE_SEARCH_SIZE,
+    sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
+    topHits: { size: 1 },
+  });
 
-  return getLineageSearchMatches(
-    responses.map((response) => response.data.aggregations)
-  );
+  return getLineageSearchMatches([response.data.aggregations]);
 };
 
 export const getLineageDataByFQN = async ({

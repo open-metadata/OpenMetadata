@@ -47,6 +47,7 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
   getLineageDomainScope,
   getLineageQueryFilter,
+  LINEAGE_SEARCH_MIN_LENGTH,
 } from '../../../../utils/Lineage/LineagePureUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
@@ -228,7 +229,7 @@ const LineageSearchSelect = () => {
   const searchRemoteOptions = useCallback(
     async (value: string) => {
       const requestId = ++remoteRequestRef.current;
-      if (!value || !entityFqn) {
+      if (value.trim().length < LINEAGE_SEARCH_MIN_LENGTH || !entityFqn) {
         setRemoteOptions([]);
 
         return;

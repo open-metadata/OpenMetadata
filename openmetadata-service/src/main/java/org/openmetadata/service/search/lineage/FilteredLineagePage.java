@@ -24,6 +24,8 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
  * root's children are paged by {@code from} and {@code size}; every deeper level shows at most
  * {@code size} children of the nodes shown above it. Each node reports how many kept children it
  * has, so a client pages the rest of them with {@code from} set to the children it already shows.
+ * For that count to hold, the page draws only the edges from each parent to the children shown
+ * under it, which are always the first of its children in name order.
  * See ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
  */
 public final class FilteredLineagePage {
@@ -67,13 +69,28 @@ public final class FilteredLineagePage {
     return new FilteredLineagePage(rootFqn, depthByFqn, downstream, upstream);
   }
 
-  /** The nodes to show, root first, each with its depth. */
-  public Map<String, Integer> select(int from, int size) {
-    Map<String, Integer> shown = new LinkedHashMap<>();
-    shown.put(rootFqn, 0);
-    addLevels(shown, downstreamChildren, from, size);
-    addLevels(shown, upstreamChildren, from, size);
-    return shown;
+  /** The nodes to show, root first, with their depths, and the parent-child links to draw. */
+  public Selection select(int from, int size) {
+    Selection selection = new Selection(new LinkedHashMap<>(), new HashSet<>());
+    selection.shown().put(rootFqn, 0);
+    addLevels(selection, downstreamChildren, from, size);
+    addLevels(selection, upstreamChildren, from, size);
+    return selection;
+  }
+
+  /**
+   * A page: the nodes shown with their depths, and the links from each parent to the children
+   * shown under it. A parent's links are always its first children in name order, so the number of
+   * a parent's links is where the next page of its children starts.
+   */
+  public record Selection(Map<String, Integer> shown, Set<String> links) {
+    public boolean isLink(String parent, String child) {
+      return links.contains(linkKey(parent, child));
+    }
+  }
+
+  private static String linkKey(String parent, String child) {
+    return parent + "\n" + child;
   }
 
   public int downstreamCount(String fqn) {
@@ -85,28 +102,36 @@ public final class FilteredLineagePage {
   }
 
   private void addLevels(
-      Map<String, Integer> shown,
-      Map<String, SortedSet<String>> childrenByParent,
-      int from,
-      int size) {
+      Selection selection, Map<String, SortedSet<String>> childrenByParent, int from, int size) {
     List<String> level = page(childrenOf(childrenByParent, rootFqn), from, size);
+    level.forEach(child -> selection.links().add(linkKey(rootFqn, child)));
     while (!level.isEmpty()) {
-      level.forEach(fqn -> shown.putIfAbsent(fqn, depthByFqn.get(fqn)));
-      level = nextLevel(level, childrenByParent, shown, size);
+      level.forEach(fqn -> selection.shown().putIfAbsent(fqn, depthByFqn.get(fqn)));
+      level = nextLevel(level, childrenByParent, selection, size);
     }
   }
 
+  /**
+   * The next level: each parent's children in name order, until {@code size} new nodes are taken.
+   * A child already shown is linked without taking a place, so each parent's links stay its first
+   * children.
+   */
   private static List<String> nextLevel(
       List<String> level,
       Map<String, SortedSet<String>> childrenByParent,
-      Map<String, Integer> shown,
+      Selection selection,
       int size) {
     Set<String> next = new LinkedHashSet<>();
     for (String parent : level) {
       for (String child : childrenOf(childrenByParent, parent)) {
-        if (next.size() < size && !shown.containsKey(child)) {
+        boolean known = selection.shown().containsKey(child) || next.contains(child);
+        if (!known && next.size() >= size) {
+          break;
+        }
+        if (!known) {
           next.add(child);
         }
+        selection.links().add(linkKey(parent, child));
       }
     }
     return new ArrayList<>(next);

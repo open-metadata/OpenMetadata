@@ -915,14 +915,7 @@ public class OSLineageGraphBuilder
   private Map<String, Object> fetchMatchingEntities(Set<String> fqnHashes, String queryFilter)
       throws IOException {
     Map<String, Object> allMatchingDocs = new HashMap<>();
-    List<Set<String>> batches = new ArrayList<>();
-    List<String> hashList = new ArrayList<>(fqnHashes);
-
-    for (int i = 0; i < hashList.size(); i += 10000) {
-      batches.add(new HashSet<>(hashList.subList(i, Math.min(i + 10000, hashList.size()))));
-    }
-
-    for (Set<String> batch : batches) {
+    for (Set<String> batch : batches(List.copyOf(fqnHashes))) {
       Map<String, Object> batchResult =
           OsUtils.searchEntitiesByKey(
               esClient,

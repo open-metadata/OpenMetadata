@@ -469,8 +469,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     SearchLineageResult walk = lineageWalk.walk(filteredWalkRequest(request));
     Set<String> matches = matchingFqns(walk, request);
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
-    Map<String, Integer> shown = page.select(request.getLayerFrom(), request.getLayerSize());
-    return filteredResult(page, shown, shownDocuments(shown.keySet(), walk, request), request);
+    FilteredLineagePage.Selection selection =
+        page.select(request.getLayerFrom(), request.getLayerSize());
+    return filteredResult(
+        page, selection, shownDocuments(selection.shown().keySet(), walk, request), request);
   }
 
   private SearchLineageRequest filteredWalkRequest(SearchLineageRequest request) {
@@ -495,7 +497,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return matches;
   }
 
-  private static List<Set<String>> batches(List<String> hashes) {
+  /** FQN hashes in batches no larger than one search returns. */
+  protected static List<Set<String>> batches(List<String> hashes) {
     List<Set<String>> batches = new ArrayList<>();
     for (int start = 0; start < hashes.size(); start += MAX_SEARCH_HITS) {
       batches.add(
@@ -526,7 +529,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   private SearchLineageResult filteredResult(
       FilteredLineagePage page,
-      Map<String, Integer> shown,
+      FilteredLineagePage.Selection selection,
       Map<String, Map<String, Object>> documents,
       SearchLineageRequest request) {
     SearchLineageResult result =
@@ -534,7 +537,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
             .withNodes(new HashMap<>())
             .withUpstreamEdges(new HashMap<>())
             .withDownstreamEdges(new HashMap<>());
-    for (Map.Entry<String, Integer> entry : shown.entrySet()) {
+    for (Map.Entry<String, Integer> entry : selection.shown().entrySet()) {
       Map<String, Object> document = documents.get(entry.getKey());
       if (document != null) {
         String fqn = entry.getKey();
@@ -547,28 +550,31 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                     page.downstreamCount(fqn),
                     page.upstreamCount(fqn),
                     entry.getValue()));
-        addShownEdges(result, document, entry.getValue() > 0, shown.keySet(), request);
+        addShownEdges(result, document, entry.getValue() > 0, selection, request);
       }
     }
     return result;
   }
 
   /**
-   * The edges into this node from other shown nodes. A document stores the edges that end at it,
-   * so an edge into a downstream node is a downstream edge and any other is an upstream edge.
+   * The edges into this node that the page links. A document stores the edges that end at it, so
+   * an edge into a downstream node runs parent to child and any other runs child to parent.
    */
   private void addShownEdges(
       SearchLineageResult result,
       Map<String, Object> document,
       boolean downstreamNode,
-      Set<String> shown,
+      FilteredLineagePage.Selection selection,
       SearchLineageRequest request) {
+    String fqn = document.get(FQN_FIELD).toString();
     Map<String, EsLineageData> edges =
         downstreamNode ? result.getDownstreamEdges() : result.getUpstreamEdges();
     for (EsLineageData edge :
         getUpstreamLineageListIfExist(document, request.getStartTime(), request.getEndTime())) {
-      if (edge.getFromEntity() != null
-          && shown.contains(edge.getFromEntity().getFullyQualifiedName())) {
+      String from =
+          edge.getFromEntity() == null ? null : edge.getFromEntity().getFullyQualifiedName();
+      boolean linked = downstreamNode ? selection.isLink(from, fqn) : selection.isLink(fqn, from);
+      if (from != null && linked) {
         edges.putIfAbsent(edge.getDocId(), edge.withToEntity(getRelationshipRef(document)));
       }
     }

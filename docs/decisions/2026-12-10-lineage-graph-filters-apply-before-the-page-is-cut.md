@@ -27,7 +27,9 @@ whole lineage first.
   root's children are paged by `from` and `size`; each deeper level shows at most `size` children
   of the nodes shown above it. Each node's `paging` count is its number of kept children, so a
   client pages the rest by asking for that node with the same filter, `from` set to the children
-  it shows, and the depth left below that node.
+  it shows, and the depth left below that node. For that count to hold, a filtered page draws
+  only the edge from each parent to each child shown under it, always its first children in name
+  order; an edge between two shown nodes of the same level is not drawn.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -37,8 +39,9 @@ whole lineage first.
   of search lineage checks. The graph's filter dropdown uses it.
 - A walked node with no edge from the level above (the tables a pipeline or stored procedure root
   writes, which an edge names only as its pipeline) hangs off the root.
-- The graph's search box finds matches with that aggregation over `fullyQualifiedName` and
-  `displayName`, and draws a match that is not loaded yet by asking `/getLineage` for the root
+- The graph's search box finds matches with one request to that aggregation per search of two or
+  more characters (FQN or display name containing the text, within the graph's filter), and draws
+  a match that is not loaded yet by asking `/getLineage` for the root
   narrowed to the match's `fullyQualifiedName`, which is therefore a node-level filter field.
 - A walk reads at most 10,000 documents per level, the search engine's default result window.
 

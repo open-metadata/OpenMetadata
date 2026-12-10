@@ -23,6 +23,7 @@ import {
   getLineageDomainScope,
   getLineageQueryFilter,
   getLineageSearchMatches,
+  getLineageSearchQuery,
   getLoadMoreConfig,
   getQueryFilterWithFqn,
   getRevealAdditions,
@@ -1225,5 +1226,45 @@ describe('getLineageQueryFilter', () => {
     expect(getLineageDomainScope(false, 'Sales')).toBeUndefined();
     expect(getLineageDomainScope(true, 'All Domains')).toBeUndefined();
     expect(getLineageDomainQuery()).toBeUndefined();
+  });
+});
+
+describe('getLineageSearchQuery', () => {
+  const nameMatch = (pattern: string) => ({
+    bool: {
+      should: [
+        {
+          wildcard: {
+            fullyQualifiedName: { value: pattern, case_insensitive: true },
+          },
+        },
+        {
+          wildcard: {
+            'displayName.keyword': { value: pattern, case_insensitive: true },
+          },
+        },
+      ],
+      minimum_should_match: 1,
+    },
+  });
+
+  it('matches the text in the FQN or the display name, escaping wildcards', () => {
+    expect(JSON.parse(getLineageSearchQuery('View*Dim?'))).toEqual({
+      query: { bool: { must: [nameMatch('*view\\*dim\\?*')] } },
+    });
+  });
+
+  it('keeps the graph filter alongside the name match', () => {
+    const graph = JSON.stringify({
+      query: { term: { serviceType: 'looker' } },
+    });
+
+    expect(JSON.parse(getLineageSearchQuery('view', graph))).toEqual({
+      query: {
+        bool: {
+          must: [nameMatch('*view*'), { term: { serviceType: 'looker' } }],
+        },
+      },
+    });
   });
 });

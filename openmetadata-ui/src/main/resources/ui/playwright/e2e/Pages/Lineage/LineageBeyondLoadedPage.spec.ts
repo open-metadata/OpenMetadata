@@ -28,17 +28,16 @@ import {
 import { test } from '../../fixtures/pages';
 
 // More direct upstream nodes than one page of the graph holds. The graph draws
-// 5 per level here, so most of them are not loaded. A level of upstream nodes
-// is paged in the order its edges were added, and the target's edge is added
-// last, so the target is never on the first page.
-const OTHER_PARENTS = 12;
+// 5 per level here, so most of them are not loaded. Each parent has its own
+// database, so filtering on a parent's database matches that parent alone.
+const PARENTS = 13;
 const NODES_PER_LAYER = 5;
 
 const root = new TableClass();
-const others = Array.from({ length: OTHER_PARENTS }, () => new TableClass());
-// The other tables share one database; the target gets its own, so filtering
-// on its database matches the target alone.
-const target = new TableClass({ database: new DatabaseClass() });
+const parents = Array.from(
+  { length: PARENTS },
+  () => new TableClass({ database: new DatabaseClass() })
+);
 
 const showFiveNodesPerLevel = async (page: Page) => {
   await page.getByTestId('lineage-config').click();
@@ -49,25 +48,38 @@ const showFiveNodesPerLevel = async (page: Page) => {
   const lineageRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
   await page.getByText('OK').click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await lineageRes;
+  const loaded = await (await lineageRes).json();
   await waitForAllLoadersToDisappear(page);
+
+  return Object.keys(loaded.nodes ?? {});
 };
 
-const targetNode = (page: Page) =>
+const nodeOf = (page: Page, table: TableClass) =>
   page.getByTestId(
-    `lineage-node-${target.entityResponseData.fullyQualifiedName}`
+    `lineage-node-${table.entityResponseData.fullyQualifiedName}`
   );
 
+/**
+ * Opens the root's lineage at 5 nodes per level and returns a parent the first
+ * page left out, read from the page the graph loaded rather than assumed from
+ * the order the edges were added (a reindex can change that order).
+ */
 const openRootLineage = async (page: Page) => {
   await redirectToHomePage(page);
   await root.visitEntityPage(page);
   await visitLineageTab(page);
-  await showFiveNodesPerLevel(page);
-  // The canvas draws only what is in view: fit it, then check the target is
-  // not among the loaded nodes.
+  const loaded = await showFiveNodesPerLevel(page);
+  const target = parents.find(
+    (parent) => !loaded.includes(parent.entityResponseData.fullyQualifiedName)
+  );
+  if (!target) {
+    throw new Error('Every parent was on the first page');
+  }
   await fitToScreen(page);
 
-  await expect(targetNode(page)).toHaveCount(0);
+  await expect(nodeOf(page, target)).toHaveCount(0);
+
+  return target;
 };
 
 test.describe.serial(
@@ -80,7 +92,7 @@ test.describe.serial(
       );
       const rootResponse = await root.create(apiContext);
       const parentResponses = [];
-      for (const parent of [...others, target]) {
+      for (const parent of parents) {
         parentResponses.push(await parent.create(apiContext));
       }
       for (const parentResponse of parentResponses) {
@@ -97,7 +109,7 @@ test.describe.serial(
       const { apiContext, afterAction } = await getDefaultAdminAPIContext(
         browser
       );
-      for (const table of [root, ...others, target]) {
+      for (const table of [root, ...parents]) {
         await table.delete(apiContext);
       }
       await afterAction();
@@ -108,7 +120,7 @@ test.describe.serial(
     }) => {
       await openRootLineage(page);
       const loadMore = page.getByText(
-        `Load more (${OTHER_PARENTS + 1 - NODES_PER_LAYER} more)`
+        `Load more (${PARENTS - NODES_PER_LAYER} more)`
       );
 
       await expect(loadMore).toBeVisible();
@@ -117,7 +129,7 @@ test.describe.serial(
     test('A filter finds a parent outside the loaded page', async ({
       page,
     }) => {
-      await openRootLineage(page);
+      const target = await openRootLineage(page);
 
       await page.getByTestId('filters-button').click();
       const optionsRes = page.waitForResponse('/api/v1/lineage/aggregate');
@@ -142,7 +154,7 @@ test.describe.serial(
         target.entityResponseData.fullyQualifiedName
       );
       // Only the target matches, so none of the other parents is kept.
-      for (const other of others) {
+      for (const other of parents.filter((parent) => parent !== target)) {
         await expect(
           page.getByTestId(
             `lineage-node-${other.entityResponseData.fullyQualifiedName}`
@@ -154,7 +166,7 @@ test.describe.serial(
     test('Search finds a parent outside the loaded page and draws it', async ({
       page,
     }) => {
-      await openRootLineage(page);
+      const target = await openRootLineage(page);
 
       const searchRes = page.waitForResponse('/api/v1/lineage/aggregate');
       await page
@@ -175,7 +187,7 @@ test.describe.serial(
     test('Load more after a search loads every remaining parent', async ({
       page,
     }) => {
-      await openRootLineage(page);
+      const target = await openRootLineage(page);
       const searchRes = page.waitForResponse('/api/v1/lineage/aggregate');
       await page
         .getByTestId('lineage-search')
@@ -196,7 +208,7 @@ test.describe.serial(
       // the parents it has not drawn, and Load more must go away at the end.
       // There is one Load more node, under the root.
       const loadMore = page.getByText(/^Load more \(/);
-      for (let page_ = 0; page_ < OTHER_PARENTS; page_++) {
+      for (let page_ = 0; page_ < PARENTS; page_++) {
         await fitToScreen(page);
         if ((await loadMore.count()) === 0) {
           break;
@@ -211,7 +223,7 @@ test.describe.serial(
 
       await expect(loadMore).toHaveCount(0);
 
-      for (const parent of [...others, target]) {
+      for (const parent of parents) {
         await expectLineageNodeVisible(
           page,
           parent.entityResponseData.fullyQualifiedName

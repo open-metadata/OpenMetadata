@@ -1454,8 +1454,16 @@ export const Lineage = ({
   // A search match outside the drawn nodes: ask the root's lineage narrowed to
   // that node, which comes back with its path, and draw it on what is there.
   // Only what is not drawn is added, marked so Load more keeps its offset.
+  const revealRequestRef = useRef(0);
   const revealNode = useCallback(
     async (fqn: string) => {
+      // A refetch (new filter, time window or root) or a newer reveal while
+      // this one is in flight makes its result stale: it is dropped.
+      const fetchId = lineageFetchIdRef.current;
+      const revealId = ++revealRequestRef.current;
+      const isStale = () =>
+        fetchId !== lineageFetchIdRef.current ||
+        revealId !== revealRequestRef.current;
       try {
         const res = await getLineageDataByFQN({
           fqn: entityFqn,
@@ -1465,6 +1473,9 @@ export const Lineage = ({
           startTime: timeFilter.startTime,
           endTime: timeFilter.endTime,
         });
+        if (isStale()) {
+          return;
+        }
         // The drawn graph, without its Load more nodes: parsing below makes
         // fresh ones from the counts, as a Load more does.
         const drawnNodes = mapNodesByFqn(

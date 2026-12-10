@@ -360,3 +360,34 @@ export const getRevealAdditions = (
       .map(([key, edge]) => [key, { ...edge, revealed: true }])
   ),
 });
+
+/** Search text shorter than this is answered from the drawn nodes only. */
+export const LINEAGE_SEARCH_MIN_LENGTH = 2;
+
+/**
+ * The query a graph search runs over the lineage: the FQN or the display name
+ * contains `text`, within the graph's own filter when it has one.
+ */
+export const getLineageSearchQuery = (
+  text: string,
+  graphQueryFilter?: string
+): string => {
+  const pattern = `*${text.toLowerCase().replace(/[\\*?]/g, '\\$&')}*`;
+  const nameMatch = {
+    bool: {
+      should: ['fullyQualifiedName', 'displayName.keyword'].map((field) => ({
+        wildcard: { [field]: { value: pattern, case_insensitive: true } },
+      })),
+      minimum_should_match: 1,
+    },
+  };
+  const graphQuery = graphQueryFilter
+    ? JSON.parse(graphQueryFilter)?.query
+    : undefined;
+
+  return JSON.stringify({
+    query: {
+      bool: { must: graphQuery ? [nameMatch, graphQuery] : [nameMatch] },
+    },
+  });
+};
