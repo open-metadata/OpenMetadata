@@ -22,9 +22,11 @@ from metadata.core.connections.lifetime import Borrowed
 from metadata.core.connections.test_connection.check import CheckError, collect_checks
 from metadata.core.connections.test_connection.checks.dashboard import DashboardStep
 from metadata.core.connections.test_connection.constants import STEP_TIMEOUT_SECONDS
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.entity.services.connections.dashboard.powerBIConnection import (
     PowerBIConnection as PowerBIConnectionConfig,
 )
+from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiApiError
@@ -33,6 +35,7 @@ from metadata.ingestion.source.dashboard.powerbi.connection import (
     PowerBIChecks,
     PowerBIConnection,
 )
+from metadata.ingestion.source.dashboard.powerbi.constants import MAX_PROJECT_FILTER_SIZE
 
 CONNECTION_MODULE = "metadata.ingestion.source.dashboard.powerbi.connection"
 
@@ -493,3 +496,86 @@ def test_a_successful_dashboard_listing_is_counted(real_api_client):
         evidence = provider.get_dashboards()
 
     assert evidence.summary == "1 dashboard enumerated"
+
+
+def _non_admin_client() -> PowerBiApiClient:
+    config = PowerBIConnectionConfig(clientId="cid", clientSecret="secret", tenantId="tid", useAdminApis=False)
+    with (
+        patch("metadata.ingestion.source.dashboard.powerbi.client.msal.ConfidentialClientApplication"),
+        patch.object(PowerBiApiClient, "get_auth_token", return_value=("token", 3600)),
+    ):
+        return PowerBiApiClient(config)
+
+
+def _groups_then_dashboards(*group_pages: list[dict]):
+    """A ``_test_get`` stub: each /myorg/groups call returns the next page, dashboards one board."""
+    pages = iter(group_pages)
+    calls = []
+
+    def get(path, params=None):
+        calls.append((path, params))
+        if path == "/myorg/groups":
+            return {"@odata.context": "groups", "@odata.count": 1, "value": next(pages)}
+        return {"@odata.context": "dashboards", "value": [{"id": "d1"}]}
+
+    return get, calls
+
+
+def test_the_non_admin_probe_reads_the_first_workspace_the_project_filter_keeps():
+    client = _non_admin_client()
+    get, calls = _groups_then_dashboards([{"id": "sales-ws", "name": "Sales"}])
+
+    with patch.object(client, "_test_get", side_effect=get):
+        client.test_fetch_dashboards(FilterPattern(includes=["^Sales$"]))
+
+    (_, group_params), (dashboards_path, _) = calls
+    assert group_params["$filter"] == client.create_filter_query(FilterPattern(includes=["^Sales$"]))
+    assert dashboards_path == "/myorg/groups/sales-ws/dashboards"
+
+
+def test_the_non_admin_probe_tries_each_project_filter_batch_until_one_has_a_workspace():
+    includes = [f"^ws_{i:02d}$" for i in range(MAX_PROJECT_FILTER_SIZE + 1)]
+    client = _non_admin_client()
+    get, calls = _groups_then_dashboards([], [{"id": "last", "name": "ws_10"}])
+
+    with patch.object(client, "_test_get", side_effect=get):
+        client.test_fetch_dashboards(FilterPattern(includes=includes))
+
+    assert [path for path, _ in calls] == ["/myorg/groups", "/myorg/groups", "/myorg/groups/last/dashboards"]
+
+
+def test_the_non_admin_probe_without_a_project_filter_reads_the_first_workspace():
+    client = _non_admin_client()
+    get, calls = _groups_then_dashboards([{"id": "g1", "name": "Any"}])
+
+    with patch.object(client, "_test_get", side_effect=get):
+        client.test_fetch_dashboards()
+
+    assert "$filter" not in calls[0][1]
+    assert calls[1][0] == "/myorg/groups/g1/dashboards"
+
+
+def test_the_non_admin_probe_finds_no_dashboards_when_the_filter_keeps_no_workspace():
+    client = _non_admin_client()
+    get, calls = _groups_then_dashboards([])
+
+    with patch.object(client, "_test_get", side_effect=get):
+        assert client.test_fetch_dashboards(FilterPattern(includes=["^Sales$"])) == []
+
+    assert len(calls) == 1
+
+
+def test_checks_probe_with_the_project_filter_the_ingestion_run_set():
+    connection = PowerBIConnection(PowerBIConnectionConfig(clientId="cid", clientSecret="secret", tenantId="tid"))
+    connection.scope_to(ProbeScope(project=FilterPattern(includes=["^Sales$"])))
+
+    assert connection.checks()._project_filter == FilterPattern(includes=["^Sales$"])
+
+
+def test_checks_use_the_connection_project_filter_for_a_standalone_test():
+    pattern = FilterPattern(includes=["^Sales$"])
+    config = PowerBIConnectionConfig(
+        clientId="cid", clientSecret="secret", tenantId="tid", projectFilterPattern=pattern
+    )
+
+    assert PowerBIConnection(config).checks()._project_filter == pattern
