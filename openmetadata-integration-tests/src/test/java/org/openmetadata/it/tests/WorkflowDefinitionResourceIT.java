@@ -18532,6 +18532,298 @@ public class WorkflowDefinitionResourceIT {
                     .map(strategy -> Arguments.of(source, strategy)));
   }
 
+  /**
+   * A vote that does not decide the approval leaves the workflow where it is, so it records no task
+   * status update; the deciding vote records exactly one, Open to Approved, and no Cancelled update
+   * before it (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  @Test
+  void test_aContractApprovalNeedingTwoVotesRecordsOnlyTheDecidingOne(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User firstReviewer = createPlainUser(admin, "firstReviewer");
+    User secondReviewer = createPlainUser(admin, "secondReviewer");
+    DataContract contract =
+        createContract(
+            ns,
+            List.of(),
+            List.of(firstReviewer.getEntityReference(), secondReviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract, CONTRACT_REVIEW_DECISION.formatted(2, ""), CONTRACT_REVIEW_DECISION_EDGES);
+    Task task = submitContractForReview(admin, contract, firstReviewer);
+
+    long firstVoteAt = System.currentTimeMillis();
+    approveAs(firstReviewer, task);
+    await("the first vote records no task update")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> assertEquals(List.of(), taskStatusesRecordedSince(task.getId(), firstVoteAt)));
+    assertEquals(TaskEntityStatus.Open, admin.tasks().get(task.getId().toString()).getStatus());
+
+    long decidingVoteAt = System.currentTimeMillis();
+    approveAs(secondReviewer, task);
+    awaitTaskStatusesRecordedSince(task, decidingVoteAt, TaskEntityStatus.Approved);
+  }
+
+  /**
+   * A transition that resolves nothing but ends the workflow with the contract back in Draft leaves
+   * the task with no outcome of its own, so leaving review still closes it, after the resolution.
+   */
+  @Test
+  void test_aTransitionThatLeavesReviewWithoutAnOutcomeStillClosesTheTask(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User reviewer = createPlainUser(admin, "reviewer");
+    DataContract contract = createContract(ns, List.of(), List.of(reviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract,
+        CONTRACT_REVIEW_DECISION.formatted(
+                1,
+                """
+            "transitionMetadata": [
+              {"id": "approve", "label": "Approve", "targetStageId": "approved", "targetTaskStatus": "Approved", "resolutionType": "Approved"},
+              {"id": "reject", "label": "Reject", "targetStageId": "rejected", "targetTaskStatus": "Rejected", "resolutionType": "Rejected"},
+              {"id": "sendBack", "label": "Send back", "targetStageId": "draft", "targetTaskStatus": "InProgress"}
+            ],""")
+            + CONTRACT_SEND_BACK_TO_DRAFT_NODE,
+        CONTRACT_REVIEW_DECISION_EDGES
+            + """
+            ,
+            {"from": "ReviewContract", "to": "SetDraft", "condition": "sendBack"},
+            {"from": "SetDraft", "to": "EndNode"}""");
+    Task task = submitContractForReview(admin, contract, reviewer);
+
+    long sentBackAt = System.currentTimeMillis();
+    SdkClients.createClient(reviewer.getName(), reviewer.getEmail(), new String[] {})
+        .tasks()
+        .resolve(task.getId().toString(), new ResolveTask().withTransitionId("sendBack"));
+
+    awaitTaskStatusesRecordedSince(task, sentBackAt, TaskEntityStatus.Cancelled);
+    assertEquals(
+        EntityStatus.DRAFT,
+        admin.dataContracts().get(contract.getId().toString()).getEntityStatus());
+  }
+
+  /**
+   * A parallel gateway runs the node after it on the workflow engine's own thread, so the contract
+   * may leave review while the resolution is still in progress; the task still records only its
+   * outcome.
+   */
+  @Test
+  void test_anApprovalThatSetsTheStatusAfterAParallelGatewayRecordsOnlyTheDecision(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User reviewer = createPlainUser(admin, "reviewer");
+    DataContract contract = createContract(ns, List.of(), List.of(reviewer.getEntityReference()));
+    createContractReviewWorkflow(
+        contract,
+        CONTRACT_REVIEW_DECISION.formatted(1, "")
+            + """
+            ,
+            {"name": "Fork", "displayName": "Fork", "type": "gateway", "subType": "parallelGateway"}""",
+        """
+        {"from": "ReviewContract", "to": "Fork", "condition": "approve"},
+        {"from": "Fork", "to": "SetApproved"},
+        {"from": "ReviewContract", "to": "SetRejected", "condition": "reject"},
+        {"from": "SetApproved", "to": "EndNode"},
+        {"from": "SetRejected", "to": "EndNode"}""");
+    Task task = submitContractForReview(admin, contract, reviewer);
+
+    long approvedAt = System.currentTimeMillis();
+    approveAs(reviewer, task);
+
+    awaitTaskStatusesRecordedSince(task, approvedAt, TaskEntityStatus.Approved);
+    await("the contract to be approved")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    admin.dataContracts().get(contract.getId().toString()).getEntityStatus()));
+  }
+
+  /**
+   * The contract review nodes after the start: In Review, the reviewers' decision, and the status
+   * each outcome sets. {@code %1$d} is the approval threshold, {@code %2$s} extra review config.
+   */
+  private static final String CONTRACT_REVIEW_DECISION =
+      """
+      {"name": "StartNode", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+      {"name": "EndNode", "displayName": "End", "type": "endEvent", "subType": "endEvent"},
+      {
+        "name": "SetInReview", "displayName": "In Review", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "In Review"},
+        "inputNamespaceMap": {"relatedEntity": "global"}
+      },
+      {
+        "name": "ReviewContract", "displayName": "Review Contract", "type": "userTask",
+        "subType": "userApprovalTask",
+        "config": {
+          %2$s
+          "assignees": {"addOwners": false, "addReviewers": true, "candidates": []},
+          "approvalThreshold": %1$d,
+          "rejectionThreshold": 1
+        },
+        "input": ["relatedEntity"],
+        "inputNamespaceMap": {"relatedEntity": "global"},
+        "output": ["updatedBy"],
+        "branches": ["true", "false"]
+      },
+      {
+        "name": "SetApproved", "displayName": "Approved", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Approved"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      },
+      {
+        "name": "SetRejected", "displayName": "Rejected", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Rejected"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      }""";
+
+  private static final String CONTRACT_SEND_BACK_TO_DRAFT_NODE =
+      """
+      ,
+      {
+        "name": "SetDraft", "displayName": "Draft", "type": "automatedTask",
+        "subType": "setEntityAttributeTask",
+        "config": {"fieldName": "status", "fieldValue": "Draft"},
+        "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "ReviewContract"}
+      }""";
+
+  private static final String CONTRACT_REVIEW_DECISION_EDGES =
+      """
+      {"from": "ReviewContract", "to": "SetApproved", "condition": "approve"},
+      {"from": "ReviewContract", "to": "SetRejected", "condition": "reject"},
+      {"from": "SetApproved", "to": "EndNode"},
+      {"from": "SetRejected", "to": "EndNode"}""";
+
+  /** Deploys a review workflow for {@code contract} alone, run by edits to the contract. */
+  private void createContractReviewWorkflow(DataContract contract, String nodes, String edges)
+      throws Exception {
+    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    String workflowName = "contractReview" + UUID.randomUUID().toString().substring(0, 8);
+    String onlyThisContract =
+        "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
+            .formatted(contract.getFullyQualifiedName());
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Reviewers decide data contract edits",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataContract"],
+              "events": ["Updated"],
+              "exclude": ["entityStatus", "reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [%s],
+          "edges": [
+            {"from": "StartNode", "to": "SetInReview"},
+            {"from": "SetInReview", "to": "ReviewContract"},
+            %s
+          ]
+        }
+        """
+            .formatted(
+                workflowName,
+                JsonUtils.pojoToJson(Map.of("dataContract", onlyThisContract)),
+                nodes,
+                edges);
+    JsonNode created =
+        MAPPER.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST,
+                    BASE_PATH,
+                    JsonUtils.readValue(json, CreateWorkflowDefinition.class),
+                    RequestOptions.builder().build()));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(SdkClients.adminClient(), workflowName);
+  }
+
+  /** An admin edit puts the contract In Review and opens its approval task. */
+  private Task submitContractForReview(
+      OpenMetadataClient admin, DataContract contract, User reviewer) throws Exception {
+    admin
+        .dataContracts()
+        .patch(
+            contract.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"to review\"}]"));
+    Task task =
+        awaitOpenApprovalTaskAssignedTo(admin, contract.getFullyQualifiedName(), reviewer.getId());
+    assertEquals(
+        EntityStatus.IN_REVIEW,
+        admin.dataContracts().get(contract.getId().toString()).getEntityStatus());
+    return task;
+  }
+
+  private static void approveAs(User reviewer, Task task) {
+    SdkClients.createClient(reviewer.getName(), reviewer.getEmail(), new String[] {})
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  /** Waits until the task's status updates since {@code since} are exactly one, to {@code to}. */
+  private static void awaitTaskStatusesRecordedSince(
+      Task task, long since, TaskEntityStatus expected) {
+    await("one task update, to " + expected)
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(expected.value()), taskStatusesRecordedSince(task.getId(), since)));
+  }
+
+  /** The task statuses written by every task update event recorded since {@code since}. */
+  private static List<String> taskStatusesRecordedSince(UUID taskId, long since) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("entityUpdated", Entity.TASK)
+            .queryParam("timestamp", Long.toString(since))
+            .queryParam("limit", "1000")
+            .build();
+    JsonNode events =
+        JsonUtils.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, "/v1/events", null, options));
+    List<String> statuses = new ArrayList<>();
+    for (JsonNode event : events.path("data")) {
+      if (taskId.toString().equals(event.path("entityId").asText())) {
+        statuses.addAll(statusesChangedBy(event));
+      }
+    }
+    return statuses;
+  }
+
+  private static List<String> statusesChangedBy(JsonNode event) {
+    List<String> statuses = new ArrayList<>();
+    for (JsonNode change : event.path("changeDescription").path("fieldsUpdated")) {
+      if (TASK_STATUS_FIELD.equals(change.path("name").asText())) {
+        statuses.add(change.path("newValue").asText());
+      }
+    }
+    return statuses;
+  }
+
+  private static final String TASK_STATUS_FIELD = "status";
+
   @ParameterizedTest(name = "{0} / {1}")
   @MethodSource("approverSourcesAndEmptyAssigneeStrategies")
   void test_editorWhoIsTheOnlyApproverIsNeverAskedToApprove(
