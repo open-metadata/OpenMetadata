@@ -25,6 +25,7 @@ import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageList
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -110,9 +111,40 @@ final class LineageSceneEdges {
             + edge.getToEntity().getFullyQualifiedName());
   }
 
-  // Bound the scene, never a single node: a per-node column cap hides links through wide views.
+  // Round-robin across asset pairs: a per-node column cap hid links through wide views, and a
+  // plain first-N cut lets one wide pair crowd every other neighbour out of the budget.
   static List<LineageSceneEdge> limitFieldEdges(List<LineageSceneEdge> edges, int size) {
-    return edges.stream().limit(Math.max(1, Math.min(size, FIELD_EDGE_LIMIT))).toList();
+    int edgeLimit = Math.max(1, Math.min(size, FIELD_EDGE_LIMIT));
+    List<Iterator<LineageSceneEdge>> pairQueues = new ArrayList<>();
+    edgesByNodePair(edges).values().forEach(pairEdges -> pairQueues.add(pairEdges.iterator()));
+    List<LineageSceneEdge> selectedEdges = new ArrayList<>();
+    while (selectedEdges.size() < edgeLimit && !pairQueues.isEmpty()) {
+      takeOneEdgePerPair(pairQueues, selectedEdges, edgeLimit);
+    }
+    return selectedEdges;
+  }
+
+  private static Map<String, List<LineageSceneEdge>> edgesByNodePair(List<LineageSceneEdge> edges) {
+    Map<String, List<LineageSceneEdge>> edgesByPair = new LinkedHashMap<>();
+    for (LineageSceneEdge edge : edges) {
+      String pairKey = nodeId(edge.getFrom()) + "->" + nodeId(edge.getTo());
+      edgesByPair.computeIfAbsent(pairKey, ignored -> new ArrayList<>()).add(edge);
+    }
+    return edgesByPair;
+  }
+
+  private static void takeOneEdgePerPair(
+      List<Iterator<LineageSceneEdge>> pairQueues,
+      List<LineageSceneEdge> selectedEdges,
+      int edgeLimit) {
+    Iterator<Iterator<LineageSceneEdge>> queues = pairQueues.iterator();
+    while (queues.hasNext() && selectedEdges.size() < edgeLimit) {
+      Iterator<LineageSceneEdge> pairQueue = queues.next();
+      selectedEdges.add(pairQueue.next());
+      if (!pairQueue.hasNext()) {
+        queues.remove();
+      }
+    }
   }
 
   private static void selectFieldEndpoint(
