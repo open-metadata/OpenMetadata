@@ -26,11 +26,14 @@ import { getContractStatusType } from '../../../utils/DataContract/DataContractU
 import {
   ContractDiffStatus,
   diffContractList,
+  keyContractItems,
 } from '../../../utils/DataContract/DataContractVersionUtils';
 import { getTextDiff } from '../../../utils/EntityDiffUtils';
 import RichTextEditorPreviewerNew from '../../common/RichTextEditor/RichTextEditorPreviewNew';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
+
+const getRuleName = (rule: SemanticsRule) => rule.name;
 
 const ContractSemantics: React.FC<{
   semantics: SemanticsRule[];
@@ -54,9 +57,12 @@ const ContractSemantics: React.FC<{
   const ruleEntries = useMemo(
     () =>
       diffContractList(
-        isDiffView ? previousSemantics : semantics,
-        semantics,
-        (rule) => rule.name
+        keyContractItems(
+          isDiffView ? previousSemantics : semantics,
+          getRuleName
+        ),
+        keyContractItems(semantics, getRuleName),
+        (entry) => entry.key
       ),
     [isDiffView, previousSemantics, semantics]
   );
@@ -99,7 +105,7 @@ const ContractSemantics: React.FC<{
   return (
     <div className="contract-semantic-component-container tw:flex tw:items-start tw:justify-between tw:gap-30">
       <div className="rule-item-container tw:flex tw:flex-col tw:gap-2">
-        {ruleEntries.map(({ item, previous, status }) => {
+        {ruleEntries.map(({ item: { key, value: item }, previous, status }) => {
           const inheritedIcon = item.inherited ? (
             <Tooltip
               arrow
@@ -120,7 +126,7 @@ const ContractSemantics: React.FC<{
             <div
               className="rule-item tw:flex tw:items-start tw:gap-3"
               data-diff-status={isDiffView ? status : undefined}
-              key={`${status}-${item.name}-${item.rule}`}>
+              key={`${status}-${key}`}>
               {/* One size for every status; 20px matches the rule name's line height. */}
               <RuleIcon
                 className={classNames(
@@ -149,7 +155,11 @@ const ContractSemantics: React.FC<{
                   size="text-sm">
                   <RichTextEditorPreviewerNew
                     enableSeeMoreVariant
-                    markdown={getDescriptionMarkdown(item, status, previous)}
+                    markdown={getDescriptionMarkdown(
+                      item,
+                      status,
+                      previous?.value
+                    )}
                     maxLineLength="3"
                   />
                 </Typography>

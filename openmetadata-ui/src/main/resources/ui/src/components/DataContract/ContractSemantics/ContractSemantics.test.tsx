@@ -424,6 +424,41 @@ describe('ContractSemantics', () => {
       expect(changedDescription).toHaveTextContent('stricter');
     });
 
+    it('pairs rules that share a name in order and keeps a removed one visible', () => {
+      const firstFreshness: SemanticsRule = {
+        name: 'Freshness',
+        description: 'Updated daily',
+        rule: '{"a":1}',
+        enabled: true,
+      };
+      const secondFreshness: SemanticsRule = {
+        name: 'Freshness',
+        description: 'Updated hourly',
+        rule: '{"b":1}',
+        enabled: true,
+      };
+
+      const { container } = render(
+        <ContractSemantics
+          previousSemantics={[firstFreshness, secondFreshness]}
+          semantics={[firstFreshness]}
+        />
+      );
+
+      const rows = container.querySelectorAll('[data-diff-status]');
+
+      expect(
+        Array.from(rows).map((row) => row.getAttribute('data-diff-status'))
+      ).toEqual(['unchanged', 'removed']);
+
+      const [kept, removed] = screen.getAllByTestId('rich-text-preview');
+
+      expect(kept).toHaveTextContent('Updated daily');
+      expect(kept).not.toHaveTextContent('diff-removed');
+      expect(removed).toHaveTextContent('data-testid="diff-removed"');
+      expect(removed).toHaveTextContent('Updated hourly');
+    });
+
     it('shows descriptions as they are when no previous version is given', () => {
       render(<ContractSemantics semantics={mockSemantics} />);
 
