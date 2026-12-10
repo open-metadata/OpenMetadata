@@ -15,7 +15,9 @@ runs: ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane.
 
 An IT drives the product through its public API and checks the result through the API. When the
 stored data itself is the subject, it may read the database or the search engine, only for ids it
-created. A test that does any of the following is not an IT; do not write it as one:
+created; it reads rows through `TestSuiteBootstrap.getJdbi()`, never `Entity.getJdbi`. A test that
+does any of the following is not an IT (a store test is the one exception, below); do not write it
+as one:
 
 - it calls `Entity.set...`, `Entity.getEntityRepository`, `Entity.getCollectionDAO`,
   `Entity.getJdbi`, or any repository or DAO;
@@ -25,7 +27,21 @@ created. A test that does any of the following is not an IT; do not write it as 
 - it needs neither a database nor a server (it is a unit test).
 
 Interim: until the kit can seed old rows and run a migration, a new migration IT may run migration
-code; it is serial (I5) and lives in `platform.migration` (I9).
+code and lives in `platform.migration` (I9). A migration IT on its own scratch database runs
+concurrently; it is serial (I5) only when it migrates the server's schema.
+
+## Store tests
+
+A store test is an IT whose subject is one adapter: a JDBI store or DAO. It runs the adapter on a
+private schema cloned from the migrated server schema, with only the tables it needs (MySQL
+`CREATE TABLE ... LIKE`, PostgreSQL `CREATE TABLE ... (LIKE ... INCLUDING ALL)`), through its own
+`Jdbi`. It never uses `Entity.getJdbi` or the server's tables, owns all its data, and runs
+concurrently. Where an in-memory fake of the adapter exists, the store test runs the fake's contract
+suite against the real adapter, so the fake cannot drift. The clone copies columns, keys and
+indexes, not foreign keys, seeded rows, views or functions: a store that depends on one of those
+recreates it in its schema. This is how new SQL runs on both databases
+(`REVIEW.md`). (Sources: Fowler, "IntegrationTest", narrow integration tests; Fowler,
+"ContractTest".)
 
 ## Rules: the target (R) and how to meet it today (I)
 
@@ -87,5 +103,5 @@ R9 is U5 and E7 in `java-tests.md`.
 - I10 (R1). Right kind, chosen by class. An IT drives the product through the API and runs in the
   merge queue. A test that needs no server is a unit test next to the code. A measurement is a
   benchmark (`TestTags.BENCHMARK`, `SCALE` or `LOAD` until `openmetadata-benchmarks` exists): it
-  runs on demand and never gates a merge. Lane and kind tags go on the class, from `TestTags`,
+  never gates a merge, and runs on demand or on a schedule. Lane and kind tags go on the class, from `TestTags`,
   never on a method. An IT never leaves the merge queue because it is slow: make it cheaper (E10).
