@@ -333,7 +333,11 @@ const ColumnContentInner = ({
       onMouseDown={handleClick}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}>
-      <div className="custom-node-column-row tw:group">
+      <div
+        className={classNames('custom-node-column-row tw:group', {
+          // Room for the absolutely positioned column menu.
+          'tw:pr-7': onColumnLineageEdit && fullyQualifiedName,
+        })}>
         <div className="custom-node-name-container">
           {columnNameContentRender}
         </div>

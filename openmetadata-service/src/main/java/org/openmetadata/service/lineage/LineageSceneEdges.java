@@ -110,8 +110,7 @@ final class LineageSceneEdges {
             + edge.getToEntity().getFullyQualifiedName());
   }
 
-  // No per-node column cap: capping columns per node silently dropped every edge through the
-  // 11th+ column of a wide view, breaking whole upstream links. FIELD_EDGE_LIMIT bounds the scene.
+  // Bound the scene, never a single node: a per-node column cap hides links through wide views.
   static List<LineageSceneEdge> limitFieldEdges(List<LineageSceneEdge> edges, int size) {
     return edges.stream().limit(Math.max(1, Math.min(size, FIELD_EDGE_LIMIT))).toList();
   }
