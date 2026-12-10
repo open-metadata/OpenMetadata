@@ -150,6 +150,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       Set<String> readableAnchorIds,
       String rbacFilterJson);
 
+  /** Rank candidate anchors for live file authorization using the query's existing embedding. */
+  protected abstract String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson);
+
   /** The engine's kNN clause, for use inside another query; see {@link #knnQueryClause}. */
   protected abstract String buildKnnQueryClause(
       float[] vector,
@@ -683,43 +687,62 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         first.getValue().getMessage());
   }
 
-  /**
-   * Progressive disclosure for a single knowledge entity (the issue #4789 payoff): KNN over just
-   * this parent's chunks in the dedicated chunk index, returning the {@code textToLLMContext} of the
-   * top {@code k} chunks most relevant to {@code query}. Unlike {@link #search}, results are not
-   * collapsed by parent, so this yields several passages of one long article rather than a single
-   * representative — the mechanism that lets a get_asset_context bundle carry only excerpts.
-   *
-   * <p>Context memory visibility is resolved for {@code subjectContext} even though the parent is
-   * known: a parent may be a restricted memory, which yields no passages without it.
-   */
   @Override
-  public List<String> searchChunksByParent(
+  public List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) {
-    List<String> passages = new ArrayList<>();
+    List<ChunkHit> passages = List.of();
     try {
-      Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
-      VectorSearchParameters parameters =
-          new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
-      String rbacFilterJson = rbacFilter.apply(parameters);
-      if (!VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
-        ensureChunkIndex();
-        float[] vector = embeddingClient.embedQuery(query);
-        String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
-        String response =
-            executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
-        JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
-        for (JsonNode hit : hits) {
-          String text = hit.path("_source").path("textToLLMContext").asText(null);
-          if (text != null && !text.isBlank()) {
-            passages.add(text);
-          }
-        }
-      }
-    } catch (Exception e) {
+      passages = requireChunkHitsByParent(parentId, query, k, subjectContext);
+    } catch (IOException | RuntimeException e) {
       LOG.warn("Chunk retrieval failed for parent {}: {}", parentId, e.getMessage());
     }
     return passages;
+  }
+
+  @Override
+  public List<ChunkHit> requireChunkHitsByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) throws IOException {
+    final Map<String, List<String>> filters = Map.of(PARENT_ID_FIELD, List.of(parentId));
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
+    final String rbacFilterJson = rbacFilter.apply(parameters);
+    return VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)
+        ? List.of()
+        : fetchChunkHits(query, parameters, rbacFilterJson);
+  }
+
+  private List<ChunkHit> fetchChunkHits(
+      String query, VectorSearchParameters parameters, String rbacFilterJson) throws IOException {
+    ensureChunkIndex();
+    final float[] vector = embedChunkQuery(query);
+    final String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
+    final String response =
+        executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
+    final List<ChunkHit> passages = new ArrayList<>();
+    for (JsonNode hit : MAPPER.readTree(response).path("hits").path("hits")) {
+      final JsonNode source = hit.path("_source");
+      final String text = source.path("textToLLMContext").asText(null);
+      if (text != null && !text.isBlank()) {
+        passages.add(
+            new ChunkHit(
+                source.path("chunkIndex").asInt(-1), source.path("chunkCount").asInt(0), text));
+      }
+    }
+    return List.copyOf(passages);
+  }
+
+  private float[] embedChunkQuery(String query) {
+    final float[] vector;
+    try {
+      vector = embeddingClient.embedQuery(query);
+    } catch (EmbeddingUnavailableException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      // The embedding client's circuit already counts every provider RuntimeException as an outage.
+      throw new EmbeddingUnavailableException(
+          "Failed to embed chunk search query: " + e.getMessage(), e);
+    }
+    return vector;
   }
 
   // --- Staged chunk-index recreate: generation indexes promoted behind the read alias ---
@@ -1938,8 +1961,17 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   @Override
-  @SuppressWarnings("unchecked")
+  public VectorSearchResponse searchFileMemories(VectorSearchParameters parameters) {
+    return search(parameters, true);
+  }
+
+  @Override
   public VectorSearchResponse search(VectorSearchParameters parameters) {
+    return search(parameters, false);
+  }
+
+  @SuppressWarnings("unchecked")
+  private VectorSearchResponse search(VectorSearchParameters parameters, boolean fileMemories) {
     String query = parameters.query();
     int size = parameters.size();
     int from = parameters.from();
@@ -1965,8 +1997,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           overFetchSize = Math.min(overFetchSize, k);
         }
 
-        String aliasName = vectorSearchTarget(parameters.filters());
-        Set<String> readableAnchorIds = readableAnchors.apply(parameters);
+        String aliasName =
+            fileMemories ? fileMemorySearchTarget() : vectorSearchTarget(parameters.filters());
+        Set<String> readableAnchorIds =
+            fileMemories
+                ? readableFileMemoryAnchors(queryVector, parameters, aliasName, rbacFilterJson)
+                : readableAnchors.apply(parameters);
         while (!exhausted && byParent.size() < requestedParents) {
           String queryJson =
               buildKnnSearch(
@@ -2023,6 +2059,21 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       LOG.error("Vector search failed: {}", e.getMessage(), e);
       throw new RuntimeException("Vector search failed", e);
     }
+  }
+
+  protected String fileMemorySearchTarget() {
+    return Entity.getSearchRepository().getIndexOrAliasName(Entity.CONTEXT_MEMORY);
+  }
+
+  private Set<String> readableFileMemoryAnchors(
+      float[] vector, VectorSearchParameters parameters, String target, String rbacFilterJson) {
+    return VectorSearchMemoryAccess.needsFileAnchorProbe(parameters.subjectContext())
+        ? VectorSearchMemoryAccess.readableFileMemoryAnchors(
+            this,
+            target,
+            parameters.subjectContext(),
+            buildFileAnchorProbe(vector, parameters, rbacFilterJson))
+        : Set.of();
   }
 
   /**
@@ -2320,14 +2371,19 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   @Override
   public String executeGenericRequest(String method, String endpoint, String body) {
+    final String response;
     try {
-      return GENERIC_REQUEST_RETRY.executeSupplier(
-          () -> executeGenericRequestAttempt(method, endpoint, body));
+      response =
+          GENERIC_REQUEST_RETRY.executeSupplier(
+              () -> executeGenericRequestAttempt(method, endpoint, body));
+    } catch (UncheckedIOException e) {
+      LOG.error("Generic request failed: {} {}", method, endpoint, e.getCause());
+      throw new UncheckedIOException(engineName() + " generic request failed", e.getCause());
     } catch (RuntimeException e) {
-      Throwable cause = e instanceof UncheckedIOException ? e.getCause() : e;
-      LOG.error("Generic request failed: {} {}", method, endpoint, cause);
-      throw new RuntimeException(engineName() + " generic request failed", cause);
+      LOG.error("Generic request failed: {} {}", method, endpoint, e);
+      throw new RuntimeException(engineName() + " generic request failed", e);
     }
+    return response;
   }
 
   private String executeGenericRequestAttempt(String method, String endpoint, String body) {

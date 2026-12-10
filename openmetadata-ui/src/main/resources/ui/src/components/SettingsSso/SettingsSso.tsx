@@ -182,7 +182,7 @@ const SettingsSso = () => {
                   {t('label.enable-sso')}
                 </Typography>
                 <Typography className="enable-self-signup-desc">
-                  {t('message.allow-user-to-login-via-sso')}
+                  {t('message.enable-self-signup-description')}
                 </Typography>
               </div>
               <Toggle
@@ -382,7 +382,7 @@ const SettingsSso = () => {
             {t('message.sso-provider-set-by-deployment')}
           </Typography>
         ) : (
-          <div className="m-t-lg sso-provider-selection">
+          <div className="sso-provider-selection tw:mt-2 tw:min-h-[calc(100vh-var(--navbar-height)-50px)] tw:rounded-xl tw:border tw:border-utility-gray-blue-100 tw:bg-surface tw:p-6">
             <ProviderSelector
               selectedProvider={currentProvider as AuthProvider | undefined}
               onProviderSelect={handleProviderSelect}

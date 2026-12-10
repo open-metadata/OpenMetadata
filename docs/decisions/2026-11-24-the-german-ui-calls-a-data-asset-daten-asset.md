@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back) · v14 2026-12-04 (AI, memory, bulk edit, impersonation and words that stay English)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633, open-metadata/OpenMetadata#39815
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -241,3 +241,26 @@ same thing, "erfassen" for capturing a release, and "verknüpfen" for both linki
 - Where the role of a key in the UI cannot be seen (most ontology keys have no call site in this
   repository), final punctuation follows `en-us` and the sibling keys. The v12 rule applies wherever
   the role is visible.
+
+## Amendment — 2026-12-04: AI, memory, bulk edit, impersonation and words that stay English
+
+Follow-up to #38630, tracked in #39815. The remaining English values in `de-de.json` use terms that
+the file already translates one way in most places; this records that way.
+
+- "AI" is "KI" ("KI-Seitenleiste", "KI-Einstellungen", "KI-Aktivität"), as in 57 of 59 translated
+  values. Product names keep their English form: "Collate AI", "Ask Collate".
+- "memory" has two words. A single stored memory, a fact the AI keeps, is "eine Erinnerung"
+  ("Neue Erinnerung", "Erinnerungen genehmigen", "Erinnerungskonflikt", "Erinnerungsextraktion",
+  because single memories are extracted). The capability or component as a whole is "Gedächtnis"
+  ("Gedächtnisagent"). Not "Speicher", which reads as storage.
+- "bulk edit" is "Massenbearbeitung", a bulk import is a "Massenimport".
+- "impersonation" (a bot acting on behalf of a user) is "Identitätswechsel", not "imitieren".
+- The data marketplace is the "Daten-Marktplatz" (also in the main navigation), not "Marketplace".
+  A recognizer (PII detection) is an "Erkennungsregel" ("Feedback zur Erkennungsregel").
+- "Steward" stays as the name of the data governance role. "Gate" (a blocking step in the
+  connection test) stays.
+- These stay English, as the file already has them: "Job" ("Hintergrund-Jobs", "CSV-Jobs",
+  "Import-Job"), "Prompt" ("System-Prompt") and "Dark Mode". "Origin" stays as the name of the
+  HTTP header ("Allowed Origins", "Origin-Header-URI").
+- A compound with the product name or an English word takes a hyphen: "{{brandName}}-Logo",
+  "{{brandName}}-URL", "MCP-Server", "CSV-Datei".

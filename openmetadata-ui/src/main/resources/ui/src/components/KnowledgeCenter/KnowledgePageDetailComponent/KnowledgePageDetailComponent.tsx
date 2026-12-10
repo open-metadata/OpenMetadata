@@ -49,7 +49,6 @@ import {
   SHORT_DELAY,
 } from '../../../constants/constants';
 import { CustomizeEntityType } from '../../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import {
   getKnowledgePageFields,
   isKnowledgePageFullWidthTab,
@@ -66,12 +65,12 @@ import {
   useArticleDraftStore,
 } from '../../../hooks/useArticleDraftStore';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   QueryVoteType,
   VotingDataProps,
 } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
 import {
   ContentChangeState,
   KnowledgeCenterPageProps,
@@ -88,11 +87,6 @@ import {
 import { stripPendingUploadNodes } from '../../../utils/BlockEditorPureUtils';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { withExtractionState } from '../../../utils/discovery/context-center/memoryExtraction.utils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import i18n from '../../../utils/i18next/LocalUtil';
 import { getKnowledgePageName } from '../../../utils/KnowledgePagePureUtils';
 import {
@@ -198,9 +192,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const editorTextRef = useRef('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
-  );
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
   );
 
   const [threadLink, setThreadLink] = useState<string>('');
@@ -837,35 +828,10 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     }
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    if (knowledgePage?.fullyQualifiedName) {
-      getFeedCounts(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        handleFeedCount
-      );
-    }
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityTaskCountsInto(knowledgePage.fullyQualifiedName, setFeedCount);
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityActivityCountInto(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        setFeedCount
-      );
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.KNOWLEDGE_PAGE,
+    knowledgePage?.fullyQualifiedName
+  );
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
@@ -1009,13 +975,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       fetchKnowledgePage(fqn);
     }
   }, [fqn, hasViewPermission]);
-
-  useEffect(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {

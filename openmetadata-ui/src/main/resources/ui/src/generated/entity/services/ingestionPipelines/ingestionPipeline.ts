@@ -4022,6 +4022,8 @@ export interface ServiceConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -4148,6 +4150,9 @@ export interface ServiceConnection {
  * Alation Sink Connection Config
  *
  * Collibra Connection Config
+ *
+ * Microsoft Purview curated-metadata migration connection. Only governance objects and
+ * curated fields on existing OpenMetadata assets are processed.
  *
  * Airflow Metadata Database Connection Config
  *
@@ -5234,6 +5239,9 @@ export interface AirflowConnectionObject {
      *
      * ClickZetta workspace to ingest.
      *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
+     *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
      * select which Glue database to ingest.
@@ -5336,6 +5344,9 @@ export interface AirflowConnectionObject {
      * Optional Databend database to ingest. It is also used as the initial database of the
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
+     *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
      *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
@@ -5440,6 +5451,11 @@ export interface AirflowConnectionObject {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      *
@@ -5675,6 +5691,14 @@ export interface AirflowConnectionObject {
      * Ingest Snowflake streams as data assets.
      */
     includeStreams?: boolean;
+    /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
     /**
      * Ingest transient tables alongside permanent ones.
      */
@@ -6174,6 +6198,39 @@ export interface AirflowConnectionObject {
      * Regex to only include/exclude glossaries that match the pattern.
      */
     glossaryFilterPattern?: FilterPattern;
+    accountName?:           string;
+    assetMappings?:         AssetMapping[];
+    /**
+     * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
+     */
+    authorityUri?: string;
+    /**
+     * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
+     */
+    dataMapEndpoint?: string;
+    /**
+     * Inventory and validate mappings without writing to OpenMetadata.
+     */
+    dryRun?:               boolean;
+    enableClassicCatalog?: boolean;
+    enableUnifiedCatalog?: boolean;
+    /**
+     * Maximum existing users plus teams indexed for deterministic SCIM identity resolution.
+     */
+    identityLimit?: number;
+    /**
+     * Use classic description when userDescription is absent. Disabled by default because scans
+     * can populate description.
+     */
+    includeLegacyDescriptions?: boolean;
+    maxRetries?:                number;
+    /**
+     * Replace existing curated descriptions when true. Existing owners and labels are retained
+     * and merged.
+     */
+    overwriteMetadata?:      boolean;
+    requestTimeoutSeconds?:  number;
+    unifiedCatalogEndpoint?: string;
     /**
      * Pipeline Service Number Of Status
      *
@@ -6329,10 +6386,6 @@ export interface AirflowConnectionObject {
      * accessible environments.
      */
     environmentId?: string;
-    /**
-     * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
-     */
-    authorityUri?: string;
     /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
@@ -6526,6 +6579,54 @@ export interface UsernamePasswordAuthentication {
      * KafkaConnect user to authenticate to the API.
      */
     username?: string;
+}
+
+/**
+ * Maps a Purview qualified name to an existing OpenMetadata asset. Captures from
+ * qualifiedNamePattern and the service name are available to targetFqnTemplate.
+ */
+export interface AssetMapping {
+    /**
+     * Optional named regex group containing an existing column name. When set, only curated
+     * column descriptions and labels are patched.
+     */
+    columnNameGroup?: string;
+    /**
+     * Purview Data Map entityType or Unified Catalog source.assetType.
+     */
+    purviewType: string;
+    /**
+     * Python regular expression matched against the complete Purview qualifiedName. Use Python
+     * named groups such as (?P<database>...) for targetFqnTemplate values; the source validates
+     * the pattern.
+     */
+    qualifiedNamePattern: string;
+    /**
+     * Existing OpenMetadata service name used by the target asset.
+     */
+    serviceName:  string;
+    targetEntity: TargetEntity;
+    /**
+     * Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used
+     * for lookup, never for asset creation.
+     */
+    targetFqnTemplate: string;
+}
+
+export enum TargetEntity {
+    APIEndpoint = "APIEndpoint",
+    Chart = "Chart",
+    Container = "Container",
+    Dashboard = "Dashboard",
+    DashboardDataModel = "DashboardDataModel",
+    Database = "Database",
+    DatabaseSchema = "DatabaseSchema",
+    MlModel = "MlModel",
+    Pipeline = "Pipeline",
+    SearchIndex = "SearchIndex",
+    StoredProcedure = "StoredProcedure",
+    Table = "Table",
+    Topic = "Topic",
 }
 
 /**
@@ -8645,6 +8746,7 @@ export enum AirflowConnectionScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -8995,6 +9097,7 @@ export enum AirflowConnectionType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     ElasticSearch = "ElasticSearch",
     Epic = "Epic",
@@ -9049,6 +9152,7 @@ export enum AirflowConnectionType {
     Prefect = "Prefect",
     Presto = "Presto",
     PubSub = "PubSub",
+    Purview = "Purview",
     QlikCloud = "QlikCloud",
     QlikSense = "QlikSense",
     QuestDB = "QuestDB",

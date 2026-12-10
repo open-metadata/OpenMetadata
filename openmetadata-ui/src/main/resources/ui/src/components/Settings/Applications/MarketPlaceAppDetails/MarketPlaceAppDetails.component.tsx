@@ -40,13 +40,13 @@ import { isCacheWarmupApplication } from '../../../../utils/ApplicationUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 import { getAppInstallPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import PageLayoutV1 from '../../../PageLayoutV1/PageLayoutV1';
 import applicationsClassBase from '../AppDetails/ApplicationsClassBase';
 import AppLogo from '../AppLogo/AppLogo.component';
-import './market-place-app-details.less';
 
 const MarketPlaceAppDetails = () => {
   const { t } = useTranslation();
@@ -75,6 +75,7 @@ const MarketPlaceAppDetails = () => {
       return (
         <img
           alt={screenshotName}
+          className="tw:max-w-full"
           key={screenshotName}
           src={imageSrc}
           style={{ height: '320px' }}
@@ -166,6 +167,9 @@ const MarketPlaceAppDetails = () => {
   ]);
 
   const leftPanel = useMemo(() => {
+    const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+    const privacyPolicyUrl = getSafeHttpUrl(appData?.privacyPolicyUrl);
+
     return (
       <div className="p-x-md p-t-md">
         <Button
@@ -268,10 +272,10 @@ const MarketPlaceAppDetails = () => {
                 </a>
               </Typography>
             )}
-            {appData?.developerUrl && (
+            {developerUrl && (
               <Typography>
                 <a
-                  href={appData?.developerUrl}
+                  href={developerUrl}
                   rel="noopener noreferrer"
                   target="_blank">
                   <Box
@@ -285,10 +289,10 @@ const MarketPlaceAppDetails = () => {
                 </a>
               </Typography>
             )}
-            {appData?.privacyPolicyUrl && (
+            {privacyPolicyUrl && (
               <Typography>
                 <a
-                  href={appData?.privacyPolicyUrl}
+                  href={privacyPolicyUrl}
                   rel="noopener noreferrer"
                   target="_blank">
                   <Box

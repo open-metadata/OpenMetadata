@@ -31,7 +31,6 @@ import {
   TablePaginationConfig,
 } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
-import './contract-schema.less';
 
 const ContractSchemaTable: React.FC<{
   schemaDetail: Column[];
@@ -93,9 +92,7 @@ const ContractSchemaTable: React.FC<{
                       {constraint}
                     </Badge>
                   ) : (
-                    <Typography
-                      className="tw:text-primary"
-                      data-testid="no-constraints">
+                    <Typography data-testid="no-constraints">
                       {NO_DATA_PLACEHOLDER}
                     </Typography>
                   )}
@@ -121,7 +118,7 @@ const ContractSchemaTable: React.FC<{
                 return (
                   <StatusIcon
                     className={classNames(
-                      'column-status-icon',
+                      'column-status-icon tw:text-md',
                       iconClass,
                       isColumnFailed
                         ? 'tw:text-utility-error-600'
@@ -158,12 +155,12 @@ const ContractSchemaTable: React.FC<{
             align="center"
             className="contract-status-container tw:self-start"
             gap={3}>
-            <Typography className="contract-status-label">{`${t(
-              'label.entity-status',
-              {
-                entity: t('label.schema'),
-              }
-            )} :`}</Typography>
+            <Typography
+              className="contract-status-label tw:text-secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.entity-status', {
+              entity: t('label.schema'),
+            })} :`}</Typography>
             <StatusBadgeV2
               dataTestId="contract-status-card-item-schema-status"
               label={contractStatus}

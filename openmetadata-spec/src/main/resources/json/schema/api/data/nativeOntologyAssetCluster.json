@@ -21,6 +21,21 @@
           "description": "Number of column paths bound on this asset.",
           "type": "integer",
           "minimum": 0
+        },
+        "rowCount": {
+          "description": "Row count of the asset's latest stored profile, always measured on the whole table. Present only for a table the caller may view the data profile of, whose latest profile records a row count.",
+          "type": "integer",
+          "existingJavaType": "java.lang.Long",
+          "format": "int64",
+          "minimum": 0
+        },
+        "profiledAt": {
+          "description": "Time the asset's latest stored profile was taken. Present only for a table the caller may view the data profile of that has a stored profile.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        },
+        "sampled": {
+          "description": "True when that profile's column metrics were computed on a sample, as the profile itself records through its profileSample and profileSampleType. Nothing else is read, so a profile computed on a partition or a custom query reports false. Present exactly when profiledAt is.",
+          "type": "boolean"
         }
       },
       "required": ["asset", "columnCount"],
@@ -48,6 +63,10 @@
     "after": {
       "description": "Cursor the concept's bindings endpoint accepts for the next page of viewable assets. Absent when this page holds every viewable asset.",
       "type": "string"
+    },
+    "records": {
+      "description": "How many records the concept has, from the stored profiles of its identity table. Absent when the concept binds no table.",
+      "$ref": "nativeOntologyCount.json"
     }
   },
   "required": ["concept", "assetCount", "assets"],

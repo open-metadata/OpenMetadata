@@ -159,10 +159,24 @@ public interface VectorIndexService {
 
   /**
    * The {@code textToLLMContext} of the {@code k} chunks of one parent entity most relevant to
-   * {@code query}, resolving context memory visibility for {@code subjectContext}.
+   * {@code query}, applying visibility for {@code subjectContext}.
    */
-  List<String> searchChunksByParent(
+  default List<String> searchChunksByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) {
+    return searchChunkHitsByParent(parentId, query, k, subjectContext).stream()
+        .map(ChunkHit::textToLLMContext)
+        .toList();
+  }
+
+  record ChunkHit(int chunkIndex, int chunkCount, String textToLLMContext) {}
+
+  /** Ranked chunks of one parent, including their stored coordinates. */
+  List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
+
+  /** Ranked chunks of one parent, propagating embedding and search failures. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
 
   /**
    * Begins a staged recreate of the chunk index for a full-recreate run and returns the staged
@@ -229,6 +243,9 @@ public interface VectorIndexService {
 
   /** Search with a compiled query filter in addition to the structured vector filters. */
   VectorSearchResponse search(VectorSearchParameters parameters);
+
+  /** Resolve the source anchors of file-extracted memories before ranking and paging. */
+  VectorSearchResponse searchFileMemories(VectorSearchParameters parameters);
 
   String getExistingFingerprint(String indexName, String entityId);
 

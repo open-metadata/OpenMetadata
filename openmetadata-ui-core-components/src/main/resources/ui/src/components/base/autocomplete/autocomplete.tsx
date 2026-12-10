@@ -934,6 +934,12 @@ export const AutocompleteBase = ({
   );
 };
 
+/**
+ * **What it is:** a type-ahead input that adds the picked items as chips.
+ *
+ * **Use for** picking several entities (users, teams, assets) by searching. **Don't use** for a short
+ * fixed list (`Select`, `MultiSelect`).
+ */
 const Autocomplete = AutocompleteBase as typeof AutocompleteBase & {
   Item: typeof AutocompleteItem;
 };

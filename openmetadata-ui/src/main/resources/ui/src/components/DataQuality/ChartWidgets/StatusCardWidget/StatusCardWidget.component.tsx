@@ -18,15 +18,21 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
-import { isUndefined } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { DataQualityDimensions } from '../../../../enums/DataQuality.enum';
 import { getDimensionIconClassName } from '../../../../utils/DataQuality/DataQualityPureUtils';
-import '../chart-widgets.less';
-import './status-card-widget.less';
 import { StatusCardWidgetProps } from './StatusCardWidget.interface';
+
+const STATUS_COUNT_CLASS: Record<string, string> = {
+  success:
+    'tw:border-utility-success-200 tw:bg-utility-success-50 tw:text-utility-success-700',
+  aborted:
+    'tw:border-utility-warning-200 tw:bg-utility-warning-50 tw:text-utility-warning-700',
+  failed:
+    'tw:border-utility-error-200 tw:bg-utility-error-50 tw:text-utility-error-700',
+};
 
 const StatusDataWidget = ({
   statusData,
@@ -71,7 +77,7 @@ const StatusDataWidget = ({
       <div className="d-flex flex-wrap justify-between gap-2">
         <Typography
           as="span"
-          className="chart-widget-link-underline"
+          className="tw:group-hover:underline"
           data-testid="total-value"
           size="text-xl"
           weight="semibold">
@@ -81,7 +87,10 @@ const StatusDataWidget = ({
           {Object.entries(countCard).map(([key, value]) => (
             <Tooltip key={key} title={t(`label.${key}`)}>
               <div
-                className={`status-count-container ${key}`}
+                className={classNames(
+                  'tw:flex tw:h-7.5 tw:min-w-10 tw:items-center tw:justify-center tw:rounded-md tw:border tw:px-2',
+                  STATUS_COUNT_CLASS[key]
+                )}
                 data-testid={`${key}-count`}>
                 {value}
               </div>
@@ -92,23 +101,19 @@ const StatusDataWidget = ({
     </Box>
   );
 
-  if (isLoading) {
-    return (
-      <Card
-        className={classNames('status-card-widget-container', {
-          'chart-widget-link-no-underline': !isUndefined(redirectPath),
-        })}>
-        <Skeleton height={120} width="100%" />
-      </Card>
-    );
-  }
+  const content = redirectPath ? (
+    <Link className="no-underline tw:group" to={redirectPath}>
+      {body}
+    </Link>
+  ) : (
+    body
+  );
 
   return (
-    <Card
-      className={classNames('status-card-widget-container', {
-        'chart-widget-link-no-underline': !isUndefined(redirectPath),
-      })}>
-      {redirectPath ? <Link to={redirectPath}>{body}</Link> : body}
+    <Card className="status-card-widget-container">
+      <Card.Content>
+        {isLoading ? <Skeleton height={120} width="100%" /> : content}
+      </Card.Content>
     </Card>
   );
 };

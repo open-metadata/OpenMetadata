@@ -83,8 +83,55 @@ it('reads totals and failed tests from a Vitest JUnit report', () => {
     tests: 5,
     failures: 1,
     skipped: 1,
-    failed: ['src/a.browser.test.tsx › list > pages'],
+    failed: [
+      { file: 'src/a.browser.test.tsx', name: 'list > pages', error: 'x' },
+    ],
   });
+});
+
+it('reads a failure body as the error and strips colour codes', () => {
+  const esc = String.fromCharCode(27);
+  const xml = `<testsuite name="a" tests="1" failures="1" errors="0" skipped="0">
+<testcase classname="src/test/browser/b.browser.test.tsx" name="saves" time="1">
+<system-err>
+a warning the test logged
+</system-err>
+<failure message="expected 1 to be 2" type="AssertionError">
+${esc}[31mAssertionError: expected 1 to be 2${esc}[39m
+ ❯ src/test/browser/b.browser.test.tsx:12:5
+</failure>
+</testcase>
+</testsuite>`;
+  assert.deepEqual(junitResults(xml).failed, [
+    {
+      file: 'src/test/browser/b.browser.test.tsx',
+      name: 'saves',
+      error:
+        'AssertionError: expected 1 to be 2\n ❯ src/test/browser/b.browser.test.tsx:12:5',
+    },
+  ]);
+});
+
+it('renders each failed test with its file name and error', () => {
+  const md = renderComment({
+    selection: { mode: 'all', reason: 'full run' },
+    results: {
+      tests: 3,
+      failures: 1,
+      skipped: 0,
+      failed: [
+        {
+          file: 'src/test/browser/b.browser.test.tsx',
+          name: 'a <Dialog> saves',
+          error: 'AssertionError: expected 1 to be 2',
+        },
+      ],
+    },
+    rows: [],
+  });
+  assert.match(md, /❌ 1 failed · 2 passed/);
+  assert.match(md, /<b>b\.browser\.test\.tsx<\/b> › a &lt;Dialog&gt; saves/);
+  assert.match(md, /```\nAssertionError: expected 1 to be 2\n```/);
 });
 
 it('renders what ran, the result and changed-code coverage', () => {
