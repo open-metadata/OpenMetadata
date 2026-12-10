@@ -71,6 +71,7 @@ import {
 import { isCacheWarmupApplication } from '../../../../../../utils/ApplicationUtils';
 import { getRelativeTime } from '../../../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
+import { getSafeHttpUrl } from '../../../../../../utils/StringUtils';
 import {
   showErrorToast,
   showSuccessToast,
@@ -573,6 +574,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
     }
 
     const appName = getEntityName(appData);
+    const developerUrl = getSafeHttpUrl(appData.developerUrl);
 
     onHeaderChange({
       title: appName,
@@ -607,13 +609,13 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
               developer: appData.developer,
             })}
           </MetaItem>
-          {appData.developerUrl && (
+          {developerUrl && (
             <Button
               noTextPadding
               className="tw:gap-1"
               color="link-color"
               data-testid="developer-website"
-              href={appData.developerUrl}
+              href={developerUrl}
               iconLeading={LinkExternal01}
               rel="noopener noreferrer"
               size="xs"
