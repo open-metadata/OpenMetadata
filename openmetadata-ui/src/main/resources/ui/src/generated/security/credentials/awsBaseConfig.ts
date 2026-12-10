@@ -24,6 +24,10 @@ export interface AwsBaseConfig {
      */
     assumeRoleArn?: string;
     /**
+     * External ID required by the target IAM role trust policy. Requires assumeRoleArn.
+     */
+    assumeRoleExternalId?: string;
+    /**
      * Session name for assumed role.
      */
     assumeRoleSessionName?: string;

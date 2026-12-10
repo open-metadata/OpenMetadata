@@ -41,6 +41,35 @@ describe('ProgressBarBase', () => {
 
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-label');
   });
+
+  it('draws the projected segment up to projectedValue', () => {
+    render(
+      <ProgressBarBase
+        aria-valuetext="64 today, 78 with plan"
+        projectedValue={78}
+        value={64}
+      />
+    );
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      '64 today, 78 with plan'
+    );
+    expect(screen.getByTestId('progress-bar-projection')).toHaveStyle({
+      transform: 'translateX(-22%)',
+    });
+  });
+
+  it.each([40, 64])(
+    'skips the projected segment when projectedValue %i is not above value',
+    (projectedValue) => {
+      render(<ProgressBarBase projectedValue={projectedValue} value={64} />);
+
+      expect(
+        screen.queryByTestId('progress-bar-projection')
+      ).not.toBeInTheDocument();
+    }
+  );
 });
 
 describe('ProgressBar', () => {
@@ -68,5 +97,24 @@ describe('ProgressBar', () => {
     expect(
       screen.getByRole('progressbar', { name: 'Assets graded' })
     ).toBeInTheDocument();
+  });
+
+  it('passes projectedValue and aria-valuetext through to the bar', () => {
+    render(
+      <ProgressBar
+        aria-valuetext="50 today, 90 with plan"
+        labelPosition="right"
+        projectedValue={90}
+        value={50}
+      />
+    );
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      '50 today, 90 with plan'
+    );
+    expect(screen.getByTestId('progress-bar-projection')).toHaveStyle({
+      transform: 'translateX(-10%)',
+    });
   });
 });

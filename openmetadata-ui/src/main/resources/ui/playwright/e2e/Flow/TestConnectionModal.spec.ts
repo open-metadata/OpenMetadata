@@ -14,6 +14,7 @@
 import { Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage, uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -21,6 +22,9 @@ import {
   advanceToServiceConnectionStep,
   selectServiceConnector,
 } from '../../utils/serviceIngestion';
+
+const BROWSER_TEST =
+  'src/test/browser/service-connection/TestConnectionModal.browser.test.tsx';
 
 const MOCK_WORKFLOW_ID = 'mock-test-workflow-id';
 
@@ -156,355 +160,387 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('validation shows all required field errors on first click when all fields are empty', async ({
-      page,
-    }) => {
-      await navigateToMysqlFormWithoutFilling(page);
+    test(
+      'validation shows all required field errors on first click when all fields are empty',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        await navigateToMysqlFormWithoutFilling(page);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByText('Service Name is required.')).toBeVisible();
-      await expect(page.getByText('Username is required.')).toBeVisible();
-      await expect(page.getByText('Host Port is required.')).toBeVisible();
-    });
+        await expect(page.getByText('Service Name is required.')).toBeVisible();
+        await expect(page.getByText('Username is required.')).toBeVisible();
+        await expect(page.getByText('Host Port is required.')).toBeVisible();
+      }
+    );
 
-    test('validation shows RJSF field errors on first click when only service name is filled', async ({
-      page,
-    }) => {
-      await navigateToMysqlFormWithoutFilling(page);
-      await fillServiceNameAndWaitForValidation(
-        page,
-        `pw-validation-test-${uuid()}`
-      );
+    test(
+      'validation shows RJSF field errors on first click when only service name is filled',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        await navigateToMysqlFormWithoutFilling(page);
+        await fillServiceNameAndWaitForValidation(
+          page,
+          `pw-validation-test-${uuid()}`
+        );
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByText('Username is required.')).toBeVisible();
-      await expect(page.getByText('Host Port is required.')).toBeVisible();
-    });
+        await expect(page.getByText('Username is required.')).toBeVisible();
+        await expect(page.getByText('Host Port is required.')).toBeVisible();
+      }
+    );
 
-    test('modal opens with gate card and capability checks sections', async ({
-      page,
-    }) => {
-      const successResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Successful',
-        response: {
+    test(
+      'modal opens with gate card and capability checks sections',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const successResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Successful',
-          steps: [
-            { name: 'CheckAccess', passed: true, mandatory: true },
-            { name: 'GetDatabases', passed: true, mandatory: true },
-          ],
-        },
-      };
+          response: {
+            status: 'Successful',
+            steps: [
+              { name: 'CheckAccess', passed: true, mandatory: true },
+              { name: 'GetDatabases', passed: true, mandatory: true },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, successResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, successResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByTestId('connection-gate-phase')).toBeVisible();
-      await expect(page.getByTestId('capability-checks-phase')).toBeVisible();
-    });
+        await expect(page.getByTestId('connection-gate-phase')).toBeVisible();
+        await expect(page.getByTestId('capability-checks-phase')).toBeVisible();
+      }
+    );
 
-    test('success state shows Done button and hides Edit Connection and Retry Test', async ({
-      page,
-    }) => {
-      const successResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Successful',
-        response: {
+    test(
+      'success state shows Done button and hides Edit Connection and Retry Test',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const successResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Successful',
-          steps: [
-            { name: 'CheckAccess', passed: true, mandatory: true },
-            { name: 'GetDatabases', passed: true, mandatory: true },
-          ],
-        },
-      };
+          response: {
+            status: 'Successful',
+            steps: [
+              { name: 'CheckAccess', passed: true, mandatory: true },
+              { name: 'GetDatabases', passed: true, mandatory: true },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, successResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, successResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByRole('button', { name: /done/i })).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
-      await expect(
-        page.getByTestId('edit-connection-button')
-      ).not.toBeVisible();
-      await expect(page.getByTestId('retry-test-button')).not.toBeVisible();
-    });
+        await expect(page.getByRole('button', { name: /done/i })).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
+        await expect(
+          page.getByTestId('edit-connection-button')
+        ).not.toBeVisible();
+        await expect(page.getByTestId('retry-test-button')).not.toBeVisible();
+      }
+    );
 
-    test('changing a form field after a successful test resets the connection badge', async ({
-      page,
-    }) => {
-      const successResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Successful',
-        response: {
+    test(
+      'changing a form field after a successful test resets the connection badge',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const successResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Successful',
-          steps: [
-            { name: 'CheckAccess', passed: true, mandatory: true },
-            { name: 'GetDatabases', passed: true, mandatory: true },
-          ],
-        },
-      };
+          response: {
+            status: 'Successful',
+            steps: [
+              { name: 'CheckAccess', passed: true, mandatory: true },
+              { name: 'GetDatabases', passed: true, mandatory: true },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, successResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, successResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByRole('button', { name: /done/i })).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
-      await page.getByRole('button', { name: /done/i }).click();
+        await expect(page.getByRole('button', { name: /done/i })).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
+        await page.getByRole('button', { name: /done/i }).click();
 
-      await expect(
-        page.getByTestId('test-connection-card-Successful')
-      ).toBeVisible();
-      await expect(page.getByTestId('test-connection-btn')).toHaveText(
-        'Re-test Connection'
-      );
+        await expect(
+          page.getByTestId('test-connection-card-Successful')
+        ).toBeVisible();
+        await expect(page.getByTestId('test-connection-btn')).toHaveText(
+          'Re-test Connection'
+        );
 
-      await page.fill('[id="root\\/hostPort"]', 'localhost:3307');
+        await page.fill('[id="root\\/hostPort"]', 'localhost:3307');
 
-      await expect(
-        page.getByTestId('test-connection-card-Successful')
-      ).not.toBeVisible();
-      await expect(
-        page.getByTestId('test-connection-card-ready-to-test')
-      ).toBeVisible();
-      await expect(page.getByTestId('test-connection-btn')).toHaveText(
-        'Test Connection'
-      );
-    });
+        await expect(
+          page.getByTestId('test-connection-card-Successful')
+        ).not.toBeVisible();
+        await expect(
+          page.getByTestId('test-connection-card-ready-to-test')
+        ).toBeVisible();
+        await expect(page.getByTestId('test-connection-btn')).toHaveText(
+          'Test Connection'
+        );
+      }
+    );
 
-    test('failure state shows Edit Connection button and Retry Test button', async ({
-      page,
-    }) => {
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+    test(
+      'failure state shows Edit Connection button and Retry Test button',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            {
-              name: 'CheckAccess',
-              passed: false,
-              mandatory: true,
-              errorLog: 'Connection refused: localhost:3306',
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              {
+                name: 'CheckAccess',
+                passed: false,
+                mandatory: true,
+                errorLog: 'Connection refused: localhost:3306',
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByTestId('edit-connection-button')).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
-      await expect(page.getByTestId('retry-test-button')).toBeVisible();
-    });
+        await expect(page.getByTestId('edit-connection-button')).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
+        await expect(page.getByTestId('retry-test-button')).toBeVisible();
+      }
+    );
 
-    test('failure state shows remediation card with error content', async ({
-      page,
-    }) => {
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+    test(
+      'failure state shows remediation card with error content',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            {
-              name: 'CheckAccess',
-              passed: false,
-              mandatory: true,
-              errorLog: 'Connection refused: localhost:3306',
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              {
+                name: 'CheckAccess',
+                passed: false,
+                mandatory: true,
+                errorLog: 'Connection refused: localhost:3306',
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByTestId('connection-remediation-card')).toBeVisible(
-        { timeout: ACTION_TIMEOUT }
-      );
-    });
+        await expect(
+          page.getByTestId('connection-remediation-card')
+        ).toBeVisible({ timeout: ACTION_TIMEOUT });
+      }
+    );
 
-    test('a long stack trace scrolls inside the remediation card instead of filling the modal', async ({
-      page,
-    }) => {
-      // A driver that dumps a full stack trace (teradatasql, JDBC, ...) used to
-      // push the card past the height of the modal, burying the capability
-      // checks and the footer actions below it.
-      const longTrace = Array.from(
-        { length: 40 },
-        (_, index) => `  at some/driver/frame.method StackFrame.go:${index}`
-      ).join('\n');
+    test(
+      'a long stack trace scrolls inside the remediation card instead of filling the modal',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        // A driver that dumps a full stack trace (teradatasql, JDBC, ...) used to
+        // push the card past the height of the modal, burying the capability
+        // checks and the footer actions below it.
+        const longTrace = Array.from(
+          { length: 40 },
+          (_, index) => `  at some/driver/frame.method StackFrame.go:${index}`
+        ).join('\n');
 
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            {
-              name: 'CheckAccess',
-              passed: false,
-              mandatory: true,
-              errorLog: `OperationalError: connection failed\n${longTrace}`,
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              {
+                name: 'CheckAccess',
+                passed: false,
+                mandatory: true,
+                errorLog: `OperationalError: connection failed\n${longTrace}`,
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      const card = page.getByTestId('connection-remediation-card');
+        const card = page.getByTestId('connection-remediation-card');
 
-      await expect(card).toBeVisible({ timeout: 30000 });
+        await expect(card).toBeVisible({ timeout: 30000 });
 
-      const trace = card.locator('pre');
-      const box = await trace.boundingBox();
+        const trace = card.locator('pre');
+        const box = await trace.boundingBox();
 
-      expect(box).not.toBeNull();
-      // Capped, and scrollable rather than truncated.
-      expect(box!.height).toBeLessThanOrEqual(240);
-      expect(
-        await trace.evaluate((el) => el.scrollHeight > el.clientHeight)
-      ).toBe(true);
-    });
+        expect(box).not.toBeNull();
+        // Capped, and scrollable rather than truncated.
+        expect(box!.height).toBeLessThanOrEqual(240);
+        expect(
+          await trace.evaluate((el) => el.scrollHeight > el.clientHeight)
+        ).toBe(true);
+      }
+    );
 
-    test('a long stack trace scrolls inside an expanded capability check', async ({
-      page,
-    }) => {
-      // A failed capability step carries its trace in the step's own log,
-      // not the remediation card, so the cap has to hold there too.
-      const longTrace = Array.from(
-        { length: 40 },
-        (_, index) => `  at some/driver/frame.method StackFrame.go:${index}`
-      ).join('\n');
+    test(
+      'a long stack trace scrolls inside an expanded capability check',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        // A failed capability step carries its trace in the step's own log,
+        // not the remediation card, so the cap has to hold there too.
+        const longTrace = Array.from(
+          { length: 40 },
+          (_, index) => `  at some/driver/frame.method StackFrame.go:${index}`
+        ).join('\n');
 
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            { name: 'CheckAccess', passed: true, mandatory: true },
-            {
-              name: 'GetDatabases',
-              passed: false,
-              mandatory: true,
-              errorLog: `OperationalError: permission denied\n${longTrace}`,
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              { name: 'CheckAccess', passed: true, mandatory: true },
+              {
+                name: 'GetDatabases',
+                passed: false,
+                mandatory: true,
+                errorLog: `OperationalError: permission denied\n${longTrace}`,
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      // The row renders while the test is still running, when it cannot be
-      // expanded yet, so wait for the result before clicking it.
-      await expect(page.getByTestId('connection-remediation-card')).toBeVisible(
-        { timeout: 30000 }
-      );
+        // The row renders while the test is still running, when it cannot be
+        // expanded yet, so wait for the result before clicking it.
+        await expect(
+          page.getByTestId('connection-remediation-card')
+        ).toBeVisible({ timeout: 30000 });
 
-      await page.getByTestId('test-connection-step-GetDatabases').click();
+        await page.getByTestId('test-connection-step-GetDatabases').click();
 
-      const trace = page.getByTestId('capability-checks-phase').locator('pre');
+        const trace = page
+          .getByTestId('capability-checks-phase')
+          .locator('pre');
 
-      await expect(trace).toBeVisible();
+        await expect(trace).toBeVisible();
 
-      const box = await trace.boundingBox();
+        const box = await trace.boundingBox();
 
-      expect(box).not.toBeNull();
-      expect(box!.height).toBeLessThanOrEqual(240);
-      expect(
-        await trace.evaluate((el) => el.scrollHeight > el.clientHeight)
-      ).toBe(true);
-    });
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeLessThanOrEqual(240);
+        expect(
+          await trace.evaluate((el) => el.scrollHeight > el.clientHeight)
+        ).toBe(true);
+      }
+    );
 
-    test('Edit Connection click dismisses the modal', async ({ page }) => {
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+    test(
+      'Edit Connection click dismisses the modal',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            {
-              name: 'CheckAccess',
-              passed: false,
-              mandatory: true,
-              errorLog: 'Auth failed',
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              {
+                name: 'CheckAccess',
+                passed: false,
+                mandatory: true,
+                errorLog: 'Auth failed',
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByTestId('edit-connection-button')).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
+        await expect(page.getByTestId('edit-connection-button')).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
 
-      await page.getByTestId('edit-connection-button').click();
+        await page.getByTestId('edit-connection-button').click();
 
-      await expect(page.getByTestId('connection-gate-phase')).not.toBeVisible();
-    });
+        await expect(
+          page.getByTestId('connection-gate-phase')
+        ).not.toBeVisible();
+      }
+    );
 
-    test('raw log toggle shows and hides connection log', async ({ page }) => {
-      const failureResponse = {
-        id: MOCK_WORKFLOW_ID,
-        status: 'Failed',
-        response: {
+    test(
+      'raw log toggle shows and hides connection log',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const failureResponse = {
+          id: MOCK_WORKFLOW_ID,
           status: 'Failed',
-          steps: [
-            {
-              name: 'CheckAccess',
-              passed: false,
-              mandatory: true,
-              message: 'Connection failed',
-              errorLog: 'Connection refused: localhost:3306',
-            },
-          ],
-        },
-      };
+          response: {
+            status: 'Failed',
+            steps: [
+              {
+                name: 'CheckAccess',
+                passed: false,
+                mandatory: true,
+                message: 'Connection failed',
+                errorLog: 'Connection refused: localhost:3306',
+              },
+            ],
+          },
+        };
 
-      await navigateToMysqlConnectionForm(page);
-      await setupWorkflowApiMocks(page, failureResponse);
+        await navigateToMysqlConnectionForm(page);
+        await setupWorkflowApiMocks(page, failureResponse);
 
-      await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('test-connection-btn').click();
 
-      await expect(page.getByText(/show.*raw.*connection.*log/i)).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
+        await expect(page.getByText(/show.*raw.*connection.*log/i)).toBeVisible(
+          {
+            timeout: ACTION_TIMEOUT,
+          }
+        );
 
-      await page.getByText(/show.*raw.*connection.*log/i).click();
+        await page.getByText(/show.*raw.*connection.*log/i).click();
 
-      await expect(page.getByTestId('raw-connection-log')).toBeVisible();
+        await expect(page.getByTestId('raw-connection-log')).toBeVisible();
 
-      await page.getByText(/hide.*raw.*connection.*log/i).click();
+        await page.getByText(/hide.*raw.*connection.*log/i).click();
 
-      await expect(page.getByTestId('raw-connection-log')).not.toBeVisible();
-    });
+        await expect(page.getByTestId('raw-connection-log')).not.toBeVisible();
+      }
+    );
   }
 );
