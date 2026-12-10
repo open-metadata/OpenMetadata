@@ -52,8 +52,8 @@ import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
 /**
  * Two OpenMetadata servers sharing one database and one Fuseki dataset, each with its own
  * materializer, against the real lock and rule tables on MySQL and Postgres. The two servers contend
- * for a lock key of their own, while each test holds the real one, so the server's scheduled
- * RdfInferenceApp run stops instead of clearing dirty flags or rule graphs underneath the test.
+ * for a test-specific lock key. Each test holds the production lock to protect its rule graphs
+ * and dirty flags from concurrent materialization.
  */
 @Tag("rdf")
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
@@ -184,7 +184,7 @@ public class RdfInferenceMultiServerIT {
     locks.updateHeartbeat(lockKey, lease.jobId(), expired, expired);
   }
 
-  /** Waits out a scheduled run already in progress, then keeps the next one from starting. */
+  /** Acquires the production lock once any active run has finished. */
   private void holdOffScheduledRuns() {
     scheduledRuns =
         InferenceRunLock.forCluster(

@@ -246,7 +246,7 @@ public class RdfInferenceMaterializationIT {
       insertScopedSource(glossary, subject, object);
       RdfInferenceRuns.materializeWhenIdle(true, ruleName);
 
-      // A scheduled run empties rule graphs before recomputing them, so wait for it to settle.
+      // A concurrent run empties rule graphs before recomputing them, so wait for it to settle.
       final OntologyInferenceExplanation explanation =
           Awaitility.await("materialized explanation")
               .atMost(Duration.ofMinutes(3))
@@ -286,7 +286,7 @@ public class RdfInferenceMaterializationIT {
     try {
       RdfInferenceRuns.materializeWhenIdle(true, DOMAIN_MEMBERSHIP_RULE);
 
-      // A scheduled run empties rule graphs before recomputing them, so wait for it to settle.
+      // A concurrent run empties rule graphs before recomputing them, so wait for it to settle.
       Awaitility.await("materialized domain membership of the column")
           .atMost(Duration.ofMinutes(3))
           .pollInterval(Duration.ofSeconds(1))
@@ -402,7 +402,7 @@ public class RdfInferenceMaterializationIT {
     insertInvalidatingTriple(fixture);
     assertTrue(service.get(fixture.ruleName()).getDirty());
     service.delete(fixture.ruleName());
-    // A scheduled run in progress during the delete leaves the graph for the next run to empty.
+    // A concurrent run in progress during the delete leaves the graph for the next run to empty.
     RdfInferenceRuns.materializeWhenIdle(false, null);
     assertFalse(hasInferredTriple(fixture));
   }

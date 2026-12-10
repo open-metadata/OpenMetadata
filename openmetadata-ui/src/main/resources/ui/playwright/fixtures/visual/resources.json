@@ -3382,36 +3382,6 @@
       "updatedBy": "visual_admin"
     },
     {
-      "allowConfiguration": true,
-      "appConfiguration": {
-        "force": false
-      },
-      "appScreenshots": [],
-      "appType": "internal",
-      "className": "org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp",
-      "description": "Materializes enabled inference rules into durable per-rule named graphs inside Apache Jena Fuseki.",
-      "developer": "OpenMetadata",
-      "developerUrl": "https://open-metadata.org",
-      "displayName": "RDF Inference Materialization",
-      "features": "Durable dirty-state tracking, zero-JVM-triple CONSTRUCT execution, and per-rule inferred named graphs.",
-      "name": "RdfInferenceApp",
-      "permission": "All",
-      "privacyPolicyUrl": "https://open-metadata.org",
-      "runtime": {
-        "enabled": true
-      },
-      "scheduleType": "ScheduledOrManual",
-      "supportEmail": "support@open-metadata.org",
-      "supportsInterrupt": false,
-      "id": "aea1957b-ff23-5e87-a417-d6fa6335d32a",
-      "fullyQualifiedName": "RdfInferenceApp",
-      "enabled": true,
-      "deleted": false,
-      "version": 1.1,
-      "updatedAt": 1768471200000,
-      "updatedBy": "visual_admin"
-    },
-    {
       "name": "SearchIndexingApplication",
       "displayName": "Search Indexing",
       "description": "OpenMetadata connects with Elastic/Open Search to provide search feature for Data Assets. This application provides additional features related to ES/OS.",
@@ -3701,40 +3671,6 @@
       "appSchedule": {
         "scheduleTimeline": "Custom",
         "cronExpression": "0 0 * * 6"
-      }
-    },
-    {
-      "allowConfiguration": true,
-      "appConfiguration": {
-        "force": false
-      },
-      "appScreenshots": [],
-      "appType": "internal",
-      "className": "org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp",
-      "description": "Materializes enabled inference rules into durable per-rule named graphs inside Apache Jena Fuseki.",
-      "developer": "OpenMetadata",
-      "developerUrl": "https://open-metadata.org",
-      "displayName": "RDF Inference Materialization",
-      "features": "Durable dirty-state tracking, zero-JVM-triple CONSTRUCT execution, and per-rule inferred named graphs.",
-      "name": "RdfInferenceApp",
-      "permission": "All",
-      "privacyPolicyUrl": "https://open-metadata.org",
-      "runtime": {
-        "enabled": true
-      },
-      "scheduleType": "ScheduledOrManual",
-      "supportEmail": "support@open-metadata.org",
-      "supportsInterrupt": false,
-      "id": "aea1957b-ff23-5e87-a417-d6fa6335d32a",
-      "fullyQualifiedName": "RdfInferenceApp",
-      "enabled": true,
-      "deleted": false,
-      "version": 1.1,
-      "updatedAt": 1767861923000,
-      "updatedBy": "visual_admin",
-      "appSchedule": {
-        "cronExpression": "*/5 * * * *",
-        "scheduleTimeline": "Custom"
       }
     },
     {
