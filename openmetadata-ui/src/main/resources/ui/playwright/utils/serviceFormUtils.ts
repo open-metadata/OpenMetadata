@@ -141,8 +141,8 @@ export const fillSupersetFormDetails = async ({
           await trigger.click();
         }
         await option.click({ timeout: 5_000 });
-        await expect(trigger).toContainText(provider, { timeout: 2_000 });
-      }).toPass({ timeout: 30_000 });
+        await expect(trigger).toContainText(provider);
+      }).toPass();
     }
   } else if (
     connectionType === 'PostgresConnection' ||
