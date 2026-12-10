@@ -50,7 +50,8 @@ MOCK_ASSERTS = frozenset(
         "assert_not_awaited",
     }
 )
-WEAK_UNITTEST_ASSERTS = frozenset({"assertIsNotNone", "assertTrue", "assertIsInstance"})
+WEAK_UNITTEST_ASSERTS = frozenset({"assertIsNotNone", "assertIsInstance"})
+EXPRESSION_ASSERTS = frozenset({"assertTrue", "assertFalse"})
 DELEGATED_PREFIXES = ("assert", "_assert", "check", "_check", "verify", "_verify")
 HEAVY_MOCK_TARGETS = 3
 
@@ -122,6 +123,23 @@ def _contains(package: str, relative: str) -> bool:
     return relative.startswith(f"{suite}/{package.replace('.', '/')}/")
 
 
+def _layer_named_by_directory(directories: list[str], layers: dict[str, int]) -> tuple[int, str, str] | None:
+    """Return the layer package that the outermost directories below the suite name, if any.
+
+    Either the full package path (`ingestion/ometa`) or its last part (`ometa`) counts, read from the
+    suite root or from the legacy `metadata/` mirror; a nested `source/` or `api/` directory does not.
+    """
+    if directories[:1] == ["metadata"]:
+        directories = directories[1:]
+    named = [
+        tail
+        for tail in layers
+        if directories[: tail.count(".") + 1] == tail.split(".") or directories[:1] == [tail.rsplit(".", 1)[-1]]
+    ]
+    tail = max(named, key=len, default=None)
+    return (layers[tail], tail, tail) if tail else None
+
+
 def connector_names(sources: list[Path]) -> dict[str, str]:
     """Map each connector directory name, unique across connector types, to its package."""
     return {
@@ -146,8 +164,12 @@ def classify_test(function: ast.AST) -> set[str]:
             name = _call_name(node)
             if name in MOCK_ASSERTS:
                 mock = True
-            elif name in WEAK_UNITTEST_ASSERTS:
+            elif name in WEAK_UNITTEST_ASSERTS or (
+                name in EXPRESSION_ASSERTS and node.args and _is_weak_assert(node.args[0])
+            ):
                 weak = True
+            elif name in EXPRESSION_ASSERTS:
+                strong = True
             elif name in ("raises", "warns") or name.startswith(DELEGATED_PREFIXES):
                 strong = True
             elif name == "patch" and _first_arg_is_internal_target(node):
@@ -165,6 +187,9 @@ def classify_test(function: ast.AST) -> set[str]:
 
 
 def _is_weak_assert(test: ast.expr) -> bool:
+    """Truthiness of a bare value, `is not None` and `isinstance` check that something exists, not what it is."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        test = test.operand
     is_not_none = (
         isinstance(test, ast.Compare)
         and len(test.ops) == 1
@@ -217,10 +242,12 @@ def describe(
     if named and not any(tail == CONNECTORS for _, tail, _ in candidates):
         candidates.add((layers[CONNECTORS], CONNECTORS, named))
     # A test that gets its client from a fixture imports only models; its directory is the better signal.
-    by_name = {tail.rsplit(".", 1)[-1]: tail for tail in layers}
-    hints = [(layers[by_name[part]], by_name[part], by_name[part]) for part in directories if part in by_name]
-    if hints and (not candidates or min(hints)[0] < min(rank for rank, _, _ in candidates)):
-        candidates.add(min(hints))
+    hint = _layer_named_by_directory(directories[1:], layers)
+    if hint and (not candidates or hint[0] < min(rank for rank, _, _ in candidates)):
+        candidates.add(hint)
+    # Root modules of ingestion.source (sqa_types, models, connections) are fixtures for other layers.
+    if any(package != CONNECTORS and rank < max(layers.values()) for rank, _, package in candidates):
+        candidates = {candidate for candidate in candidates if candidate[2] != CONNECTORS}
     owners, tails = choose_owner(candidates, relative)
     placed = [owner for owner in owners if _contains(owner, relative)]
     if not owners:

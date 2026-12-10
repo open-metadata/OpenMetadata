@@ -2,7 +2,7 @@
 
 - **Status:** Draft, awaiting review (reviewer: _to be named_)
 - **Tracks:** Collate issue #8875 (test reorganization and selection). CI rollout is #8046; connector CLI E2E is #5961
-- **Evidence revisions:** OpenMetadata `d37f1415276`, Collate `c4c3becae9`
+- **Evidence revisions:** OpenMetadata `d37f1415276` (plus this change), Collate `c4c3becae9`
 - **Reproduce:** `env/bin/python ingestion/scripts/python_test_inventory.py --csv inventory.csv`; for Collate
   add `--tests <collate>/ingestion-extension/tests --source <collate>/ingestion-extension/src/metadata`
 
@@ -33,7 +33,10 @@ Rules that keep ownership honest (each has a test in `ingestion/tests/tooling/te
 - A directory that names a connector counts as importing it. Connector directory names are unique across the
   109 connectors.
 - A directory that names a layer owns a test whose imports are all lower. This covers tests that get their client
-  from a fixture and import only models (`integration/ometa`).
+  from a fixture and import only models (`integration/ometa`). Only the outermost directory below the suite
+  (or below the legacy `metadata/` directory) counts, so a nested `data_quality/source/` is not `ingestion.source`.
+- A root module of `ingestion.source` (`sqa_types`, `models`, `connections`) is a fixture for other layers. It owns
+  a test only when the test imports nothing else but generated models.
 - Two sibling packages in one layer make a test **ambiguous**, unless it already sits in one sibling's directory.
   In that case the others are recorded in `also`.
 
@@ -49,21 +52,22 @@ tests by path.
 
 Files per layer group, then test functions with each assertion smell. `no_assertion`: no assert, `raises`
 or delegated check. `mock_only`: only `assert_called*`-style checks. `weak_only`: only truthiness,
-`is not None`, `isinstance`, `assertTrue`/`assertIsNotNone`. `heavy_mock`: 3+ `patch("metadata.…")` targets.
+`is not None` and `isinstance`, judged on the asserted expression, so `assert not flag` and `assertTrue(flag)` are
+weak while `assertTrue(a == b)` is not. `heavy_mock`: 3+ `patch("metadata.…")` targets.
 The smells are a review queue, not a verdict.
 
-### OpenMetadata (1,096 files, 14,474 tests)
+### OpenMetadata (1,096 files, 14,476 tests)
 
 | Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Entrypoints | 90 | 53 | 37 | 845 | 15 | 39 | 21 | 1 |
-| Connectors | 605 | 0 | 605 | 8,640 | 42 | 172 | 126 | 61 |
-| Framework | 158 | 64 | 94 | 2,163 | 10 | 15 | 60 | 20 |
+| Entrypoints | 91 | 53 | 38 | 847 | 15 | 39 | 15 | 1 |
+| Connectors | 597 | 0 | 597 | 8,575 | 41 | 172 | 146 | 57 |
+| Framework | 156 | 64 | 92 | 2,127 | 10 | 15 | 54 | 20 |
 | Entity resolution | 1 | 0 | 1 | 15 | 0 | 0 | 1 | 0 |
-| Primitives | 132 | 30 | 102 | 1,413 | 27 | 8 | 41 | 1 |
-| Generated | 8 | 0 | 8 | 73 | 9 | 0 | 32 | 0 |
-| Ambiguous | 81 | — | — | 1,209 | 4 | 8 | 11 | 4 |
-| Unclassified | 21 | — | — | 116 | 0 | 0 | 2 | 0 |
+| Primitives | 132 | 30 | 102 | 1,404 | 26 | 8 | 39 | 1 |
+| Generated | 10 | 0 | 10 | 106 | 11 | 0 | 34 | 0 |
+| Ambiguous | 85 | — | — | 1,247 | 4 | 8 | 15 | 8 |
+| Unclassified | 24 | — | — | 155 | 0 | 0 | 6 | 0 |
 
 Most of the misplacement is connector tests split across `unit/topology/` (241 files) and `unit/source/` (175),
 plus connector integration directories at the suite root (`integration/mysql`, `integration/trino`, …). These
@@ -73,13 +77,13 @@ are moves only.
 
 | Layer | Files | Placed | Misplaced | Tests | no_assertion | mock_only | weak_only | heavy_mock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Entrypoints | 57 | 50 | 7 | 851 | 4 | 18 | 21 | 7 |
-| Connectors | 89 | 18 | 71 | 1,487 | 9 | 36 | 31 | 16 |
-| Framework | 20 | 19 | 1 | 156 | 1 | 4 | 2 | 0 |
+| Entrypoints | 57 | 50 | 7 | 851 | 4 | 18 | 46 | 7 |
+| Connectors | 89 | 18 | 71 | 1,487 | 9 | 36 | 28 | 16 |
+| Framework | 20 | 19 | 1 | 156 | 1 | 4 | 5 | 0 |
 | Primitives | 6 | 0 | 6 | 41 | 0 | 2 | 2 | 0 |
 | Generated | 4 | 0 | 4 | 131 | 1 | 7 | 0 | 0 |
-| Ambiguous | 7 | — | — | 71 | 0 | 0 | 0 | 0 |
-| Unclassified | 5 | — | — | 26 | 0 | 0 | 0 | 0 |
+| Ambiguous | 7 | — | — | 71 | 0 | 0 | 1 | 0 |
+| Unclassified | 5 | — | — | 26 | 0 | 0 | 1 | 0 |
 
 ## Consumers affected
 
@@ -88,7 +92,7 @@ are moves only.
 | OpenMetadata | `ci-pr.yml` → `.github/actions/python-unit` (unit suite, highest Python) | runs `nox -s unit-tests` over `tests/unit/`; selection would pass paths in place of the full testpath |
 | OpenMetadata | `ci-merge-queue.yml`, `reusable-py-integration.yml` (integration suite) | same, over `tests/integration/` |
 | OpenMetadata | `ci-nightly.yml` (full matrix) | unchanged: always full, the backstop for selection misses |
-| OpenMetadata | `.github/actions/python-unit` tooling step | runs `ingestion/tests/tooling` (this inventory's tests) |
+| OpenMetadata | `.github/actions/python-unit` tooling step | runs `ingestion/tests/tooling` (this inventory's tests), only from `ci-nightly.yml`; `ci-pr.yml` does not set `run-tooling-tests` |
 | Collate | `py-tests.yaml`, `py-tests-shared.yaml`, `py-tests-openmetadata.yaml`, `py-tests-postgres.yaml` | paths-filter today. Collate overlays the `metadata` namespace, so **any OpenMetadata layer change can reach Collate tests**: an OpenMetadata submodule bump has to be treated as a change to the OpenMetadata files it moves |
 
 ## Shared mechanisms to reuse
@@ -108,8 +112,8 @@ are moves only.
 | Exception | Why | Handling |
 | --- | --- | --- |
 | `metadata.ingestion.models` is unlayered | It sits below `generated` but is framework-level (see `test_import_layers.py`) | Its tests own by their other imports; a change there runs everything |
-| `ignore_imports` (about 30 upward edges, e.g. `utils.datalake → ingestion.source.database.column_helpers`) | Recorded design debt | Selection will treat each edge as making the importer depend on the target |
-| Generated-owned tests (8 OpenMetadata, 4 Collate) | They test model behavior, or get everything from fixtures | Placed by review; a `generated` change runs everything anyway |
+| `ignore_imports` (58 upward edges, e.g. `utils.datalake → ingestion.source.database.column_helpers`) | Recorded design debt | Selection will treat each edge as making the importer depend on the target |
+| Generated-owned tests (10 OpenMetadata, 4 Collate) | They test model behavior, or get everything from fixtures | Placed by review; a `generated` change runs everything anyway |
 | Cross-connector tests (ambiguous: `integration/tags/test_*_stages.py`, `unit/entity_resolution/test_resolver.py`, …) | They exercise several connectors on purpose | Stay where they are, listed as ambiguous; selection will run them for any of their connectors |
 | Repo-tooling tests in `tests/unit` (`test_check_ruff_suppressions.py`, `test_import_layers.py`, image guards, …) | They test the repository, not a layer | Move to `ingestion/tests/tooling` |
 | `integration/sql_server` | The connector package is `mssql` | Moves under `ingestion/source/database/mssql` |

@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Checks on the test inventory that maps each test file to its import layer."""
 
+import ast
 import csv
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from textwrap import dedent
 
 import pytest
 
-from ingestion.scripts.python_test_inventory import inventory, summarize
+from ingestion.scripts.python_test_inventory import classify_test, collect_test_functions, inventory, summarize
 
 IMPORTLINTER = """
 [importlinter]
@@ -207,6 +208,50 @@ def test_directory_naming_a_layer_owns_a_test_that_imports_only_lower_layers(ing
     assert (row["owner"], row["status"]) == ("core", "placed")
 
 
+def test_nested_directory_named_like_a_layer_does_not_claim_the_test(ingestion):
+    write_test(
+        ingestion,
+        "unit/observability/profiler/source/test_profiler_source.py",
+        """
+        from metadata.profiler.source.metadata import ProfilerSource
+
+        def test_source():
+            assert ProfilerSource.name == "x"
+        """,
+    )
+    row = rows_by_path(ingestion)["unit/observability/profiler/source/test_profiler_source.py"]
+    assert row["owner"] == "profiler"
+
+
+def test_layer_directory_under_the_legacy_metadata_directory_still_counts(ingestion):
+    write_test(
+        ingestion,
+        "unit/metadata/core/test_fixture_client.py",
+        """
+        from metadata.generated.schema.entity.data.table import Table
+
+        def test_get(metadata):
+            assert metadata.get_by_name(Table, "t").name == "t"
+        """,
+    )
+    assert rows_by_path(ingestion)["unit/metadata/core/test_fixture_client.py"]["owner"] == "core"
+
+
+def test_shared_root_connector_module_used_as_a_fixture_does_not_own_the_test(ingestion):
+    write_test(
+        ingestion,
+        "unit/observability/test_profiler_types.py",
+        """
+        from metadata.ingestion.source import sqa_types
+        from metadata.profiler.metrics.registry import Metrics
+
+        def test_metric():
+            assert Metrics.MEAN(sqa_types.SQAMap).name() == "mean"
+        """,
+    )
+    assert rows_by_path(ingestion)["unit/observability/test_profiler_types.py"]["owner"] == "profiler"
+
+
 def test_file_without_metadata_imports_is_unclassified(ingestion):
     write_test(
         ingestion,
@@ -272,14 +317,49 @@ def test_assertion_smells_are_counted_per_test_function(ingestion):
 
             def test_weak(self):
                 self.assertIsNotNone(fqn.build())
+
+            def test_true_of_a_comparison(self):
+                self.assertTrue(fqn.build() == "x")
+
+
+        def test_not_flag():
+            failed = fqn.build()
+            assert not failed
         """,
     )
     row = rows_by_path(ingestion)["unit/utils/test_smells.py"]
-    assert row["tests"] == 8
+    assert row["tests"] == 10
     assert row["no_assertion"] == 1
     assert row["mock_only"] == 1
-    assert row["weak_only"] == 2
+    assert row["weak_only"] == 3
     assert row["heavy_mock"] == 1
+
+
+def test_assertion_strength_follows_the_asserted_expression_not_the_call_name():
+    tree = ast.parse(
+        dedent(
+            """
+            class TestFlags(TestCase):
+                def test_true_of_comparison(self):
+                    self.assertTrue(build() == "x")
+
+                def test_false_of_name(self):
+                    self.assertFalse(failed)
+
+            def test_not_name():
+                assert not failed
+
+            def test_not_comparison():
+                assert not build() == "x"
+            """
+        )
+    )
+    assert [classify_test(function) for function in collect_test_functions(tree)] == [
+        set(),
+        {"weak_only"},
+        {"weak_only"},
+        set(),
+    ]
 
 
 def test_summary_counts_files_by_status_and_layer(ingestion):
