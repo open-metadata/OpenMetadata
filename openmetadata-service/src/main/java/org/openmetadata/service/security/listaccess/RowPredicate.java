@@ -49,7 +49,9 @@ public sealed interface RowPredicate {
     UNTRANSLATED_CONDITION,
     TYPE_NOT_COVERED,
     TAGS,
-    TEAM_SET_TOO_LARGE
+    TEAM_SET_TOO_LARGE,
+    /** The rows are a stored copy that does not hold the attribute the condition reads. */
+    COPY_LACKS_ATTRIBUTE
   }
 
   /** A condition on one effective value of the row. */
