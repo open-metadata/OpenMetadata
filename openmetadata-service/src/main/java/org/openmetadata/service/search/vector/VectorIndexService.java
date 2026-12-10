@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -27,7 +28,8 @@ public interface VectorIndexService {
   /**
    * The engine's kNN clause over the embedding field, for use inside a {@code bool} or {@code
    * function_score} query. Carries the structured filters, the query filter and the context memory
-   * visibility rule of {@code parameters}. {@code parameters.threshold()} is on the cosine score
+   * visibility rule of {@code parameters}. A captured Search decision controls the compiled row
+   * policy and its chunk version guard. {@code parameters.threshold()} is on the cosine score
    * scale {@code (1 + cosine) / 2}; 0 or less means top-k. An index whose mapping has no embedding
    * field contributes no match instead of failing its shard.
    */
@@ -177,6 +179,15 @@ public interface VectorIndexService {
   /** Ranked chunks of one parent, propagating embedding and search failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
+
+  /** Ranked passages under the Search decision captured by the server caller. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId,
+      String query,
+      int k,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException;
 
   /**
    * Begins a staged recreate of the chunk index for a full-recreate run and returns the staged
