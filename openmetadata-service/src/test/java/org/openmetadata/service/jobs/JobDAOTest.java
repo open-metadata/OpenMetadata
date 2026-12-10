@@ -14,7 +14,6 @@
 package org.openmetadata.service.jobs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -27,11 +26,11 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Method;
 import java.sql.ResultSet;
 import java.util.Optional;
-import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.service.context.center.MemoryGlossaryDerivationJobHandler;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 
 class JobDAOTest {
   private static final String ONTOLOGY_BULK_FILTER = "'ONTOLOGY_BULK'";
@@ -88,23 +87,30 @@ class JobDAOTest {
   void staleWorkerRecoveryIsHeartbeatScopedAndIncludesOntologyJobs() throws NoSuchMethodException {
     final Method method =
         JobDAO.class.getMethod("markStaleRunningJobsFailed", long.class, long.class);
-    final SqlUpdate update = method.getAnnotation(SqlUpdate.class);
+    final ConnectionAwareSqlUpdate[] updates =
+        method.getAnnotationsByType(ConnectionAwareSqlUpdate.class);
 
-    assertNotNull(update);
-    assertTrue(update.value().contains(ONTOLOGY_BULK_FILTER));
-    assertTrue(update.value().contains(RUNNING_FILTER));
-    assertTrue(update.value().contains(STALENESS_FILTER));
+    assertEquals(2, updates.length);
+    for (ConnectionAwareSqlUpdate update : updates) {
+      assertTrue(update.value().contains(ONTOLOGY_BULK_FILTER));
+      assertTrue(update.value().contains(RUNNING_FILTER));
+      assertTrue(update.value().contains(STALENESS_FILTER));
+    }
     assertEquals(2, method.getParameterCount());
   }
 
   @Test
   void staleWorkerRecoveryReapsMemoryDerivationJobs() throws NoSuchMethodException {
-    final SqlUpdate update =
+    final ConnectionAwareSqlUpdate[] updates =
         JobDAO.class
             .getMethod("markStaleRunningJobsFailed", long.class, long.class)
-            .getAnnotation(SqlUpdate.class);
+            .getAnnotationsByType(ConnectionAwareSqlUpdate.class);
 
-    assertTrue(update.value().contains("'" + BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION + "'"));
+    assertEquals(2, updates.length);
+    for (ConnectionAwareSqlUpdate update : updates) {
+      assertTrue(
+          update.value().contains("'" + BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION + "'"));
+    }
   }
 
   @Test

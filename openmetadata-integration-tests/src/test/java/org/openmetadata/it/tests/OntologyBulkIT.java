@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.OntologyChangeSetTestSupport.applyOntologyChangeSet;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.BackgroundJobRows;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -39,6 +41,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.OntologyBulkExecutionMode;
 import org.openmetadata.schema.api.data.OntologyBulkJob;
+import org.openmetadata.schema.api.data.OntologyBulkJobArguments;
 import org.openmetadata.schema.api.data.OntologyBulkJobList;
 import org.openmetadata.schema.api.data.OntologyBulkJobStatus;
 import org.openmetadata.schema.api.data.OntologyBulkOperation;
@@ -49,10 +52,15 @@ import org.openmetadata.schema.api.data.OntologyBulkTemplate;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
+import org.openmetadata.schema.jobs.BackgroundJob;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyChangeSetState;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.JobDAO;
 
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -170,6 +178,67 @@ public class OntologyBulkIT {
 
     assertEquals(submitted.getId(), cancelled.getId());
     assertTrue(Boolean.TRUE.equals(cancelled.getCancelRequested()));
+  }
+
+  @Test
+  void finishedBackgroundJobDropsItsUploadedCsv(final TestNamespace namespace) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Glossary glossary = createGlossary(client, namespace);
+    final OntologyBulkJob submitted = createBackgroundJob(client, glossary, namespace);
+    await("ontology bulk background job completion")
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofMillis(250))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    OntologyBulkJobStatus.COMPLETED,
+                    client.ontologyBulk().getJob(submitted.getId()).getStatus()));
+
+    assertFalse(
+        BackgroundJobRows.storedJobArgs(submitted.getId()).path("request").has("csv"),
+        "A finished ontology bulk job must not keep its uploaded CSV in the job row");
+    final OntologyBulkJob finished = client.ontologyBulk().getJob(submitted.getId());
+    assertEquals(OntologyBulkOperation.CSV_UPSERT, finished.getOperation());
+    assertTrue(finished.getDryRun());
+    assertEquals(glossary.getId(), finished.getGlossary().getId());
+  }
+
+  @Test
+  void jobReadsLeaveTheStoredCsvOut(final TestNamespace namespace) {
+    final String user = namespace.prefix("ontology-reader");
+    final OntologyBulkJobArguments arguments =
+        new OntologyBulkJobArguments()
+            .withRequest(
+                new OntologyBulkRequest()
+                    .withGlossaryId(UUID.randomUUID())
+                    .withOperation(OntologyBulkOperation.CSV_UPSERT)
+                    .withDryRun(true)
+                    .withCsv(header()))
+            .withGlossary(
+                new EntityReference().withId(UUID.randomUUID()).withType(Entity.GLOSSARY));
+    final long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.ONTOLOGY_BULK,
+            JsonUtils.pojoToJson(arguments),
+            user,
+            System.currentTimeMillis());
+    try {
+      final JobDAO dao = Entity.getJobDAO();
+      assertRequestWithoutCsv(dao.listOntologyBulkJobsByUser(user, null, 10).getFirst());
+      assertRequestWithoutCsv(dao.findOntologyBulkJobById(id));
+      assertTrue(
+          BackgroundJobRows.storedJobArgs(id).path("request").has("csv"),
+          "Reads must leave the running job's CSV in its row for the worker");
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  private static void assertRequestWithoutCsv(final BackgroundJob job) {
+    final JsonNode request = JsonUtils.valueToTree(job.getJobArgs()).path("request");
+    assertFalse(request.has("csv"), "Job reads must not load the stored CSV: " + request);
+    assertEquals(OntologyBulkOperation.CSV_UPSERT.value(), request.path("operation").asText());
+    assertTrue(request.path("dryRun").asBoolean());
   }
 
   @Test

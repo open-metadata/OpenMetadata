@@ -33,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.BackgroundJobRows;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -40,8 +41,14 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.csv.CsvAsyncJob;
+import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.JobDAO;
 
 /**
  * Integration tests for the CSV async job APIs that back the bulk import/export experience: job
@@ -141,6 +148,104 @@ public class CsvAsyncJobResourceIT {
     assertTrue(
         importResult.path("importResultsCsv").asText().contains(metric.getName()),
         "The fetched import result must contain the imported metric: " + result.body());
+  }
+
+  /**
+   * An import needs its uploaded CSV only while it runs. Every jobs-tray refresh reads the user's
+   * recent rows, so a finished import that kept its upload made each refresh load it again.
+   */
+  @Test
+  void test_finishedImportDropsItsUploadedCsv(TestNamespace ns) throws Exception {
+    Metric metric = createMetric(ns, "import-drops-csv");
+    String jobId =
+        startJob(
+            "PUT",
+            "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/importAsync?dryRun=true",
+            exportMetricCsv(metric),
+            adminToken());
+    JsonNode finishedJob = awaitJobStatus(jobId, "COMPLETED");
+
+    assertFalse(
+        BackgroundJobRows.storedJobArgs(Long.parseLong(jobId)).has("csv"),
+        "A finished import must not keep its uploaded CSV in the job row");
+    assertEquals("IMPORT", finishedJob.path("operation").asText());
+    assertEquals("metric", finishedJob.path("entityType").asText());
+    assertEquals(metric.getFullyQualifiedName(), finishedJob.path("targetFqn").asText());
+    assertTrue(finishedJob.path("dryRun").asBoolean());
+  }
+
+  @Test
+  void test_jobReadsLeaveTheStoredCsvOut(TestNamespace ns) {
+    String user = ns.prefix("csv-reader");
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT,
+            importArgs("name\nrow"),
+            user,
+            System.currentTimeMillis());
+    try {
+      JobDAO dao = Entity.getJobDAO();
+      assertImportArgsWithoutCsv(dao.listCsvJobsByUser(user, 50).getFirst().getJobArgs());
+      assertImportArgsWithoutCsv(dao.findCsvJobById(id).getJobArgs());
+      assertTrue(
+          BackgroundJobRows.storedJobArgs(id).has("csv"),
+          "Reads must leave the running job's CSV in its row for the worker");
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  @Test
+  void test_failedImportDropsItsUploadedCsv(TestNamespace ns) {
+    long now = System.currentTimeMillis();
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), ns.prefix("csv-failed"), now);
+    try {
+      Entity.getJobDAO().failJob(id, "FAILED", "boom", "boom", now, now);
+      assertFalse(BackgroundJobRows.storedJobArgs(id).has("csv"));
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  @Test
+  void test_staleImportMarkedFailedDropsItsUploadedCsv(TestNamespace ns) {
+    // A heartbeat older than any live job, so the sweep below fails only this row.
+    long heartbeat = 1_000L;
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT,
+            importArgs("name\nrow"),
+            ns.prefix("csv-stale"),
+            heartbeat);
+    try {
+      Entity.getJobDAO().markStaleRunningJobsFailed(System.currentTimeMillis(), heartbeat + 1);
+      assertEquals("FAILED", BackgroundJobRows.storedStatus(id));
+      assertFalse(BackgroundJobRows.storedJobArgs(id).has("csv"));
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  private static String importArgs(String csv) {
+    return JsonUtils.pojoToJson(
+        new CsvAsyncJobArgs()
+            .setOperation(CsvAsyncJob.Operation.IMPORT)
+            .setEntityType("metric")
+            .setTargetFqn("csv_reader_metric")
+            .setDryRun(true)
+            .setRecursive(false)
+            .setCsv(csv));
+  }
+
+  private static void assertImportArgsWithoutCsv(Object jobArgs) {
+    JsonNode args = JsonUtils.valueToTree(jobArgs);
+    assertFalse(args.has("csv"), "Job reads must not load the stored CSV: " + args);
+    assertEquals("IMPORT", args.path("operation").asText());
+    assertEquals("metric", args.path("entityType").asText());
+    assertEquals("csv_reader_metric", args.path("targetFqn").asText());
+    assertTrue(args.path("dryRun").asBoolean());
   }
 
   @Test
