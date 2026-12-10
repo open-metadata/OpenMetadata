@@ -801,7 +801,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> INNER JOIN ("
-              + "SELECT <table>.id FROM <table> <cond> "
+              + "SELECT <table>.id FROM <table> <join> <cond> "
               + "ORDER BY "
               + MYSQL_DISPLAY_NAME_SORT_KEY
               + " <order>, <table>.id <order> LIMIT :limit"
@@ -813,7 +813,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> INNER JOIN ("
-              + "SELECT <table>.id FROM <table> <cond> "
+              + "SELECT <table>.id FROM <table> <join> <cond> "
               + "ORDER BY "
               + POSTGRES_DISPLAY_NAME_SORT_KEY
               + " <order>, <table>.id <order> LIMIT :limit"
@@ -824,6 +824,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       connectionType = POSTGRES)
   List<String> listFirstPageByDisplayName(
       @Define("table") String table,
+      @Define("join") String join,
       @BindMap Map<String, ?> params,
       @Define("cond") String cond,
       @Define("order") String order,
@@ -837,7 +838,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> INNER JOIN ("
-              + "SELECT <table>.id FROM <table> <cond> AND ("
+              + "SELECT <table>.id FROM <table> <join> <cond> AND ("
               + MYSQL_DISPLAY_NAME_SORT_KEY
               + " <op> "
               + DISPLAY_NAME_CURSOR_KEY
@@ -857,7 +858,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> INNER JOIN ("
-              + "SELECT <table>.id FROM <table> <cond> AND ("
+              + "SELECT <table>.id FROM <table> <join> <cond> AND ("
               + POSTGRES_DISPLAY_NAME_SORT_KEY
               + ", <table>.id) <op> ("
               + DISPLAY_NAME_CURSOR_KEY
@@ -872,6 +873,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       connectionType = POSTGRES)
   List<String> listPageByDisplayName(
       @Define("table") String table,
+      @Define("join") String join,
       @BindMap Map<String, ?> params,
       @Define("cond") String cond,
       @BindMap Map<String, String> cursor,
@@ -1478,19 +1480,38 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   default List<String> listByDisplayName(
       ListFilter filter, int limit, String cursorKey, String cursorId, boolean forward) {
     KeysetDirection direction = KeysetDirection.of(!filter.isDescending());
-    String condition = filter.getConditionForEntity(getTableName());
+    ListScope scope = displayNameSortScope(filter);
     return CommonUtil.nullOrEmpty(cursorId)
         ? listFirstPageByDisplayName(
-            getTableName(), filter.getQueryParams(), condition, direction.order(), limit)
+            getTableName(),
+            scope.join(),
+            scope.params(),
+            scope.condition(),
+            direction.order(),
+            limit)
         : listPageByDisplayName(
             getTableName(),
-            filter.getQueryParams(),
-            condition,
+            scope.join(),
+            scope.params(),
+            scope.condition(),
             Map.of("cursorKey", cursorKey == null ? "" : cursorKey, "cursorId", cursorId),
             direction.order(),
             forward ? direction.order() : direction.reverseOrder(),
             forward ? direction.forward() : direction.backward(),
             limit);
+  }
+
+  /** The rows a listing pages over: an optional join, the WHERE condition and its binds. */
+  record ListScope(String join, String condition, Map<String, ?> params) {}
+
+  /**
+   * The rows a display-name sorted page reads. A DAO whose listing narrows the rows with a join or
+   * an extra condition (a root-only listing, say) overrides this, so the sorted page keeps exactly
+   * the rows the name-ordered listing returns.
+   */
+  default ListScope displayNameSortScope(ListFilter filter) {
+    String condition = filter.getConditionForEntity(getTableName());
+    return new ListScope("", condition, filter.getQueryParams());
   }
 
   default List<String> listAll(String startHash, String endHash) {
