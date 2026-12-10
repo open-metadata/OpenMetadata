@@ -71,10 +71,11 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
 
   const handleReadMoreToggle = () => setReadMore((prev) => !prev);
 
+  // The overflow flags are not reset here: a markdown change that formats to
+  // the same content leaves `content` unchanged, so the measurement below
+  // would never run again and a clamped preview would lose its show-more toggle.
   useEffect(() => {
     setContent(formatClientContent(markdown));
-    setIsContentLoaded(false);
-    setIsOverflowing(false);
   }, [markdown]);
 
   useEffect(() => {
