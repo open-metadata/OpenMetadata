@@ -14,7 +14,6 @@
 import re
 from collections import defaultdict
 from collections.abc import Hashable
-from contextlib import suppress
 from datetime import datetime
 from functools import reduce
 from weakref import ref
@@ -131,7 +130,7 @@ def get_cached_database(entity_id: Uuid, metadata: OpenMetadata) -> Database | N
     """Reuse a resolved database only for the same live client and parent id."""
     try:
         database = database_entities_cache.get(_database_cache_key(entity_id, metadata))
-    except (KeyError, TypeError):
+    except KeyError:
         return None
     if isinstance(database, Database) and database.id == entity_id and database.name.root:
         return database
@@ -148,9 +147,7 @@ def _get_database_cached(entity_id: Uuid, metadata: OpenMetadata) -> Database | 
             fields=["databaseProfilerConfig"],
         )
         if database is not None:
-            # Lightweight clients may not support weak references or hashing.
-            with suppress(TypeError):
-                database_entities_cache.put(_database_cache_key(entity_id, metadata), database)
+            database_entities_cache.put(_database_cache_key(entity_id, metadata), database)
     return database
 
 

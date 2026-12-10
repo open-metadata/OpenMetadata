@@ -12,7 +12,6 @@
 
 import gc
 import json
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from weakref import ref
@@ -265,16 +264,6 @@ def test_database_cache_does_not_retain_the_client(catalog_client):
 
     assert client_ref() is None
     assert len(database_entities_cache) == 1
-
-
-def test_lightweight_client_without_weak_references_uses_strict_lookup(catalog_client):
-    real_client, (table,), requests = catalog_client([(uuid4(), "Catalog.A")])
-    client = SimpleNamespace(get_by_id=real_client.get_by_id)
-
-    assert _get_database_cached(table.database.id, client).name.root == "Catalog.A"
-    assert get_orm_database(table, client) == "Catalog.A"
-    assert [query for _, _, query in requests] == [{"fields": ["databaseProfilerConfig"]}, {}]
-    assert len(database_entities_cache) == 0
 
 
 def test_retired_client_cannot_match_a_recycled_identity(catalog_client):
