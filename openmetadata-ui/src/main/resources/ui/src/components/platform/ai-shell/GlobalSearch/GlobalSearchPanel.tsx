@@ -250,6 +250,7 @@ const GlobalSearchPanel = () => {
     setQuery('');
     setFilter(entry);
     setFacets({});
+    setCustomPropertyFilter('');
     setSort(DEFAULT_ASSET_SORT);
     setSortOrder(SORT_ORDER.DESC);
     setTaskStatus(undefined);
