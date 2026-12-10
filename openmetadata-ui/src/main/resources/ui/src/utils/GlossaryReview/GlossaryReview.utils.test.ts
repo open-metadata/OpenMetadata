@@ -20,8 +20,8 @@ import { User } from '../../generated/entity/teams/user';
 import { Task } from '../../rest/tasksAPI';
 import {
   canDecideProposal,
-  collectAiDraftIds,
   chunkPendingReviewIds,
+  collectAiDraftIds,
   findTermsDecidedElsewhere,
   getConfidencePercent,
   getDeciders,

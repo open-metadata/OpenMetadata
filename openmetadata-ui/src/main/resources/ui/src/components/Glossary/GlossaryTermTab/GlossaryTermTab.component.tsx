@@ -119,8 +119,8 @@ import {
   permissionForApproveOrReject,
 } from '../../../utils/GlossaryPureUtils';
 import {
-  collectAiDraftIds,
   chunkPendingReviewIds,
+  collectAiDraftIds,
   findTermsDecidedElsewhere,
   getProposalSource,
   getRequestAuthor,
