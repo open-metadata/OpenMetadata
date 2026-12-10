@@ -514,6 +514,43 @@ describe('ContractSecurityCard', () => {
       consoleError.mockRestore();
     });
 
+    it('pairs policies that share a name in order, so only the real change is marked', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation();
+      const previousSecurity: ContractSecurity = {
+        policies: [
+          { accessPolicy: 'Read Only', identities: ['analytics-team'] },
+          { accessPolicy: 'Read Only', identities: ['finance-team'] },
+        ],
+      };
+      const security: ContractSecurity = {
+        policies: [
+          { accessPolicy: 'Read Only', identities: ['analytics-team'] },
+          {
+            accessPolicy: 'Read Only',
+            identities: ['finance-team', 'audit-team'],
+          },
+        ],
+      };
+
+      render(
+        <ContractSecurityCard
+          previousSecurity={previousSecurity}
+          security={security}
+        />
+      );
+
+      expect(screen.getAllByTestId('diff-added')).toHaveLength(1);
+      expect(screen.getByTestId('diff-added')).toHaveTextContent('audit-team');
+      expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining('same key'),
+        expect.anything(),
+        expect.anything()
+      );
+
+      consoleError.mockRestore();
+    });
+
     it('marks a removed policy and a changed row filter', () => {
       const previousSecurity: ContractSecurity = {
         policies: [

@@ -50,8 +50,9 @@ export interface ContractYamlDiff {
 }
 
 /**
- * Every validation run stores its result on the contract and the backend counts that as a
- * versioned change, so most versions of a validated contract only touch these fields.
+ * A version that changes only these fields carries no contract change, so the page labels it
+ * instead of showing a diff. The server records one only straight after a contract is created;
+ * later validation results merge into the latest version.
  */
 const VALIDATION_ONLY_FIELDS = new Set(['latestResult', 'testSuite']);
 
@@ -299,18 +300,24 @@ export interface KeyedContractItem<T> {
 }
 
 /**
- * Pairs each item with the key it is diffed and rendered by. Untitled items (a policy with no
- * access policy, a row filter with no column) all share an empty name, so their position tells
- * them apart.
+ * Pairs each item with the key it is diffed and rendered by. Names are free text, so they can
+ * repeat (two "Read Only" policies) or be empty. Untitled items are told apart by position, and
+ * the n-th repeat of a name gets `name#n`, so it pairs with the n-th repeat in the other version.
  */
 export const keyContractItems = <T>(
   items: T[] | undefined,
   getName: (item: T) => string | undefined
-): KeyedContractItem<T>[] | undefined =>
-  items?.map((value, index) => ({
-    key: getName(value) || `#${index}`,
-    value,
-  }));
+): KeyedContractItem<T>[] | undefined => {
+  const seen = new Map<string, number>();
+
+  return items?.map((value, index) => {
+    const name = getName(value) || `#${index}`;
+    const repeat = seen.get(name) ?? 0;
+    seen.set(name, repeat + 1);
+
+    return { key: repeat === 0 ? name : `${name}#${repeat}`, value };
+  });
+};
 
 export const splitContractClassification = (classification?: string) =>
   (classification ?? '')

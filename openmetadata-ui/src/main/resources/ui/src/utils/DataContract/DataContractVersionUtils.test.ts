@@ -20,6 +20,7 @@ import {
   getContractVersionPair,
   getContractYamlDiff,
   isValidationOnlyChange,
+  keyContractItems,
   parseContractVersions,
   splitContractClassification,
   splitTaggedSentence,
@@ -299,6 +300,31 @@ describe('DataContractVersionUtils', () => {
         added: 0,
         removed: 0,
       });
+    });
+  });
+
+  describe('keyContractItems', () => {
+    const getName = (item: { name?: string }) => item.name;
+
+    it('keys items by name, and untitled items by position', () => {
+      expect(
+        keyContractItems([{ name: 'a' }, {}, { name: 'b' }], getName)?.map(
+          ({ key }) => key
+        )
+      ).toEqual(['a', '#1', 'b']);
+    });
+
+    it('numbers repeated names in order, so each key stays unique', () => {
+      expect(
+        keyContractItems(
+          [{ name: 'a' }, { name: 'b' }, { name: 'a' }, { name: 'a' }],
+          getName
+        )?.map(({ key }) => key)
+      ).toEqual(['a', 'b', 'a#1', 'a#2']);
+    });
+
+    it('returns undefined for a missing list', () => {
+      expect(keyContractItems(undefined, getName)).toBeUndefined();
     });
   });
 

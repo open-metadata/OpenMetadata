@@ -106,7 +106,7 @@ const ContractDetailSections = ({
           />
         )}
       </Box>
-      <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
+      <Divider className="tw:border-b-2 tw:border-dotted tw:border-secondary tw:bg-transparent" />
     </div>
   );
 
