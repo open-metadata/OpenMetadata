@@ -161,7 +161,8 @@ public final class LineageDomainFilter {
     return adjacency;
   }
 
-  private static String pipelineFqn(Object pipeline) {
+  /** The FQN of an edge's pipeline reference, or null. */
+  static String pipelineFqn(Object pipeline) {
     return pipeline instanceof Map<?, ?> ref && ref.get(FQN_FIELD) != null
         ? ref.get(FQN_FIELD).toString()
         : null;
@@ -177,6 +178,15 @@ public final class LineageDomainFilter {
       adjacency.computeIfAbsent(from, key -> new HashSet<>()).add(to);
       adjacency.computeIfAbsent(to, key -> new HashSet<>()).add(from);
     }
+  }
+
+  /** Keeps only the nodes in {@code keep}, and the edges whose two ends are both kept. */
+  public static SearchLineageResult retain(SearchLineageResult result, Set<String> keep) {
+    if (result != null && result.getNodes() != null) {
+      result.getNodes().keySet().retainAll(keep);
+      retainEdges(result, keep);
+    }
+    return result;
   }
 
   /** Keeps only the edges whose two ends are both in {@code keep}. */

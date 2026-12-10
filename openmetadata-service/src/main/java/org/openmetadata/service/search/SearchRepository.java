@@ -181,6 +181,7 @@ import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageFilterClassifier;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -5334,7 +5335,7 @@ public class SearchRepository {
   public SearchLineageResult searchLineage(
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineage(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+    return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
   public SearchLineageResult searchPlatformLineage(
@@ -5354,18 +5355,51 @@ public class SearchRepository {
     return searchLineageWithDirection(lineageRequest, null);
   }
 
-  /**
-   * A page of a node's children holds that node, not the root, so the domain filter keeps what is
-   * reachable from it, as it would were that node the root.
-   */
   public SearchLineageResult searchLineageWithDirection(
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageWithDirection(lineageRequest);
-    String pageRoot =
-        lineageRequest.getParentFqn() == null
-            ? lineageRequest.getFqn()
-            : lineageRequest.getParentFqn();
-    return LineageDomainFilter.prune(result, subjectContext, pageRoot);
+    return pruneByDomain(result, lineageRequest, subjectContext);
+  }
+
+  /**
+   * Keeps what the caller's domains let the root reach. A filtered page draws only each parent's
+   * links to its first children, and a page of a node's children leaves the root out, so its own
+   * edges cannot say what the root reaches: that is decided on the whole lineage the page is cut
+   * from, walked from the root. Any other result is pruned on its own edges.
+   */
+  private SearchLineageResult pruneByDomain(
+      SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext)
+      throws IOException {
+    boolean decidedOnTheWalk =
+        AbstractLineageGraphBuilder.isFilteredPage(request)
+            && LineageDomainFilter.shouldApply(subjectContext)
+            && result != null
+            && !nullOrEmpty(result.getNodes());
+    return decidedOnTheWalk
+        ? LineageDomainFilter.retain(
+            result, lineageWalkedForPage(request, subjectContext).getNodes().keySet())
+        : LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The whole lineage a filtered page is cut from, walked from its root within its depths, without
+   * its node-level filter, as the caller's domains let the root reach it. Each node carries what
+   * the view-permission filter checks.
+   */
+  public SearchLineageResult lineageWalkedForPage(
+      SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
+    SearchLineageRequest whole =
+        JsonUtils.deepCopy(page, SearchLineageRequest.class)
+            .withQueryFilter(
+                LineageFilterClassifier.classify(page.getQueryFilter()).getStructuralFilterOnly())
+            .withParentFqn(null)
+            .withColumnFilter(null)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS));
+    return page.getDirection() == null
+        ? searchLineage(whole, subjectContext)
+        : searchLineageWithDirection(whole, subjectContext);
   }
 
   /**

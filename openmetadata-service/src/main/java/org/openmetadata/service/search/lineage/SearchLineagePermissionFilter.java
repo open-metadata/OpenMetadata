@@ -180,6 +180,39 @@ public class SearchLineagePermissionFilter {
     return page;
   }
 
+  /**
+   * A filtered page draws only each parent's links to its first children, and a page of a node's
+   * children leaves the root out, so its own edges cannot say which of its nodes the root reaches
+   * through nodes the caller can view. That is decided on the whole lineage the page is cut from,
+   * walked from the root, and the page keeps only those of its nodes.
+   */
+  public SearchLineageResult filterLineagePage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      SearchLineageRequest request) {
+    if (needsFiltering(subjectContext) && !isEmpty(page)) {
+      SearchLineageResult wholeLineage = lineageWalkedFor(request, subjectContext);
+      Set<String> keep =
+          isEmpty(wholeLineage)
+              ? new HashSet<>()
+              : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
+      // The caller was authorized to view the root before the page was read.
+      keep.add(request.getFqn());
+      retainOnly(securityContext, page, keep);
+    }
+    return page;
+  }
+
+  private static SearchLineageResult lineageWalkedFor(
+      SearchLineageRequest page, SubjectContext subjectContext) {
+    try {
+      return Entity.getSearchRepository().lineageWalkedForPage(page, subjectContext);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   /** The depth-based request for the graph an entity-count page is cut from. */
   static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page) {
     int depth = AbstractLineageGraphBuilder.traversalDepth(page.getNodeDepth(), page.getMaxDepth());

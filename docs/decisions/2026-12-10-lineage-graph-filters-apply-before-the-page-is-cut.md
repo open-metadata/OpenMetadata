@@ -8,6 +8,7 @@
   `getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised`,
   `getLineage_parentFqnWithoutAFilterIsRefused`, `aggregate_*`),
   `SubResourceAuthorizationIT` (`lineageAggregate_*`, `lineageParentPage_*`,
+  `lineageFilteredPage_keepsANodeTheRootReachesAnotherWay`,
   `lineageSearch_aFilteredPipelineKeepsTheTableItWrites`),
   `FilteredLineagePageTest`, `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
@@ -35,12 +36,18 @@ whole lineage first.
   root. Asking for the node itself instead would walk from it: on a diamond, a node the root
   reaches directly would become its child, and the page would repeat or move nodes.
 - `parent_fqn` needs a node-level filter that keeps paths, and is a 400 without one: only the
-  filtered walk counts children this way. The parent is authorized as a root, and the domain and
-  view filters keep what is reachable from it, so a page of a node's children shows what asking
-  for that node as the root would.
+  filtered walk counts children this way. A parent the caller cannot view is a 403, as a root is.
 - For the count to hold, a filtered page draws only the edge from each parent to each child shown
   under it, always its first children in name order. An edge between two shown nodes of the same
   level, or back toward the root, is not drawn.
+- What a non-admin may see of a filtered page, root or parent, is decided on the whole lineage the
+  page is cut from, walked from the root without the node-level filter: the domain filter and the
+  view-permission filter keep the nodes the root reaches through nodes the caller may see, there
+  as on an unfiltered graph, and the page keeps only those. The page's own edges cannot decide
+  it: they are only tree links, and a parent page leaves the root out. This is the rule
+  `filterPage` already applies to entity-count pages (ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view,
+  v2), and it checks up to 10,000 nodes, as the aggregation does. A node it keeps whose drawn
+  parent it hides is shown without an edge to it.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -49,10 +56,9 @@ whole lineage first.
   ceiling of ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request, not the 1,000 a page
   of search lineage checks. The graph's filter dropdown uses it.
 - A walked node with no edge from the level above (the tables a pipeline or stored procedure root
-  writes, which an edge names only as its pipeline) hangs off the root, and the edge the root
-  carries into it is drawn. That edge is what connects the node to the root: without it, the view
-  and domain filters, which keep what the drawn edges connect to the root, would hide the node
-  from every caller but an admin.
+  writes, which an edge names only as its pipeline) hangs off the root. An edge is drawn only
+  between two shown nodes, so a node kept at one end of an edge the root carries keeps the other
+  end too, and the edge that joins them to the root is drawn.
 - The graph's search box finds matches with one request to that aggregation per search of two or
   more characters (FQN or display name containing the text, within the graph's filter), and draws
   a match that is not loaded yet by asking `/getLineage` for the root
@@ -68,7 +74,10 @@ request costs a whole-lineage walk of slim documents plus two searches; results 
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.
 
-A domain-restricted user's graph always carries a domain clause, so every load, expand and Load
+For a non-admin, a filtered request also walks the whole lineage without its filter to decide
+what they may see: once for the view check, and once more for the domain check of a
+domain-restricted user, which the lineage cache serves when caching is on. A
+domain-restricted user's graph always carries a domain clause, so every load, expand and Load
 more of theirs takes the whole walk. Measured on a local server as admin (median of 7): a graph
 load took 44 ms without and 143 ms with the clause on 1,500 direct children, and 103 ms against
 385 ms on 5,100 nodes over two levels, where the filter options took 205 ms and a search 285 ms.

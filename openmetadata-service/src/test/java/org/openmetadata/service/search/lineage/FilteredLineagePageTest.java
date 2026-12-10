@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.List;
@@ -104,6 +105,20 @@ class FilteredLineagePageTest {
 
     assertEquals(Map.of(ROOT, 0, "output", 0, "input", -1), page.select(ROOT, 0, 50).shown());
     assertEquals(1, page.upstreamCount(ROOT));
+  }
+
+  @Test
+  void pipelineRootKeepsBothEndsOfAnEdgeItCarriesWhenOneMatches() {
+    // The output matches; its input is kept too, since only the edge the root carries between them
+    // connects the output to the root. An input it reads without the root is not kept.
+    Walk walk = new Walk().node("output", 0).carried("input", "output", -1);
+    walk.upstream("other_input", "output", -1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("output"));
+    FilteredLineagePage.Selection selection = page.select(ROOT, 0, 50);
+
+    assertEquals(Map.of(ROOT, 0, "output", 0, "input", -1), selection.shown());
+    assertTrue(selection.isLink("output", "input"));
   }
 
   @Test
@@ -223,6 +238,16 @@ class FilteredLineagePageTest {
     Walk upstream(String from, String to, int fromDepth) {
       result.getNodes().putIfAbsent(from, new NodeInformation().withNodeDepth(fromDepth));
       result.getUpstreamEdges().put(from + "->" + to, edge(from, to));
+      return this;
+    }
+
+    /** An upstream edge the root carries as its pipeline. */
+    Walk carried(String from, String to, int fromDepth) {
+      upstream(from, to, fromDepth);
+      result
+          .getUpstreamEdges()
+          .get(from + "->" + to)
+          .withPipeline(Map.of("fullyQualifiedName", ROOT));
       return this;
     }
 

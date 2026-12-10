@@ -64,7 +64,8 @@ public final class FilteredLineagePage {
       link(upstream, depthByFqn, toFqn(edge), fromFqn(edge), -1);
     }
     adoptOrphans(rootFqn, depthByFqn, downstream, upstream);
-    Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream);
+    Map<String, Set<String>> carried = endsOfEdgesTheRootCarries(walk, rootFqn);
+    Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream, carried);
     retainKept(downstream, kept);
     retainKept(upstream, kept);
     return new FilteredLineagePage(depthByFqn, downstream, upstream, kept);
@@ -216,11 +217,18 @@ public final class FilteredLineagePage {
         });
   }
 
+  /**
+   * A node is kept with its parents, up to the root. A pipeline or stored procedure root reaches its
+   * first nodes only through the edges it carries, and an edge is drawn only between two shown
+   * nodes, so a node kept at one end of such an edge keeps the other end too: that edge is what
+   * connects it to the root.
+   */
   private static Set<String> kept(
       String rootFqn,
       Set<String> matchingFqns,
       Map<String, SortedSet<String>> downstream,
-      Map<String, SortedSet<String>> upstream) {
+      Map<String, SortedSet<String>> upstream,
+      Map<String, Set<String>> carried) {
     Map<String, Set<String>> parentsByChild = new HashMap<>();
     invert(downstream, parentsByChild);
     invert(upstream, parentsByChild);
@@ -231,9 +239,31 @@ public final class FilteredLineagePage {
       String fqn = pending.pop();
       if (kept.add(fqn)) {
         pending.addAll(parentsByChild.getOrDefault(fqn, Set.of()));
+        pending.addAll(carried.getOrDefault(fqn, Set.of()));
       }
     }
     return kept;
+  }
+
+  /** For each end of an edge the root carries as its pipeline, the other ends of those edges. */
+  private static Map<String, Set<String>> endsOfEdgesTheRootCarries(
+      SearchLineageResult walk, String rootFqn) {
+    Map<String, Set<String>> otherEnds = new HashMap<>();
+    List<EsLineageData> all = new ArrayList<>(edges(walk.getUpstreamEdges()));
+    all.addAll(edges(walk.getDownstreamEdges()));
+    for (EsLineageData edge : all) {
+      String from = fromFqn(edge);
+      String to = toFqn(edge);
+      boolean carried =
+          rootFqn.equals(LineageDomainFilter.pipelineFqn(edge.getPipeline()))
+              && from != null
+              && to != null;
+      if (carried) {
+        otherEnds.computeIfAbsent(from, k -> new HashSet<>()).add(to);
+        otherEnds.computeIfAbsent(to, k -> new HashSet<>()).add(from);
+      }
+    }
+    return otherEnds;
   }
 
   private static void invert(

@@ -1093,8 +1093,8 @@ public class SubResourceAuthorizationIT {
 
   /**
    * A pipeline reaches the table it writes only through the edge it carries. A filter that matches
-   * that table keeps it with that edge, so a caller who can view the table sees it as an admin
-   * does.
+   * that table keeps the edge whole, with the table it reads, so a caller who can view both sees
+   * them joined as an admin does.
    */
   @Test
   void lineageSearch_aFilteredPipelineKeepsTheTableItWrites(TestNamespace ns) {
@@ -1126,17 +1126,127 @@ public class SubResourceAuthorizationIT {
             + encodeURIComponent(pipeline.getFullyQualifiedName())
             + "&query_filter="
             + encodeURIComponent(onlyTheTarget);
-    Set<String> expected = Set.of(pipeline.getFullyQualifiedName(), target.getFullyQualifiedName());
-    Awaitility.await("the admin's filtered pipeline lineage keeps the table it writes")
+    Set<String> expected =
+        Set.of(
+            pipeline.getFullyQualifiedName(),
+            source.getFullyQualifiedName(),
+            target.getFullyQualifiedName());
+    Awaitility.await("the admin's filtered pipeline lineage keeps the edge it carries")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(() -> assertEquals(expected, nodeKeys(adminGet(path))));
 
-    Set<String> nodes =
-        nodeKeys(restricted.getHttpClient().executeForString(HttpMethod.GET, path, null));
+    String view = restricted.getHttpClient().executeForString(HttpMethod.GET, path, null);
 
-    assertEquals(expected, nodes);
+    assertEquals(expected, nodeKeys(view));
+    assertEquals(
+        Set.of(source.getFullyQualifiedName() + "->" + target.getFullyQualifiedName()),
+        edgeKeys(view));
+  }
+
+  /**
+   * A filtered page draws each node under one parent. A node whose drawn parent the caller cannot
+   * view, but which the root reaches another way through nodes they can view, is still shown, as it
+   * is without the filter.
+   */
+  @Test
+  void lineageFilteredPage_keepsANodeTheRootReachesAnotherWay(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "sl_root", List.of());
+    Table hidden = createTable(ns, schema, "sl_hidden", List.of(piiSensitiveTag()));
+    Table open = createTable(ns, schema, "sl_open", List.of());
+    Table beside = createTable(ns, schema, "sl_beside", List.of());
+    Table match = createTable(ns, schema, "sl_match", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, match);
+    addLineage(root, open);
+    addLineage(open, beside);
+    addLineage(beside, match);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("samelevel"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String path =
+        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=3&fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(fqnFilter(match, beside));
+    Awaitility.await("the admin's filtered page shows the match")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> nodeKeys(adminGet(path)).contains(match.getFullyQualifiedName()));
+
+    Set<String> nodes =
+        nodeKeys(denied.getHttpClient().executeForString(HttpMethod.GET, path, null));
+
+    assertTrue(nodes.contains(match.getFullyQualifiedName()), nodes.toString());
+    assertFalse(nodes.contains(hidden.getFullyQualifiedName()), nodes.toString());
+  }
+
+  /**
+   * A page of a node's children shows only what the root reaches through nodes the caller can
+   * view: a node behind an asset they cannot view has no children to page, even though they can
+   * view it.
+   */
+  @Test
+  void lineageParentPage_ofANodeBehindAHiddenAssetIsEmpty(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "pb_root", List.of());
+    Table hidden = createTable(ns, schema, "pb_hidden", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "pb_behind", List.of());
+    Table further = createTable(ns, schema, "pb_further", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, behind);
+    addLineage(behind, further);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("parentbehind"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page = parentPagePath(root, behind);
+    Awaitility.await("the admin's page of the node's children holds the node further on")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(further.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
+    assertFalse(view.contains(further.getFullyQualifiedName()), view);
+  }
+
+  /** A node-level filter matching exactly {@code tables}. */
+  private static String fqnFilter(Table... tables) {
+    StringBuilder should = new StringBuilder();
+    for (Table table : tables) {
+      should
+          .append(should.isEmpty() ? "" : ",")
+          .append("{\"term\":{\"fullyQualifiedName\":\"")
+          .append(table.getFullyQualifiedName())
+          .append("\"}}");
+    }
+    return "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":[" + should + "]}}]}}}";
+  }
+
+  private static Set<String> edgeKeys(String lineage) {
+    Set<String> keys = new HashSet<>();
+    JsonNode tree = JsonUtils.readTree(lineage);
+    for (String field : List.of("upstreamEdges", "downstreamEdges")) {
+      tree.path(field)
+          .forEach(
+              edge ->
+                  keys.add(
+                      edge.path("fromEntity").path("fullyQualifiedName").asText()
+                          + "->"
+                          + edge.path("toEntity").path("fullyQualifiedName").asText()));
+    }
+    return keys;
   }
 
   private static Set<String> nodeKeys(String lineage) {

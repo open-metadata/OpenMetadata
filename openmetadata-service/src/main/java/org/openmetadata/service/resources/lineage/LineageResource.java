@@ -84,7 +84,7 @@ import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -126,12 +126,8 @@ public class LineageResource {
    * A page of a node's children other than the root's is cut from the filtered walk from the root,
    * so its counts hold only for a request that keeps the paths to a node-level filter's matches.
    */
-  private static void validateParentPage(
-      String parentFqn, String queryFilter, Boolean preservePaths) {
-    boolean filtered =
-        Boolean.TRUE.equals(preservePaths)
-            && LineageFilterClassifier.classify(queryFilter).hasNodeLevelFilters();
-    if (!nullOrEmpty(parentFqn) && !filtered) {
+  private static void validateParentPage(SearchLineageRequest request) {
+    if (request.getParentFqn() != null && !AbstractLineageGraphBuilder.isFilteredPage(request)) {
       throw new BadRequestException(
           "parent_fqn pages a node's children within a filtered lineage: it needs a query_filter on"
               + " node fields and preserve_paths");
@@ -505,25 +501,41 @@ public class LineageResource {
     authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(entityType))
+            .withLayerFrom(from)
+            .withLayerSize(size)
+            .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+            .withColumnFilter(columnFilter)
+            .withPreservePaths(preservePaths)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineage(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(entityType))
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
-    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
+        Entity.getSearchRepository().searchLineage(request, subjectContext);
+    return filterGraph(securityContext, subjectContext, lineage, request);
+  }
+
+  /**
+   * The graph as the caller may see it. A filtered page is checked against the whole lineage it is
+   * cut from, walked from the root, since its drawn edges are only each parent's links to its first
+   * children; see ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
+   */
+  private SearchLineageResult filterGraph(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult lineage,
+      SearchLineageRequest request) {
+    return AbstractLineageGraphBuilder.isFilteredPage(request)
+        ? wholeLineagePermissionFilter.filterLineagePage(
+            securityContext, subjectContext, lineage, request)
+        : searchLineagePermissionFilter.filter(
+            securityContext, subjectContext, lineage, request.getFqn());
   }
 
   @GET
@@ -636,34 +648,32 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    validateParentPage(parentFqn, queryFilter, preservePaths);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(entityType))
+            .withDirection(direction)
+            .withLayerFrom(from)
+            .withLayerSize(size)
+            .withParentFqn(nullOrEmpty(parentFqn) ? null : parentFqn)
+            .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+            .withColumnFilter(columnFilter)
+            .withPreservePaths(preservePaths)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    validateParentPage(request);
     authorizeLineageRoot(securityContext, entityType, fqn);
-    // A page of a node's children reveals what asking for that node as the root would.
-    authorizeLineageRoot(securityContext, null, parentFqn);
+    // A node the caller cannot view is a 403 as a parent, as it is as a root.
+    authorizeLineageRoot(securityContext, null, request.getParentFqn());
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineageWithDirection(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(entityType))
-                    .withDirection(direction)
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withParentFqn(nullOrEmpty(parentFqn) ? null : parentFqn)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
-    String pageRoot = nullOrEmpty(parentFqn) ? fqn : parentFqn;
-    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, pageRoot);
+        Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
+    return filterGraph(securityContext, subjectContext, lineage, request);
   }
 
   @GET
