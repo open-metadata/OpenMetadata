@@ -172,7 +172,6 @@
         "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
-        "playwright/e2e/Pages/InputOutputPorts.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
@@ -255,9 +254,7 @@
         "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts",
-        "playwright/e2e/Features/Permissions/DomainPermissions.spec.ts",
-        "playwright/e2e/Features/Permissions/DataProductPermissions.spec.ts"
+        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
       ]
     },
     {
@@ -793,6 +790,38 @@
     "openmetadata-ui/src/main/resources/ui/vite.config.ts",
     "openmetadata-ui/src/main/resources/ui/vite/**"
   ],
+  "ignored": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.browser.test.tsx",
+    "**/src/test/**",
+    "**/__mocks__/**",
+    "**/*Test.java",
+    "**/src/test/java/**",
+    "**/*.md",
+    "docs/**",
+    "openmetadata-docs/**"
+  ],
+  "generatedTypeAreas": {
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/services/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/api/services/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/applications/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/metadataIngestion/": "services-ingestion-agents",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/data/": "data-assets",
+    "openmetadata-ui/src/main/resources/ui/src/generated/tests/": "data-quality-observability",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/domains/": "domains-data-products",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/classification/": "glossary-classification",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/teams/": "access-users-teams",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/policies/": "access-users-teams",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/events/": "alerts-notifications",
+    "openmetadata-ui/src/main/resources/ui/src/generated/governance/": "governance-workflows",
+    "openmetadata-ui/src/main/resources/ui/src/generated/configuration/": "platform-settings-shell",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/feed/": "tasks-activity",
+    "openmetadata-ui/src/main/resources/ui/src/generated/dataInsight/": "data-insights",
+    "openmetadata-ui/src/main/resources/ui/src/generated/entity/datacontract/": "data-contracts",
+    "openmetadata-ui/src/main/resources/ui/src/generated/security/": "auth-sso",
+    "openmetadata-ui/src/main/resources/ui/src/generated/auth/": "auth-sso"
+  },
   "core": [
     "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/EntityRepository.java",
     "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CollectionDAO.java",
@@ -1102,7 +1131,9 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/AirflowMessageBanner/**",
         "openmetadata-ui/src/main/resources/ui/src/context/AirflowStatusProvider/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts"
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/ingestionPipelineAPI.test.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/applicationAPI.test.ts"
       ],
       "projects": ["chromium"],
       "specs": [
@@ -1420,8 +1451,7 @@
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
         "playwright/e2e/Features/AdvancedSearch.spec.ts",
-        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts"
+        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts"
       ]
     },
     {
@@ -2081,7 +2111,6 @@
         "playwright/e2e/Pages/DataContractSchemaContract.spec.ts",
         "playwright/e2e/Pages/DataContractSLAValidation.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
-        "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts",
         "playwright/e2e/Pages/ODCSImportExport.spec.ts",
         "playwright/e2e/Pages/ODCSImportExportPermissions.spec.ts"
       ]
@@ -2383,7 +2412,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/ExplorePageRightPanel.spec.ts",
         "playwright/e2e/Pages/DataProducts.spec.ts"
       ]
     },
@@ -2560,6 +2588,16 @@
       ],
       "projects": ["chromium"],
       "specs": ["playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"]
+    },
+    {
+      "_comment": "Pipeline Executions tab: the server-paged run list, its status and task filters, and the tree view.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/Pipeline/Execution/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PipelineRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/pipelines/PipelineResource.java"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Pages/PipelineExecution.spec.ts"]
     }
   ]
 }

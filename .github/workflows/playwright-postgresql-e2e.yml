@@ -37,6 +37,12 @@
 name: Postgresql PR Playwright E2E Tests
 on:
   merge_group:
+  # The repository does not use the merge queue, so main pushes are where the
+  # full suite runs after merge and where the selection plan is checked for
+  # escapes (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+  push:
+    branches:
+      - main
   # Daily full run on main. Merge groups upload no timing metrics, so this (plus manual
   # full dispatches) is what feeds ci/playwright-timing and the full-suite timing
   # artifacts PR planning downloads.
@@ -198,7 +204,7 @@ jobs:
       # Inline because this runs before Checkout; queue runs upload results JSON
       # only on failure.
       - name: Download failed merge-queue shard results
-        if: ${{ failure() && github.event_name == 'merge_group' }}
+        if: ${{ failure() && contains(fromJSON('["merge_group", "push"]'), github.event_name) }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -296,11 +302,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # Shadow mode runs the full suite in the queue; this records whether any
+      # Shadow mode and push run the full suite; this records whether any
       # failed test fell outside the computed plan (an escape).
       - name: Download the Playwright selection
         id: download-selection
-        if: ${{ always() && github.event_name == 'merge_group' }}
+        if: ${{ always() && contains(fromJSON('["merge_group", "push"]'), github.event_name) }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -308,7 +314,7 @@ jobs:
           path: ${{ runner.temp }}/playwright-selection
 
       - name: Record selection escapes
-        if: ${{ always() && github.event_name == 'merge_group' && steps.download-selection.outcome == 'success' }}
+        if: ${{ always() && contains(fromJSON('["merge_group", "push"]'), github.event_name) && steps.download-selection.outcome == 'success' }}
         continue-on-error: true
         env:
           SELECTION_MODE: ${{ vars.PLAYWRIGHT_SELECTION || 'shadow' }}
