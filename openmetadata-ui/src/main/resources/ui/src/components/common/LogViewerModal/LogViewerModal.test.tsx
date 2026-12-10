@@ -394,11 +394,56 @@ describe('LogViewerModal', () => {
     expect(onLoadOlder).not.toHaveBeenCalled();
   });
 
+  it('opens a static log that pages older lines at its end, once', () => {
+    jest.useFakeTimers();
+    const onLoadOlder = jest.fn();
+    const { rerender } = render(
+      <LogViewerModal
+        {...defaultProps}
+        loading
+        logs=""
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+
+    rerender(<LogViewerModal {...defaultProps} onLoadOlder={onLoadOlder} />);
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
+
+    mockLazyLog.scrollToIndex.mockClear();
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        logs={`older\n${defaultProps.logs}`}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it('keeps a static log without older pages at its top', () => {
+    jest.useFakeTimers();
+    render(<LogViewerModal {...defaultProps} />);
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+  });
+
   it('keeps the reading position when older lines are prepended', () => {
+    jest.useFakeTimers();
     const onLoadOlder = jest.fn();
     const { rerender } = render(
       <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
     );
+    act(() => jest.runOnlyPendingTimers());
 
     mockLazyLog.onScroll?.({
       scrollTop: 0,
@@ -422,6 +467,8 @@ describe('LogViewerModal', () => {
         onLoadOlder={onLoadOlder}
       />
     );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
 
     expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
   });
@@ -429,9 +476,11 @@ describe('LogViewerModal', () => {
   it('does not count live lines appended during the load as prepended', () => {
     const onLoadOlder = jest.fn();
     const live = `${defaultProps.logs}\nlive one\nlive two`;
+    jest.useFakeTimers();
     const { rerender } = render(
       <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
     );
+    act(() => jest.runOnlyPendingTimers());
 
     mockLazyLog.onScroll?.({
       scrollTop: 0,
@@ -448,6 +497,7 @@ describe('LogViewerModal', () => {
         onLoadOlder={onLoadOlder}
       />
     );
+    act(() => jest.runOnlyPendingTimers());
 
     expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
 
@@ -468,6 +518,8 @@ describe('LogViewerModal', () => {
         onLoadOlder={onLoadOlder}
       />
     );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
 
     expect(mockLazyLog.scrollToIndex).toHaveBeenCalledTimes(1);
     expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);

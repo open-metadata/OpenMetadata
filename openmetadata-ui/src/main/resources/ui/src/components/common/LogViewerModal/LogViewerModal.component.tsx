@@ -536,6 +536,29 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
   // live-run concept — a static run keeps honouring the prop as before.
   const resolvedFollow = isLive ? followTail : follow;
 
+  // A static log paged from its newest lines opens at its end. At the top the
+  // user would see the oldest of those lines, and scrolling up from there fires
+  // no scroll event, so older pages could never be asked for. Deferred a tick:
+  // LazyLog counts the lines of new text after this effect has run.
+  const openedAtEndRef = useRef(false);
+
+  useEffect(() => {
+    if (!open || !logs) {
+      openedAtEndRef.current = false;
+
+      return;
+    }
+    if (!onLoadOlder || isLive || loading || openedAtEndRef.current) {
+      return;
+    }
+    const id = setTimeout(() => {
+      openedAtEndRef.current = true;
+      scrollToEnd();
+    }, 0);
+
+    return () => clearTimeout(id);
+  }, [open, logs, loading, isLive, onLoadOlder, scrollToEnd]);
+
   // The log as it was when an older page was requested. Kept until the page
   // lands, so the view can be moved down by exactly the lines that arrived above
   // it instead of jumping to the top.
@@ -552,11 +575,14 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
       return;
     }
     const added = countPrependedLines(anchor.previous, logs);
-    const list = lazyLogRef.current?.listRef?.current;
     if (added > 0) {
       prependAnchorRef.current = undefined;
-      markViewerScroll();
-      list?.scrollToIndex(added);
+      // Deferred for the same reason as opening at the end: scrolling before
+      // LazyLog has counted the new lines leaves the view on line 1.
+      setTimeout(() => {
+        markViewerScroll();
+        lazyLogRef.current?.listRef?.current?.scrollToIndex(added);
+      }, 0);
     } else if (anchor.sawLoading) {
       // The load ended without adding anything above (it failed, or there was
       // nothing older); release the anchor so the next scroll can try again.
