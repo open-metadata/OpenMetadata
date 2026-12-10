@@ -303,19 +303,24 @@ export interface KeyedContractItem<T> {
  * Pairs each item with the key it is diffed and rendered by. Names are free text, so they can
  * repeat (two "Read Only" policies) or be empty. Untitled items are told apart by position, and
  * the n-th repeat of a name gets `name#n`, so it pairs with the n-th repeat in the other version.
+ * A generated key can equal another item's literal name (`Read Only#1`), so the suffix grows
+ * until the key is unused.
  */
 export const keyContractItems = <T>(
   items: T[] | undefined,
   getName: (item: T) => string | undefined
 ): KeyedContractItem<T>[] | undefined => {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
 
   return items?.map((value, index) => {
     const name = getName(value) || `#${index}`;
-    const repeat = seen.get(name) ?? 0;
-    seen.set(name, repeat + 1);
+    let key = name;
+    for (let repeat = 1; used.has(key); repeat++) {
+      key = `${name}#${repeat}`;
+    }
+    used.add(key);
 
-    return { key: repeat === 0 ? name : `${name}#${repeat}`, value };
+    return { key, value };
   });
 };
 

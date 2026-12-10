@@ -323,6 +323,15 @@ describe('DataContractVersionUtils', () => {
       ).toEqual(['a', 'b', 'a#1', 'a#2']);
     });
 
+    it('skips a generated key that another item already uses as its name', () => {
+      expect(
+        keyContractItems(
+          [{ name: 'a' }, { name: 'a' }, { name: 'a#1' }, {}, { name: '#3' }],
+          getName
+        )?.map(({ key }) => key)
+      ).toEqual(['a', 'a#1', 'a#1#1', '#3', '#3#1']);
+    });
+
     it('returns undefined for a missing list', () => {
       expect(keyContractItems(undefined, getName)).toBeUndefined();
     });
