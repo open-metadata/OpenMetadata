@@ -1,7 +1,8 @@
 # A listing filters its rows in SQL compiled from the caller's policies, and checks rows one at a time only where SQL cannot decide them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit)
+- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit); v3 2026-12-10
+  (`get_test_definitions` reads through the caller's scope)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
@@ -77,3 +78,12 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   them.
 - Revisit the 2,000-team limit, the 4 generations and the 256 subtrees if a tenant's team graph or
   policy churn outgrows them.
+
+## Amendment
+
+v3 2026-12-10: the MCP tool `get_test_definitions` lists through the caller's scope as
+`EntityResource` does: the query applies the scope, a scope that allows some row authorizes the
+listing, and when the scope does not decide every row each row is checked, the page is refilled
+within the same bounds and the cursors are sealed
+(ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The
+other MCP tools keep their current checks.

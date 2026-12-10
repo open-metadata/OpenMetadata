@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
+import org.openmetadata.mcp.util.RankedHits;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.mcp.util.VectorPagingContract;
 import org.openmetadata.schema.entity.data.Metric;
@@ -301,8 +302,8 @@ public class SemanticSearchTool implements McpTool {
     }
 
     List<Map<String, Object>> ranked = collapseByParent(response.getHits());
-    List<ViewableHit> viewable = viewableHits(ranked, isViewable);
-    List<Map<String, Object>> cleanedResults = viewable.stream().map(ViewableHit::hit).toList();
+    List<RankedHits.Kept> viewable = RankedHits.keep(ranked, isViewable);
+    List<Map<String, Object>> cleanedResults = viewable.stream().map(RankedHits.Kept::hit).toList();
     attachMetricHierarchy(cleanedResults, hierarchyFor);
 
     result.put("results", cleanedResults);
@@ -312,7 +313,7 @@ public class SemanticSearchTool implements McpTool {
         "To get full details for any result, call get_entity_details with the result's exact 'entityType' and 'fullyQualifiedName' values.");
 
     fitResultsToBudget(result, cleanedResults);
-    int consumed = consumedThrough(ranked.size(), viewable, returnedCount(result));
+    int consumed = RankedHits.consumedThrough(ranked.size(), viewable, returnedCount(result));
     VectorPagingContract.attach(
         result,
         new VectorPagingContract.Window(from, ranked.size(), consumed, requestedSize),
@@ -370,35 +371,6 @@ public class SemanticSearchTool implements McpTool {
     if (reference != null) {
       hit.put(key, McpResponseTrim.slimRef(JsonUtils.getMap(reference)));
     }
-  }
-
-  /** A hit the caller may view, with its position among every hit the page ranked. */
-  @VisibleForTesting
-  record ViewableHit(Map<String, Object> hit, int rank) {}
-
-  private static List<ViewableHit> viewableHits(
-      List<Map<String, Object>> ranked, Predicate<Map<String, Object>> isViewable) {
-    List<ViewableHit> viewable = new ArrayList<>();
-    for (int rank = 0; rank < ranked.size(); rank++) {
-      if (isViewable.test(ranked.get(rank))) {
-        viewable.add(new ViewableHit(ranked.get(rank), rank));
-      }
-    }
-    return viewable;
-  }
-
-  /**
-   * Ranked hits this page used up: all of them, unless the response budget kept fewer viewable hits
-   * than there were - then the ones up to the last viewable hit kept, the dropped hits before it
-   * included.
-   */
-  @VisibleForTesting
-  static int consumedThrough(int rankedCount, List<ViewableHit> viewable, int kept) {
-    int consumed = rankedCount;
-    if (kept < viewable.size()) {
-      consumed = kept == 0 ? 0 : viewable.get(kept - 1).rank() + 1;
-    }
-    return consumed;
   }
 
   private static int returnedCount(Map<String, Object> result) {

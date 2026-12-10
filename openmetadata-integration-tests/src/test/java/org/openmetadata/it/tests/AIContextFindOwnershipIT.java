@@ -48,9 +48,13 @@ import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -93,6 +97,8 @@ class AIContextFindOwnershipIT extends McpTestBase {
   private Table ownedViaOtherTable;
   private Metric ownedMetric;
   private Metric otherMetric;
+  private GlossaryTerm ownedTerm;
+  private GlossaryTerm otherTerm;
   private OwnershipRuleCallers callers;
 
   @BeforeAll
@@ -109,6 +115,9 @@ class AIContextFindOwnershipIT extends McpTestBase {
     metric("hidden_variant", ownedMetric.getFullyQualifiedName(), List.of());
     applyTo(ownedMetric, ownedTable, otherTable);
     applyTo(otherMetric, ownedViaOtherTable);
+    String glossary = glossary();
+    ownedTerm = term(glossary, "owned_term", owners);
+    otherTerm = term(glossary, "other_term", List.of());
   }
 
   @AfterAll
@@ -193,19 +202,66 @@ class AIContextFindOwnershipIT extends McpTestBase {
           }
           assertEquals(
               FORBIDDEN,
-              attachedKnowledgeResponse(callers.noViewBotToken(), ownedTable).statusCode());
+              attachedKnowledgeResponse(callers.noViewBotToken(), null, ownedTable).statusCode());
         });
   }
 
   @Test
   void anOwnerRuleCallerReadsTheKnowledgeAttachedToTheAssetsTheyOwn() throws Exception {
-    assertEquals(
-        Set.of(ownedMetric.getFullyQualifiedName()),
-        attachedKnowledge(callers.ownerBotToken(), ownedTable));
-    assertEquals(Set.of(), attachedKnowledge(callers.ownerBotToken(), ownedViaOtherTable));
+    for (Asker caller : ownerCallers()) {
+      assertEquals(
+          Set.of(ownedMetric.getFullyQualifiedName()),
+          attachedKnowledge(caller.token(), caller.impersonate(), ownedTable));
+      assertEquals(
+          Set.of(), attachedKnowledge(caller.token(), caller.impersonate(), ownedViaOtherTable));
+    }
     assertEquals(
         Set.of(otherMetric.getFullyQualifiedName()),
-        attachedKnowledge(authToken, ownedViaOtherTable));
+        attachedKnowledge(authToken, null, ownedViaOtherTable));
+  }
+
+  @Test
+  void anOwnerRuleCallerFindsOnlyTheGlossaryTermsTheyOwn() throws Exception {
+    withFixedVectorIndex(
+        List.of(hit(otherTerm, Entity.GLOSSARY_TERM), hit(ownedTerm, Entity.GLOSSARY_TERM)),
+        () -> {
+          for (Asker caller : ownerCallers()) {
+            assertEquals(
+                Set.of(ownedTerm.getFullyQualifiedName()),
+                itemFqns(restFind(caller.token(), caller.impersonate(), 10)));
+            assertEquals(
+                Set.of(ownedTerm.getFullyQualifiedName()),
+                itemFqns(mcpFind(caller.token(), caller.impersonate(), 10)));
+          }
+          assertEquals(
+              Set.of(ownedTerm.getFullyQualifiedName(), otherTerm.getFullyQualifiedName()),
+              itemFqns(restFind(authToken, null, 10)));
+        });
+  }
+
+  /**
+   * A deny whose condition reads only the caller is left to the items, as the entry check cannot
+   * tell it from one that reads the item: the caller gets an empty answer rather than a 403.
+   */
+  @Test
+  void aCallerDeniedByACallerOnlyConditionFindsNothing() throws Exception {
+    withFixedVectorIndex(
+        () -> {
+          JsonNode rest = restFind(callers.teamDeniedUserToken(), null, 10);
+          assertEquals(Set.of(), itemFqns(rest), rest::toString);
+          assertEquals(Set.of(), candidateFqns(rest), rest::toString);
+          assertEquals(Set.of(), itemFqns(mcpFind(callers.teamDeniedUserToken(), null, 10)));
+        });
+  }
+
+  /** A caller's token and the user it impersonates, if any. */
+  private record Asker(String token, String impersonate) {}
+
+  private List<Asker> ownerCallers() {
+    return List.of(
+        new Asker(callers.ownerBotToken(), null),
+        new Asker(callers.ownerUserToken(), null),
+        new Asker(callers.impersonatorToken(), callers.ownerUserName()));
   }
 
   private void assertOwnedOnly(JsonNode found) {
@@ -293,8 +349,9 @@ class AIContextFindOwnershipIT extends McpTestBase {
     return OBJECT_MAPPER.readTree(extractJsonFromResponse(response.body()));
   }
 
-  private Set<String> attachedKnowledge(String token, Table table) throws Exception {
-    HttpResponse<String> response = attachedKnowledgeResponse(token, table);
+  private Set<String> attachedKnowledge(String token, String impersonate, Table table)
+      throws Exception {
+    HttpResponse<String> response = attachedKnowledgeResponse(token, impersonate, table);
     assertEquals(200, response.statusCode(), response.body());
     JsonNode assets = OBJECT_MAPPER.readTree(response.body());
     Set<String> fqns = new TreeSet<>();
@@ -302,8 +359,8 @@ class AIContextFindOwnershipIT extends McpTestBase {
     return fqns;
   }
 
-  private HttpResponse<String> attachedKnowledgeResponse(String token, Table table)
-      throws Exception {
+  private HttpResponse<String> attachedKnowledgeResponse(
+      String token, String impersonate, Table table) throws Exception {
     String body =
         OBJECT_MAPPER.writeValueAsString(
             List.of(
@@ -313,7 +370,7 @@ class AIContextFindOwnershipIT extends McpTestBase {
                     "entityType",
                     Entity.TABLE)));
     return send(
-        request(ATTACHED_KNOWLEDGE, token, null)
+        request(ATTACHED_KNOWLEDGE, token, impersonate)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build());
@@ -341,10 +398,15 @@ class AIContextFindOwnershipIT extends McpTestBase {
 
   /** Both metrics come back for any question, the one the owner may not view ranked first. */
   private void withFixedVectorIndex(Check check) throws Exception {
+    withFixedVectorIndex(
+        List.of(hit(otherMetric, Entity.METRIC), hit(ownedMetric, Entity.METRIC)), check);
+  }
+
+  private void withFixedVectorIndex(List<Map<String, Object>> hits, Check check) throws Exception {
     SearchRepository repository = Entity.getSearchRepository();
     VectorIndexService vectors = mock(VectorIndexService.class);
     when(vectors.search(anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble()))
-        .thenReturn(new VectorSearchResponse(1, List.of(hit(otherMetric), hit(ownedMetric))));
+        .thenReturn(new VectorSearchResponse(1, hits));
     SearchRepository withVectors = mock(SearchRepository.class, delegatesTo(repository));
     when(withVectors.getVectorIndexService()).thenReturn(vectors);
     when(withVectors.isVectorEmbeddingEnabled()).thenReturn(true);
@@ -356,16 +418,16 @@ class AIContextFindOwnershipIT extends McpTestBase {
     }
   }
 
-  private static Map<String, Object> hit(Metric metric) {
+  private static Map<String, Object> hit(EntityInterface entity, String entityType) {
     return Map.of(
         "id",
-        metric.getId().toString(),
+        entity.getId().toString(),
         "entityType",
-        Entity.METRIC,
+        entityType,
         "name",
-        metric.getName(),
+        entity.getName(),
         "fullyQualifiedName",
-        metric.getFullyQualifiedName(),
+        entity.getFullyQualifiedName(),
         "entityStatus",
         "Approved",
         "description",
@@ -388,6 +450,30 @@ class AIContextFindOwnershipIT extends McpTestBase {
                 .withOwners(owners)
                 .withColumns(
                     List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  private String glossary() {
+    return namespace
+        .trackRoot(
+            Entity.GLOSSARY,
+            SdkClients.adminClient()
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(namespace.prefix("glossary"))
+                        .withDescription("Ownership rule test glossary")))
+        .getFullyQualifiedName();
+  }
+
+  private GlossaryTerm term(String glossary, String name, List<EntityReference> owners) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(namespace.prefix(name))
+                .withGlossary(glossary)
+                .withDescription("Monthly revenue")
+                .withOwners(owners));
   }
 
   private Metric metric(String name, String parent, List<EntityReference> owners) {

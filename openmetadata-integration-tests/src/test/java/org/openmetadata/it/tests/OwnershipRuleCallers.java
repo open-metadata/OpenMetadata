@@ -48,6 +48,8 @@ import org.openmetadata.service.Entity;
  *   <li>{@code plainUser}: a user with no role, who views everything through the organization.
  *   <li>{@code noViewBot}: a bot that may view tables and nothing else.
  *   <li>{@code deniedUser}: a user denied ViewAll on {@code deniedTypes} whatever they own.
+ *   <li>{@code teamDeniedUser}: a user denied ViewAll on {@code deniedTypes} by a condition that
+ *       reads only the caller, {@code inAnyTeam('Organization')}, which holds for every user.
  * </ul>
  *
  * Entities owned by {@link #owners()} are owned by both {@code ownerBot} and {@code ownerUser}.
@@ -61,6 +63,7 @@ final class OwnershipRuleCallers {
   private final String plainUserToken;
   private final String noViewBotToken;
   private final String deniedUserToken;
+  private final String teamDeniedUserToken;
 
   private OwnershipRuleCallers(
       TestNamespace namespace, List<String> ownedOnlyTypes, List<String> deniedTypes) {
@@ -84,6 +87,15 @@ final class OwnershipRuleCallers {
             namespace,
             "denied",
             rule(Rule.Effect.DENY, deniedTypes, null, MetadataOperation.VIEW_ALL));
+    Role teamDenied =
+        role(
+            namespace,
+            "team_denied",
+            rule(
+                Rule.Effect.DENY,
+                deniedTypes,
+                "inAnyTeam('Organization')",
+                MetadataOperation.VIEW_ALL));
     ownerBot = botWithOnly(namespace, ownerView, "own");
     ownerUser = userWith(namespace, unownedDenied, "owner");
     User impersonator = createBotUser(namespace, "imp");
@@ -95,6 +107,7 @@ final class OwnershipRuleCallers {
     plainUserToken = bearerFor(UserTestFactory.createUser(namespace, "plain"));
     noViewBotToken = bearerFor(botWithOnly(namespace, tableView, "nov"));
     deniedUserToken = bearerFor(userWith(namespace, denied, "denied"));
+    teamDeniedUserToken = bearerFor(userWith(namespace, teamDenied, "team_denied"));
   }
 
   static OwnershipRuleCallers create(
@@ -132,6 +145,10 @@ final class OwnershipRuleCallers {
 
   String deniedUserToken() {
     return deniedUserToken;
+  }
+
+  String teamDeniedUserToken() {
+    return teamDeniedUserToken;
   }
 
   private static Role role(TestNamespace namespace, String name, Rule rule) {

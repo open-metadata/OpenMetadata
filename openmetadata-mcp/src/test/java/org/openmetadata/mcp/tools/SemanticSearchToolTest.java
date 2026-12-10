@@ -896,24 +896,6 @@ class SemanticSearchToolTest {
     assertEquals(3, decoded.get().offset());
   }
 
-  /**
-   * When the response budget keeps fewer viewable hits than there were, the next page must start
-   * right after the last one kept: dropped hits before it are behind the cursor, those after it are
-   * not.
-   */
-  @Test
-  void budgetCutResumesRightAfterTheLastViewableHitKept() {
-    List<SemanticSearchTool.ViewableHit> viewable =
-        List.of(
-            new SemanticSearchTool.ViewableHit(Map.of(), 0),
-            new SemanticSearchTool.ViewableHit(Map.of(), 2),
-            new SemanticSearchTool.ViewableHit(Map.of(), 3));
-
-    assertEquals(3, SemanticSearchTool.consumedThrough(5, viewable, 2));
-    assertEquals(5, SemanticSearchTool.consumedThrough(5, viewable, 3));
-    assertEquals(5, SemanticSearchTool.consumedThrough(5, List.of(), 0));
-  }
-
   private Map<String, Object> createHit(String entityType, String fqn, String name, double score) {
     Map<String, Object> hit = new HashMap<>();
     hit.put("entityType", entityType);

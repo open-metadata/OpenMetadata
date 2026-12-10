@@ -41,9 +41,11 @@ public final class AIContextFinderAccess {
   private AIContextFinderAccess() {}
 
   /**
-   * The caller must be allowed VIEW_ALL on every knowledge type the finder surfaces, on some items of
-   * it if not on all; {@link #knowledgeViewer} and {@link #filterCandidates} then decide each item
-   * and candidate on its own entity.
+   * Turns away a caller with an unconditional deny, or with no allow at all, for VIEW_ALL on a
+   * knowledge type the finder surfaces; an allow under a condition, such as an ownership rule, passes.
+   * No item is required to allow VIEW_ALL: {@link #knowledgeViewer} and {@link #filterCandidates}
+   * decide what is returned, each item and candidate on its own entity with VIEW_BASIC
+   * (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
    */
   public static void authorizeKnowledgeAccess(
       Authorizer authorizer, SecurityContext securityContext) {

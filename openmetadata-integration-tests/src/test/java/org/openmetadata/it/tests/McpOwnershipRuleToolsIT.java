@@ -28,11 +28,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,6 +50,7 @@ import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.mcp.util.PageCursor;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.tests.CreateTestDefinition;
@@ -138,6 +144,30 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
         });
   }
 
+  /**
+   * A pill the caller may not read is still behind the cursor: the next page starts after both
+   * hits, not after the one returned, or it would hand the dropped hit back.
+   */
+  @Test
+  void companyContextMovesItsCursorPastThePillsItLeftOut() throws Exception {
+    withFixedVectorIndex(
+        () -> {
+          for (Caller caller : ownerCallers()) {
+            JsonNode page =
+                payload(call(caller, "company_context", Map.of("query", "refunds", "size", 2)));
+            assertEquals(1, page.path("returnedCount").asInt(), page::toString);
+            assertEquals(2, nextOffset(page), page::toString);
+          }
+        });
+  }
+
+  /** A deny whose condition reads only the caller is decided on each pill, so nothing is returned. */
+  @Test
+  void companyContextAnswersACallerDeniedByACallerOnlyConditionWithNothing() throws Exception {
+    withFixedVectorIndex(
+        () -> assertEquals(Set.of(), answers(teamDeniedCaller()), "every pill is denied"));
+  }
+
   @Test
   void companyContextStillRefusesACallerWithNoViewOfPills() throws Exception {
     withFixedVectorIndex(
@@ -151,19 +181,40 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
   @Test
   void testDefinitionsListAnOwnerRuleCallerTheirDefinitionsOnly() throws Exception {
     for (Caller caller : ownerCallers()) {
-      Listing listing = listDefinitions(caller);
+      Listing listing = listDefinitions(caller, 50);
       assertEquals(Set.of(ownedDefinition.getName()), listing.names(), caller.name());
-      assertFalse(listing.countedHiddenRows(), "the total counts rows the caller may not read");
+      assertCountsOnlyReadableRows(listing, caller);
     }
   }
 
   @Test
   void testDefinitionsListAnAdminAndAUserWithNoRoleEveryDefinition() throws Exception {
     for (Caller caller : unrestrictedCallers()) {
-      Set<String> names = listDefinitions(caller).names();
+      Set<String> names = listDefinitions(caller, 50).names();
       assertTrue(names.contains(ownedDefinition.getName()), caller.name());
       assertTrue(names.contains(otherDefinition.getName()), caller.name());
     }
+  }
+
+  /**
+   * A page's cursors name the row they point at. Walked one row at a time, an owner-rule caller and
+   * a caller denied every row must find no definition they may not read named in any cursor, and
+   * each page is filled from the rows that follow rather than returned empty.
+   */
+  @Test
+  void testDefinitionCursorsNameNoDefinitionTheCallerMayNotRead() throws Exception {
+    Map<String, String> every = listDefinitions(new Caller("admin", authToken, null), 50).rows();
+    for (Caller caller : ownerCallers()) {
+      Listing listing = listDefinitions(caller, 1);
+      assertEquals(Set.of(ownedDefinition.getName()), listing.names(), caller.name());
+      assertCursorsNameOnly(listing, every, caller);
+      assertTrue(
+          listing.pages() < every.size(),
+          caller.name() + " read " + listing.pages() + " pages for " + every.size() + " rows");
+    }
+    Listing denied = listDefinitions(teamDeniedCaller(), 1);
+    assertEquals(Set.of(), denied.names(), "every definition is denied");
+    assertCursorsNameOnly(denied, every, teamDeniedCaller());
   }
 
   @Test
@@ -198,7 +249,13 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
 
   private record Caller(String name, String token, String impersonate) {}
 
-  private record Listing(Set<String> names, boolean countedHiddenRows) {}
+  /** The rows listed, by name with their id, the totals the pages gave and every cursor seen. */
+  private record Listing(
+      Map<String, String> rows, Set<Integer> totals, List<String> cursors, int pages) {
+    Set<String> names() {
+      return rows.keySet();
+    }
+  }
 
   private List<Caller> ownerCallers() {
     return List.of(
@@ -212,6 +269,11 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
     return List.of(
         new Caller("admin", authToken, null),
         new Caller("user with no role", callers.plainUserToken(), null));
+  }
+
+  private Caller teamDeniedCaller() {
+    return new Caller(
+        "user denied by a caller-only condition", callers.teamDeniedUserToken(), null);
   }
 
   private List<Caller> refusedCallers() {
@@ -229,21 +291,92 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
   }
 
   /** Every page, so a definition on a later page is not mistaken for one withheld. */
-  private Listing listDefinitions(Caller caller) throws Exception {
-    Set<String> names = new TreeSet<>();
-    boolean counted = false;
+  private Listing listDefinitions(Caller caller, int limit) throws Exception {
+    Map<String, String> rows = new TreeMap<>();
+    Set<Integer> totals = new TreeSet<>();
+    List<String> cursors = new ArrayList<>();
+    int pages = 0;
     String cursor = null;
     do {
-      Map<String, Object> arguments = new HashMap<>(Map.of("limit", 50));
+      Map<String, Object> arguments = new HashMap<>(Map.of("limit", limit));
       if (cursor != null) {
         arguments.put("cursor", cursor);
       }
       JsonNode page = payload(call(caller, "get_test_definitions", arguments));
-      page.path("data").forEach(row -> names.add(row.path("name").asText()));
-      counted = counted || page.has("total");
-      cursor = page.path("nextCursor").isTextual() ? page.path("nextCursor").asText() : null;
+      pages++;
+      page.path("data")
+          .forEach(row -> rows.put(row.path("name").asText(), row.path("id").asText()));
+      if (page.has("total")) {
+        totals.add(page.path("total").asInt());
+      }
+      cursor = textOrNull(page.path("nextCursor"));
+      for (JsonNode token :
+          List.of(
+              page.path("nextCursor"),
+              page.path("paging").path("after"),
+              page.path("paging").path("before"))) {
+        if (token.isTextual()) {
+          cursors.add(token.asText());
+        }
+      }
     } while (cursor != null);
-    return new Listing(names, counted);
+    return new Listing(rows, totals, cursors, pages);
+  }
+
+  private static void assertCountsOnlyReadableRows(Listing listing, Caller caller) {
+    for (int total : listing.totals()) {
+      assertEquals(listing.rows().size(), total, caller.name() + ": the total counts hidden rows");
+    }
+  }
+
+  private static void assertCursorsNameOnly(
+      Listing listing, Map<String, String> every, Caller caller) {
+    for (String cursor : listing.cursors()) {
+      String spelledOut = spelledOut(cursor);
+      every.forEach(
+          (name, id) -> {
+            if (!listing.rows().containsKey(name)) {
+              assertFalse(
+                  spelledOut.contains(id) || spelledOut.contains(quoted(name)),
+                  caller.name() + "'s cursor names '" + name + "': " + spelledOut);
+            }
+          });
+    }
+  }
+
+  /** The text a cursor carries: a tool cursor's keyset, and a plain row cursor's JSON. */
+  private static String spelledOut(String cursor) {
+    String keyset =
+        PageCursor.decode(cursor)
+            .filter(decoded -> !decoded.isOffset())
+            .map(PageCursor.Cursor::after)
+            .orElse(cursor);
+    return (cursor + " " + keyset + " " + base64Text(keyset)).toLowerCase(Locale.ROOT);
+  }
+
+  private static String base64Text(String value) {
+    String text;
+    try {
+      text = new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      text = "";
+    }
+    return text;
+  }
+
+  private static String quoted(String name) {
+    return "\"" + name.toLowerCase(Locale.ROOT) + "\"";
+  }
+
+  private static String textOrNull(JsonNode node) {
+    return node.isTextual() ? node.asText() : null;
+  }
+
+  private static int nextOffset(JsonNode page) {
+    return PageCursor.decode(textOrNull(page.path("nextCursor")))
+        .filter(PageCursor.Cursor::isOffset)
+        .map(PageCursor.Cursor::offset)
+        .orElse(-1);
   }
 
   private Map<String, JsonNode> semanticResults(Caller caller) throws Exception {
@@ -296,7 +429,9 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
     SearchRepository repository = Entity.getSearchRepository();
     VectorIndexService vectors = mock(VectorIndexService.class);
     when(vectors.searchFileMemories(any(VectorSearchParameters.class)))
-        .thenReturn(new VectorSearchResponse(1, List.of(pillHit(otherPill), pillHit(ownedPill))));
+        .thenReturn(
+            new VectorSearchResponse(
+                10, List.of(pillHit(otherPill), pillHit(ownedPill)), null, true));
     when(vectors.search(anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble()))
         .thenReturn(
             new VectorSearchResponse(1, List.of(metricHit(otherMetric), metricHit(ownedMetric))));

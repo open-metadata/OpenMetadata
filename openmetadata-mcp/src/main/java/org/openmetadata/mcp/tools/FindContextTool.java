@@ -25,11 +25,11 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * returns the relevant definitions together with the candidate data assets each concept routes to.
  * The agent then hands those candidate FQNs to {@code get_asset_context} to pull full asset context.
  *
- * <p>Authorization: the caller must be allowed VIEW_ALL on the knowledge types this tool surfaces
- * (glossary terms, metrics, pages), on some items if not all, as an ownership rule allows them.
- * Each knowledge item and each candidate asset is then checked on its own entity, so only those
- * the caller may view are returned, and a metric's parent and variant count answer to the same
- * check.
+ * <p>Authorization: the entry check turns away a caller with an unconditional deny, or with no allow
+ * at all, for VIEW_ALL on the knowledge types this tool surfaces (glossary terms, metrics, pages);
+ * an allow under a condition, such as an ownership rule, passes it. What is returned is decided on
+ * each entity: a knowledge item or candidate asset is returned only if the caller may VIEW_BASIC
+ * it, and a metric's parent and variant count answer to the same check.
  */
 @Slf4j
 public class FindContextTool implements McpTool {

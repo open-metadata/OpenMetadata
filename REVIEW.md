@@ -149,6 +149,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   or listing that checks each result on its own entity must not refuse up front on such a check: a
   conditional allow admits the request and the per-result checks decide
   (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+- **A listing that drops rows after its query seals its cursors.** A keyset cursor spells out the
+  name and id of the row it points at, which may be one the caller may not read. Drop rows only
+  through the caller's list scope or `ListCursors.seal` every cursor returned (REST `paging`, an MCP
+  `nextCursor`), and leave out a total that counts rows the caller may not read
+  (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies).
 - **The server stamps trust fields.** Provenance and server-owned fields (`sourceType`, `provider`,
   `triggeredBy`, detection timestamps) are set or clamped on the server, never taken from the
   client body. A server-owned task type guards every mutation: PATCH, `/close`, bulk cancel and

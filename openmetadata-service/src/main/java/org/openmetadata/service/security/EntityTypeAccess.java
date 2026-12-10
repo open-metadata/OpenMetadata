@@ -10,7 +10,8 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
  * The entry check of a request that answers with entities of one type and authorizes each entity it
  * returns on that entity. The check names no entity, so a rule that reads one cannot be decided
  * here: a conditional deny is left to the entities, and an allow under a condition, such as {@code
- * isOwner()}, admits the request. An unconditional deny, or no allow at all, refuses it
+ * isOwner()}, admits the request. It turns away only a caller with an unconditional deny or with no
+ * allow at all for the operation; what the caller receives is decided by the check on each entity
  * (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
  *
  * <p>Only a request whose every returned entity is checked on that entity may use this; a request
@@ -29,9 +30,10 @@ public final class EntityTypeAccess {
           securityContext,
           new OperationContext(entityType, operation),
           ResourceContext.forEntityType(entityType));
+    } catch (PolicyDeniedException e) {
+      throw e;
     } catch (AuthorizationException e) {
-      if (e instanceof PolicyDeniedException
-          || !hasConditionalAllow(securityContext, entityType, operation)) {
+      if (!hasConditionalAllow(securityContext, entityType, operation)) {
         throw e;
       }
     }

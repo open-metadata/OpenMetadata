@@ -19,6 +19,7 @@ import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
+import org.openmetadata.mcp.util.RankedHits;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.mcp.util.VectorPagingContract;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -32,6 +33,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
@@ -234,7 +236,7 @@ public class CompanyContextTool implements McpTool {
   private static Map<String, Object> buildResponse(
       String query, VectorSearchResponse response, int requestedSize, int from, Caller caller) {
     List<Map<String, Object>> ranked = listOrEmpty(response.getHits());
-    List<SemanticSearchTool.ViewableHit> readable = readableHits(ranked, caller);
+    List<RankedHits.Kept> readable = readableHits(ranked, caller);
     final UnaryOperator<EntityReference> redactFile =
         ContextMemoryDocumentAccess.referenceRedaction(caller.securityContext());
     List<Map<String, Object>> pills = new ArrayList<>();
@@ -250,7 +252,7 @@ public class CompanyContextTool implements McpTool {
         new VectorPagingContract.Window(
             from,
             ranked.size(),
-            SemanticSearchTool.consumedThrough(ranked.size(), readable, kept),
+            RankedHits.consumedThrough(ranked.size(), readable, kept),
             requestedSize),
         response,
         "Showing %d knowledge pills. Pass 'nextCursor' to fetch the next page.");
@@ -261,17 +263,11 @@ public class CompanyContextTool implements McpTool {
    * The hits whose pill the caller may read, each checked on its pill as reading it by name is,
    * when a rule could decide a pill differently from the type. A hit naming no pill is dropped.
    */
-  private static List<SemanticSearchTool.ViewableHit> readableHits(
+  private static List<RankedHits.Kept> readableHits(
       List<Map<String, Object>> ranked, Caller caller) {
     Predicate<Map<String, Object>> isReadable =
         !ranked.isEmpty() && pillsMayDiffer(caller) ? readablePills(ranked, caller) : hit -> true;
-    List<SemanticSearchTool.ViewableHit> readable = new ArrayList<>();
-    for (int rank = 0; rank < ranked.size(); rank++) {
-      if (isReadable.test(ranked.get(rank))) {
-        readable.add(new SemanticSearchTool.ViewableHit(ranked.get(rank), rank));
-      }
-    }
-    return readable;
+    return RankedHits.keep(ranked, isReadable);
   }
 
   private static boolean pillsMayDiffer(Caller caller) {
@@ -297,7 +293,8 @@ public class CompanyContextTool implements McpTool {
 
   /** A hit is a chunk of its pill, which {@code parentId} names; a whole-pill hit carries {@code id}. */
   private static UUID pillId(Map<String, Object> hit) {
-    Object id = hit.getOrDefault("parentId", hit.get("id"));
+    Object id =
+        hit.getOrDefault(ContextMemoryIndex.FIELD_PARENT_ID, hit.get(ContextMemoryIndex.FIELD_ID));
     UUID pill = null;
     if (id != null) {
       try {

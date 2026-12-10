@@ -1,32 +1,21 @@
 package org.openmetadata.mcp.tools;
 
-import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
-
 import com.google.common.annotations.VisibleForTesting;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.mcp.util.PageCursor;
 import org.openmetadata.mcp.util.ResponseBudget;
-import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.schema.utils.ResultList;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestDefinitionRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.DefaultAuthorizer;
-import org.openmetadata.service.security.EntityTypeAccess;
-import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
-import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 
 @Slf4j
 public class TestDefinitionsTool implements McpTool {
@@ -40,23 +29,20 @@ public class TestDefinitionsTool implements McpTool {
       Authorizer authorizer,
       CatalogSecurityContext catalogSecurityContext,
       Map<String, Object> params) {
-    EntityTypeAccess.authorizeSomeEntities(
-        authorizer, catalogSecurityContext, Entity.TEST_DEFINITION, VIEW_BASIC);
     int limit = resolveLimit(params);
     String entityType = stringParam(params, "entityType", DEFAULT_ENTITY_TYPE);
     String testPlatform = stringParam(params, "testPlatform", TestPlatform.OPEN_METADATA.value());
+    ReadableTestDefinitions definitions =
+        new ReadableTestDefinitions(
+            authorizer, catalogSecurityContext, buildFilter(entityType, testPlatform));
+    definitions.authorize();
     String after = keysetCursorOrAfter(params);
     LOG.info(
         "Listing test definitions for entityType: {}, testPlatform: {}, limit: {}",
         entityType,
         testPlatform,
         limit);
-    Map<String, Object> page =
-        listWithinBudget(
-            buildFilter(entityType, testPlatform),
-            limit,
-            after,
-            readableRows(authorizer, catalogSecurityContext));
+    Map<String, Object> page = listWithinBudget(definitions, limit, after);
     attachPagingContract(page);
     return page;
   }
@@ -110,65 +96,18 @@ public class TestDefinitionsTool implements McpTool {
 
   /**
    * Keeps the page under the dispatch-level size cap by requesting fewer test definitions, never by
-   * mangling the ones returned. Because {@code listAfter} produces the {@code after} cursor for the
-   * exact window it returns, shrinking the limit and refetching keeps native cursor pagination
-   * consistent (no test definition is skipped on the next page).
+   * mangling the ones returned. Each page carries the cursor for the exact window it returns, so
+   * shrinking the limit and refetching keeps cursor pagination consistent (no test definition is
+   * skipped on the next page).
    */
   private static Map<String, Object> listWithinBudget(
-      ListFilter filter, int limit, String after, UnaryOperator<ResultList<TestDefinition>> rows) {
-    TestDefinitionRepository repository =
-        (TestDefinitionRepository) Entity.getEntityRepository(Entity.TEST_DEFINITION);
+      ReadableTestDefinitions definitions, int limit, String after) {
     long budget = ResponseBudget.defaultBudgetChars();
     int pageLimit = limit;
-    Map<String, Object> page = listPage(repository, filter, pageLimit, after, rows);
+    Map<String, Object> page = JsonUtils.getMap(definitions.page(pageLimit, after));
     while (pageLimit > 1 && McpResponseTrim.serializedLength(page) > budget) {
       pageLimit = pageLimit / 2;
-      page = listPage(repository, filter, pageLimit, after, rows);
-    }
-    return page;
-  }
-
-  private static Map<String, Object> listPage(
-      TestDefinitionRepository repository,
-      ListFilter filter,
-      int limit,
-      String after,
-      UnaryOperator<ResultList<TestDefinition>> rows) {
-    return JsonUtils.getMap(
-        rows.apply(repository.listAfter(null, repository.getFields("*"), filter, limit, after)));
-  }
-
-  /**
-   * The rows of a page the caller may read. When a rule could decide a row differently from the
-   * type, each row is checked as its own read checks it, and the page's total is withheld: it
-   * counts rows the caller may not read. The cursor still advances over the whole window.
-   */
-  private static UnaryOperator<ResultList<TestDefinition>> readableRows(
-      Authorizer authorizer, CatalogSecurityContext securityContext) {
-    boolean rowsMayDiffer =
-        RowDecisionGate.mayDiffer(
-            DefaultAuthorizer.getSubjectContext(securityContext),
-            Entity.TEST_DEFINITION,
-            List.of(VIEW_BASIC));
-    return rowsMayDiffer
-        ? page -> retainReadable(page, new ViewPermissionFilter(authorizer), securityContext)
-        : UnaryOperator.identity();
-  }
-
-  private static ResultList<TestDefinition> retainReadable(
-      ResultList<TestDefinition> page,
-      ViewPermissionFilter filter,
-      CatalogSecurityContext securityContext) {
-    List<TestDefinition> readable =
-        filter.retainPermitted(
-            securityContext,
-            Entity.TEST_DEFINITION,
-            (TestDefinitionRepository) Entity.getEntityRepository(Entity.TEST_DEFINITION),
-            page.getData(),
-            List.of(VIEW_BASIC));
-    page.setData(readable);
-    if (page.getPaging() != null) {
-      page.getPaging().setTotal(null);
+      page = JsonUtils.getMap(definitions.page(pageLimit, after));
     }
     return page;
   }
