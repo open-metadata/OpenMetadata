@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -37,60 +38,67 @@ test.describe('Global Search Column Suggestions', () => {
     await page.waitForLoadState('domcontentloaded');
   });
 
-  test('Navigate to column from column suggestion', async ({ page }) => {
-    await page
-      .getByTestId('KnowledgePanel.ActivityFeed')
-      .waitFor({ state: 'visible' });
-    await waitForAllLoadersToDisappear(page);
-    const column = table.entityResponseData?.columns?.[0];
-    const columnName = column?.name;
-    const columnSelector = `[data-testid="${table.service.name}-${columnName}"]`;
+  test(
+    'Navigate to column from column suggestion',
+    migratedTo.split(
+      'src/test/browser/navbar/GlobalSearchSuggestions.browser.test.tsx',
+      'ColumnSearchIndexIT#testSearchColumnsByName'
+    ),
+    async ({ page }) => {
+      await page
+        .getByTestId('KnowledgePanel.ActivityFeed')
+        .waitFor({ state: 'visible' });
+      await waitForAllLoadersToDisappear(page);
+      const column = table.entityResponseData?.columns?.[0];
+      const columnName = column?.name;
+      const columnSelector = `[data-testid="${table.service.name}-${columnName}"]`;
 
-    const searchInput = page.getByTestId('searchBox');
-    await searchInput.click();
+      const searchInput = page.getByTestId('searchBox');
+      await searchInput.click();
 
-    // Set up the response waiter before typing so we don't miss it.
-    // Filter to only the request that actually carries the typed query,
-    // because the 400ms debounce can fire an earlier request with an empty string.
-    const suggestionsRes = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response.url().includes(encodeURIComponent(columnName))
-    );
+      // Set up the response waiter before typing so we don't miss it.
+      // Filter to only the request that actually carries the typed query,
+      // because the 400ms debounce can fire an earlier request with an empty string.
+      const suggestionsRes = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/search/query') &&
+          response.url().includes(encodeURIComponent(columnName))
+      );
 
-    await searchInput.fill(columnName);
+      await searchInput.fill(columnName);
 
-    await suggestionsRes;
+      await suggestionsRes;
 
-    const suggestionsContainer = page.locator(
-      '[data-testid="global-search-suggestion-box"]'
-    );
-    await expect(suggestionsContainer).toBeVisible();
+      const suggestionsContainer = page.locator(
+        '[data-testid="global-search-suggestion-box"]'
+      );
+      await expect(suggestionsContainer).toBeVisible();
 
-    const columnSuggestion = suggestionsContainer
-      .getByTestId('group-tableColumn')
-      .locator(columnSelector);
+      const columnSuggestion = suggestionsContainer
+        .getByTestId('group-tableColumn')
+        .locator(columnSelector);
 
-    await expect(columnSuggestion).toContainText(columnName);
+      await expect(columnSuggestion).toContainText(columnName);
 
-    await expect(columnSuggestion).toContainText(
-      table.entityResponseData.fullyQualifiedName ?? ''
-    );
+      await expect(columnSuggestion).toContainText(
+        table.entityResponseData.fullyQualifiedName ?? ''
+      );
 
-    const columnListAPI = page.waitForResponse(
-      '/api/v1/tables/name/*/columns*'
-    );
+      const columnListAPI = page.waitForResponse(
+        '/api/v1/tables/name/*/columns*'
+      );
 
-    await columnSuggestion.click();
+      await columnSuggestion.click();
 
-    await columnListAPI;
-    await waitForAllLoadersToDisappear(page);
+      await columnListAPI;
+      await waitForAllLoadersToDisappear(page);
 
-    // The column detail panel opens as a slideout dialog.
-    await expect(
-      page.getByRole('dialog').getByTestId('entity-link').filter({
-        hasText: columnName,
-      })
-    ).toBeVisible();
-  });
+      // The column detail panel opens as a slideout dialog.
+      await expect(
+        page.getByRole('dialog').getByTestId('entity-link').filter({
+          hasText: columnName,
+        })
+      ).toBeVisible();
+    }
+  );
 });

@@ -21,6 +21,7 @@ public final class OntologyPropertyMapper
         .withEnumValues(request.getEnumValues())
         .withUnit(request.getUnit())
         .withIsIdentifier(request.getIsIdentifier())
+        .withIsDisplayName(request.getIsDisplayName())
         .withInverse(request.getInverse())
         .withCharacteristics(request.getCharacteristics())
         .withPropertyChain(request.getPropertyChain())

@@ -25,6 +25,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember;
@@ -69,6 +70,7 @@ public final class OntologyReleaseProjection {
         members.stream()
             .map(
                 member -> new Definition(member, OntologyReleaseReader.definition(release, member)))
+            .filter(definition -> !(definition.value() instanceof OntologyShape))
             .toList();
     if (!includeInverses) {
       withoutInverses(definitions);

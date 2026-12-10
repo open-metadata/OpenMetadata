@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
@@ -68,75 +69,80 @@ test.describe('Schema table column-level custom property columns', () => {
     await redirectToHomePage(page);
   });
 
-  test('property column is hidden by default, toggleable, inline editable and persisted', async ({
-    page,
-  }) => {
-    const columnKey = `columnCustomProperty.${propertyName}`;
-    const propertyHeader = page
-      .getByTestId('entity-table')
-      .getByRole('columnheader', { name: propertyName });
+  test(
+    'property column is hidden by default, toggleable, inline editable and persisted',
+    migratedTo.split(
+      'src/test/browser/custom-properties/SchemaTableCustomPropertyColumns.browser.test.tsx',
+      'ColumnCustomPropertiesIT#test_tableColumn_allPropertyTypes_crudViaColumnsApi'
+    ),
+    async ({ page }) => {
+      const columnKey = `columnCustomProperty.${propertyName}`;
+      const propertyHeader = page
+        .getByTestId('entity-table')
+        .getByRole('columnheader', { name: propertyName });
 
-    await test.step('hidden by default but offered in Customize', async () => {
-      await table.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+      await test.step('hidden by default but offered in Customize', async () => {
+        await table.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(propertyHeader).toBeHidden();
+        await expect(propertyHeader).toBeHidden();
 
-      await openColumnDropdown(page);
+        await openColumnDropdown(page);
 
-      await expect(
-        page.getByTestId(`column-menu-item-${columnKey}`)
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByTestId(`column-menu-item-${columnKey}`)
+        ).toBeVisible();
+      });
 
-    await test.step('toggling the property shows its column', async () => {
-      await selectColumns(page, [columnKey]);
+      await test.step('toggling the property shows its column', async () => {
+        await selectColumns(page, [columnKey]);
 
-      await expect(propertyHeader).toBeVisible();
-    });
+        await expect(propertyHeader).toBeVisible();
+      });
 
-    const row = getRowByName(
-      page,
-      table.columnsName[0],
-      '[data-testid="entity-table"] tbody tr'
-    );
-    const cell = row.getByTestId(propertyName);
-
-    await test.step('value is editable inline from the cell', async () => {
-      await expect(cell.getByTestId('edit-icon')).toHaveCount(0);
-
-      await cell.getByTestId('add-icon').click();
-
-      const editModal = page.getByTestId('custom-property-edit-modal');
-      const valueInput = editModal.getByTestId('value-input');
-      await expect(valueInput).toBeVisible();
-      await valueInput.fill(PROPERTY_VALUE);
-
-      const updateColumnResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/columns/name') &&
-          response.request().method() === 'PUT' &&
-          response.ok()
+      const row = getRowByName(
+        page,
+        table.columnsName[0],
+        '[data-testid="entity-table"] tbody tr'
       );
-      await editModal.getByTestId('inline-save-btn').click();
-      await updateColumnResponse;
-      await expect(editModal).toBeHidden();
+      const cell = row.getByTestId(propertyName);
 
-      await expect(cell.getByTestId('property-value')).toContainText(
-        PROPERTY_VALUE
-      );
-      await expect(cell.getByTestId('add-icon')).toHaveCount(0);
-      await expect(cell.getByTestId('edit-icon')).toHaveCount(1);
-    });
+      await test.step('value is editable inline from the cell', async () => {
+        await expect(cell.getByTestId('edit-icon')).toHaveCount(0);
 
-    await test.step('column visibility and value survive a reload', async () => {
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
+        await cell.getByTestId('add-icon').click();
 
-      await expect(propertyHeader).toBeVisible();
-      await expect(cell.getByTestId('property-value')).toContainText(
-        PROPERTY_VALUE
-      );
-    });
-  });
+        const editModal = page.getByTestId('custom-property-edit-modal');
+        const valueInput = editModal.getByTestId('value-input');
+        await expect(valueInput).toBeVisible();
+        await valueInput.fill(PROPERTY_VALUE);
+
+        const updateColumnResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/columns/name') &&
+            response.request().method() === 'PUT' &&
+            response.ok()
+        );
+        await editModal.getByTestId('inline-save-btn').click();
+        await updateColumnResponse;
+        await expect(editModal).toBeHidden();
+
+        await expect(cell.getByTestId('property-value')).toContainText(
+          PROPERTY_VALUE
+        );
+        await expect(cell.getByTestId('add-icon')).toHaveCount(0);
+        await expect(cell.getByTestId('edit-icon')).toHaveCount(1);
+      });
+
+      await test.step('column visibility and value survive a reload', async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(propertyHeader).toBeVisible();
+        await expect(cell.getByTestId('property-value')).toContainText(
+          PROPERTY_VALUE
+        );
+      });
+    }
+  );
 });

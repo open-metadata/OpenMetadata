@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Button, Dropdown } from '@openmetadata/ui-core-components';
+import { Button, Card, Dropdown } from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
   ClipboardCheck,
@@ -275,80 +275,82 @@ export const ContractQualityFormTab: React.FC<{
       title={t('label.quality')}
       onNext={onNext}
       onPrev={onPrev}>
-      <div className="contract-form-content-container">
-        <Table
-          columns={columns}
-          customPaginationProps={paginationProps}
-          dataSource={allTestCases}
-          extraTableFilters={
-            <Dropdown.Root>
-              <Button
-                color="secondary"
-                data-testid="quality-filter-button"
-                iconTrailing={ChevronDown}
-                isDisabled={hasNoTests}
-                size="sm">
-                {t('label.filter-plural')}
-              </Button>
-              <Dropdown.Popover className="tw:w-auto">
-                <Dropdown.Menu
-                  aria-label={t('label.filter-plural')}
-                  selectedKeys={[testType]}
-                  onAction={(key) => {
-                    handlePageChange(INITIAL_PAGING_VALUE);
-                    setTestType(key as TestCaseType);
-                  }}>
-                  {Object.entries(ContractTestTypeLabelMap).map(
-                    ([key, label]) => (
-                      <Dropdown.Item id={key} key={key} label={label} />
-                    )
-                  )}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown.Root>
-          }
-          loading={isTestsLoading}
-          locale={{
-            emptyText: isFiltered ? (
-              <EmptyStatePlaceholder
-                description={t('message.check-spelling-or-try-shorter-term')}
-                icon={<NoSearch className="tw:text-secondary" />}
-                title={t('label.no-matching-result-plural')}
-              />
-            ) : (
-              <NoDataPlaceholder
-                icon={<ClipboardCheck className="tw:text-fg-quaternary" />}
-                title={t('label.no-entity-available', {
-                  entity: t('label.test-case-plural'),
-                })}
-              />
-            ),
-          }}
-          pagination={false}
-          rowKey="id"
-          rowSelection={{
-            selectedRowKeys: selectedKeys,
-            onChange: (selectedRowKeys) => {
-              setSelectedKeys(selectedRowKeys as string[]);
-              handleSelection(selectedRowKeys as string[]);
-            },
-            preserveSelectedRowKeys: true, // Preserve selections across page changes
-          }}
-          searchProps={{
-            placeholder: t('label.search-by-type', {
-              type: t('label.name'),
-            }),
-            onSearch: (value) => {
-              setSearchValue(value);
-              handlePageChange(INITIAL_PAGING_VALUE);
-              fetchAllTests({
-                offset: 0,
-                q: value,
-              });
-            },
-          }}
-        />
-      </div>
+      <Card className="contract-form-content-container">
+        <Card.Content className="tw:flex tw:flex-col tw:gap-6">
+          <Table
+            columns={columns}
+            customPaginationProps={paginationProps}
+            dataSource={allTestCases}
+            extraTableFilters={
+              <Dropdown.Root>
+                <Button
+                  color="secondary"
+                  data-testid="quality-filter-button"
+                  iconTrailing={ChevronDown}
+                  isDisabled={hasNoTests}
+                  size="sm">
+                  {t('label.filter-plural')}
+                </Button>
+                <Dropdown.Popover className="tw:w-auto">
+                  <Dropdown.Menu
+                    aria-label={t('label.filter-plural')}
+                    selectedKeys={[testType]}
+                    onAction={(key) => {
+                      handlePageChange(INITIAL_PAGING_VALUE);
+                      setTestType(key as TestCaseType);
+                    }}>
+                    {Object.entries(ContractTestTypeLabelMap).map(
+                      ([key, label]) => (
+                        <Dropdown.Item id={key} key={key} label={label} />
+                      )
+                    )}
+                  </Dropdown.Menu>
+                </Dropdown.Popover>
+              </Dropdown.Root>
+            }
+            loading={isTestsLoading}
+            locale={{
+              emptyText: isFiltered ? (
+                <EmptyStatePlaceholder
+                  description={t('message.check-spelling-or-try-shorter-term')}
+                  icon={<NoSearch className="tw:text-secondary" />}
+                  title={t('label.no-matching-result-plural')}
+                />
+              ) : (
+                <NoDataPlaceholder
+                  icon={<ClipboardCheck className="tw:text-fg-quaternary" />}
+                  title={t('label.no-entity-available', {
+                    entity: t('label.test-case-plural'),
+                  })}
+                />
+              ),
+            }}
+            pagination={false}
+            rowKey="id"
+            rowSelection={{
+              selectedRowKeys: selectedKeys,
+              onChange: (selectedRowKeys) => {
+                setSelectedKeys(selectedRowKeys as string[]);
+                handleSelection(selectedRowKeys as string[]);
+              },
+              preserveSelectedRowKeys: true, // Preserve selections across page changes
+            }}
+            searchProps={{
+              placeholder: t('label.search-by-type', {
+                type: t('label.name'),
+              }),
+              onSearch: (value) => {
+                setSearchValue(value);
+                handlePageChange(INITIAL_PAGING_VALUE);
+                fetchAllTests({
+                  offset: 0,
+                  q: value,
+                });
+              },
+            }}
+          />
+        </Card.Content>
+      </Card>
 
       <TestCaseFormDrawer
         open={isTestCaseDrawerOpen}

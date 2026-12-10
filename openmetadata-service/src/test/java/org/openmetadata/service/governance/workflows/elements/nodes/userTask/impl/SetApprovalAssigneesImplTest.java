@@ -479,7 +479,7 @@ class SetApprovalAssigneesImplTest {
         .when(
             () ->
                 Entity.getEntity(
-                    Entity.WORKFLOW_DEFINITION, entityWorkflowId, "nodes", Include.NON_DELETED))
+                    Entity.WORKFLOW_DEFINITION, entityWorkflowId, "nodes", Include.ALL))
         .thenReturn(new WorkflowDefinition().withTrigger(new EventBasedEntityTriggerDefinition()));
     when(execution.getVariable("taskEntityId")).thenReturn(firstStepTaskId.toString());
     when(assigneesExpr.getValue(execution))

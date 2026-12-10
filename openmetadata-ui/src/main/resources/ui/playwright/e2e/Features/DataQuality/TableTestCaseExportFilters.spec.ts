@@ -13,6 +13,7 @@
 
 import { expect } from '@playwright/test';
 import { parse } from 'papaparse';
+import { migratedTo } from '../../../constant/migration';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
@@ -117,96 +118,101 @@ test.describe(
       }
     });
 
-    test('keeps matching rows when searching, filtering, sorting, exporting and opening Bulk Edit', async ({
-      page,
-    }) => {
-      await test.step('Search, then select Failed without losing the search', async () => {
-        await visitDataQualityTab(page, table);
-        const searchResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.url().includes('/dataQuality/testCases/search/list') &&
-            response.request().method() === 'GET' &&
-            new URL(response.url()).searchParams.get('q') === search,
-          200
-        );
-        await page
-          .getByTestId('quality-tab-search')
-          .getByRole('textbox')
-          .fill(search);
-        await searchResponse;
-        await expect(getRowByName(page, matchingName)).toBeVisible();
-        await expect(getRowByName(page, successfulName)).toBeVisible();
+    test(
+      'keeps matching rows when searching, filtering, sorting, exporting and opening Bulk Edit',
+      migratedTo.split(
+        'src/test/browser/bulk-import/BulkImport.TestCase.browser.test.tsx',
+        'TestCaseExportFilterIT#test_exportFiltersAndPagesIdenticallyOnBothEndpoints'
+      ),
+      async ({ page }) => {
+        await test.step('Search, then select Failed without losing the search', async () => {
+          await visitDataQualityTab(page, table);
+          const searchResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.url().includes('/dataQuality/testCases/search/list') &&
+              response.request().method() === 'GET' &&
+              new URL(response.url()).searchParams.get('q') === search,
+            200
+          );
+          await page
+            .getByTestId('quality-tab-search')
+            .getByRole('textbox')
+            .fill(search);
+          await searchResponse;
+          await expect(getRowByName(page, matchingName)).toBeVisible();
+          await expect(getRowByName(page, successfulName)).toBeVisible();
 
-        const statusResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.url().includes('/dataQuality/testCases/search/list') &&
-            response.request().method() === 'GET' &&
-            new URL(response.url()).searchParams.get('testCaseStatus') ===
-              'Failed',
-          200
-        );
-        const trigger = page
-          .getByTestId('classic-quality-status-filter')
-          .getByRole('button');
-        await scrollIntoViewAndSettle(trigger);
-        await selectOptionWithRetry(
-          trigger,
-          page.getByRole('option', { name: 'Failed', exact: true })
-        );
-        const response = await statusResponse;
+          const statusResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.url().includes('/dataQuality/testCases/search/list') &&
+              response.request().method() === 'GET' &&
+              new URL(response.url()).searchParams.get('testCaseStatus') ===
+                'Failed',
+            200
+          );
+          const trigger = page
+            .getByTestId('classic-quality-status-filter')
+            .getByRole('button');
+          await scrollIntoViewAndSettle(trigger);
+          await selectOptionWithRetry(
+            trigger,
+            page.getByRole('option', { name: 'Failed', exact: true })
+          );
+          const response = await statusResponse;
 
-        expect(new URL(response.url()).searchParams.get('q')).toBe(search);
-        await expect(getRowByName(page, matchingName)).toBeVisible();
-        await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
-        await expect(getRowByName(page, successfulName)).not.toBeVisible();
-      });
+          expect(new URL(response.url()).searchParams.get('q')).toBe(search);
+          await expect(getRowByName(page, matchingName)).toBeVisible();
+          await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
+          await expect(getRowByName(page, successfulName)).not.toBeVisible();
+        });
 
-      await test.step('Sorting preserves both filters', async () => {
-        const sortResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.url().includes('/dataQuality/testCases/search/list') &&
-            response.request().method() === 'GET' &&
-            new URL(response.url()).searchParams.get('sortField') ===
-              'name.keyword',
-          200
-        );
-        await page.getByRole('columnheader', { name: /^Name/ }).click();
-        const response = await sortResponse;
+        await test.step('Sorting preserves both filters', async () => {
+          const sortResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.url().includes('/dataQuality/testCases/search/list') &&
+              response.request().method() === 'GET' &&
+              new URL(response.url()).searchParams.get('sortField') ===
+                'name.keyword',
+            200
+          );
+          await page.getByRole('columnheader', { name: /^Name/ }).click();
+          const response = await sortResponse;
 
-        expect(new URL(response.url()).searchParams.get('q')).toBe(search);
-        expect(new URL(response.url()).searchParams.get('testCaseStatus')).toBe(
-          'Failed'
-        );
-        await expect(getRowByName(page, matchingName)).toBeVisible();
-        await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
-      });
+          expect(new URL(response.url()).searchParams.get('q')).toBe(search);
+          expect(
+            new URL(response.url()).searchParams.get('testCaseStatus')
+          ).toBe('Failed');
+          await expect(getRowByName(page, matchingName)).toBeVisible();
+          await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
+        });
 
-      await test.step('CSV contains only the matching test case', async () => {
-        await clickManageButton(page, 'table');
-        const download = await performTestCaseExport(page);
-        const rows = parse<string[]>(await download.text(), {
-          skipEmptyLines: true,
-        }).data;
+        await test.step('CSV contains only the matching test case', async () => {
+          await clickManageButton(page, 'table');
+          const download = await performTestCaseExport(page);
+          const rows = parse<string[]>(await download.text(), {
+            skipEmptyLines: true,
+          }).data;
 
-        expect(rows.slice(1).map(([name]) => name)).toEqual([matchingName]);
-      });
+          expect(rows.slice(1).map(([name]) => name)).toEqual([matchingName]);
+        });
 
-      await test.step('Bulk Edit keeps the same rows after a reload', async () => {
-        await page.getByTestId('csv-jobs-tray-close').click();
-        await clickManageButton(page, 'table');
-        await navigateToBulkEditPage(page);
-        await expect(getRowByName(page, matchingName)).toBeVisible();
-        await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
-        await expect(getRowByName(page, successfulName)).not.toBeVisible();
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-        await expect(getRowByName(page, matchingName)).toBeVisible();
-        await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
-        await expect(getRowByName(page, successfulName)).not.toBeVisible();
-      });
-    });
+        await test.step('Bulk Edit keeps the same rows after a reload', async () => {
+          await page.getByTestId('csv-jobs-tray-close').click();
+          await clickManageButton(page, 'table');
+          await navigateToBulkEditPage(page);
+          await expect(getRowByName(page, matchingName)).toBeVisible();
+          await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
+          await expect(getRowByName(page, successfulName)).not.toBeVisible();
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
+          await expect(getRowByName(page, matchingName)).toBeVisible();
+          await expect(getRowByName(page, otherFailedName)).not.toBeVisible();
+          await expect(getRowByName(page, successfulName)).not.toBeVisible();
+        });
+      }
+    );
   }
 );

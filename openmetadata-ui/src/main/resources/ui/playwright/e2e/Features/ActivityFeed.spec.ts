@@ -799,7 +799,7 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
     await expect(adminPage).toHaveURL(/activity_feed\/tasks/);
 
     // Two different callers hit /activity/entity: the tab badge count via
-    // getFeedCounts with limit=0, which runs on every entity page load
+    // useEntityFeedCounts with limit=0, which runs on every entity page load
     // whatever the tab, and the list fetch with limit=50, which is the one the
     // tab gates. Matching the endpoint alone caught the count request and
     // failed for the wrong reason, so match only a fetch that retrieves events.

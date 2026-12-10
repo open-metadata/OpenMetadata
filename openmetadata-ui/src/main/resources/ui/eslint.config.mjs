@@ -486,13 +486,6 @@ export default [
       'src/utils/ToastUtils.ts',
       'src/utils/MetricEntityUtils/**/*.{js,jsx,ts,tsx}',
     ],
-    // These two still render the antd Tabs/Row/Col entity-page scaffold that
-    // every other entity details and version page shares; migrate them with
-    // that scaffold rather than in isolation.
-    ignores: [
-      'src/components/Metric/MetricDetails/MetricDetails.tsx',
-      'src/components/Metric/MetricVersion/MetricVersion.tsx',
-    ],
     rules: {
       // The typescript-eslint variant is used on purpose: flat config replaces
       // a rule's options wholesale, so a core `no-restricted-imports` entry here
@@ -501,35 +494,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-          ],
-          patterns: [
-            {
-              group: ['antd/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              group: ['@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-            REFLEX_STYLESHEET_RESTRICTION,
-          ],
+          patterns: [REFLEX_STYLESHEET_RESTRICTION],
         },
       ],
     },
@@ -544,27 +509,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components/icons.',
-            },
-          ],
           patterns: [
-            {
-              group: ['antd/*', '@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
             // Flat config replaces a rule's options wholesale, so the repo-wide
             // chart ban (recharts/echarts) is re-stated here; otherwise it would
             // be dropped for these files, unlike the Metric block which is chart-free.

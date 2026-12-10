@@ -50,11 +50,15 @@ import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataA
 import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.TestCaseSnapshotStore;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
 @ExtendWith(TestNamespaceExtension.class)
 @Isolated("Exercises the upgrade from the shared live alias to a snapshot data stream")
 @Execution(ExecutionMode.SAME_THREAD)
 class DataInsightTestCaseCoverageIT {
+  private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);
+
   private static SearchRepository repository;
   private static SearchClient search;
   private static DataInsightsSearchInterface insights;
@@ -458,8 +462,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("coverage_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .stream()
         .mapToDouble(result -> result.getCount())
@@ -478,8 +483,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("test_summary_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .getFirst()
         .getCount();
@@ -498,8 +504,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("test_dates_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .stream()
         .mapToDouble(result -> result.getCount())

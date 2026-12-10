@@ -40,7 +40,7 @@ const SsoOverview = ({
             {t('label.enable-sso')}
           </Typography>
           <Typography className="tw:text-tertiary" size="text-sm">
-            {t('message.allow-user-to-login-via-sso')}
+            {t('message.enable-self-signup-description')}
           </Typography>
         </Box>
         <Toggle

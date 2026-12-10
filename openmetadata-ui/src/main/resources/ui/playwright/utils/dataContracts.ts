@@ -13,9 +13,8 @@
 import { expect, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 import {
-  DATA_CONTRACT_DETAILS,
-  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
   DataContractSecuritySlaData,
+  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
 } from '../constant/dataContracts';
 import { SidebarItem } from '../constant/sidebar';
 import { TableClass } from '../support/entity/TableClass';
@@ -648,23 +647,6 @@ export const expectContractAvailabilityTime = async (
 
   await expect(field.locator('[data-type="hour"]')).toHaveText(hour);
   await expect(field.locator('[data-type="minute"]')).toHaveText(minute);
-};
-
-export const performInitialStepForRules = async (page: Page) => {
-  await page.click('[data-testid="contract"]');
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
-  await expect(page.getByTestId('add-contract-button')).toBeVisible();
-
-  await page.getByTestId('add-contract-button').click();
-
-  await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-  await page.getByTestId('create-contract-button').click();
-
-  await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-  await fillContractName(page, DATA_CONTRACT_DETAILS.name);
 };
 
 export const navigateToContractTab = async (page: Page) => {

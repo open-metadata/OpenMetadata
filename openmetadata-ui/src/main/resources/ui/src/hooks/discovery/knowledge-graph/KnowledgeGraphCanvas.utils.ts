@@ -248,6 +248,41 @@ export const configureParallelEdges = (
   );
 };
 
+/** How long a node card may take to mount before focusing it is abandoned. */
+const NODE_CARD_MOUNT_TIMEOUT_MS = 2000;
+
+/**
+ * Moves keyboard focus to a node's card. Each card mounts in its own React
+ * root, which commits on its own schedule — possibly after the draw that
+ * placed the node has resolved — so a card that is not there yet is focused
+ * as soon as it mounts.
+ */
+export const focusNodeCard = (
+  container: HTMLElement | null,
+  id: string
+): void => {
+  if (!container) {
+    return;
+  }
+  const selector = `[data-node-id="${CSS.escape(id)}"]`;
+  const focus = () => {
+    const card = container.querySelector<HTMLButtonElement>(selector);
+    card?.focus({ preventScroll: true });
+
+    return Boolean(card);
+  };
+  if (focus()) {
+    return;
+  }
+  const observer = new MutationObserver(() => {
+    if (focus()) {
+      observer.disconnect();
+    }
+  });
+  observer.observe(container, { childList: true, subtree: true });
+  setTimeout(() => observer.disconnect(), NODE_CARD_MOUNT_TIMEOUT_MS);
+};
+
 export const focusPendingNode = async (
   graph: Graph,
   nodes: NodeData[],
@@ -260,9 +295,7 @@ export const focusPendingNode = async (
   const id = pending.current;
   pending.current = null;
   await graph.focusElement(id, false);
-  container
-    ?.querySelector<HTMLButtonElement>(`[data-node-id="${CSS.escape(id)}"]`)
-    ?.focus({ preventScroll: true });
+  focusNodeCard(container, id);
 };
 
 export const retainSelection = async (

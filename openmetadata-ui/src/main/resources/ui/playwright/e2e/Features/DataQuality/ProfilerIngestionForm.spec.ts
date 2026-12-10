@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { okJson } from '../../../utils/apiResponse';
@@ -23,6 +24,12 @@ import {
   submitAndCaptureCreatePayload,
 } from '../../../utils/profilerForm';
 import { test } from '../../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/data-quality/profiler/ProfilerIngestionForm.browser.test.tsx';
+const MIGRATED = migratedTo.browser(BROWSER_TEST);
+// The sample config tests keep their @ingestion tag next to the migration's.
+const INGESTION_MIGRATED = { ...MIGRATED, tag: ['@ingestion', MIGRATED.tag] };
 
 const service = new DatabaseServiceClass();
 
@@ -45,9 +52,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends profileSample and no DYNAMIC-only keys',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -66,9 +71,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends all three static-only fields when set',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -101,9 +104,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling ON sends only DYNAMIC keys',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
 
@@ -126,9 +127,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling OFF and thresholds sends thresholds array',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -170,9 +169,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC threshold remove drops only the selected row',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -219,9 +216,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching DYNAMIC → STATIC does not leak smartSampling or thresholds',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await expect(page.getByTestId('smart-sampling-toggle')).toBeVisible();
@@ -243,9 +238,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching STATIC → DYNAMIC does not leak static-only fields',
-    {
-      tag: '@ingestion',
-    },
+    INGESTION_MIGRATED,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -311,69 +304,77 @@ test.describe(
       await afterAction();
     });
 
-    test('hides automatic partition detection for unsupported services', async ({
-      page,
-    }) => {
-      await page.goto(
-        `/service/databaseServices/${encodeURIComponent(
-          unsupportedService.entity.name
-        )}/add-ingestion/profiler`
-      );
-      await expect(page.getByTestId('add-ingestion-container')).toBeVisible();
-      await expandAdvancedConfig(page);
-      await expect(page.getByTestId('sample-config-type-select')).toBeVisible();
-      await expect(
-        page.getByRole('switch', {
-          name: 'Enable Auto Partition Detection',
-          exact: true,
-        })
-      ).toBeHidden();
-    });
-
-    test('allows disabling automatic partition detection and persists the choice', async ({
-      page,
-    }) => {
-      await test.step('Disable the default for a supported service', async () => {
+    test(
+      'hides automatic partition detection for unsupported services',
+      MIGRATED,
+      async ({ page }) => {
         await page.goto(
           `/service/databaseServices/${encodeURIComponent(
-            partitionService.entity.name
+            unsupportedService.entity.name
           )}/add-ingestion/profiler`
         );
         await expect(page.getByTestId('add-ingestion-container')).toBeVisible();
         await expandAdvancedConfig(page);
-        const toggle = page.getByRole('switch', {
-          name: 'Enable Auto Partition Detection',
-          exact: true,
-        });
-        await expect(toggle).toBeChecked();
-        await toggle.press('Space');
-        await expect(toggle).not.toBeChecked();
-      });
+        await expect(
+          page.getByTestId('sample-config-type-select')
+        ).toBeVisible();
+        await expect(
+          page.getByRole('switch', {
+            name: 'Enable Auto Partition Detection',
+            exact: true,
+          })
+        ).toBeHidden();
+      }
+    );
 
-      await test.step('Save and verify the stored pipeline configuration', async () => {
-        const created = page.waitForResponse((response) =>
-          isCreatePipelineCall(response.url(), response.request().method())
-        );
-        await submitAndCaptureCreatePayload(page);
-        const pipeline = await okJson(
-          await created,
-          'create profiler pipeline'
-        );
-        const { apiContext, afterAction } = await getApiContext(page);
-        try {
-          const stored = await okJson(
-            await apiContext.get(
-              `/api/v1/services/ingestionPipelines/${pipeline.id}`
-            ),
-            'read profiler pipeline'
+    test(
+      'allows disabling automatic partition detection and persists the choice',
+      MIGRATED,
+      async ({ page }) => {
+        await test.step('Disable the default for a supported service', async () => {
+          await page.goto(
+            `/service/databaseServices/${encodeURIComponent(
+              partitionService.entity.name
+            )}/add-ingestion/profiler`
           );
-          expect(stored.sourceConfig.config.enableAutoPartitionDetection).toBe(
-            false
+          await expect(
+            page.getByTestId('add-ingestion-container')
+          ).toBeVisible();
+          await expandAdvancedConfig(page);
+          const toggle = page.getByRole('switch', {
+            name: 'Enable Auto Partition Detection',
+            exact: true,
+          });
+          await expect(toggle).toBeChecked();
+          await toggle.press('Space');
+          await expect(toggle).not.toBeChecked();
+        });
+
+        await test.step('Save and verify the stored pipeline configuration', async () => {
+          const created = page.waitForResponse((response) =>
+            isCreatePipelineCall(response.url(), response.request().method())
           );
-        } finally {
-          await afterAction();
-        }
-      });
-    });
+          await submitAndCaptureCreatePayload(page);
+          const pipeline = await okJson(
+            await created,
+            'create profiler pipeline'
+          );
+          const { apiContext, afterAction } = await getApiContext(page);
+          try {
+            const stored = await okJson(
+              await apiContext.get(
+                `/api/v1/services/ingestionPipelines/${pipeline.id}`
+              ),
+              'read profiler pipeline'
+            );
+            expect(
+              stored.sourceConfig.config.enableAutoPartitionDetection
+            ).toBe(false);
+          } finally {
+            await afterAction();
+          }
+        });
+      }
+    );
   }
 );

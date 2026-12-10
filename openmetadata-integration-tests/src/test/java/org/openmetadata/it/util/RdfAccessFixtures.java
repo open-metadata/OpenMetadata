@@ -41,6 +41,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 
 /**
  * Users, bots, roles and the readiness marker an RDF integration test needs, each removed by {@link
@@ -161,6 +162,10 @@ public final class RdfAccessFixtures implements AutoCloseable {
             .withTimestamp(lastRunTimestamp)
             .withStartTime(lastRunTimestamp)
             .withExtension(STATUS);
+    if (status == AppRunRecord.Status.SUCCESS) {
+      // A successful run stands for a rebuilt projection, which carries the current version.
+      run.setSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
     Entity.getCollectionDAO().appExtensionTimeSeriesDao().insert(JsonUtils.pojoToJson(run), STATUS);
     cleanup.push(
         () ->

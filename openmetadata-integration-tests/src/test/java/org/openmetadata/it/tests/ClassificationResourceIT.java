@@ -405,6 +405,27 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     assertEquals(3, withTermCount.getTermCount(), "Classification should have 3 tags");
   }
 
+  /**
+   * The Classifications page lists every classification with its term count: the seeded system
+   * classifications come with their tags counted (Tier's five tiers, PII's three tags).
+   */
+  @Test
+  void list_withTermCount_countsTheSeededSystemTags() {
+    List<Classification> classifications =
+        listEntities(new ListParams().setFields("termCount").setLimit(1000)).getData();
+
+    assertTrue(termCountOf(classifications, "Tier") >= 5, "Tier lists its seeded tiers");
+    assertTrue(termCountOf(classifications, "PII") >= 3, "PII lists its seeded tags");
+  }
+
+  private static int termCountOf(List<Classification> classifications, String name) {
+    return classifications.stream()
+        .filter(c -> name.equals(c.getName()))
+        .findFirst()
+        .map(Classification::getTermCount)
+        .orElseThrow(() -> new AssertionError(name + " is not listed"));
+  }
+
   @Test
   void test_entityStatusUpdateAndPatch(TestNamespace ns) {
     // Create a classification

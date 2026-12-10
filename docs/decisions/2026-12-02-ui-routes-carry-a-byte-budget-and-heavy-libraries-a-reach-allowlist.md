@@ -1,9 +1,10 @@
 # Key UI routes carry a byte budget beyond startup, and heavy libraries a static-reach allowlist
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-04 (another build runs the report; lazy edges and the import-cycle metric) · v3 2026-12-04 (budgets run nightly, not on pull requests)
 - **Deciders:** chirag-madlani
-- **Guard:** `openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs`
+- **Guard:** `.github/workflows/ui-bundle-budget-nightly.yml` running
+  `openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs`
   (`ROUTE_BEYOND_BOOT_BYTES`, `BANNED_STATIC_REACH`), logic and tests in `scripts/bundle-route-budget*.mjs`
 - **Related:** #39564, #39559, #39418, #39560,
   ADR:2026-11-02-ui-bundle-groups-the-entry-graph-and-isolates-silent-callback
@@ -47,3 +48,22 @@ pure functions over the graph JSON, so another build of these sources can run it
 tables.
 Costs are minified, not Brotli, bytes: they are cheap to compute for every route, and the first-view
 Brotli budgets still cover what goes over the wire.
+
+## Amendment v2 — 2026-12-04
+
+- `bundleGraphReport({ root, output })` takes the directory module ids are relative to and the
+  report path, so a build that compiles these sources from elsewhere (Collate's UI compiles a copy)
+  writes its own report with its own module keys. The defaults keep this UI's behaviour.
+- The report also records `lazyModules`, each module's `import()` targets, kept apart from
+  `modules` so the budgets still walk static imports only.
+- `largestImportCycle(graph)` returns the largest set of the app's own modules that all reach each
+  other through static and lazy imports (packages and virtual modules excluded). `bundle:check`
+  prints its size; it is not gated until #7947 has brought it down (1,029 modules on 2026-12-04).
+
+## Amendment v3 — 2026-12-04
+
+- **The budgets run nightly, not on pull requests.** `ui-bundle-budget-nightly.yml` builds `main`
+  each night, runs `bundle:check` and posts any breach, with its import chain, to Slack. A release is
+  not cut every night, so a regression has time to be fixed before it ships, and an unrelated pull
+  request is never blocked by a budget. `ui-checkstyle` still builds the UI on pull requests for the
+  bundle runtime check, which is about correctness, not size.

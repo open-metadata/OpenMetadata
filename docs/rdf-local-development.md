@@ -245,7 +245,7 @@ The Fuseki container (`docker/development/docker-compose-fuseki.yml`) runs the p
 ```yaml
 services:
   fuseki:
-    image: openmetadata/fuseki:6.3.0-9e53975
+    image: openmetadata/fuseki:6.3.0-bae34d7
     container_name: openmetadata-fuseki
     ports:
       - "3030:3030"

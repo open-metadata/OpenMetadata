@@ -38,6 +38,7 @@
 
 import test, { expect } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { createNewPage } from '../../../utils/common';
 
@@ -62,88 +63,92 @@ const queryTableSuitesList = async (
   return (body?.data ?? []) as Array<{ fullyQualifiedName?: string }>;
 };
 
-test('Basic test suite stays listed on the table-suites page after a full reindex', async ({
-  browser,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
+test(
+  'Basic test suite stays listed on the table-suites page after a full reindex',
+  migratedTo.javaIT(
+    'ReindexFieldSetSearchDocIT#testSuiteReindex_keepsTestsField'
+  ),
+  async ({ browser }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
 
-  const table = new TableClass();
+    const table = new TableClass();
 
-  try {
-    await table.create(apiContext);
-    const testCase = await table.createTestCase(apiContext);
+    try {
+      await table.create(apiContext);
+      const testCase = await table.createTestCase(apiContext);
 
-    await table.addTestCaseResult(apiContext, testCase.fullyQualifiedName, {
-      result: 'Reindex regression check',
-      testCaseStatus: 'Success',
-      timestamp: Date.now(),
-    });
+      await table.addTestCaseResult(apiContext, testCase.fullyQualifiedName, {
+        result: 'Reindex regression check',
+        testCaseStatus: 'Success',
+        timestamp: Date.now(),
+      });
 
-    const suite = testCase.testSuite as {
-      id: string;
-      fullyQualifiedName: string;
-    };
+      const suite = testCase.testSuite as {
+        id: string;
+        fullyQualifiedName: string;
+      };
 
-    await expect
-      .poll(
-        async () => {
-          const suites = await queryTableSuitesList(
-            apiContext,
-            suite.fullyQualifiedName
-          );
+      await expect
+        .poll(
+          async () => {
+            const suites = await queryTableSuitesList(
+              apiContext,
+              suite.fullyQualifiedName
+            );
 
-          return suites.some(
-            (s) => s.fullyQualifiedName === suite.fullyQualifiedName
-          );
-        },
-        {
-          message:
-            'pre-reindex: basic suite with a test case must appear in the table-suites list',
-          timeout: ACTION_TIMEOUT,
-        }
-      )
-      .toBe(true);
-
-    const reindexRes = await apiContext.post(
-      '/api/v1/search/reindexEntities?recreate=true',
-      {
-        data: [
-          {
-            fullyQualifiedName: suite.fullyQualifiedName,
-            id: suite.id,
-            type: 'testSuite',
+            return suites.some(
+              (s) => s.fullyQualifiedName === suite.fullyQualifiedName
+            );
           },
-        ],
-      }
-    );
+          {
+            message:
+              'pre-reindex: basic suite with a test case must appear in the table-suites list',
+            timeout: ACTION_TIMEOUT,
+          }
+        )
+        .toBe(true);
 
-    expect(reindexRes.status()).toBe(200);
-
-    // Before the fix, the recreated doc has no `tests` field because the
-    // "tests" fetcher never ran, the `{"exists": {"field": "tests"}}` filter
-    // drops it, and this list comes back empty. After the fix the suite is
-    // still returned.
-    await expect
-      .poll(
-        async () => {
-          const suites = await queryTableSuitesList(
-            apiContext,
-            suite.fullyQualifiedName
-          );
-
-          return suites.some(
-            (s) => s.fullyQualifiedName === suite.fullyQualifiedName
-          );
-        },
+      const reindexRes = await apiContext.post(
+        '/api/v1/search/reindexEntities?recreate=true',
         {
-          message:
-            'post-reindex: basic suite must still appear in the table-suites list',
-          timeout: ACTION_TIMEOUT,
+          data: [
+            {
+              fullyQualifiedName: suite.fullyQualifiedName,
+              id: suite.id,
+              type: 'testSuite',
+            },
+          ],
         }
-      )
-      .toBe(true);
-  } finally {
-    await table.delete(apiContext);
-    await afterAction();
+      );
+
+      expect(reindexRes.status()).toBe(200);
+
+      // Before the fix, the recreated doc has no `tests` field because the
+      // "tests" fetcher never ran, the `{"exists": {"field": "tests"}}` filter
+      // drops it, and this list comes back empty. After the fix the suite is
+      // still returned.
+      await expect
+        .poll(
+          async () => {
+            const suites = await queryTableSuitesList(
+              apiContext,
+              suite.fullyQualifiedName
+            );
+
+            return suites.some(
+              (s) => s.fullyQualifiedName === suite.fullyQualifiedName
+            );
+          },
+          {
+            message:
+              'post-reindex: basic suite must still appear in the table-suites list',
+            timeout: ACTION_TIMEOUT,
+          }
+        )
+        .toBe(true);
+    } finally {
+      await table.delete(apiContext);
+      await afterAction();
+    }
   }
-});
+);

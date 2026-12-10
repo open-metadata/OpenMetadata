@@ -10,14 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Button,
-  ButtonUtility,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
 import { Edit01 } from '@openmetadata/ui-core-components/icons';
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { SUMMARY_DESCRIPTION_MAX_PREVIEW_CHARACTERS } from '../../../constants/constants';
 import { NO_DATA_PLACEHOLDER_CLASS_NAME } from '../../../constants/EntitySummaryPanelUtils.constant';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import DescriptionSourceBadge from '../DescriptionSourceBadge/DescriptionSourceBadge';
@@ -36,47 +33,21 @@ const ModalWithMarkdownEditor = withSuspenseFallback(
 
 interface DescriptionDisplayProps {
   description: string;
-  isExpanded: boolean;
-  shouldShowButton: boolean;
-  containerRef: React.RefObject<HTMLDivElement>;
   metadataBlock: React.ReactNode;
   editorModal: React.ReactNode;
-  showLessLabel: string;
-  showMoreLabel: string;
-  onToggleExpanded: () => void;
 }
 
 const DescriptionDisplay: React.FC<DescriptionDisplayProps> = ({
   description,
-  isExpanded,
-  shouldShowButton,
-  containerRef,
   metadataBlock,
   editorModal,
-  showLessLabel,
-  showMoreLabel,
-  onToggleExpanded,
 }) => (
   <div className="description-display">
-    <div
-      className={`description-text ${isExpanded ? 'expanded' : 'collapsed'}`}
-      ref={containerRef}>
-      <RichTextEditorPreviewerV1
-        enableSeeMoreVariant={false}
-        isDescriptionExpanded={isExpanded}
-        markdown={description}
-      />
-    </div>
-    {(shouldShowButton || isExpanded) && (
-      <Button
-        className="tw:text-xs"
-        color="link-color"
-        size="sm"
-        type="button"
-        onClick={onToggleExpanded}>
-        {isExpanded ? showLessLabel : showMoreLabel}
-      </Button>
-    )}
+    <RichTextEditorPreviewerV1
+      markdown={description}
+      maxLength={SUMMARY_DESCRIPTION_MAX_PREVIEW_CHARACTERS}
+      readMoreSize="xs"
+    />
     {metadataBlock}
     {editorModal}
   </div>
@@ -92,36 +63,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   changeSummaryEntry,
 }) => {
   const { t } = useTranslation();
-  const [isExpanded, setIsExpanded] = useState(false);
   const [isEditDescription, setIsEditDescription] = useState(false);
-  const [shouldShowButton, setShouldShowButton] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const toggleExpanded = () => {
-    setIsExpanded(!isExpanded);
-  };
-
-  // Function to check if text is truncated
-  const checkIfTextIsTruncated = useCallback(() => {
-    if (containerRef.current) {
-      const element = containerRef.current;
-      // Look for the markdown-parser element within the rich-text-editor-container
-      const markdownParser = element.querySelector('.markdown-parser');
-      // Fallback to the container itself if markdown parser is not found
-      const measureNode = markdownParser ?? element;
-      // If element is not visible (e.g., tab hidden), avoid recalculating to false
-      const isVisible = measureNode.getClientRects().length > 0;
-      if (!isVisible) {
-        return;
-      }
-      // Check if the element's scroll height is greater than its client height
-      // This indicates that the text is being truncated by CSS
-      // Add a small threshold (1px) to account for sub-pixel rendering differences
-      const isTruncated =
-        measureNode.scrollHeight > measureNode.clientHeight + 1;
-      setShouldShowButton(isTruncated);
-    }
-  }, []);
 
   // Callback to handle the edit button from description
   const handleEditDescription = useCallback(() => {
@@ -143,55 +85,6 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
     },
     [onDescriptionUpdate]
   );
-
-  // Check if text is truncated when description changes or component mounts
-  useEffect(() => {
-    if (!description || isEditDescription) {
-      return;
-    }
-
-    // Reset expanded state and button visibility when description changes
-    setIsExpanded(false);
-    setShouldShowButton(false);
-
-    // Use setTimeout to ensure the DOM has been updated
-    // Delay slightly to allow markdown to render fully
-    const id = setTimeout(checkIfTextIsTruncated, 100);
-
-    return () => clearTimeout(id);
-  }, [description, isEditDescription, checkIfTextIsTruncated]);
-
-  // Recalculate when container resizes or becomes visible after tab switch
-  useEffect(() => {
-    const node = containerRef.current;
-    if (!node || typeof ResizeObserver === 'undefined') {
-      return;
-    }
-    const observer = new ResizeObserver(() => {
-      checkIfTextIsTruncated();
-    });
-    observer.observe(node);
-
-    return () => observer.disconnect();
-  }, [checkIfTextIsTruncated]);
-
-  // Recalculate when the element becomes visible after tab/nav changes
-  useEffect(() => {
-    const node = containerRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      return;
-    }
-    const io = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          checkIfTextIsTruncated();
-        }
-      }
-    });
-    io.observe(node);
-
-    return () => io.disconnect();
-  }, [checkIfTextIsTruncated]);
 
   const canShowEditButton =
     showEditButton && hasPermission && onDescriptionUpdate;
@@ -275,15 +168,9 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
         {descriptionHeader}
         <div className="description-content">
           <DescriptionDisplay
-            containerRef={containerRef}
             description={description}
             editorModal={editorModal}
-            isExpanded={isExpanded}
             metadataBlock={metadataBlock}
-            shouldShowButton={shouldShowButton}
-            showLessLabel={t('label.show-less')}
-            showMoreLabel={t('label.show-more')}
-            onToggleExpanded={toggleExpanded}
           />
         </div>
       </div>

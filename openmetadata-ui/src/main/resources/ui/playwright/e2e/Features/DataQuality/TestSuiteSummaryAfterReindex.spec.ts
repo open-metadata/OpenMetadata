@@ -31,76 +31,81 @@
  */
 
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { createNewPage } from '../../../utils/common';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-test('Test suite lastResultTimestamp survives a full entity reindex', async ({
-  browser,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
+test(
+  'Test suite lastResultTimestamp survives a full entity reindex',
+  migratedTo.javaIT(
+    'ReindexFieldSetSearchDocIT#testSuiteReindex_keepsLastResultTimestamp'
+  ),
+  async ({ browser }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
 
-  const table = new TableClass();
+    const table = new TableClass();
 
-  try {
-    await table.create(apiContext);
-    const testCase = await table.createTestCase(apiContext);
+    try {
+      await table.create(apiContext);
+      const testCase = await table.createTestCase(apiContext);
 
-    const resultTimestamp = Date.now();
-    await table.addTestCaseResult(apiContext, testCase.fullyQualifiedName, {
-      result: 'Reindex regression check',
-      testCaseStatus: 'Success',
-      timestamp: resultTimestamp,
-    });
+      const resultTimestamp = Date.now();
+      await table.addTestCaseResult(apiContext, testCase.fullyQualifiedName, {
+        result: 'Reindex regression check',
+        testCaseStatus: 'Success',
+        timestamp: resultTimestamp,
+      });
 
-    const suite = testCase.testSuite as {
-      id: string;
-      fullyQualifiedName: string;
-    };
+      const suite = testCase.testSuite as {
+        id: string;
+        fullyQualifiedName: string;
+      };
 
-    const reindexRes = await apiContext.post(
-      '/api/v1/search/reindexEntities?recreate=true',
-      {
-        data: [
-          {
-            fullyQualifiedName: suite.fullyQualifiedName,
-            id: suite.id,
-            type: 'testSuite',
-          },
-        ],
-      }
-    );
-
-    expect(reindexRes.status()).toBeLessThan(400);
-
-    // Before the fix, the recreated doc has lastResultTimestamp=0 because the
-    // "summary" fetcher never ran and the Index hit its 0L fallback branch.
-    // After the fix it is the millisecond timestamp of the most recent result.
-    await expect
-      .poll(
-        async () => {
-          const res = await apiContext.get(
-            `/api/v1/search/query?q=fullyQualifiedName:%22${encodeURIComponent(
-              suite.fullyQualifiedName
-            )}%22&index=test_suite_search_index`
-          );
-          if (res.status() !== 200) {
-            return 0;
-          }
-          const body = await res.json();
-
-          return body?.hits?.hits?.[0]?._source?.lastResultTimestamp ?? 0;
-        },
+      const reindexRes = await apiContext.post(
+        '/api/v1/search/reindexEntities?recreate=true',
         {
-          message:
-            'post-reindex: test suite doc must still include a non-zero lastResultTimestamp',
-          timeout: 60_000,
+          data: [
+            {
+              fullyQualifiedName: suite.fullyQualifiedName,
+              id: suite.id,
+              type: 'testSuite',
+            },
+          ],
         }
-      )
-      .toBeGreaterThan(0);
-  } finally {
-    await table.delete(apiContext);
-    await afterAction();
+      );
+
+      expect(reindexRes.status()).toBeLessThan(400);
+
+      // Before the fix, the recreated doc has lastResultTimestamp=0 because the
+      // "summary" fetcher never ran and the Index hit its 0L fallback branch.
+      // After the fix it is the millisecond timestamp of the most recent result.
+      await expect
+        .poll(
+          async () => {
+            const res = await apiContext.get(
+              `/api/v1/search/query?q=fullyQualifiedName:%22${encodeURIComponent(
+                suite.fullyQualifiedName
+              )}%22&index=test_suite_search_index`
+            );
+            if (res.status() !== 200) {
+              return 0;
+            }
+            const body = await res.json();
+
+            return body?.hits?.hits?.[0]?._source?.lastResultTimestamp ?? 0;
+          },
+          {
+            message:
+              'post-reindex: test suite doc must still include a non-zero lastResultTimestamp',
+            timeout: 60_000,
+          }
+        )
+        .toBeGreaterThan(0);
+    } finally {
+      await table.delete(apiContext);
+      await afterAction();
+    }
   }
-});
+);

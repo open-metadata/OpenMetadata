@@ -17,6 +17,7 @@ import {
   State,
   TagSource,
 } from '../../../src/generated/entity/data/table';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { Domain } from '../../support/domain/Domain';
 import { DashboardClass } from '../../support/entity/DashboardClass';
@@ -34,6 +35,9 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { clickUpdateButtonIfVisible } from '../../utils/explore';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
+
+const COMPOSITION_TEST =
+  'src/test/browser/explore/ExploreFilterComposition.browser.test.tsx';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -333,379 +337,425 @@ test.beforeEach(async ({ page }) => {
   await waitForAllLoadersToDisappear(page);
 });
 
-test('Tier1 OR Tier2 union shows assets with either tier across asset types', async ({
-  page,
-}) => {
-  test.slow();
+test(
+  'Tier1 OR Tier2 union shows assets with either tier across asset types',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
 
-  const unionResponse = await applyTierUnion(page);
+    const unionResponse = await applyTierUnion(page);
 
-  await test.step('Query has ONE tier clause with both values ORed', async () => {
-    const queryFilter = getQueryFilterFromResponseUrl(unionResponse.url());
-    const tierShouldClauses = getShouldClausesForField(queryFilter, TIER_FIELD);
+    await test.step('Query has ONE tier clause with both values ORed', async () => {
+      const queryFilter = getQueryFilterFromResponseUrl(unionResponse.url());
+      const tierShouldClauses = getShouldClausesForField(
+        queryFilter,
+        TIER_FIELD
+      );
 
-    expect(tierShouldClauses).toHaveLength(1);
-    expect(tierShouldClauses[0]).toEqual(
-      expect.arrayContaining([
+      expect(tierShouldClauses).toHaveLength(1);
+      expect(tierShouldClauses[0]).toEqual(
+        expect.arrayContaining([
+          { term: { [TIER_FIELD]: TIER1_KEY } },
+          { term: { [TIER_FIELD]: TIER2_KEY } },
+        ])
+      );
+    });
+
+    await test.step('Both tier chips stack in the QUERY bar', async () => {
+      await expect(
+        page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
+      ).toBeVisible();
+      await expect(
+        page.getByTestId(`query-chip-${TIER_FIELD}-${TIER2_KEY}`)
+      ).toBeVisible();
+    });
+
+    await test.step('Assets with either tier are visible, untiered are not', async () => {
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityVisible(page, tierTwoTable);
+      await searchAndExpectEntityVisible(page, tierOneDashboard);
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityNotVisible(page, untieredTable);
+    });
+  }
+);
+
+test(
+  'removing one tier chip narrows the union to the remaining tier',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
+
+    await applyTierUnion(page);
+
+    await test.step('Remove the Tier1 chip from the QUERY bar', async () => {
+      const removeRes = page.waitForResponse(
+        '/api/v1/search/query?*index=dataAsset*'
+      );
+      await page.getByTestId(`remove-chip-${TIER_FIELD}-${TIER1_KEY}`).click();
+      await removeRes;
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(
+        page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
+      ).not.toBeVisible();
+      await expect(
+        page.getByTestId(`query-chip-${TIER_FIELD}-${TIER2_KEY}`)
+      ).toBeVisible();
+    });
+
+    await test.step('Only Tier2 assets remain visible', async () => {
+      await searchAndExpectEntityVisible(page, tierTwoTable);
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityNotVisible(page, tierOneTable);
+      await searchAndExpectEntityNotVisible(page, tierOneDashboard);
+    });
+  }
+);
+
+test(
+  'tier and tag filters AND across fields',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
+
+    await test.step('Apply Tier1 filter', async () => {
+      await selectOptionAndWaitForQuery(page, 'Tier', TIER1_KEY);
+      await page.keyboard.press('Escape');
+    });
+
+    const tagResponse =
+      await test.step('Apply PersonalData.Personal tag filter', async () => {
+        const response = await selectOptionAndWaitForQuery(
+          page,
+          'Tag',
+          PERSONAL_TAG_KEY,
+          'PersonalData'
+        );
+        await page.keyboard.press('Escape');
+
+        return response;
+      });
+
+    await test.step('Query has separate must clauses for tier and tag', async () => {
+      const queryFilter = getQueryFilterFromResponseUrl(tagResponse.url());
+      const tierShouldClauses = getShouldClausesForField(
+        queryFilter,
+        TIER_FIELD
+      );
+      const tagShouldClauses = getShouldClausesForField(queryFilter, TAG_FIELD);
+
+      expect(tierShouldClauses).toHaveLength(1);
+      expect(tagShouldClauses).toHaveLength(1);
+      expect(tierShouldClauses[0]).toEqual([
         { term: { [TIER_FIELD]: TIER1_KEY } },
-        { term: { [TIER_FIELD]: TIER2_KEY } },
-      ])
+      ]);
+      expect(tagShouldClauses[0]).toEqual([
+        { term: { [TAG_FIELD]: PERSONAL_TAG_KEY } },
+      ]);
+    });
+
+    await test.step('Only assets matching BOTH filters are visible', async () => {
+      await expect(
+        page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
+      ).toBeVisible();
+      await expect(
+        page.getByTestId(`query-chip-${TAG_FIELD}-${PERSONAL_TAG_KEY}`)
+      ).toBeVisible();
+
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityNotVisible(page, tierOneDashboard);
+      await searchAndExpectEntityNotVisible(page, tierTwoTable);
+    });
+  }
+);
+
+test(
+  'asset-type union composes with tier union (AND across, OR within)',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
+
+    await test.step('Select Table + Topic asset types', async () => {
+      await selectOptionAndWaitForQuery(page, 'Data Assets', 'table');
+      await selectOptionAndWaitForQuery(page, 'Data Assets', 'topic');
+      await page.keyboard.press('Escape');
+
+      await expect(
+        page.getByTestId('query-chip-entityType.keyword-table')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('query-chip-entityType.keyword-topic')
+      ).toBeVisible();
+    });
+
+    await applyTierUnion(page);
+
+    await test.step('Tiered tables and topics are visible, tiered dashboard is filtered out by type', async () => {
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityVisible(page, tierTwoTable);
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityNotVisible(page, tierOneDashboard);
+      await searchAndExpectEntityNotVisible(page, untieredTable);
+    });
+  }
+);
+
+test(
+  'glossary term filter spans asset types and ANDs with tier',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
+
+    const termKey = lowercaseKey(
+      compositionTerm.responseData.fullyQualifiedName
     );
-  });
 
-  await test.step('Both tier chips stack in the QUERY bar', async () => {
-    await expect(
-      page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`query-chip-${TIER_FIELD}-${TIER2_KEY}`)
-    ).toBeVisible();
-  });
-
-  await test.step('Assets with either tier are visible, untiered are not', async () => {
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityVisible(page, tierTwoTable);
-    await searchAndExpectEntityVisible(page, tierOneDashboard);
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityNotVisible(page, untieredTable);
-  });
-});
-
-test('removing one tier chip narrows the union to the remaining tier', async ({
-  page,
-}) => {
-  test.slow();
-
-  await applyTierUnion(page);
-
-  await test.step('Remove the Tier1 chip from the QUERY bar', async () => {
-    const removeRes = page.waitForResponse(
-      '/api/v1/search/query?*index=dataAsset*'
-    );
-    await page.getByTestId(`remove-chip-${TIER_FIELD}-${TIER1_KEY}`).click();
-    await removeRes;
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(
-      page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
-    ).not.toBeVisible();
-    await expect(
-      page.getByTestId(`query-chip-${TIER_FIELD}-${TIER2_KEY}`)
-    ).toBeVisible();
-  });
-
-  await test.step('Only Tier2 assets remain visible', async () => {
-    await searchAndExpectEntityVisible(page, tierTwoTable);
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityNotVisible(page, tierOneTable);
-    await searchAndExpectEntityNotVisible(page, tierOneDashboard);
-  });
-});
-
-test('tier and tag filters AND across fields', async ({ page }) => {
-  test.slow();
-
-  await test.step('Apply Tier1 filter', async () => {
-    await selectOptionAndWaitForQuery(page, 'Tier', TIER1_KEY);
-    await page.keyboard.press('Escape');
-  });
-
-  const tagResponse =
-    await test.step('Apply PersonalData.Personal tag filter', async () => {
-      const response = await selectOptionAndWaitForQuery(
+    await test.step('Filter by the glossary term via the Tag facet', async () => {
+      await selectOptionAndWaitForQuery(
         page,
         'Tag',
-        PERSONAL_TAG_KEY,
-        'PersonalData'
+        termKey,
+        compositionTerm.responseData.name
       );
       await page.keyboard.press('Escape');
 
-      return response;
+      await expect(
+        page.getByTestId(`query-chip-${TAG_FIELD}-${termKey}`)
+      ).toBeVisible();
     });
 
-  await test.step('Query has separate must clauses for tier and tag', async () => {
-    const queryFilter = getQueryFilterFromResponseUrl(tagResponse.url());
-    const tierShouldClauses = getShouldClausesForField(queryFilter, TIER_FIELD);
-    const tagShouldClauses = getShouldClausesForField(queryFilter, TAG_FIELD);
+    await test.step('Term-tagged table and dashboard are visible, untagged table is not', async () => {
+      await searchAndExpectEntityVisible(page, tierTwoTable);
+      await searchAndExpectEntityVisible(page, tierOneDashboard);
+      await searchAndExpectEntityNotVisible(page, tierOneTable);
+    });
 
-    expect(tierShouldClauses).toHaveLength(1);
-    expect(tagShouldClauses).toHaveLength(1);
-    expect(tierShouldClauses[0]).toEqual([
-      { term: { [TIER_FIELD]: TIER1_KEY } },
-    ]);
-    expect(tagShouldClauses[0]).toEqual([
-      { term: { [TAG_FIELD]: PERSONAL_TAG_KEY } },
-    ]);
-  });
+    const tierResponse =
+      await test.step('Stack a Tier2 filter on top of the term', async () => {
+        await clearGlobalSearch(page);
+        const response = await selectOptionAndWaitForQuery(
+          page,
+          'Tier',
+          TIER2_KEY
+        );
+        await page.keyboard.press('Escape');
 
-  await test.step('Only assets matching BOTH filters are visible', async () => {
-    await expect(
-      page.getByTestId(`query-chip-${TIER_FIELD}-${TIER1_KEY}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`query-chip-${TAG_FIELD}-${PERSONAL_TAG_KEY}`)
-    ).toBeVisible();
+        return response;
+      });
 
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityNotVisible(page, tierOneDashboard);
-    await searchAndExpectEntityNotVisible(page, tierTwoTable);
-  });
-});
+    await test.step('Term and tier AND across fields', async () => {
+      const queryFilter = getQueryFilterFromResponseUrl(tierResponse.url());
 
-test('asset-type union composes with tier union (AND across, OR within)', async ({
-  page,
-}) => {
-  test.slow();
+      expect(getShouldClausesForField(queryFilter, TAG_FIELD)).toHaveLength(1);
+      expect(getShouldClausesForField(queryFilter, TIER_FIELD)).toHaveLength(1);
 
-  await test.step('Select Table + Topic asset types', async () => {
-    await selectOptionAndWaitForQuery(page, 'Data Assets', 'table');
-    await selectOptionAndWaitForQuery(page, 'Data Assets', 'topic');
-    await page.keyboard.press('Escape');
+      await searchAndExpectEntityVisible(page, tierTwoTable);
+      await searchAndExpectEntityNotVisible(page, tierOneDashboard);
+    });
+  }
+);
 
-    await expect(
-      page.getByTestId('query-chip-entityType.keyword-table')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('query-chip-entityType.keyword-topic')
-    ).toBeVisible();
-  });
+test(
+  'domain filter spans asset types and ANDs with an asset-type filter',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#oneFieldOrsItsValuesAndFieldsAndTogether'
+  ),
+  async ({ page }) => {
+    test.slow();
 
-  await applyTierUnion(page);
+    const domainKey = lowercaseKey(assetDomain.responseData.displayName);
 
-  await test.step('Tiered tables and topics are visible, tiered dashboard is filtered out by type', async () => {
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityVisible(page, tierTwoTable);
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityNotVisible(page, tierOneDashboard);
-    await searchAndExpectEntityNotVisible(page, untieredTable);
-  });
-});
-
-test('glossary term filter spans asset types and ANDs with tier', async ({
-  page,
-}) => {
-  test.slow();
-
-  const termKey = lowercaseKey(compositionTerm.responseData.fullyQualifiedName);
-
-  await test.step('Filter by the glossary term via the Tag facet', async () => {
-    await selectOptionAndWaitForQuery(
-      page,
-      'Tag',
-      termKey,
-      compositionTerm.responseData.name
-    );
-    await page.keyboard.press('Escape');
-
-    await expect(
-      page.getByTestId(`query-chip-${TAG_FIELD}-${termKey}`)
-    ).toBeVisible();
-  });
-
-  await test.step('Term-tagged table and dashboard are visible, untagged table is not', async () => {
-    await searchAndExpectEntityVisible(page, tierTwoTable);
-    await searchAndExpectEntityVisible(page, tierOneDashboard);
-    await searchAndExpectEntityNotVisible(page, tierOneTable);
-  });
-
-  const tierResponse =
-    await test.step('Stack a Tier2 filter on top of the term', async () => {
-      await clearGlobalSearch(page);
-      const response = await selectOptionAndWaitForQuery(
+    await test.step('Filter by domain', async () => {
+      await selectOptionAndWaitForQuery(
         page,
-        'Tier',
-        TIER2_KEY
+        'Domains',
+        domainKey,
+        assetDomain.responseData.displayName
       );
       await page.keyboard.press('Escape');
 
-      return response;
+      await expect(
+        page.getByTestId(`query-chip-${DOMAIN_FIELD}-${domainKey}`)
+      ).toBeVisible();
     });
 
-  await test.step('Term and tier AND across fields', async () => {
-    const queryFilter = getQueryFilterFromResponseUrl(tierResponse.url());
+    await test.step('Domain assets across types are visible, others are not', async () => {
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityNotVisible(page, tierTwoTable);
+    });
 
-    expect(getShouldClausesForField(queryFilter, TAG_FIELD)).toHaveLength(1);
-    expect(getShouldClausesForField(queryFilter, TIER_FIELD)).toHaveLength(1);
-
-    await searchAndExpectEntityVisible(page, tierTwoTable);
-    await searchAndExpectEntityNotVisible(page, tierOneDashboard);
-  });
-});
-
-test('domain filter spans asset types and ANDs with an asset-type filter', async ({
-  page,
-}) => {
-  test.slow();
-
-  const domainKey = lowercaseKey(assetDomain.responseData.displayName);
-
-  await test.step('Filter by domain', async () => {
-    await selectOptionAndWaitForQuery(
-      page,
-      'Domains',
-      domainKey,
-      assetDomain.responseData.displayName
-    );
-    await page.keyboard.press('Escape');
-
-    await expect(
-      page.getByTestId(`query-chip-${DOMAIN_FIELD}-${domainKey}`)
-    ).toBeVisible();
-  });
-
-  await test.step('Domain assets across types are visible, others are not', async () => {
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityNotVisible(page, tierTwoTable);
-  });
-
-  await test.step('Narrow the domain to tables only', async () => {
-    await clearGlobalSearch(page);
-    await selectOptionAndWaitForQuery(page, 'Data Assets', 'table');
-    await page.keyboard.press('Escape');
-
-    await expect(
-      page.getByTestId('query-chip-entityType.keyword-table')
-    ).toBeVisible();
-
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityNotVisible(page, tierTwoTopic);
-  });
-});
-
-test('certification union shows assets certified with either level', async ({
-  page,
-  browser,
-}) => {
-  test.slow();
-
-  const goldFqn = goldCertification.responseData.fullyQualifiedName;
-  const goldKey = lowercaseKey(goldFqn);
-  const silverKey = lowercaseKey(
-    silverCertification.responseData.fullyQualifiedName
-  );
-
-  await test.step('Filter by the gold certification', async () => {
-    await selectOptionAndWaitForQuery(
-      page,
-      'Certification',
-      goldKey,
-      goldCertification.responseData.name
-    );
-    await page.keyboard.press('Escape');
-
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await expect(
-      page
-        .getByTestId(
-          `table-data-card_${tierOneTable.entityResponseData.fullyQualifiedName}`
-        )
-        .getByTestId(`certification-${goldFqn}`)
-    ).toBeVisible();
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityNotVisible(page, tierOneDashboard);
-  });
-
-  const unionResponse =
-    await test.step('Add the silver certification to the union', async () => {
+    await test.step('Narrow the domain to tables only', async () => {
       await clearGlobalSearch(page);
-      const response = await selectOptionAndWaitForQuery(
+      await selectOptionAndWaitForQuery(page, 'Data Assets', 'table');
+      await page.keyboard.press('Escape');
+
+      await expect(
+        page.getByTestId('query-chip-entityType.keyword-table')
+      ).toBeVisible();
+
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityNotVisible(page, tierTwoTopic);
+    });
+  }
+);
+
+test(
+  'certification union shows assets certified with either level',
+  migratedTo.split(
+    COMPOSITION_TEST,
+    'ExploreQuickFilterIT#certificationUnionAndColumnDocsCarryTheTableCertification'
+  ),
+  async ({ page, browser }) => {
+    test.slow();
+
+    const goldFqn = goldCertification.responseData.fullyQualifiedName;
+    const goldKey = lowercaseKey(goldFqn);
+    const silverKey = lowercaseKey(
+      silverCertification.responseData.fullyQualifiedName
+    );
+
+    await test.step('Filter by the gold certification', async () => {
+      await selectOptionAndWaitForQuery(
         page,
         'Certification',
-        silverKey,
-        silverCertification.responseData.name
+        goldKey,
+        goldCertification.responseData.name
       );
       await page.keyboard.press('Escape');
 
-      return response;
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await expect(
+        page
+          .getByTestId(
+            `table-data-card_${tierOneTable.entityResponseData.fullyQualifiedName}`
+          )
+          .getByTestId(`certification-${goldFqn}`)
+      ).toBeVisible();
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityNotVisible(page, tierOneDashboard);
     });
 
-  await test.step('Query has ONE certification clause with both levels ORed', async () => {
-    const queryFilter = getQueryFilterFromResponseUrl(unionResponse.url());
-    const certificationShouldClauses = getShouldClausesForField(
-      queryFilter,
-      CERTIFICATION_FIELD
-    );
+    const unionResponse =
+      await test.step('Add the silver certification to the union', async () => {
+        await clearGlobalSearch(page);
+        const response = await selectOptionAndWaitForQuery(
+          page,
+          'Certification',
+          silverKey,
+          silverCertification.responseData.name
+        );
+        await page.keyboard.press('Escape');
 
-    expect(certificationShouldClauses).toHaveLength(1);
-    expect(certificationShouldClauses[0]).toEqual(
-      expect.arrayContaining([
-        { term: { [CERTIFICATION_FIELD]: goldKey } },
-        { term: { [CERTIFICATION_FIELD]: silverKey } },
-      ])
-    );
-  });
+        return response;
+      });
 
-  await test.step('Assets certified with either level are visible, uncertified are not', async () => {
-    await expect(
-      page.getByTestId(`query-chip-${CERTIFICATION_FIELD}-${goldKey}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`query-chip-${CERTIFICATION_FIELD}-${silverKey}`)
-    ).toBeVisible();
+    await test.step('Query has ONE certification clause with both levels ORed', async () => {
+      const queryFilter = getQueryFilterFromResponseUrl(unionResponse.url());
+      const certificationShouldClauses = getShouldClausesForField(
+        queryFilter,
+        CERTIFICATION_FIELD
+      );
 
-    await searchAndExpectEntityVisible(page, tierOneTable);
-    await searchAndExpectEntityVisible(page, tierTwoTopic);
-    await searchAndExpectEntityVisible(page, tierOneDashboard);
-    await searchAndExpectEntityNotVisible(page, tierTwoTable);
-  });
+      expect(certificationShouldClauses).toHaveLength(1);
+      expect(certificationShouldClauses[0]).toEqual(
+        expect.arrayContaining([
+          { term: { [CERTIFICATION_FIELD]: goldKey } },
+          { term: { [CERTIFICATION_FIELD]: silverKey } },
+        ])
+      );
+    });
 
-  await test.step('A column of a certified table does not show the table certification', async () => {
-    const columnName = tierOneTable.columnsName[0];
-    const columnFqn = `${tierOneTable.entityResponseData.fullyQualifiedName}.${columnName}`;
+    await test.step('Assets certified with either level are visible, uncertified are not', async () => {
+      await expect(
+        page.getByTestId(`query-chip-${CERTIFICATION_FIELD}-${goldKey}`)
+      ).toBeVisible();
+      await expect(
+        page.getByTestId(`query-chip-${CERTIFICATION_FIELD}-${silverKey}`)
+      ).toBeVisible();
 
-    // Column docs are indexed asynchronously; wait until one carries the
-    // table's certification so the badge-absent assertion below is not vacuous.
-    const { apiContext, afterAction } = await createNewPage(browser);
-    await expect
-      .poll(
-        async () => {
-          const response = await apiContext.get(
-            `/api/v1/search/query?q=${encodeURIComponent(
-              `"${columnFqn}"`
-            )}&index=tableColumn&from=0&size=1`
-          );
+      await searchAndExpectEntityVisible(page, tierOneTable);
+      await searchAndExpectEntityVisible(page, tierTwoTopic);
+      await searchAndExpectEntityVisible(page, tierOneDashboard);
+      await searchAndExpectEntityNotVisible(page, tierTwoTable);
+    });
 
-          if (!response.ok()) {
-            throw new Error(
-              `HTTP ${response.status()} querying ${response.url()}`
+    await test.step('A column of a certified table does not show the table certification', async () => {
+      const columnName = tierOneTable.columnsName[0];
+      const columnFqn = `${tierOneTable.entityResponseData.fullyQualifiedName}.${columnName}`;
+
+      // Column docs are indexed asynchronously; wait until one carries the
+      // table's certification so the badge-absent assertion below is not vacuous.
+      const { apiContext, afterAction } = await createNewPage(browser);
+      await expect
+        .poll(
+          async () => {
+            const response = await apiContext.get(
+              `/api/v1/search/query?q=${encodeURIComponent(
+                `"${columnFqn}"`
+              )}&index=tableColumn&from=0&size=1`
             );
-          }
 
-          const data = await response.json();
+            if (!response.ok()) {
+              throw new Error(
+                `HTTP ${response.status()} querying ${response.url()}`
+              );
+            }
 
-          return data?.hits?.hits?.[0]?._source?.certification?.tagLabel
-            ?.tagFQN;
+            const data = await response.json();
+
+            return data?.hits?.hits?.[0]?._source?.certification?.tagLabel
+              ?.tagFQN;
+          },
+          { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
+        )
+        .toBe(goldFqn);
+      await afterAction();
+
+      // Every TableClass has a `user_id<uuid>` column and the Columns tab sorts by
+      // name, so the search alone can push this column off page one. Pin it by FQN.
+      const quickFilter = JSON.stringify({
+        query: {
+          bool: { must: [{ term: { fullyQualifiedName: columnFqn } }] },
         },
-        { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
-      )
-      .toBe(goldFqn);
-    await afterAction();
+      });
+      const columnSearch = page.waitForResponse(
+        (response) =>
+          response.url().includes('index=tableColumn') &&
+          decodeURIComponent(response.url()).includes(columnFqn)
+      );
+      await page.goto(
+        `/explore/columns?search=${encodeURIComponent(
+          columnName
+        )}&quickFilter=${encodeURIComponent(quickFilter)}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      expect((await columnSearch).status()).toBe(200);
+      await waitForAllLoadersToDisappear(page);
 
-    // Every TableClass has a `user_id<uuid>` column and the Columns tab sorts by
-    // name, so the search alone can push this column off page one. Pin it by FQN.
-    const quickFilter = JSON.stringify({
-      query: { bool: { must: [{ term: { fullyQualifiedName: columnFqn } }] } },
+      const columnCard = page.getByTestId(`table-data-card_${columnFqn}`);
+
+      await expect(columnCard).toBeVisible();
+      await expect(
+        columnCard.getByTestId(`certification-${goldFqn}`)
+      ).not.toBeVisible();
     });
-    const columnSearch = page.waitForResponse(
-      (response) =>
-        response.url().includes('index=tableColumn') &&
-        decodeURIComponent(response.url()).includes(columnFqn)
-    );
-    await page.goto(
-      `/explore/columns?search=${encodeURIComponent(
-        columnName
-      )}&quickFilter=${encodeURIComponent(quickFilter)}`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    expect((await columnSearch).status()).toBe(200);
-    await waitForAllLoadersToDisappear(page);
-
-    const columnCard = page.getByTestId(`table-data-card_${columnFqn}`);
-
-    await expect(columnCard).toBeVisible();
-    await expect(
-      columnCard.getByTestId(`certification-${goldFqn}`)
-    ).not.toBeVisible();
-  });
-});
+  }
+);

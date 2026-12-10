@@ -12,10 +12,12 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyReference;
 import org.openmetadata.schema.type.OntologyReferenceRole;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 
@@ -45,6 +47,10 @@ public final class OntologyReferences {
           case OntologyAxiom axiom -> {
             references.axiom(axiom);
             yield Entity.ONTOLOGY_AXIOM;
+          }
+          case OntologyShape shape -> {
+            references.shape(shape);
+            yield Entity.ONTOLOGY_SHAPE;
           }
           default -> throw new BadRequestException("Unsupported ontology reference source");
         };
@@ -78,6 +84,20 @@ public final class OntologyReferences {
     add(OntologyReferenceRole.SUPER_PROPERTY, property.getSuperProperties());
     add(OntologyReferenceRole.REPLACED_BY, property.getReplacedBy());
     listOrEmpty(property.getEnumValues()).forEach(this::literal);
+  }
+
+  /**
+   * A shape names the class it targets, the classes its constraints require and the properties
+   * they constrain, so deleting one of them is refused while the shape is live.
+   */
+  private void shape(final OntologyShape shape) {
+    add(OntologyReferenceRole.CLASS_EXPRESSION, shape.getTargetConcept());
+    for (final OntologyShapeConstraint constraint : listOrEmpty(shape.getConstraints())) {
+      if (constraint != null) {
+        add(OntologyReferenceRole.CLASS_EXPRESSION, constraint.getClassIri());
+        add(OntologyReferenceRole.PROPERTY, constraint.getPath());
+      }
+    }
   }
 
   private void axiom(final OntologyAxiom axiom) {

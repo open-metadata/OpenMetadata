@@ -8,6 +8,7 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /** The explicit ontology-release-v1 content contract, independent of live entity metadata. */
@@ -47,6 +48,7 @@ public final class OntologyReleaseContent {
           "enumValues",
           "unit",
           "isIdentifier",
+          "isDisplayName",
           "inverse",
           "characteristics",
           "propertyChain",
@@ -62,6 +64,7 @@ public final class OntologyReleaseContent {
           "targetIri",
           "literal",
           "provenance");
+      case OntologyShape ignored -> List.of("targetConcept", "severity", "constraints");
       default -> throw new IllegalArgumentException(
           "Unsupported ontology content: " + definition.getClass());
     };

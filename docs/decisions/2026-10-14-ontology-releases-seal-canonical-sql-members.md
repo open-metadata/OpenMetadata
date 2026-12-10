@@ -1,9 +1,9 @@
 # Ontology releases seal canonical SQL members
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-14 (initial); v10 2026-10-15 (single-ontology releases, captured comparison baseline, active-only projection); v11 2026-10-30 (SKOS, SKOS-XL and CSV export, export options and the SHACL gate); v12 2026-11-06 (50,000 members, batched capture, cached and unlocked reads); v13 2026-11-08 (account for parsed release cache heap)
+- **Revisions:** v1 2026-10-14 (initial); v10 2026-10-15 (single-ontology releases, captured comparison baseline, active-only projection); v11 2026-10-30 (SKOS, SKOS-XL and CSV export, export options and the SHACL gate); v12 2026-11-06 (50,000 members, batched capture, cached and unlocked reads); v13 2026-11-08 (account for parsed release cache heap); v14 2026-12-05 (member listings keep viewable members)
 - **Deciders:** Harsha
-- **Guard:** `OntologyReleaseManifestTest`, `OntologyReleaseDAOTest`, `OntologyReleaseCaptureTest`, `NativeOntologyCapacityPerfIT`, `OntologyWorkingStateTest`, `OntologyReleaseProjectionTest`, `OntologyStructureValidatorTest`, `OntologyReleaseComparisonTest`, `OntologyReleaseComparisonStorageTest`, `IndependentOntologyReleaseDiffIT`, `IndependentOntologyReleaseIT`, `IndependentOntologyReleaseExportIT`, `IndependentOntologyRetentionIT`, `OntologySkosProjectionTest`, `OntologyReleaseExporterTest`, `OntologyBoundAssetLinksTest`, `OntologyExportGateTest`, `IndependentOntologyReleaseExportFormatsIT`, `IndependentOntologyReleaseExportAssetsIT`, `IndependentOntologyReleaseExportGateIT`
+- **Guard:** `OntologyReleaseManifestTest`, `OntologyReleaseDAOTest`, `OntologyReleaseCaptureTest`, `NativeOntologyCapacityPerfIT`, `OntologyWorkingStateTest`, `OntologyReleaseProjectionTest`, `OntologyStructureValidatorTest`, `OntologyReleaseComparisonTest`, `OntologyReleaseComparisonStorageTest`, `IndependentOntologyReleaseDiffIT`, `IndependentOntologyReleaseIT`, `IndependentOntologyReleaseMemberReadIT`, `IndependentOntologyReleaseExportIT`, `IndependentOntologyRetentionIT`, `OntologySkosProjectionTest`, `OntologyReleaseExporterTest`, `OntologyBoundAssetLinksTest`, `OntologyExportGateTest`, `IndependentOntologyReleaseExportFormatsIT`, `IndependentOntologyReleaseExportAssetsIT`, `IndependentOntologyReleaseExportGateIT`
 - **Related:** [Organizational ontology design](../plans/2026-10-14-organizational-ontology-design.md)
 
 ## Context
@@ -182,3 +182,21 @@ that size is read and verified from SQL on every call. The v12 warm-read timings
 releases that fit this smaller payload budget; they do not describe larger uncached releases.
 `OntologyReleaseCaptureTest` verifies that a 23 MB release remains readable without staying
 cached on both MySQL and PostgreSQL, alongside cache reuse and authorization for smaller releases.
+
+## Amendment: a member listing keeps the members the caller may view (2026-12-05)
+
+`GET /v1/ontologyReleases/{id}/members/{kind}` answers with the members of that kind the caller may
+view, decided per member as `GET .../members/{kind}/{memberId}` decides it (`ViewAll` on the member's
+definition, loaded with the attributes a condition reads). A deny rule that covers one class or
+property no longer refuses the whole kind. A caller who may not view the release itself still gets
+403, and the by-id read of a member the caller may not view still gets 403.
+
+The page, its `after` cursor and `paging.total` are computed over the viewable members only, so
+neither a short page, a cursor nor a count reveals a hidden member. The live definition lists keep
+the total of every row and refill from following pages; a release is sealed and bounded to 50,000
+members, so each request scans the kind in key order once and counts the viewable ones. Whole-release
+readers (`OntologyReleaseReader`: export, SPARQL, comparison, validation) are unchanged: they still
+authorize every member and fail for a caller who may not view one, because a partial release would
+produce a wrong result rather than a smaller one.
+
+`IndependentOntologyReleaseMemberReadIT` guards the listing.

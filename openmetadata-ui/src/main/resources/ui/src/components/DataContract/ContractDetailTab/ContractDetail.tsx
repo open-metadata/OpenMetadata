@@ -36,12 +36,12 @@ import {
   Upload01,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty } from 'lodash';
 import React, { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import approvedIcon from '../../../assets/img/approved.png';
 import {
   ContractImportFormat,
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
   DataContractMode,
   DATA_CONTRACT_ACTION_DROPDOWN_KEY,
 } from '../../../constants/DataContract.constants';
@@ -54,46 +54,28 @@ import {
   validateContractByEntityId,
   validateContractById,
 } from '../../../rest/contractAPI';
-import { isDescriptionContentEmpty } from '../../../utils/BlockEditorPureUtils';
 import {
   downloadContractYamlFile,
   getConstraintStatus,
+  getContractVersionHistoryPath,
   getDataContractStatusIcon,
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityStatusBadgeConfig } from '../../../utils/EntityStatusUtils';
-import { pruneEmptyChildren } from '../../../utils/TablePureUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
-import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import ContractDetailSections from '../../data-contract/ContractDetailSections/ContractDetailSections';
 import { ODCSExportModal } from '../../data-contract/ODCSExportModal/ODCSExportModal';
 import ContractExecutionChart from '../ContractExecutionChart/ContractExecutionChart.component';
 import ContractQualityCard from '../ContractQualityCard/ContractQualityCard.component';
-import ContractSchemaTable from '../ContractSchemaTable/ContractSchemaTable.component';
-import ContractSemantics from '../ContractSemantics/ContractSemantics.component';
-import ContractSLA from '../ContractSLACard/ContractSLA.component';
 import ContractStatusAlert from '../ContractStatusAlert/ContractStatusAlert';
 import ContractViewSwitchTab from '../ContractViewSwitchTab/ContractViewSwitchTab.component';
 import ContractYaml from '../ContractYaml/ContractYaml.component';
-import './contract-detail.less';
-const ContractSecurityCard = withSuspenseFallback(
-  lazy(() => import('../ContractSecurity/ContractSecurityCard.component'))
-);
-
 const ContractImportModal = withSuspenseFallback(
   lazy(() => import('../ODCSImportModal'))
 );
-
-interface TermsOfUse {
-  content?: string;
-  inherited?: boolean;
-}
-
-interface ContractWithInheritance extends Omit<DataContract, 'termsOfUse'> {
-  termsOfUse?: TermsOfUse | string;
-}
 
 const ContractDetail: React.FC<{
   contract?: DataContract | null;
@@ -138,10 +120,6 @@ const ContractDetail: React.FC<{
     }
   };
 
-  const schemaDetail = useMemo(() => {
-    return pruneEmptyChildren(contract?.schema || []);
-  }, [contract?.schema]);
-
   const constraintStatus = useMemo(() => {
     if (!latestContractResults) {
       return {};
@@ -161,6 +139,7 @@ const ContractDetail: React.FC<{
   }, [latestContractResults]);
 
   const isInheritedContract = Boolean(contract?.inherited);
+  const versionHistoryPath = getContractVersionHistoryPath(contract);
 
   const handleExportContract = useCallback(() => {
     if (!contract) {
@@ -350,8 +329,7 @@ const ContractDetail: React.FC<{
                   {getEntityName(contract)}
                 </Typography>
               </div>
-              {(contract as ContractWithInheritance & { inherited?: boolean })
-                .inherited && (
+              {isInheritedContract && (
                 <ButtonUtility
                   className="inherit-icon"
                   icon={Inherit}
@@ -514,6 +492,16 @@ const ContractDetail: React.FC<{
               <Badge color="purple" size="sm" type="pill-color">
                 {String(contract.version)}
               </Badge>
+
+              {versionHistoryPath && (
+                <Button
+                  color="link-color"
+                  data-testid="view-version-history"
+                  href={versionHistoryPath}
+                  size="sm">
+                  {t('label.view-version-history')}
+                </Button>
+              )}
             </Box>
 
             <Divider
@@ -581,6 +569,7 @@ const ContractDetail: React.FC<{
     handleContractAction,
     statusBadge,
     runningBadge,
+    versionHistoryPath,
     t,
   ]);
 
@@ -687,66 +676,18 @@ const ContractDetail: React.FC<{
     );
   }
 
-  const renderDescriptionSection = (contractData: DataContract) =>
-    !isDescriptionContentEmpty(contractData.description ?? '') && (
-      <div className="contract-card-items">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.description')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <RichTextEditorPreviewerV1
-          enableSeeMoreVariant
-          markdown={contractData.description ?? ''}
-        />
-      </div>
-    );
-
-  const renderSchemaSection = () =>
-    !isEmpty(schemaDetail) && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.schema')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <ContractSchemaTable
-          contractStatus={constraintStatus['schema']}
-          latestSchemaValidationResult={latestContractResults?.schemaValidation}
-          schemaDetail={schemaDetail}
-        />
-      </div>
-    );
-
-  const renderSemanticsSection = (contractData: DataContract) =>
-    contractData?.semantics &&
-    contractData?.semantics.length > 0 && (
-      <div className="contract-card-items" data-testid="semantics-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
-            {t('label.semantic-plural')}
-          </Typography>
-          <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-        </div>
-
-        <ContractSemantics
-          contractStatus={constraintStatus['semantic']}
-          latestContractResults={latestContractResults}
-          semantics={contractData?.semantics}
-        />
-      </div>
-    );
-
   const renderExecutionHistorySection = (contractData: DataContract) =>
     contractData.id &&
     contractData.latestResult?.resultId && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div
+        className="contract-card-items tw:mb-8 tw:last:mb-0"
+        data-testid="schema-table-card">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.execution-history')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -769,7 +710,8 @@ const ContractDetail: React.FC<{
         entityId={entityId}
         entityName={entityName}
         entityType={entityType}
-        existingContract={contract}
+        // An inherited contract belongs to the parent: importing creates this asset's own one.
+        existingContract={contract?.inherited ? null : contract}
         format={importFormat}
         visible={isImportModalVisible}
         onClose={handleImportModalClose}
@@ -781,111 +723,30 @@ const ContractDetail: React.FC<{
           {mode === DataContractMode.YAML ? (
             <ContractYaml contract={contract} />
           ) : (
-            <div className="contract-detail-container">
+            <div className="contract-detail-container tw:w-19/20 tw:pl-4">
               {showContractStatusAlert && (
-                <div className="contract-card-items">
+                <div className="contract-card-items tw:mb-8 tw:last:mb-0">
                   <ContractStatusAlert
                     message={latestContractResults?.result ?? ''}
                   />
                 </div>
               )}
 
-              {renderDescriptionSection(contract)}
-
-              {(() => {
-                const contractWithInheritance =
-                  contract as ContractWithInheritance;
-                const termsOfUse = contractWithInheritance?.termsOfUse;
-                const termsContent =
-                  typeof termsOfUse === 'string'
-                    ? termsOfUse
-                    : termsOfUse?.content ?? '';
-                const isInherited =
-                  typeof termsOfUse === 'object' && termsOfUse?.inherited;
-
-                if (isDescriptionContentEmpty(termsContent)) {
-                  return null;
-                }
-
-                const inheritedIcon = isInherited ? (
-                  <ButtonUtility
-                    className="inherit-icon"
-                    icon={Inherit}
-                    tooltip={t('label.inherited-entity', {
-                      entity: t('label.terms-of-service'),
-                    })}
-                  />
-                ) : null;
-
-                return (
-                  <div className="contract-card-items">
-                    <div className="contract-card-header-container">
-                      <Box align="center" gap={1}>
-                        <Typography as="span" className="contract-card-header">
-                          {t('label.terms-of-service')}
-                        </Typography>
-                        {inheritedIcon}
-                      </Box>
-                      <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-                    </div>
-
-                    <RichTextEditorPreviewerV1
-                      enableSeeMoreVariant
-                      markdown={termsContent}
-                    />
-                  </div>
-                );
-              })()}
-
-              <ContractSLA
+              <ContractDetailSections
                 contract={contract}
-                contractStatus={constraintStatus['sla']}
                 latestContractResults={latestContractResults}
               />
 
-              {renderSchemaSection()}
-
-              {!isEmpty(contract.security) &&
-                (() => {
-                  const inheritedIcon = contract.security?.inherited ? (
-                    <ButtonUtility
-                      className="inherit-icon"
-                      icon={Inherit}
-                      tooltip={t('label.inherited-entity', {
-                        entity: t('label.security'),
-                      })}
-                    />
-                  ) : null;
-
-                  return (
-                    <div
-                      className="contract-card-items"
-                      data-testid="security-card">
-                      <div className="contract-card-header-container">
-                        <Box align="center" gap={1}>
-                          <Typography
-                            as="span"
-                            className="contract-card-header">
-                            {t('label.security')}
-                          </Typography>
-                          {inheritedIcon}
-                        </Box>
-                        <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
-                      </div>
-
-                      <ContractSecurityCard security={contract.security} />
-                    </div>
-                  );
-                })()}
-
-              {renderSemanticsSection(contract)}
-
               {contract?.testSuite?.id && (
                 <div
-                  className="contract-card-items"
+                  className="contract-card-items tw:mb-8 tw:last:mb-0"
                   data-testid="data-quality-card">
-                  <div className="contract-card-header-container">
-                    <Typography as="span" className="contract-card-header">
+                  <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
+                    <Typography
+                      as="span"
+                      className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+                      size="text-sm"
+                      weight="semibold">
                       {t('label.quality')}
                     </Typography>
                     <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />

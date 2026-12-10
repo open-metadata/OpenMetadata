@@ -17,6 +17,7 @@ import test, {
   type Page,
   type Response,
 } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -609,60 +610,68 @@ test.describe(
       ).toBeVisible();
     });
 
-    test('shows configurable ranking stages in table search settings', async ({
-      page,
-    }) => {
-      await openTableSearchSettings(page);
+    test(
+      'shows configurable ranking stages in table search settings',
+      migratedTo.browser(
+        'src/test/browser/search-settings/EntitySearchSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openTableSearchSettings(page);
 
-      await expect(page.getByTestId('ranking-settings')).toBeVisible();
-      await expect(page.getByTestId('ranking-stage-exactName')).toContainText(
-        'Exact Name'
-      );
-      await expect(page.getByTestId('ranking-stage-closeName')).toContainText(
-        'Close Name'
-      );
-      await expect(page.getByTestId('ranking-signals')).toContainText(
-        /Tier|usage|votes/i
-      );
+        await expect(page.getByTestId('ranking-settings')).toBeVisible();
+        await expect(page.getByTestId('ranking-stage-exactName')).toContainText(
+          'Exact Name'
+        );
+        await expect(page.getByTestId('ranking-stage-closeName')).toContainText(
+          'Close Name'
+        );
+        await expect(page.getByTestId('ranking-signals')).toContainText(
+          /Tier|usage|votes/i
+        );
 
-      // The prefix stage gives a partially typed name its own band between phrase and close name,
-      // and is what lets a query shorter than the n-gram minimum match at all. Asserted here rather
-      // than in its own test so the settings page is only loaded once.
-      await expect(page.getByTestId('ranking-stage-prefixName')).toContainText(
-        'Prefix Name'
-      );
-      // The match type is what distinguishes this stage from the other name stages.
-      await expect(page.getByTestId('ranking-stage-prefixName')).toContainText(
-        'Prefix (2<70%)'
-      );
-    });
+        // The prefix stage gives a partially typed name its own band between phrase and close name,
+        // and is what lets a query shorter than the n-gram minimum match at all. Asserted here rather
+        // than in its own test so the settings page is only loaded once.
+        await expect(
+          page.getByTestId('ranking-stage-prefixName')
+        ).toContainText('Prefix Name');
+        // The match type is what distinguishes this stage from the other name stages.
+        await expect(
+          page.getByTestId('ranking-stage-prefixName')
+        ).toContainText('Prefix (2<70%)');
+      }
+    );
 
-    test('toggles ranking details in search settings preview', async ({
-      page,
-    }) => {
-      await openTableSearchSettings(page);
+    test(
+      'toggles ranking details in search settings preview',
+      migratedTo.browser(
+        'src/test/browser/search-settings/EntitySearchSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openTableSearchSettings(page);
 
-      const previewResponse = page.waitForResponse((response) =>
-        isSearchPreviewResponse(response, false)
-      );
+        const previewResponse = page.waitForResponse((response) =>
+          isSearchPreviewResponse(response, false)
+        );
 
-      await page.getByTestId('searchbar').fill(STOPWORD_RELEVANCE_QUERY);
-      await previewResponse;
-      await expect(page.getByTestId('ranking-details')).toHaveCount(0);
+        await page.getByTestId('searchbar').fill(STOPWORD_RELEVANCE_QUERY);
+        await previewResponse;
+        await expect(page.getByTestId('ranking-details')).toHaveCount(0);
 
-      const rankingDetailsResponse = page.waitForResponse((response) =>
-        isSearchPreviewResponse(response, true)
-      );
+        const rankingDetailsResponse = page.waitForResponse((response) =>
+          isSearchPreviewResponse(response, true)
+        );
 
-      await page.getByTestId('ranking-details-switch').click();
-      await rankingDetailsResponse;
-      await expect(
-        page.getByTestId('ranking-details').filter({ visible: true })
-      ).not.toHaveCount(0);
-      await expect(page.getByTestId('ranking-details').first()).toContainText(
-        /Exact name|Close name|Structural context|Score/i
-      );
-    });
+        await page.getByTestId('ranking-details-switch').click();
+        await rankingDetailsResponse;
+        await expect(
+          page.getByTestId('ranking-details').filter({ visible: true })
+        ).not.toHaveCount(0);
+        await expect(page.getByTestId('ranking-details').first()).toContainText(
+          /Exact name|Close name|Structural context|Score/i
+        );
+      }
+    );
 
     test('returns ranking stage matched queries without explain', async ({
       page,

@@ -13,6 +13,7 @@
 
 import { expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { deleteFixtureEntity, okJson } from '../../../utils/apiResponse';
@@ -28,6 +29,10 @@ import {
   disableAiAppMode,
   stubUserPreferencesAppMode,
 } from '../../Utils/appMode';
+
+const MIGRATED_TO_SQL_TAB = migratedTo.browser(
+  'src/test/browser/data-quality/incident-manager/TestCaseSqlQueryTab.browser.test.tsx'
+);
 
 interface SavedQuery {
   id: string;
@@ -111,28 +116,32 @@ test.describe(
       });
     };
 
-    test('shows the inspection query to a user who cannot create queries, without Add to table', async ({
-      dataConsumerPage,
-    }) => {
-      await openTestCase(dataConsumerPage, 'sql-query');
+    test(
+      'shows the inspection query to a user who cannot create queries, without Add to table',
+      MIGRATED_TO_SQL_TAB,
+      async ({ dataConsumerPage }) => {
+        await openTestCase(dataConsumerPage, 'sql-query');
 
-      await expectInspectionQuery(dataConsumerPage);
-      await expect(
-        dataConsumerPage.getByTestId('add-to-table-button')
-      ).toHaveCount(0);
-    });
+        await expectInspectionQuery(dataConsumerPage);
+        await expect(
+          dataConsumerPage.getByTestId('add-to-table-button')
+        ).toHaveCount(0);
+      }
+    );
 
-    test('opens the SQL Query tab from Explore with query on the failed rows sample', async ({
-      page,
-    }) => {
-      await openTestCase(page, 'test-case-results');
+    test(
+      'opens the SQL Query tab from Explore with query on the failed rows sample',
+      MIGRATED_TO_SQL_TAB,
+      async ({ page }) => {
+        await openTestCase(page, 'test-case-results');
 
-      await page.getByTestId('explore-with-query').click();
+        await page.getByTestId('explore-with-query').click();
 
-      await expect(page).toHaveURL(/\/sql-query$/);
-      await expectInspectionQuery(page);
-      await expect(page.getByTestId('add-to-table-button')).toBeVisible();
-    });
+        await expect(page).toHaveURL(/\/sql-query$/);
+        await expectInspectionQuery(page);
+        await expect(page.getByTestId('add-to-table-button')).toBeVisible();
+      }
+    );
 
     test('validates a required query and saves the edited SQL for its table', async ({
       page,

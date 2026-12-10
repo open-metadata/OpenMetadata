@@ -137,6 +137,20 @@ export const getSafeHttpUrl = (url?: string): string | undefined => {
 };
 
 /**
+ * Returns the URL only when it is an http(s) URL whose origin is not this app's,
+ * otherwise undefined. Use before setting an iframe `src`: a frame of this app's
+ * own origin keeps that origin, so a sandbox would not isolate it. Only the URL
+ * itself is checked, not where it redirects.
+ */
+export const getSafeEmbedUrl = (url?: string): string | undefined => {
+  const safeUrl = getSafeHttpUrl(url);
+
+  return safeUrl && new URL(safeUrl).origin !== window.location.origin
+    ? safeUrl
+    : undefined;
+};
+
+/**
  * Convert a template string into rendered HTML DOM
  * @param  {String} str The template string
  * @return {BodyNode}   The rendered template HTML

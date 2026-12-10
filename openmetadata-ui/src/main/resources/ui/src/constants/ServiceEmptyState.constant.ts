@@ -15,7 +15,7 @@ import {
   BarChartSquare02,
   Brackets,
   Cube01,
-  Database01,
+  Database,
   Dataflow03,
   HardDrive,
   LayersThree01,
@@ -67,7 +67,7 @@ export const SERVICE_EMPTY_STATE: Record<
     descriptionKey: 'message.empty-dashboard-services-description',
   },
   [ServiceCategory.DATABASE_SERVICES]: {
-    icon: Database01,
+    icon: Database,
     titleKey: 'message.empty-database-services-title',
     descriptionKey: 'message.empty-database-services-description',
   },

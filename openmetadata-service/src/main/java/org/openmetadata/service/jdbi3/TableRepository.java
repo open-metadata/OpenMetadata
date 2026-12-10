@@ -1598,7 +1598,7 @@ public class TableRepository extends EntityRepository<Table> {
     // where we have access to both original and updated entities to properly detect removed
     // columns.
     if (!update) {
-      validateTableConstraints(table, Collections.emptySet());
+      validateTableConstraints(table, Collections.emptySet(), Collections.emptyList());
     }
   }
 
@@ -1706,6 +1706,57 @@ public class TableRepository extends EntityRepository<Table> {
       return null;
     }
     return constraint;
+  }
+
+  // Tables that refer to a removed column would keep a constraint nothing can satisfy. They are
+  // found through the RELATED_TO link a foreign key leaves, soft-deleted ones included so that a
+  // later restore finds nothing stale.
+  private void removeConstraintsReferringTo(Table table, Set<String> removedColumns) {
+    if (removedColumns.isEmpty()) {
+      return;
+    }
+    List<EntityReference> referrers =
+        findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
+    for (EntityReference referrer : referrers) {
+      if (!referrer.getId().equals(table.getId())) {
+        dropConstraintsReferringTo(referrer.getId(), table, removedColumns);
+      }
+    }
+  }
+
+  private void dropConstraintsReferringTo(
+      UUID referrerId, Table table, Set<String> removedColumns) {
+    Table original = get(null, referrerId, getFields(TABLE_CONSTRAINTS_FIELD), ALL, false);
+    List<TableConstraint> stored = listOrEmpty(original.getTableConstraints());
+    List<TableConstraint> kept =
+        stored.stream()
+            .filter(c -> !refersToRemovedColumn(c, table.getFullyQualifiedName(), removedColumns))
+            .collect(Collectors.toCollection(ArrayList::new));
+    if (kept.size() == stored.size()) {
+      return;
+    }
+    Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
+    updated.setUpdatedBy(table.getUpdatedBy());
+    updated.setUpdatedAt(System.currentTimeMillis());
+    EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
+    updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
+    updater.update();
+    LOG.info(
+        "Removed {} constraint(s) of table {} that referred to removed column(s) {} of table {}",
+        stored.size() - kept.size(),
+        original.getFullyQualifiedName(),
+        removedColumns,
+        table.getFullyQualifiedName());
+  }
+
+  private static boolean refersToRemovedColumn(
+      TableConstraint constraint, String tableFqn, Set<String> removedColumns) {
+    return listOrEmpty(constraint.getReferredColumns()).stream()
+        .filter(column -> FullyQualifiedName.getParentFQN(column).equals(tableFqn))
+        .anyMatch(
+            column ->
+                removedColumns.stream()
+                    .anyMatch(name -> name.equalsIgnoreCase(getColumnName(column))));
   }
 
   @Override
@@ -2408,7 +2459,13 @@ public class TableRepository extends EntityRepository<Table> {
         CustomMetric.class);
   }
 
-  private void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+  /** Validates constraints that no stored row holds yet, so each must refer to an existing column. */
+  public void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+    validateTableConstraints(table, columnsBeingRemoved, Collections.emptyList());
+  }
+
+  private void validateTableConstraints(
+      Table table, Set<String> columnsBeingRemoved, List<TableConstraint> storedConstraints) {
     if (!nullOrEmpty(table.getTableConstraints())) {
       Set<TableConstraint> constraintSet = new HashSet<>();
       for (TableConstraint constraint : table.getTableConstraints()) {
@@ -2424,19 +2481,48 @@ public class TableRepository extends EntityRepository<Table> {
           }
           validateColumn(table, column);
         }
-        if (!nullOrEmpty(constraint.getReferredColumns())) {
-          for (String column : constraint.getReferredColumns()) {
-            String toParent = FullyQualifiedName.getParentFQN(column);
-            String columnName = getColumnName(column);
-            try {
-              Table toTable = findByName(toParent, ALL);
-              validateColumn(toTable, columnName);
-            } catch (EntityNotFoundException e) {
-              throw new EntitySpecViolationException("Table not found: " + toParent);
-            }
-          }
-        }
+        validateReferredColumns(table, constraint, storedConstraints);
       }
+    }
+  }
+
+  // A constraint the table already stores is not rejected when the column it refers to has since
+  // disappeared: that would block every later write to the table, a restore included. It is kept
+  // and logged. A new or changed constraint must still refer to an existing column.
+  private void validateReferredColumns(
+      Table table, TableConstraint constraint, List<TableConstraint> storedConstraints) {
+    boolean alreadyStored =
+        storedConstraints.stream()
+            .anyMatch(stored -> EntityUtil.tableConstraintMatch.test(stored, constraint));
+    for (String column : listOrEmpty(constraint.getReferredColumns())) {
+      try {
+        validateReferredColumn(column);
+      } catch (EntitySpecViolationException | IllegalArgumentException e) {
+        if (!alreadyStored) {
+          throw e;
+        }
+        LOG.warn(
+            "Keeping the stored {} constraint of table {} that refers to {}: {}",
+            constraint.getConstraintType(),
+            table.getFullyQualifiedName(),
+            column,
+            e.getMessage());
+      }
+    }
+  }
+
+  private void validateReferredColumn(String column) {
+    String toParent = FullyQualifiedName.getParentFQN(column);
+    Table toTable;
+    try {
+      toTable = findByName(toParent, ALL);
+    } catch (EntityNotFoundException e) {
+      throw new EntitySpecViolationException("Table not found: " + toParent);
+    }
+    try {
+      validateColumn(toTable, getColumnName(column));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }
   }
 
@@ -2595,7 +2681,8 @@ public class TableRepository extends EntityRepository<Table> {
       }
 
       // Validate constraints, skipping validation for removed columns
-      validateTableConstraints(updatedTable, removedColumns);
+      validateTableConstraints(
+          updatedTable, removedColumns, listOrEmpty(origTable.getTableConstraints()));
       if (operation.isPatch()
           && !nullOrEmpty(updatedTable.getTableConstraints())
           && !nullOrEmpty(origTable.getTableConstraints())) {
@@ -2651,6 +2738,11 @@ public class TableRepository extends EntityRepository<Table> {
       boolean hasRenames = !originalUpdatedColumnFqnMap.isEmpty();
       boolean hasDeletes = !deletedColumns.isEmpty();
 
+      // Writes to other tables, so baseline pass only, like the lineage reconcile below. A PATCH
+      // of the columns alone never reaches updateTableConstraints on that pass.
+      if (isIndexBaselinePass() && hasDeletes) {
+        removeConstraintsReferringTo(updated, removedColumnNames(deletedColumns));
+      }
       if (isIndexBaselinePass() && (hasRenames || hasDeletes)) {
         LineageRepository lineageRepository = Entity.getLineageRepository();
         if (lineageRepository != null) {
@@ -2662,6 +2754,21 @@ public class TableRepository extends EntityRepository<Table> {
         deferReactOperation(
             () -> flushColumnLineageSearchUpdates(deletedColumnFqns, renamedColumnFqns));
       }
+    }
+
+    // A column whose data type changed is deleted and added back under the same name: it stays.
+    private Set<String> removedColumnNames(List<String> deletedColumnFqns) {
+      Set<String> remaining =
+          listOrEmpty(updated.getColumns()).stream()
+              .filter(Objects::nonNull)
+              .map(column -> column.getName().toLowerCase())
+              .collect(Collectors.toSet());
+      return deletedColumnFqns.stream()
+          .filter(
+              fqn -> updated.getFullyQualifiedName().equals(FullyQualifiedName.getParentFQN(fqn)))
+          .map(FullyQualifiedName::getColumnName)
+          .filter(name -> !remaining.contains(name.toLowerCase()))
+          .collect(Collectors.toSet());
     }
 
     private void flushColumnLineageSearchUpdates(

@@ -15,10 +15,12 @@ package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -35,6 +37,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
@@ -46,10 +49,24 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.slf4j.LoggerFactory;
 
 /** What a caller who holds only {@code ExecuteSparqlQuery} gets from {@code sparql_query}. */
 class SparqlQueryToolAgentProfileTest {
+  private AutoCloseable policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() throws Exception {
+    policyEnforcement.close();
+  }
 
   private static final String JSON = "application/sparql-results+json";
   private static final String EMPTY_SELECT_RESULT =
@@ -81,6 +98,12 @@ class SparqlQueryToolAgentProfileTest {
     assertEquals("COMPLETE", result.completeness().status());
     assertNull(result.completeness().reason());
     assertTrue(result.body().contains("\"completeness\""));
+    ArgumentCaptor<AccessScope> scopeCaptor = ArgumentCaptor.forClass(AccessScope.class);
+    verify(repository).executeAssertedSparqlQuery(anyString(), eq(JSON), scopeCaptor.capture());
+    AccessScope.User userScope = assertInstanceOf(AccessScope.User.class, scopeCaptor.getValue());
+    assertTrue(userScope.requiresUserPolicyPushdown());
+    assertFalse(userScope.subject().isAdmin());
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
     verify(repository, never()).executeSparqlQuery(anyString(), anyString());
   }
 
@@ -130,6 +153,7 @@ class SparqlQueryToolAgentProfileTest {
           assertTrue(rejected.getMessage().startsWith(code + ":"), query + " -> " + rejected);
         });
 
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
     verify(repository, never()).executeSparqlQuery(anyString(), anyString());
   }
@@ -149,6 +173,7 @@ class SparqlQueryToolAgentProfileTest {
                         "SELECT * WHERE { SERVICE <https://x.example/sparql> { ?s ?p ?o } }")));
 
     assertTrue(blocked.getMessage().startsWith("FEDERATION_NOT_ALLOWED:"));
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -167,6 +192,7 @@ class SparqlQueryToolAgentProfileTest {
 
     assertTrue(inference.getMessage().contains("'inferenceLevel' must be 'none'"));
     assertTrue(format.getMessage().contains("'format' must be 'json'"));
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -233,6 +259,7 @@ class SparqlQueryToolAgentProfileTest {
                     .execute(grantedAuthorizer(), CALLER, Map.of("query", SELECT_ALL)));
 
     assertTrue(notReady.getMessage().startsWith("PROJECTION_NOT_READY:"));
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -248,6 +275,7 @@ class SparqlQueryToolAgentProfileTest {
                     .execute(grantedAuthorizer(), CALLER, Map.of("query", SELECT_ALL)));
 
     assertTrue(degraded.getMessage().contains("an administrator must run a full RdfIndexApp"));
+    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -317,7 +345,8 @@ class SparqlQueryToolAgentProfileTest {
 
   private static RdfRepository repositoryReturning(final String selectJson) {
     final RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), eq(JSON))).thenReturn(selectJson);
+    when(repository.executeAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
+        .thenReturn(selectJson);
     return repository;
   }
 

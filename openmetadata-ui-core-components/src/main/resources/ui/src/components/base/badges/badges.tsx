@@ -205,6 +205,23 @@ interface BadgeProps<T extends BadgeTypes>
   href?: string;
 }
 
+/**
+ * **What it is:** a small non-interactive label. `BadgeWithDot` adds a status dot, `BadgeWithIcon`
+ * an icon, `BadgeWithButton` a remove button.
+ *
+ * **Use for** status (`BadgeWithDot`), counts next to a title, categories and "Beta"/"Preview"
+ * markers. **Don't use** for anything clickable — use `Button` or `Tag`.
+ *
+ * **Status colours:** `success` enabled/succeeded, `gray` paused/inactive, `error` failed,
+ * `warning` needs attention, `brand` informational.
+ *
+ * **In AI mode:** `size="sm"` always; `type="pill-color"` for
+ * status, `type="color"` for neutral labels; a count is `Badge color="gray" size="sm"` beside a
+ * section title.
+ *
+ * **Typography:** `size="sm"` is 12px — always pass it (the default `md` is 14px). Never
+ * `size="xs"` (10px).
+ */
 export const Badge = <T extends BadgeTypes>(props: BadgeProps<T>) => {
   const {
     type = 'pill-color',
@@ -280,12 +297,13 @@ export const Badge = <T extends BadgeTypes>(props: BadgeProps<T>) => {
     return (
       // A badge is decorative: a span trigger keeps it out of the tab order and
       // never nests a button inside a clickable parent. min-w-0/max-w-full let
-      // the trigger shrink with the row so a long label still truncates.
+      // the trigger shrink with the row so a long label still truncates; w-fit stops a
+      // flex-column parent stretching it, which centred the tooltip on the row.
       <Tooltip
         excludeTriggerFromTabOrder
         placement={tooltipPlacement}
         title={tooltip}
-        triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
+        triggerClassName="tw:inline-flex tw:w-fit tw:min-w-0 tw:max-w-full">
         {badge}
       </Tooltip>
     );

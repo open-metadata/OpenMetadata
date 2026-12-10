@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage, uuid } from '../../utils/common';
@@ -66,77 +67,84 @@ test.describe('Data contract SLA round-trip preservation (bug fix E2E)', () => {
     await afterAction();
   });
 
-  test('editing an unrelated SLA field keeps minute freshness and other saved fields intact', async ({
-    browser,
-  }) => {
-    test.slow();
-    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
-      navigate: true,
-    });
+  test(
+    'editing an unrelated SLA field keeps minute freshness and other saved fields intact',
+    migratedTo.browser(
+      'src/test/browser/data-contracts/DataContractSlaResult.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow();
+      const { page, apiContext, afterAction } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
 
-    try {
-      await redirectToHomePage(page);
+      try {
+        await redirectToHomePage(page);
 
-      await test.step('Open the table contract tab', async () => {
-        await table.visitEntityPage(page);
-        await page.click('[data-testid="contract"]');
-        await waitForAllLoadersToDisappear(page);
-      });
-
-      await test.step('Open the edit wizard SLA tab', async () => {
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
+        await test.step('Open the table contract tab', async () => {
+          await table.visitEntityPage(page);
+          await page.click('[data-testid="contract"]');
+          await waitForAllLoadersToDisappear(page);
         });
-        await page.getByTestId('contract-edit-button').click();
-        await waitForAllLoadersToDisappear(page);
-        await page
-          .getByTestId('add-contract-card')
-          .getByRole('tab', { name: 'SLA' })
-          .click();
-        // Retention number input is seeded from the stored contract.
-        await expect(
-          page.getByTestId('retention-period-input').locator('input')
-        ).toHaveValue('30');
-      });
 
-      await test.step('Edit only the retention period (unrelated field) and save', async () => {
-        await page
-          .getByTestId('retention-period-input')
-          .locator('input')
-          .fill('45');
+        await test.step('Open the edit wizard SLA tab', async () => {
+          await page.getByTestId('manage-contract-actions').click();
+          await page.getByTestId('contract-action-dropdown').waitFor({
+            state: 'visible',
+          });
+          await page.getByTestId('contract-edit-button').click();
+          await waitForAllLoadersToDisappear(page);
+          await page
+            .getByTestId('add-contract-card')
+            .getByRole('tab', { name: 'SLA' })
+            .click();
+          // Retention number input is seeded from the stored contract.
+          await expect(
+            page.getByTestId('retention-period-input').locator('input')
+          ).toHaveValue('30');
+        });
 
-        const saveContractResponse = page.waitForResponse(
-          '/api/v1/dataContracts/*'
-        );
-        await page.getByTestId('save-contract-btn').click();
-        await saveContractResponse;
-        await waitForAllLoadersToDisappear(page);
-      });
+        await test.step('Edit only the retention period (unrelated field) and save', async () => {
+          await page
+            .getByTestId('retention-period-input')
+            .locator('input')
+            .fill('45');
 
-      await test.step('Verify the stored SLA kept minute freshness, availabilityTime, and columnName', async () => {
-        const contractResponse = await apiContext.get(
-          `/api/v1/dataContracts/${contractId}`
-        );
-        expect(
-          contractResponse.status(),
-          'seeded contract should still exist'
-        ).toBe(200);
-        const contract = await contractResponse.json();
+          const saveContractResponse = page.waitForResponse(
+            '/api/v1/dataContracts/*'
+          );
+          await page.getByTestId('save-contract-btn').click();
+          await saveContractResponse;
+          await waitForAllLoadersToDisappear(page);
+        });
 
-        const sla = contract.sla ?? {};
-        // The headline bug fix: availabilityTime survives (normalized to "09:00").
-        expect(sla.availabilityTime).not.toBeNull();
-        expect(sla.availabilityTime).not.toBeUndefined();
-        // An unmatched columnName must be preserved, not removed.
-        expect(sla.columnName).toBe(unmatchedColumnName);
-        // The retention edit applied.
-        expect(sla.retention).toEqual({ period: 45, unit: 'day' });
-        // refreshFrequency untouched.
-        expect(sla.refreshFrequency).toEqual(storedRefreshFrequency);
-      });
-    } finally {
-      await afterAction();
+        await test.step('Verify the stored SLA kept minute freshness, availabilityTime, and columnName', async () => {
+          const contractResponse = await apiContext.get(
+            `/api/v1/dataContracts/${contractId}`
+          );
+          expect(
+            contractResponse.status(),
+            'seeded contract should still exist'
+          ).toBe(200);
+          const contract = await contractResponse.json();
+
+          const sla = contract.sla ?? {};
+          // The headline bug fix: availabilityTime survives (normalized to "09:00").
+          expect(sla.availabilityTime).not.toBeNull();
+          expect(sla.availabilityTime).not.toBeUndefined();
+          // An unmatched columnName must be preserved, not removed.
+          expect(sla.columnName).toBe(unmatchedColumnName);
+          // The retention edit applied.
+          expect(sla.retention).toEqual({ period: 45, unit: 'day' });
+          // refreshFrequency untouched.
+          expect(sla.refreshFrequency).toEqual(storedRefreshFrequency);
+        });
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

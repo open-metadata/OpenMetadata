@@ -526,7 +526,7 @@ const TestSuiteDetailsPage = () => {
             </Tabs.List>
             {tabItems.map(({ key, children }) => (
               <Tabs.Panel
-                className="tw:rounded-lg tw:bg-primary"
+                className="tw:rounded-lg tw:bg-surface"
                 id={key}
                 key={key}>
                 {children}

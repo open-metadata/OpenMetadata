@@ -12,6 +12,7 @@
  */
 
 import { Card } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { isUndefined } from 'lodash';
 import { FC, useCallback } from 'react';
 import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
@@ -21,6 +22,21 @@ import {
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
 import './feed-panel-body-v1.less';
 import { FeedPanelBodyPropV1 } from './FeedPanelBodyV1.interface';
+
+// The card is a button only when someone handles its press.
+const getCardContainerProps = (onActivate?: () => void) => ({
+  className: classNames(
+    'activity-feed-card-container',
+    CARD_CONTAINER_CLASS_NAME,
+    { 'tw:cursor-pointer': onActivate }
+  ),
+  ...(onActivate && {
+    role: 'button',
+    tabIndex: 0,
+    onClick: onActivate,
+    onKeyDown: handleCardContainerKeyDown(onActivate),
+  }),
+});
 
 const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   feed,
@@ -32,8 +48,6 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   showActivityFeedEditor = false,
   isForFeedTab = false,
   isOpenInDrawer = false,
-  isFeedWidget = false,
-  isFullSizeWidget = false,
   isThreadPanel,
 }) => {
   const isActivityEvent = !isUndefined(activity);
@@ -53,21 +67,16 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   if (isActivityEvent) {
     return (
       <Card
-        className={`activity-feed-card-container tw:cursor-pointer ${CARD_CONTAINER_CLASS_NAME}`}
         data-testid="message-container"
-        role="button"
-        tabIndex={0}
         variant="ghost"
-        onClick={handleActivityClick}
-        onKeyDown={handleCardContainerKeyDown(handleActivityClick)}>
+        {...getCardContainerProps(
+          onActivityClick ? handleActivityClick : undefined
+        )}>
         <ActivityFeedCardNew
           activity={activity}
           isActive={isActive}
-          isFeedWidget={isFeedWidget}
           isForFeedTab={isForFeedTab}
-          isFullSizeWidget={isFullSizeWidget}
           isOpenInDrawer={isOpenInDrawer}
-          isPost={false}
           showActivityFeedEditor={showActivityFeedEditor}
           showThread={showThread}
           onActivityClick={onActivityClick}
@@ -92,7 +101,6 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
           isThreadPanel
           feed={feed}
           isActive={isActive}
-          isPost={false}
           showThread={showThread}
           onReplyPress={handleFeedClick}
         />
@@ -102,20 +110,13 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
 
   return (
     <Card
-      className={`activity-feed-card-container tw:cursor-pointer ${CARD_CONTAINER_CLASS_NAME}`}
       data-testid="message-container"
-      role="button"
-      tabIndex={0}
       variant="ghost"
-      onClick={handleFeedClick}
-      onKeyDown={handleCardContainerKeyDown(handleFeedClick)}>
+      {...getCardContainerProps(onFeedClick ? handleFeedClick : undefined)}>
       <ActivityFeedCardNew
         feed={feed}
         isActive={isActive}
-        isFeedWidget={isFeedWidget}
         isForFeedTab={isForFeedTab}
-        isFullSizeWidget={isFullSizeWidget}
-        isPost={false}
         showActivityFeedEditor={showActivityFeedEditor}
         showThread={showThread}
       />

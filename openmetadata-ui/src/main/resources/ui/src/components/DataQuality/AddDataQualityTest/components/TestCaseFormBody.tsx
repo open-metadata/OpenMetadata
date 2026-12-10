@@ -49,6 +49,7 @@ import {
   MAX_NAME_LENGTH,
   PAGE_SIZE_LARGE,
 } from '../../../../constants/constants';
+import { COMPACT_RICH_TEXT_EDITOR_CLASS } from '../../../../constants/DataQuality.constants';
 import { TEST_CASE_NAME_REGEX } from '../../../../constants/regex.constants';
 import { TEST_CASE_FORM } from '../../../../constants/service-guide.constant';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
@@ -248,7 +249,7 @@ const TestLevelAndTableCard: FC<{
     (isEditMode && selectedTestLevel === TestLevel.COLUMN);
 
   return (
-    <Card className="form-card-section" data-testid="select-table-card">
+    <Card className="tw:mb-5" data-testid="select-table-card">
       <Card.Content className="tw:flex tw:flex-col tw:gap-4">
         {!isEditMode && (
           <div id="root/testLevel" {...testLevelDoc}>
@@ -294,8 +295,11 @@ const CustomQueryToggle: FC<{
 }> = ({ isCustomQuery, t, handleCustomQueryToggle }) => (
   <div
     className={classNames(
-      'custom-test-type-container d-flex items-center',
-      isCustomQuery ? 'justify-between' : 'justify-end'
+      'tw:flex tw:items-center',
+      // Without its own label the toggle overlays the Select Test Type label row.
+      isCustomQuery
+        ? 'tw:justify-between'
+        : 'tw:absolute tw:inset-x-4 tw:top-4 tw:z-1 tw:justify-end'
     )}>
     {isCustomQuery && <FormItemLabel label={t('label.test-type')} />}
     <Button
@@ -353,7 +357,7 @@ const TestTypeCard: FC<{
   showDynamicParams,
 }) => (
   <Card
-    className="form-card-section test-type-card test-type-section"
+    className="test-type-card test-type-section tw:mb-5"
     data-testid="test-type-card">
     <Card.Content className="tw:flex tw:flex-col tw:gap-4">
       {!isEditMode && selectedTestLevel === TestLevel.TABLE && (
@@ -375,7 +379,7 @@ const TestTypeCard: FC<{
         threshold and the dimension roll-up, which survive bound learning. */}
       {(showParameterFields || showDynamicParams) && selectedTestDefinition && (
         <div
-          className="parameter-fields-wrapper"
+          className="tw:space-y-6"
           onFocusCapture={() =>
             handleActiveField(
               selectedTestType
@@ -431,7 +435,7 @@ const TestDetailsCard: FC<{
   glossaryTermsDoc,
 }) => (
   <Card
-    className="form-card-section test-details-section"
+    className="test-details-section tw:mb-5"
     data-testid="test-details-card">
     <Card.Content className="tw:flex tw:flex-col tw:gap-4">
       {getField(testNameField)}
@@ -447,6 +451,7 @@ const TestDetailsCard: FC<{
             {...descriptionDoc}>
             <FormItemLabel label={t('label.description')} />
             <RichTextEditor
+              className={COMPACT_RICH_TEXT_EDITOR_CLASS}
               initialValue={field.value ?? ''}
               onFocus={() => handleActiveField('root/description')}
               onTextChange={field.onChange}
@@ -1483,13 +1488,13 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
 
   return (
     <div
-      className="test-case-form-v1 drawer-mode test-case-form-body"
+      className="test-case-form-v1 test-case-form-body tw:relative"
       data-testid="test-case-form-v1"
       ref={formBodyRef}
       onFocusCapture={handleFieldActivation}
       onPointerDownCapture={handleFieldActivation}>
       {errorMessage && (
-        <div className="floating-error-alert">
+        <div className="tw:sticky tw:top-0 tw:z-10">
           <Alert
             closable
             title={t('label.error')}

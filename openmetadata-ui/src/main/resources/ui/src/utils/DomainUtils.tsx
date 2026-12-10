@@ -173,7 +173,7 @@ export const renderDomainLink = (
       arrow
       excludeTriggerFromTabOrder
       title={domainDisplayName ?? getEntityName(domain)}
-      triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
+      triggerClassName="tw:inline-flex tw:w-fit tw:min-w-0 tw:max-w-full">
       <Link
         className={classNames(
           'no-underline domain-link domain-link-text font-medium',
@@ -306,8 +306,6 @@ export const getDomainDetailTabs = ({
             key: EntityTabs.ACTIVITY_FEED,
             children: (
               <ActivityFeedTab
-                refetchFeed
-                entityFeedTotalCount={feedCount?.totalCount ?? 0}
                 entityType={EntityType.DOMAIN}
                 feedCount={feedCount}
                 layoutType={ActivityFeedLayoutType.THREE_PANEL}

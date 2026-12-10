@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -140,105 +141,128 @@ test.afterAll('cleanup', async ({ browser }) => {
 // ---------------------------------------------------------------------------
 
 test.describe('Tag detail page — Data Observability tab', () => {
-  test('clicking Data Observability tab loads DQ dashboard widgets', async ({
-    page,
-  }) => {
-    await test.step('Data Observability tab is visible', async () => {
-      await page.goto(
-        `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
+  test(
+    'clicking Data Observability tab loads DQ dashboard widgets',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('Data Observability tab is visible', async () => {
+        await page.goto(
+          `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).toBeVisible();
+      });
 
-    await test.step('clicking tab triggers DQ API with tag filter', async () => {
+      await test.step('clicking tab triggers DQ API with tag filter', async () => {
+        const filterKey = encodeURIComponent(
+          tag.responseData.fullyQualifiedName
+        );
+        const apiResponse = watchDashboardResponse(page, filterKey);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        expect((await apiResponse).ok()).toBeTruthy();
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('DQ dashboard widgets are visible', async () => {
+        await expect(
+          page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+      });
+    }
+  );
+
+  test(
+    'DQ dashboard API carries tag filter',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
       const filterKey = encodeURIComponent(tag.responseData.fullyQualifiedName);
-      const apiResponse = watchDashboardResponse(page, filterKey);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      expect((await apiResponse).ok()).toBeTruthy();
-      await waitForAllLoadersToDisappear(page);
-    });
 
-    await test.step('DQ dashboard widgets are visible', async () => {
-      await expect(
-        page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-    });
-  });
+      await test.step('navigate to tag page', async () => {
+        await page.goto(
+          `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+      });
 
-  test('DQ dashboard API carries tag filter', async ({ page }) => {
-    const filterKey = encodeURIComponent(tag.responseData.fullyQualifiedName);
+      await test.step('DQ API response carries tag filter', async () => {
+        const apiResponse = watchDashboardResponse(page, filterKey);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        const response = await apiResponse;
+        expect(response.ok()).toBeTruthy();
+        expect(
+          isDashboardReportBatchResponse(
+            response,
+            decodeURIComponent(filterKey)
+          )
+        ).toBeTruthy();
+      });
+    }
+  );
 
-    await test.step('navigate to tag page', async () => {
-      await page.goto(
-        `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-    });
+  test(
+    'tag filter is hidden on Tag Data Observability tab',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to tag Data Observability tab', async () => {
+        await page.goto(
+          `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('DQ API response carries tag filter', async () => {
-      const apiResponse = watchDashboardResponse(page, filterKey);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      const response = await apiResponse;
-      expect(response.ok()).toBeTruthy();
-      expect(
-        isDashboardReportBatchResponse(response, decodeURIComponent(filterKey))
-      ).toBeTruthy();
-    });
-  });
+      await test.step('pre-applied tag filter button is hidden; owner filter remains visible', async () => {
+        await expect(page.getByTestId('search-dropdown-Tag')).not.toBeVisible();
+        await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
+      });
+    }
+  );
 
-  test('tag filter is hidden on Tag Data Observability tab', async ({
-    page,
-  }) => {
-    await test.step('navigate to tag Data Observability tab', async () => {
-      await page.goto(
-        `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      await waitForAllLoadersToDisappear(page);
-    });
+  test(
+    'switching back to Overview tab hides the DQ dashboard',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to tag Data Observability tab', async () => {
+        await page.goto(
+          `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('pre-applied tag filter button is hidden; owner filter remains visible', async () => {
-      await expect(page.getByTestId('search-dropdown-Tag')).not.toBeVisible();
-      await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
-    });
-  });
+      await test.step('switching to Overview tab hides DQ dashboard', async () => {
+        await page.getByRole('tab', { name: /^overview$/i }).click();
+        await waitForAllLoadersToDisappear(page);
 
-  test('switching back to Overview tab hides the DQ dashboard', async ({
-    page,
-  }) => {
-    await test.step('navigate to tag Data Observability tab', async () => {
-      await page.goto(
-        `/tag/${encodeURIComponent(tag.responseData.fullyQualifiedName)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    await test.step('switching to Overview tab hides DQ dashboard', async () => {
-      await page.getByRole('tab', { name: /^overview$/i }).click();
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
-      ).not.toBeVisible();
-    });
-  });
+        await expect(
+          page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
+        ).not.toBeVisible();
+      });
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -246,129 +270,147 @@ test.describe('Tag detail page — Data Observability tab', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('GlossaryTerm detail page — Data Observability tab', () => {
-  test('clicking Data Observability tab loads DQ dashboard widgets', async ({
-    page,
-  }) => {
-    const anyDqResponse = page.waitForResponse((r) =>
-      r.url().includes('/api/v1/dataQuality/testSuites/dataQualityReport')
-    );
-
-    await test.step('Data Observability tab is visible', async () => {
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossaryTerm.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
+  test(
+    'clicking Data Observability tab loads DQ dashboard widgets',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const anyDqResponse = page.waitForResponse((r) =>
+        r.url().includes('/api/v1/dataQuality/testSuites/dataQualityReport')
       );
-      await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).toBeVisible();
-    });
+      await test.step('Data Observability tab is visible', async () => {
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossaryTerm.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
 
-    await test.step('clicking tab triggers DQ API', async () => {
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      expect((await anyDqResponse).ok()).toBeTruthy();
-      await waitForAllLoadersToDisappear(page);
-    });
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).toBeVisible();
+      });
 
-    await test.step('DQ dashboard widgets are visible', async () => {
-      await expect(
-        page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-    });
-  });
+      await test.step('clicking tab triggers DQ API', async () => {
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        expect((await anyDqResponse).ok()).toBeTruthy();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-  test('DQ dashboard API carries glossaryTerms filter', async ({ page }) => {
-    const capturedDqBodies: string[] = [];
-    page.on('request', (req) => {
-      if (
-        req.url().includes('/dataQuality/testSuites/dataQualityReport/batch')
-      ) {
-        capturedDqBodies.push(req.postData() ?? '');
-      }
-    });
+      await test.step('DQ dashboard widgets are visible', async () => {
+        await expect(
+          page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+      });
+    }
+  );
 
-    await test.step('navigate to glossary term Data Observability tab', async () => {
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossaryTerm.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      await waitForAllLoadersToDisappear(page);
-    });
+  test(
+    'DQ dashboard API carries glossaryTerms filter',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const capturedDqBodies: string[] = [];
+      page.on('request', (req) => {
+        if (
+          req.url().includes('/dataQuality/testSuites/dataQualityReport/batch')
+        ) {
+          capturedDqBodies.push(req.postData() ?? '');
+        }
+      });
 
-    await test.step('DQ API carries glossaryTerms as tags filter', async () => {
-      await expect
-        .poll(() => capturedDqBodies.length, { timeout: 30000 })
-        .toBeGreaterThan(0);
-      expect(
-        capturedDqBodies.some((body) => body.includes('tags.tagFQN'))
-      ).toBeTruthy();
-    });
-  });
+      await test.step('navigate to glossary term Data Observability tab', async () => {
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossaryTerm.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-  test('glossaryTerms filter is hidden on GlossaryTerm Data Observability tab', async ({
-    page,
-  }) => {
-    await test.step('navigate to glossary term Data Observability tab', async () => {
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossaryTerm.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('DQ API carries glossaryTerms as tags filter', async () => {
+        await expect
+          .poll(() => capturedDqBodies.length, { timeout: 30000 })
+          .toBeGreaterThan(0);
+        expect(
+          capturedDqBodies.some((body) => body.includes('tags.tagFQN'))
+        ).toBeTruthy();
+      });
+    }
+  );
 
-    await test.step('pre-applied glossaryTerms filter button is hidden; owner filter remains visible', async () => {
-      await expect(
-        page.getByTestId('search-dropdown-Glossary Term')
-      ).not.toBeVisible();
-      await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
-    });
-  });
+  test(
+    'glossaryTerms filter is hidden on GlossaryTerm Data Observability tab',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to glossary term Data Observability tab', async () => {
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossaryTerm.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-  test('Data Observability tab absent in version history view', async ({
-    page,
-  }) => {
-    await test.step('navigate to glossary term page', async () => {
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossaryTerm.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('pre-applied glossaryTerms filter button is hidden; owner filter remains visible', async () => {
+        await expect(
+          page.getByTestId('search-dropdown-Glossary Term')
+        ).not.toBeVisible();
+        await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
+      });
+    }
+  );
 
-    await test.step('open version history', async () => {
-      const versionResponse = page.waitForResponse(
-        `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/versions*`
-      );
-      await page.getByTestId('version-button').click();
-      await versionResponse;
-      await waitForAllLoadersToDisappear(page);
-    });
+  test(
+    'Data Observability tab absent in version history view',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to glossary term page', async () => {
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossaryTerm.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('Data Observability tab is not visible in version history', async () => {
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).not.toBeVisible();
-    });
-  });
+      await test.step('open version history', async () => {
+        const versionResponse = page.waitForResponse(
+          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}/versions*`
+        );
+        await page.getByTestId('version-button').click();
+        await versionResponse;
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Data Observability tab is not visible in version history', async () => {
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).not.toBeVisible();
+      });
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -376,121 +418,142 @@ test.describe('GlossaryTerm detail page — Data Observability tab', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('Domain detail page — Data Observability tab', () => {
-  test('clicking Data Observability tab loads DQ dashboard widgets', async ({
-    page,
-  }) => {
-    const domainFqn =
-      domain.responseData.fullyQualifiedName ?? domain.data.name;
-
-    await test.step('Data Observability tab is visible on domain page', async () => {
-      await page.goto(`/domain/${encodeURIComponent(domainFqn)}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).toBeVisible({ timeout: 15000 });
-    });
-
-    await test.step('navigating to Data Observability tab loads DQ dashboard', async () => {
-      const apiResponse = watchDashboardResponse(
-        page,
-        encodeURIComponent(domainFqn)
-      );
-      await page.goto(
-        `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      expect((await apiResponse).ok()).toBeTruthy();
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    await test.step('DQ dashboard widgets are visible', async () => {
-      await expect(
-        page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-      await expect(
-        page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
-      ).toBeVisible({ timeout: 15000 });
-    });
-  });
-
-  test('DQ dashboard API carries domainFqn filter', async ({ page }) => {
-    const domainFqn =
-      domain.responseData.fullyQualifiedName ?? domain.data.name;
-    const filterKey = encodeURIComponent(domainFqn);
-    const apiResponse = watchDashboardResponse(page, filterKey);
-
-    await test.step('navigate to domain Data Observability tab', async () => {
-      await page.goto(
-        `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
-        { waitUntil: 'domcontentloaded' }
-      );
-    });
-
-    await test.step('DQ API response carries domainFqn filter', async () => {
-      const response = await apiResponse;
-      expect(response.ok()).toBeTruthy();
-      expect(
-        isDashboardReportBatchResponse(response, decodeURIComponent(filterKey))
-      ).toBeTruthy();
-    });
-  });
-
-  test('filter bar is visible on Domain Data Observability tab', async ({
-    page,
-  }) => {
-    await test.step('navigate to domain Data Observability tab', async () => {
+  test(
+    'clicking Data Observability tab loads DQ dashboard widgets',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
       const domainFqn =
         domain.responseData.fullyQualifiedName ?? domain.data.name;
-      await page.goto(
-        `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-    });
 
-    await test.step('all filter bar buttons are visible for additional drill-down', async () => {
-      await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
-      await expect(page.getByRole('button', { name: /tier/i })).toBeVisible();
-      await expect(page.getByTestId('search-dropdown-Tag')).toBeVisible();
-      await expect(
-        page.getByTestId('search-dropdown-Glossary Term')
-      ).toBeVisible();
-    });
-  });
+      await test.step('Data Observability tab is visible on domain page', async () => {
+        await page.goto(`/domain/${encodeURIComponent(domainFqn)}`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).toBeVisible({ timeout: 15000 });
+      });
 
-  test('Data Observability tab absent in version history view', async ({
-    page,
-  }) => {
-    await test.step('navigate to domain page', async () => {
-      await page.goto(
-        `/domain/${encodeURIComponent(
-          domain.responseData.fullyQualifiedName ?? domain.data.name
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('navigating to Data Observability tab loads DQ dashboard', async () => {
+        const apiResponse = watchDashboardResponse(
+          page,
+          encodeURIComponent(domainFqn)
+        );
+        await page.goto(
+          `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        expect((await apiResponse).ok()).toBeTruthy();
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('open version history', async () => {
-      const versionResponse = page.waitForResponse(
-        `/api/v1/domains/${domain.responseData.id}/versions*`
-      );
-      await page.getByTestId('version-button').click();
-      await versionResponse;
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('DQ dashboard widgets are visible', async () => {
+        await expect(
+          page.locator(`#${TEST_CASE_STATUS_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${ENTITY_HEALTH_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator(`#${DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID}`)
+        ).toBeVisible({ timeout: 15000 });
+      });
+    }
+  );
 
-    await test.step('Data Observability tab is not visible in version history', async () => {
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).not.toBeVisible();
-    });
-  });
+  test(
+    'DQ dashboard API carries domainFqn filter',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const domainFqn =
+        domain.responseData.fullyQualifiedName ?? domain.data.name;
+      const filterKey = encodeURIComponent(domainFqn);
+      const apiResponse = watchDashboardResponse(page, filterKey);
+
+      await test.step('navigate to domain Data Observability tab', async () => {
+        await page.goto(
+          `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
+          { waitUntil: 'domcontentloaded' }
+        );
+      });
+
+      await test.step('DQ API response carries domainFqn filter', async () => {
+        const response = await apiResponse;
+        expect(response.ok()).toBeTruthy();
+        expect(
+          isDashboardReportBatchResponse(
+            response,
+            decodeURIComponent(filterKey)
+          )
+        ).toBeTruthy();
+      });
+    }
+  );
+
+  test(
+    'filter bar is visible on Domain Data Observability tab',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to domain Data Observability tab', async () => {
+        const domainFqn =
+          domain.responseData.fullyQualifiedName ?? domain.data.name;
+        await page.goto(
+          `/domain/${encodeURIComponent(domainFqn)}/data_observability`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('all filter bar buttons are visible for additional drill-down', async () => {
+        await expect(page.getByTestId('search-dropdown-owner')).toBeVisible();
+        await expect(page.getByRole('button', { name: /tier/i })).toBeVisible();
+        await expect(page.getByTestId('search-dropdown-Tag')).toBeVisible();
+        await expect(
+          page.getByTestId('search-dropdown-Glossary Term')
+        ).toBeVisible();
+      });
+    }
+  );
+
+  test(
+    'Data Observability tab absent in version history view',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataObservabilityTab.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to domain page', async () => {
+        await page.goto(
+          `/domain/${encodeURIComponent(
+            domain.responseData.fullyQualifiedName ?? domain.data.name
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('open version history', async () => {
+        const versionResponse = page.waitForResponse(
+          `/api/v1/domains/${domain.responseData.id}/versions*`
+        );
+        await page.getByTestId('version-button').click();
+        await versionResponse;
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Data Observability tab is not visible in version history', async () => {
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).not.toBeVisible();
+      });
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -498,62 +561,74 @@ test.describe('Domain detail page — Data Observability tab', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('Standalone DQ Dashboard — regression', () => {
-  test('standalone DQ dashboard still shows the filter bar', async ({
-    page,
-  }) => {
-    await test.step('navigate to standalone DQ dashboard', async () => {
-      await goToDataQualityDashboard(page);
-      await waitForAllLoadersToDisappear(page);
-    });
+  test(
+    'standalone DQ dashboard still shows the filter bar',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to standalone DQ dashboard', async () => {
+        await goToDataQualityDashboard(page);
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('filter bar buttons are visible', async () => {
-      await expect(page.getByRole('button', { name: /owner/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /tier/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /^tag$/i })).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: /glossary term/i })
-      ).toBeVisible();
-    });
-  });
+      await test.step('filter bar buttons are visible', async () => {
+        await expect(
+          page.getByRole('button', { name: /owner/i })
+        ).toBeVisible();
+        await expect(page.getByRole('button', { name: /tier/i })).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: /^tag$/i })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: /glossary term/i })
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('applying tag filter returns a successful DQ API response', async ({
-    page,
-  }) => {
-    await test.step('navigate to standalone DQ dashboard', async () => {
-      const tagListResponse = page.waitForResponse(
-        '/api/v1/search/query?q=*index=tag*'
-      );
-      await goToDataQualityDashboard(page);
-      await waitForAllLoadersToDisappear(page);
-      await tagListResponse;
-    });
+  test(
+    'applying tag filter returns a successful DQ API response',
+    migratedTo.browser(
+      'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('navigate to standalone DQ dashboard', async () => {
+        const tagListResponse = page.waitForResponse(
+          '/api/v1/search/query?q=*index=tag*'
+        );
+        await goToDataQualityDashboard(page);
+        await waitForAllLoadersToDisappear(page);
+        await tagListResponse;
+      });
 
-    await test.step('open tag filter dropdown and select tag', async () => {
-      await page.getByTestId('search-dropdown-Tag').click();
+      await test.step('open tag filter dropdown and select tag', async () => {
+        await page.getByTestId('search-dropdown-Tag').click();
 
-      const searchResponse = page.waitForResponse(
-        `/api/v1/search/query?q=*${tag.data.name}*index=tag*`
-      );
-      await page
-        .getByTestId('drop-down-menu')
-        .getByTestId('search-input')
-        .fill(tag.data.name);
-      const tagResponse = await searchResponse;
-      expect(tagResponse.ok()).toBeTruthy();
+        const searchResponse = page.waitForResponse(
+          `/api/v1/search/query?q=*${tag.data.name}*index=tag*`
+        );
+        await page
+          .getByTestId('drop-down-menu')
+          .getByTestId('search-input')
+          .fill(tag.data.name);
+        const tagResponse = await searchResponse;
+        expect(tagResponse.ok()).toBeTruthy();
 
-      const tagItem = page.getByTestId(tag.responseData.fullyQualifiedName);
-      await tagItem.waitFor({ state: 'visible', timeout: 15000 });
-      await tagItem.evaluate((el) =>
-        el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      );
-    });
+        const tagItem = page.getByTestId(tag.responseData.fullyQualifiedName);
+        await tagItem.waitFor({ state: 'visible', timeout: 15000 });
+        await tagItem.evaluate((el) =>
+          el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        );
+      });
 
-    await test.step('applying tag filter returns successful DQ API responses', async () => {
-      const apiResponse = page.waitForResponse((res) =>
-        isDashboardReportBatchResponse(res, 'tags.tagFQN')
-      );
-      await page.getByTestId('update-btn').click();
-      expect((await apiResponse).ok()).toBeTruthy();
-    });
-  });
+      await test.step('applying tag filter returns successful DQ API responses', async () => {
+        const apiResponse = page.waitForResponse((res) =>
+          isDashboardReportBatchResponse(res, 'tags.tagFQN')
+        );
+        await page.getByTestId('update-btn').click();
+        expect((await apiResponse).ok()).toBeTruthy();
+      });
+    }
+  );
 });

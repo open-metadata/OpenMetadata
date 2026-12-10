@@ -190,8 +190,6 @@ export const getMetricDetailsPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.METRIC}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

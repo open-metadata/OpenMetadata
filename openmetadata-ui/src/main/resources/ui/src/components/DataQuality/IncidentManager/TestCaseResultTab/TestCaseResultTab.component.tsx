@@ -29,8 +29,6 @@ import DataProductsContainer from '../../../DataProducts/DataProductsContainer/D
 import TagsContainerV2 from '../../../Tag/TagsContainerV2/TagsContainerV2';
 import { DisplayType } from '../../../Tag/TagsViewer/TagsViewer.interface';
 import TestCaseFormDrawer from '../../AddDataQualityTest/components/TestCaseFormDrawer';
-import '../incident-manager.style.less';
-import './test-case-result-tab.style.less';
 import TestCaseConfigurationCard from './TestCaseConfigurationCard/TestCaseConfigurationCard';
 import { ConfigurationParameterRow } from './TestCaseConfigurationCard/TestCaseConfigurationCard.types';
 import { TestCaseSidePanelProps } from './TestCaseResultTab.interface';
@@ -270,14 +268,14 @@ const TestCaseResultTab = ({ showSidePanel }: TestCaseTabProps) => {
           {shouldRenderTestSummary(testCaseData, shouldRenderDefaultGraph) && (
             // AI mode sets the result history straight on the page, as the mock
             // does: the tiles carry the only borders in that section.
-            <Box
-              className={classNames({
-                'test-case-result-tab-graph': !isAiMode,
+            <div
+              className={classNames('tw:flex tw:flex-col', {
+                'tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:p-4':
+                  !isAiMode,
               })}
-              data-testid="test-case-result-tab-graph"
-              direction="col">
+              data-testid="test-case-result-tab-graph">
               <TestSummary data={testCaseData} />
-            </Box>
+            </div>
           )}
 
           {hasAdditionalComponents(additionalComponents) &&

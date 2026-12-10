@@ -5,6 +5,8 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -281,7 +283,23 @@ public final class OntologyClassHierarchy {
             .toList();
   }
 
-  private static Map<String, Set<String>> namedEdges(
+  /** Every IRI that a walk up the named parents reaches from {@code starts}, the starts included. */
+  public static Set<String> reachable(
+      final Map<String, Set<String>> parents, final Collection<String> starts) {
+    final Set<String> visited = new HashSet<>(starts);
+    final Deque<String> pending = new ArrayDeque<>(starts);
+    while (!pending.isEmpty()) {
+      for (final String parent : parents.getOrDefault(pending.pop(), Set.of())) {
+        if (visited.add(parent)) {
+          pending.push(parent);
+        }
+      }
+    }
+    return visited;
+  }
+
+  /** The named parents that the subclass axioms give each class, by the IRI of the class. */
+  public static Map<String, Set<String>> namedEdges(
       final List<? extends OntologyDefinition> definitions) {
     final Map<String, Set<String>> edges = new HashMap<>();
     definitions.stream()

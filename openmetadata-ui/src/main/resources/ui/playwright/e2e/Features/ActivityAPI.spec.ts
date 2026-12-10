@@ -318,7 +318,7 @@ test.describe(
 
         const editingReplyCard = page
           .getByTestId('feed-reply-card')
-          .filter({ has: page.locator('.is_edit_post') });
+          .filter({ has: page.getByTestId('edit-message-editor') });
         const replyEditor = editingReplyCard.locator(
           '[data-testid="editor-wrapper"] [contenteditable="true"]'
         );

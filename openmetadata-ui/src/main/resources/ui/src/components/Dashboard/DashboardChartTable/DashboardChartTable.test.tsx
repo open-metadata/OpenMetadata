@@ -10,9 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
+import { updateChart } from '../../../rest/chartAPI';
 import { fetchCharts } from '../../../utils/DashboardDetailsUtils';
 import { ColumnsType } from '../../common/Table/Table.interface';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -43,18 +50,39 @@ jest.mock('../../../hooks/useTableFilters', () => ({
   }),
 }));
 
+jest.mock('../../../rest/chartAPI', () => ({
+  updateChart: jest.fn(),
+}));
+
+jest.mock(
+  '../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor',
+  () => ({
+    ModalWithMarkdownEditor: jest.fn(({ onSave }) => (
+      <button
+        data-testid="save-description"
+        onClick={() => onSave('Edited description')}>
+        Save
+      </button>
+    )),
+  })
+);
+
 let capturedColumns: ColumnsType<ChartType> = [];
 let capturedLoading: unknown;
+let capturedDataSource: ChartType[] = [];
 
 jest.mock('../../common/Table/TableV2', () =>
   jest
     .fn()
-    .mockImplementation((props: { columns: unknown; loading: unknown }) => {
-      capturedColumns = props.columns as typeof capturedColumns;
-      capturedLoading = props.loading;
+    .mockImplementation(
+      (props: { columns: unknown; loading: unknown; dataSource: unknown }) => {
+        capturedColumns = props.columns as typeof capturedColumns;
+        capturedLoading = props.loading;
+        capturedDataSource = props.dataSource as ChartType[];
 
-      return <div data-testid="dashboard-chart-table" />;
-    })
+        return <div data-testid="dashboard-chart-table" />;
+      }
+    )
 );
 
 const mockChart = {
@@ -191,5 +219,66 @@ describe('DashboardChartTable on the customization page', () => {
     });
 
     expect(fetchCharts).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardChartTable description edit', () => {
+  const chartA = {
+    id: 'chart-a',
+    name: 'chart_a',
+    displayName: 'Chart A',
+    fullyQualifiedName: 'test-dashboard.chart_a',
+    description: 'First chart',
+  } as unknown as ChartType;
+  const chartB = {
+    id: 'chart-b',
+    name: 'chart_b',
+    displayName: 'Chart B',
+    fullyQualifiedName: 'test-dashboard.chart_b',
+    description: 'Second chart',
+  } as unknown as ChartType;
+  const editedChartB = { ...chartB, description: 'Edited description' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    capturedDataSource = [];
+    (fetchCharts as jest.Mock).mockResolvedValue([chartA, chartB]);
+    (updateChart as jest.Mock).mockResolvedValue(editedChartB);
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermission: jest.fn().mockResolvedValue({ EditAll: true }),
+    });
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: {
+        ...mockDashboardDetails,
+        charts: [{ id: 'chart-a' }, { id: 'chart-b' }],
+      },
+      onThreadLinkSelect: jest.fn(),
+    });
+  });
+
+  it('patches and replaces the edited chart when sorting moves it to another row', async () => {
+    render(<DashboardChartTable />);
+
+    await waitFor(() => expect(capturedDataSource).toHaveLength(2));
+
+    // A descending Name sort shows chart_b in the first row (index 0).
+    const descriptionEl = getColumnByKey('description')?.render?.(
+      undefined,
+      chartB,
+      0
+    ) as React.ReactElement;
+    act(() => {
+      descriptionEl.props.onClick();
+    });
+    fireEvent.click(await screen.findByTestId('save-description'));
+
+    await waitFor(() =>
+      expect(updateChart).toHaveBeenCalledWith('chart-b', [
+        { op: 'replace', path: '/description', value: 'Edited description' },
+      ])
+    );
+    await waitFor(() =>
+      expect(capturedDataSource).toEqual([chartA, editedChartB])
+    );
   });
 });

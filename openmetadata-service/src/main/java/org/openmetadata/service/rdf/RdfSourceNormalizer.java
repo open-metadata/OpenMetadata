@@ -47,7 +47,8 @@ final class RdfSourceNormalizer {
           OWL2.versionIRI,
           OntologyRdfVocabulary.ABSTRACT,
           OntologyRdfVocabulary.UNIT,
-          OntologyRdfVocabulary.IDENTIFIER_INTENT);
+          OntologyRdfVocabulary.IDENTIFIER_INTENT,
+          OntologyRdfVocabulary.DISPLAY_NAME_INTENT);
   private static final List<Property> DESCRIPTIONS = List.of(SKOS.definition, RDFS.comment);
   private static final Set<String> MARKUP_DATATYPES =
       Set.of(RDF.HTML.getURI(), RDF.xmlLiteral.getURI());

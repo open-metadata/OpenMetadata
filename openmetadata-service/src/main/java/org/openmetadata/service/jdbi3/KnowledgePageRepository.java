@@ -63,6 +63,7 @@ import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -491,7 +492,8 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     String pageTypeValue = pageType != null ? pageType.value() : null;
     return searchRepository
         .getSearchClient()
-        .listPageHierarchy(parent, pageTypeValue, sortFilter, offset, limit, caller);
+        .listPageHierarchy(
+            parent, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public ResultList<PageHierarchy> getHierarchyWithSearchForActivePage(
@@ -505,7 +507,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     return searchRepository
         .getSearchClient()
         .listPageHierarchyForActivePage(
-            activeFqn, pageTypeValue, sortFilter, offset, limit, caller);
+            activeFqn, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public List<PageHierarchy> listHierarchy(

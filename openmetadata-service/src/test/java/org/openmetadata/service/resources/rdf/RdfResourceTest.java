@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -62,6 +63,7 @@ import org.openmetadata.schema.api.rdf.RdfStatus;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.configuration.SparqlQuerySettings;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -78,11 +80,27 @@ import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
 import org.openmetadata.service.rdf.inference.InferenceRuleService;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class RdfResourceTest {
+  private AutoCloseable policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() throws Exception {
+    policyEnforcement.close();
+  }
 
   private Authorizer authorizer;
   private SecurityContext securityContext;
@@ -202,10 +220,15 @@ class RdfResourceTest {
     RdfRepository repository = enabledRepository();
     Principal alice = () -> "alice";
     when(securityContext.getUserPrincipal()).thenReturn(alice);
-    when(repository.executeAssertedSparqlQuery(any(), eq("application/sparql-results+json")))
+    ArgumentCaptor<AccessScope> scope = ArgumentCaptor.forClass(AccessScope.class);
+    when(repository.executeAssertedSparqlQuery(
+            any(), eq("application/sparql-results+json"), scope.capture()))
         .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
 
-    Response response = rdfResource.queryAgentSparql(securityContext, AGENT_QUERY_BODY);
+    Response response;
+    try (MockedStatic<DefaultAuthorizer> subjects = callerIs(securityContext, "alice")) {
+      response = rdfResource.queryAgentSparql(securityContext, AGENT_QUERY_BODY);
+    }
 
     AgentSparqlResponse body =
         JsonUtils.readValue(new String((byte[]) response.getEntity()), AgentSparqlResponse.class);
@@ -213,6 +236,8 @@ class RdfResourceTest {
     assertEquals(List.of("s"), body.getHead().getVars());
     assertEquals(
         AgentSparqlCompletenessStatus.COMPLETE, body.getMetadata().getCompleteness().getStatus());
+    assertEquals("alice", scope.getValue().subjectOrNull().user().getName());
+    assertTrue(scope.getValue().requiresUserPolicyPushdown());
   }
 
   @Test
@@ -222,14 +247,18 @@ class RdfResourceTest {
     CatalogSecurityContext impersonated =
         new CatalogSecurityContext(
             alice, "http", SecurityContext.DIGEST_AUTH, Set.of(), false, "bot", null);
-    when(repository.executeAssertedSparqlQuery(any(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            any(), eq("application/sparql-results+json"), any(AccessScope.class)))
         .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
     Logger auditLogger = (Logger) org.slf4j.LoggerFactory.getLogger(AgentSparqlAudit.class);
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();
     auditLogger.addAppender(appender);
     try {
-      Response response = rdfResource.queryAgentSparql(impersonated, AGENT_QUERY_BODY);
+      Response response;
+      try (MockedStatic<DefaultAuthorizer> subjects = callerIs(impersonated, "alice")) {
+        response = rdfResource.queryAgentSparql(impersonated, AGENT_QUERY_BODY);
+      }
 
       assertEquals(200, response.getStatus());
       String event =
@@ -251,6 +280,15 @@ class RdfResourceTest {
     assertTrue(RdfQueryResourceContext.INSTANCE.getTags().isEmpty());
     assertTrue(RdfQueryResourceContext.INSTANCE.getDomains().isEmpty());
     assertNull(RdfQueryResourceContext.INSTANCE.getEntity());
+  }
+
+  private static MockedStatic<DefaultAuthorizer> callerIs(
+      final SecurityContext context, final String userName) {
+    final MockedStatic<DefaultAuthorizer> subjects = Mockito.mockStatic(DefaultAuthorizer.class);
+    subjects
+        .when(() -> DefaultAuthorizer.getSubjectContext(context))
+        .thenReturn(new SubjectContext(new User().withName(userName), null, null));
+    return subjects;
   }
 
   private RdfRepository enabledRepository() {

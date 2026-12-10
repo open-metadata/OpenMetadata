@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { TagClass } from '../../../support/tag/TagClass';
 import { createNewPage } from '../../../utils/common';
@@ -67,130 +68,148 @@ test.beforeAll('setup', async ({ browser }) => {
   await afterAction();
 });
 
-test('Certification filter is rendered between Tier and Tag in the filter row', async ({
-  page,
-}) => {
-  await goToDataQualityDashboard(page);
-  await waitForAllLoadersToDisappear(page);
+test(
+  'Certification filter is rendered between Tier and Tag in the filter row',
+  migratedTo.browser(
+    'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await goToDataQualityDashboard(page);
+    await waitForAllLoadersToDisappear(page);
 
-  // Wait for the new filter to render before snapshotting DOM order.
-  await expect(page.getByTestId('search-dropdown-Certification')).toBeVisible();
+    // Wait for the new filter to render before snapshotting DOM order.
+    await expect(
+      page.getByTestId('search-dropdown-Certification')
+    ).toBeVisible();
 
-  // Read the testids of exactly the three filter buttons in document order.
-  // CSS group selectors and `evaluateAll` both preserve DOM order, so this
-  // catches "Cert moved to the end of the filter row" without locking on
-  // pixel layout (responsive / theme / Tailwind changes don't break it).
-  const orderedTestids = await page
-    .locator(
-      [
-        '[data-testid="search-dropdown-Tier"]',
-        '[data-testid="search-dropdown-Certification"]',
-        '[data-testid="search-dropdown-Tag"]',
-      ].join(', ')
-    )
-    .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    // Read the testids of exactly the three filter buttons in document order.
+    // CSS group selectors and `evaluateAll` both preserve DOM order, so this
+    // catches "Cert moved to the end of the filter row" without locking on
+    // pixel layout (responsive / theme / Tailwind changes don't break it).
+    const orderedTestids = await page
+      .locator(
+        [
+          '[data-testid="search-dropdown-Tier"]',
+          '[data-testid="search-dropdown-Certification"]',
+          '[data-testid="search-dropdown-Tag"]',
+        ].join(', ')
+      )
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
 
-  expect(orderedTestids).toEqual([
-    'search-dropdown-Tier',
-    'search-dropdown-Certification',
-    'search-dropdown-Tag',
-  ]);
-});
-
-test('Certification filter narrows both table- and testCase-index queries via the flat field path', async ({
-  page,
-}) => {
-  const captured = captureReports(page);
-
-  await goToDataQualityDashboard(page);
-  await waitForAllLoadersToDisappear(page);
-
-  await page.getByRole('button', { name: 'Certification' }).click();
-  await page.getByTestId('search-input').click();
-  await page
-    .getByTestId('search-input')
-    .fill(cert.responseData.fullyQualifiedName);
-  await page.getByTestId(cert.responseData.fullyQualifiedName).click();
-
-  const reportReload = page.waitForResponse((res) =>
-    isDashboardReportBatchResponse(res, cert.responseData.fullyQualifiedName)
-  );
-  await page.getByTestId('update-btn').click();
-  await reportReload;
-  // Wait for every widget (incl. the table-index coverage widget) to finish so
-  // all batched requests are captured before asserting on them.
-  await waitForAllLoadersToDisappear(page);
-
-  const reportsWithCertFilter = captured.filter((c) =>
-    c.q.includes(cert.responseData.fullyQualifiedName)
-  );
-
-  // Every dashboard call that mentions the cert FQN must use the flat path:
-  // - `certification.tagLabel.tagFQN` is what the search index actually exposes.
-  // - `testCase.certification.tagLabel.tagFQN` would be a regression (the
-  //   testCase doc has no `testCase.*` namespace; that path matches nothing
-  //   and silently zeros out the coverage chart numerator).
-  // - `tags.tagFQN` would be the original bug — certifications were being
-  //   routed through the generic tag path that never matches certified entities.
-  for (const r of reportsWithCertFilter) {
-    expect(r.q).toContain('certification.tagLabel.tagFQN');
-    expect(r.q).not.toContain('testCase.certification.tagLabel.tagFQN');
+    expect(orderedTestids).toEqual([
+      'search-dropdown-Tier',
+      'search-dropdown-Certification',
+      'search-dropdown-Tag',
+    ]);
   }
+);
 
-  // And both index queries must have actually fired with the filter — otherwise
-  // we'd accept a broken UI that just stopped sending the call entirely.
-  expect(reportsWithCertFilter.some((c) => c.index === 'table')).toBeTruthy();
-  expect(
-    reportsWithCertFilter.some((c) => c.index === 'testCase')
-  ).toBeTruthy();
-});
+test(
+  'Certification filter narrows both table- and testCase-index queries via the flat field path',
+  migratedTo.browser(
+    'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    const captured = captureReports(page);
 
-test('Certification tags are not listed in the generic Tag dropdown', async ({
-  page,
-}) => {
-  await goToDataQualityDashboard(page);
-  await waitForAllLoadersToDisappear(page);
+    await goToDataQualityDashboard(page);
+    await waitForAllLoadersToDisappear(page);
 
-  await page.getByRole('button', { name: 'Tag', exact: true }).click();
-  await page.getByTestId('search-input').click();
+    await page.getByRole('button', { name: 'Certification' }).click();
+    await page.getByTestId('search-input').click();
+    await page
+      .getByTestId('search-input')
+      .fill(cert.responseData.fullyQualifiedName);
+    await page.getByTestId(cert.responseData.fullyQualifiedName).click();
 
-  // If the Certification classification leaked into the Tag dropdown's source
-  // query, searching for our cert tag's exact FQN would surface it.
-  await page
-    .getByTestId('search-input')
-    .fill(cert.responseData.fullyQualifiedName);
+    const reportReload = page.waitForResponse((res) =>
+      isDashboardReportBatchResponse(res, cert.responseData.fullyQualifiedName)
+    );
+    await page.getByTestId('update-btn').click();
+    await reportReload;
+    // Wait for every widget (incl. the table-index coverage widget) to finish so
+    // all batched requests are captured before asserting on them.
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(
-    page.getByTestId(cert.responseData.fullyQualifiedName)
-  ).toHaveCount(0);
-});
+    const reportsWithCertFilter = captured.filter((c) =>
+      c.q.includes(cert.responseData.fullyQualifiedName)
+    );
+
+    // Every dashboard call that mentions the cert FQN must use the flat path:
+    // - `certification.tagLabel.tagFQN` is what the search index actually exposes.
+    // - `testCase.certification.tagLabel.tagFQN` would be a regression (the
+    //   testCase doc has no `testCase.*` namespace; that path matches nothing
+    //   and silently zeros out the coverage chart numerator).
+    // - `tags.tagFQN` would be the original bug — certifications were being
+    //   routed through the generic tag path that never matches certified entities.
+    for (const r of reportsWithCertFilter) {
+      expect(r.q).toContain('certification.tagLabel.tagFQN');
+      expect(r.q).not.toContain('testCase.certification.tagLabel.tagFQN');
+    }
+
+    // And both index queries must have actually fired with the filter — otherwise
+    // we'd accept a broken UI that just stopped sending the call entirely.
+    expect(reportsWithCertFilter.some((c) => c.index === 'table')).toBeTruthy();
+    expect(
+      reportsWithCertFilter.some((c) => c.index === 'testCase')
+    ).toBeTruthy();
+  }
+);
+
+test(
+  'Certification tags are not listed in the generic Tag dropdown',
+  migratedTo.browser(
+    'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await goToDataQualityDashboard(page);
+    await waitForAllLoadersToDisappear(page);
+
+    await page.getByRole('button', { name: 'Tag', exact: true }).click();
+    await page.getByTestId('search-input').click();
+
+    // If the Certification classification leaked into the Tag dropdown's source
+    // query, searching for our cert tag's exact FQN would surface it.
+    await page
+      .getByTestId('search-input')
+      .fill(cert.responseData.fullyQualifiedName);
+
+    await expect(
+      page.getByTestId(cert.responseData.fullyQualifiedName)
+    ).toHaveCount(0);
+  }
+);
 
 // The TagPage Data Observability tab embeds the same dashboard. Before this
 // fix every tag detail page sent `tags: [FQN]` regardless of classification,
 // so the embedded chart on a Certification page silently reported 0 (the
 // `tags.tagFQN` term never matches assets carrying a certification). This
 // test pins the post-fix routing.
-test('TagPage: Certification detail page routes through certification.tagLabel.tagFQN', async ({
-  page,
-}) => {
-  const captured = captureReports(page);
-  const certFqn = cert.responseData.fullyQualifiedName;
-  const certFqnEncoded = encodeURIComponent(certFqn);
+test(
+  'TagPage: Certification detail page routes through certification.tagLabel.tagFQN',
+  migratedTo.browser(
+    'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    const captured = captureReports(page);
+    const certFqn = cert.responseData.fullyQualifiedName;
+    const certFqnEncoded = encodeURIComponent(certFqn);
 
-  const reloadFired = page.waitForResponse((res) =>
-    isDashboardReportBatchResponse(res, certFqn)
-  );
-  await page.goto(`/tag/${certFqnEncoded}/data_observability`, {
-    waitUntil: 'domcontentloaded',
-  });
-  await reloadFired;
-  await waitForAllLoadersToDisappear(page);
+    const reloadFired = page.waitForResponse((res) =>
+      isDashboardReportBatchResponse(res, certFqn)
+    );
+    await page.goto(`/tag/${certFqnEncoded}/data_observability`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await reloadFired;
+    await waitForAllLoadersToDisappear(page);
 
-  const reportsWithCertFilter = captured.filter((c) => c.q.includes(certFqn));
-  expect(reportsWithCertFilter.length).toBeGreaterThan(0);
-  for (const r of reportsWithCertFilter) {
-    expect(r.q).toContain('certification.tagLabel.tagFQN');
-    // Pre-fix path that never matched — must not regress.
-    expect(r.q).not.toContain('tags.tagFQN');
+    const reportsWithCertFilter = captured.filter((c) => c.q.includes(certFqn));
+    expect(reportsWithCertFilter.length).toBeGreaterThan(0);
+    for (const r of reportsWithCertFilter) {
+      expect(r.q).toContain('certification.tagLabel.tagFQN');
+      // Pre-fix path that never matched — must not regress.
+      expect(r.q).not.toContain('tags.tagFQN');
+    }
   }
-});
+);

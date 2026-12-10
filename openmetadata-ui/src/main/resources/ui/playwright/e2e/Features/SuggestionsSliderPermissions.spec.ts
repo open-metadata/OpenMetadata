@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, expect, Page, test } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import {
   PolicyClass,
   PolicyRulesType,
@@ -127,9 +128,17 @@ const openSuggesterSuggestions = async (page: Page, table: TableClass) => {
   await expect(page.getByTestId('close-suggestion')).toBeVisible();
 };
 
+// Every test here moved to the same browser test, so the tag sits on the describe.
+const MIGRATED = migratedTo.browser(
+  'src/components/Suggestions/SuggestionsSlider/SuggestionsSlider.browser.test.tsx'
+);
+
 test.describe(
   'Suggestions slider bulk-action permissions',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  {
+    tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, MIGRATED.tag],
+    annotation: MIGRATED.annotation,
+  },
   () => {
     test.beforeAll(
       'Setup users, tables and suggestions',

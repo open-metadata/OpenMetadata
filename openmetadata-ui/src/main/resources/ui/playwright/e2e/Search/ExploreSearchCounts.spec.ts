@@ -12,6 +12,7 @@
  */
 import { APIRequestContext } from '@playwright/test';
 import { DataType } from '../../../src/generated/entity/data/table';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -20,6 +21,8 @@ import { okJson } from '../../utils/apiResponse';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 const names = ['customer', 'customer_archive', 'custoner'];
+const COUNTS_BROWSER_TEST =
+  'src/test/browser/explore/ExploreSearchCounts.browser.test.tsx';
 
 for (const { index, tab, path } of [
   { index: 'databaseSchema', tab: 'database schemas', path: 'databaseSchema' },
@@ -127,7 +130,10 @@ for (const { index, tab, path } of [
     if (index === 'databaseSchema') {
       test(
         'preserves badges across cached tab switches when counts fail',
-        { tag: '@Discovery' },
+        {
+          ...migratedTo.browser(COUNTS_BROWSER_TEST),
+          tag: ['@Discovery', '@migrated-browser'],
+        },
         async ({ page }) => {
           // A tab switch drops quick filters other than owner and tags, which would change the
           // search. Every tab keeps the browse path, so the switches below stay in one search.
@@ -235,69 +241,81 @@ for (const { index, tab, path } of [
         }
       );
 
-      test('selects the matching tab when entering Explore without a tab', async ({
-        page,
-      }) => {
+      test(
+        'selects the matching tab when entering Explore without a tab',
+        migratedTo.split(
+          COUNTS_BROWSER_TEST,
+          'SearchCountConsistencyIT#exactMatchInAnotherTypeDoesNotSuppressFuzzyResults'
+        ),
+        async ({ page }) => {
+          const params = new URLSearchParams({
+            search: 'customer',
+            sort: '_score',
+            sortOrder: 'desc',
+            quickFilter: JSON.stringify(filter),
+          });
+          await page.goto(`/explore?${params}`);
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toHaveText(['customer', 'customer_archive']);
+          await expect(page.getByTestId('database schemas-tab')).toHaveText(
+            /Database Schemas\s*2/
+          );
+          await expect(page.getByTestId('tables-tab')).toHaveText(/Tables\s*1/);
+        }
+      );
+    }
+
+    test(
+      'badge equals the accessible results and excludes fuzzy-only siblings',
+      migratedTo.split(
+        COUNTS_BROWSER_TEST,
+        'SearchCountConsistencyIT#countsAndPagesUseTheSameMatchesRegardlessOfProjection'
+      ),
+      async ({ page }) => {
         const params = new URLSearchParams({
           search: 'customer',
           sort: '_score',
           sortOrder: 'desc',
           quickFilter: JSON.stringify(filter),
         });
-        await page.goto(`/explore?${params}`);
+        let releaseCounts = () => {};
+        const countsReleased = new Promise<void>((resolve) => {
+          releaseCounts = resolve;
+        });
+        await page.route(
+          '**/api/v1/search/entityTypeCounts?*',
+          async (route) => {
+            await countsReleased;
+            await route.continue();
+          }
+        );
+        await page.goto(`/explore/${path}?${params}`);
+        try {
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toHaveCount(2);
+        } finally {
+          releaseCounts();
+        }
+        await expect(page.getByTestId(`${tab}-tab`)).toHaveText(
+          new RegExp(`${tab}\\s*2`, 'i')
+        );
+        await expect(page.getByTestId('next')).toBeDisabled();
         await expect(page.getByTestId('entity-header-display-name')).toHaveText(
           ['customer', 'customer_archive']
         );
-        await expect(page.getByTestId('database schemas-tab')).toHaveText(
-          /Database Schemas\s*2/
-        );
-        await expect(page.getByTestId('tables-tab')).toHaveText(/Tables\s*1/);
-      });
-    }
-
-    test('badge equals the accessible results and excludes fuzzy-only siblings', async ({
-      page,
-    }) => {
-      const params = new URLSearchParams({
-        search: 'customer',
-        sort: '_score',
-        sortOrder: 'desc',
-        quickFilter: JSON.stringify(filter),
-      });
-      let releaseCounts = () => {};
-      const countsReleased = new Promise<void>((resolve) => {
-        releaseCounts = resolve;
-      });
-      await page.route('**/api/v1/search/entityTypeCounts?*', async (route) => {
-        await countsReleased;
-        await route.continue();
-      });
-      await page.goto(`/explore/${path}?${params}`);
-      try {
-        await expect(
-          page.getByTestId('entity-header-display-name')
-        ).toHaveCount(2);
-      } finally {
-        releaseCounts();
+        if (index === 'databaseSchema') {
+          await expect(page.getByTestId('tables-tab')).toHaveText(/Tables\s*1/);
+          await page.goto(`/explore/tables?${params}`);
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toHaveText(['custoner']);
+          await expect(page.getByTestId('database schemas-tab')).toHaveText(
+            /Database Schemas\s*2/
+          );
+        }
       }
-      await expect(page.getByTestId(`${tab}-tab`)).toHaveText(
-        new RegExp(`${tab}\\s*2`, 'i')
-      );
-      await expect(page.getByTestId('next')).toBeDisabled();
-      await expect(page.getByTestId('entity-header-display-name')).toHaveText([
-        'customer',
-        'customer_archive',
-      ]);
-      if (index === 'databaseSchema') {
-        await expect(page.getByTestId('tables-tab')).toHaveText(/Tables\s*1/);
-        await page.goto(`/explore/tables?${params}`);
-        await expect(page.getByTestId('entity-header-display-name')).toHaveText(
-          ['custoner']
-        );
-        await expect(page.getByTestId('database schemas-tab')).toHaveText(
-          /Database Schemas\s*2/
-        );
-      }
-    });
+    );
   });
 }

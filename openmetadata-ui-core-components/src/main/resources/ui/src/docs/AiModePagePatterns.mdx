@@ -1,0 +1,170 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Guides/AI mode page patterns" />
+
+# AI mode page patterns
+
+How OpenMetadata and Collate build **AI mode** screens with these components: the shell, the page
+types, the props each component is used with, and the drift to avoid. Rendered versions are in
+[Patterns/AI mode](?path=/docs/patterns-ai-mode--docs).
+
+This page was written from a scan of every AI-mode screen in December 2026: 591 files in
+OpenMetadata (the AI shell, personal space, Context Center, Connections, Marketplace, Inbox and every
+file that branches on `useIsAiMode()`) and 458 in Collate (`plugins/ai-chat` — AI Studio,
+AI Automations, AI Analytics, chat — and AI Governance). Neither uses Ant Design any more.
+
+## Components AI mode is built from
+
+Most used first, across OpenMetadata and Collate. Icons come from
+`@openmetadata/ui-core-components/icons`.
+
+| Component                                                         | How it is used                                                                                                    |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Box`                                                             | Every flex row and column. `direction="col"`, `align="center"`, `gap` 1–4 (2 is the most common)                  |
+| `Typography`                                                      | All text. 14px (`text-sm`) for anything read, 12px (`text-xs`) for metadata                                       |
+| `Button`                                                          | `sm` everywhere; `md` only for a page-header create button next to an `md` search                                 |
+| `Card`                                                            | Every panel, tile and clickable item; `size="sm"`, `variant="muted"` only inside a surface panel, modal or drawer |
+| `Badge`, `BadgeWithDot`                                           | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                                      |
+| `ButtonUtility`                                                   | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`; `lg` in headers, rows and cards                |
+| `Skeleton`                                                        | Loading placeholders, `variant="rounded"`                                                                         |
+| `Input`                                                           | `icon={Search} autoComplete="off"` for search; `sm` in toolbars, `md` in page headers                             |
+| `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters                  |
+| `Dropdown`                                                        | Action and ⋯ menus                                                                                                |
+| `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                                       |
+| `FeaturedIcon`                                                    | The icon tile on cards, page headers and dialogs                                                                  |
+| `PageLayout` (+ `.PageHeader`)                                    | Every page                                                                                                        |
+| `Tooltip`                                                         | Hover hints                                                                                                       |
+| `Toggle`, `Select`, `TextArea`                                    | Forms and settings                                                                                                |
+| `Table` + `TableCard`                                             | Lists that need columns                                                                                           |
+| `Alert`                                                           | Inline warnings: limits reached, feature unavailable                                                              |
+| `Divider`, `ConfirmPopover`, `PaginationCardWithControls`, `Grid` | Separators, inline confirms, list paging (15/25/50), card grids                                                   |
+
+## The shell
+
+The AI shell belongs to OpenMetadata (`components/platform/ai-shell`); Collate adds its modules to it.
+
+- **Ground:** `bg-utility-gray-blue-50` (light). A left sidebar card (274px open, 65px as a rail).
+- **Content panel:** white (`bg-primary`), `rounded-2xl` (16px), inset 6px from the viewport. Pages
+  render inside it.
+- **Density:** AI mode is compact — `PageLayout` pads the page and its content by 8px (`p-2`); AI list
+  pages add `className="tw:gap-y-4"`, which puts 24px between the header card and the content.
+  Classic mode uses 20px gutters.
+- **Overlays:** global search (`Dialog` 960px), settings and profile (`Dialog` 1600px, not a route).
+
+## Page types
+
+### List page — AI Studio, AI Automations, AI Analytics, Connections, Inbox
+
+[Rendered](?path=/story/patterns-ai-mode--list-page)
+
+```text
+PageLayout (scroll="page", className="tw:gap-y-4")
+├─ PageLayout.PageHeader variant="gradient" density="comfortable"
+│    icon, title, subtitle, badge (Beta: Badge sm)
+│    actions: Input md icon=Search autoComplete="off" (w-80) + Button md primary iconLeading=Plus
+│    footer: tabs (underline, sm) — optional
+└─ PageLayout.Content
+     └─ Box direction="col" gap={4} className="tw:px-2"
+          ├─ KPI row: Grid colGap="4" > Grid.Item span={8} > StatCard
+          ├─ toolbar: Input sm autoComplete="off" + FilterSelect bordered triggerVariant="button" + ButtonGroup (grid/list)
+          └─ Grid gap="4" > Grid.Item span={8} > Card isClickable (operable)   — or —   TableCard > Table
+```
+
+### Detail page — an automation, a dashboard, a connection
+
+[Rendered](?path=/story/patterns-ai-mode--detail-page)
+
+```text
+PageLayout scroll="page"
+├─ PageLayout.PageHeader variant="gradient"
+│    breadcrumb (inside the header in AI mode), icon, title, subtitle,
+│    badge: BadgeWithDot sm (status), actions: Button secondary sm + Button primary sm
+└─ PageLayout.Content
+     └─ Grid gap="4" (main column ~2/3, right rail ~1/3)
+          ├─ Card + Card.Header(title, subtitle, extra=Button link-color sm) + Card.Content
+          ├─ h2 section heading (18/600) + TableCard > Table + PaginationCardWithControls
+          └─ right rail: Card "Definition" with label/value rows (label secondary, 14px)
+```
+
+### Chat — Collate AskCollate
+
+- Messages scroll in a single column; the composer is docked at the bottom, max 900px wide.
+- **User message:** a bubble with a light brand tint, 16px radius, max 60% width.
+- **Assistant message:** markdown rendered with `Typography` prose, then widgets (tables, charts,
+  entity cards) stacked 16px apart, then thumbs up/down feedback (`ButtonUtility size="lg"`).
+- **Composer:** a `TextArea` with send/stop as a round `ButtonUtility`, attachments as
+  `BadgeWithButton`, and suggestion chips above it (pills, 12px text, wrap, 8px gap).
+- **Chat drawer:** `ModalOverlay` aligned right > `Modal` at 45% width > `Dialog`, header row with
+  the AskCollate icon, a 16/600 title and expand/close `ButtonUtility`.
+
+### Settings and forms
+
+- Dialog: `Dialog title=… dividers="scroll"` 480–600px wide, fields in a `Box direction="col" gap={4}`,
+  footer `Button secondary sm` + `Button primary sm`. [Rendered](?path=/story/patterns-ai-mode--form-dialog)
+- Drawer: `SlideoutMenu` 520–640px, title 16/600 in `SlideoutMenu.Header`.
+- Wizard: `Dialog` + `ProgressSteps`, steps of `Card` grids.
+
+## Recurring compositions
+
+| Composition                     | Built from                                                                                                                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **KPI tile**                    | `StatCard` (`label`, `value`, `icon`, `tone`, optional `trend` and `description`); several side by side in a `Grid` make a stat row                                                                                                                                                         |
+| **Item card**                   | `Card isClickable size="sm"` made operable (link, or `role="button"` + `tabIndex={0}` + Enter/Space) > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` `color="secondary"` `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary |
+| **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                                                                                        |
+| **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                                                                                              |
+| **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                                                                                                             |
+| **Row actions**                 | `ButtonUtility size="lg"` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                                                                                             |
+| **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                                                                                                           |
+| **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                                                                                                              |
+| **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                                                                                                              |
+
+## AI-specific look
+
+- **Gradient page header** — `PageHeader variant="gradient"`: a faint light-blue gradient with a
+  brand-tinted border; dark mode drops the gradient. Classic mode uses `variant="flat"`.
+- **Sparkle** — `Stars01` / `Stars02` mark anything AI-generated (suggestions, insights, agents), in
+  `tw:text-fg-brand-primary` or inside `FeaturedIcon color="brand"`.
+- **AI insight banner** — rounded-xl `bg-utility-gray-blue-50` panel, sparkle icon, 12px text, a
+  `Button link-color sm` footer.
+- **What AI mode changes against classic:** gradient header (not flat), underline tabs (not
+  button-border), tighter gaps, breadcrumb inside the header.
+
+## Spacing, radius and colour
+
+- **Gaps:** `gap-2` (8px) between related items, `gap-3`/`gap-4` (12/16px) between groups and cards,
+  `gap-6` (24px) between page sections. The `Box`/`Grid` `gap` props take the same scale.
+- **Padding:** cards come padded by `Card size`; content gutters are `px-2` inside `PageLayout`.
+- **Radius:** `rounded-lg` (8px) for controls and small cards, `rounded-xl` (12px) for cards,
+  `rounded-2xl` (16px) for the shell panel. Badges and chips are `rounded-full`.
+- **Colour roles:** card fill `bg-surface` (what `Card` uses; `bg-primary` is the page colour and
+  vanishes in dark mode), card border `border-secondary`, body text
+  `text-primary`, supporting text `text-secondary`/`text-tertiary` (on `Typography`, its `color="secondary"` prop, never a class), icons `text-fg-*`, status tints
+  `utility-{success,warning,error,gray}-50/500/700`. Never a raw palette class or hex.
+
+## Drift found in AI mode — don't copy it
+
+These exist in the code today and break the [Typography rules](?path=/docs/foundations-typography-rules--docs)
+or duplicate a core component.
+
+| Seen in code                                                         | Do instead                                                         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Modal and drawer titles at 18px, or 16px bold                        | 16/600 — the `Dialog` `title` already renders it                   |
+| Bold 700, mostly KPI values and detail titles                        | Semibold 600                                                       |
+| KPI values at 20px, 36px or 24px with three different weights        | `display-xs` (24) semibold                                         |
+| `text-[13px]`, `text-[15px]`, `text-[10px]`, `text-[11px]`           | 12px or 14px                                                       |
+| Uppercase "eyebrow" labels (`text-xs uppercase tracking-wide`)       | Not part of the rules; don't add new ones                          |
+| Hand-made icon tiles (`div` + `rounded-xl` around an icon)           | `FeaturedIcon shape="square"`                                      |
+| Raw `div` cards (`rounded-xl border p-4`)                            | `Card`                                                             |
+| Hand-rolled slide-over panels                                        | `SlideoutMenu`                                                     |
+| Raw `<button>` segmented filters                                     | `ButtonGroup` or `Tabs type="button-border"`                       |
+| Hand-rolled count bubbles and pills                                  | `Badge`                                                            |
+| Forced sizes on controls (`tw:h-11!`, `tw:text-[15px]!` on a search) | `Input size="md"`, `Button size="md"`                              |
+| Gradient page backgrounds with hex stops                             | the gradient `PageHeader`; ask design before adding a new gradient |
+
+## Gaps in the library
+
+No core component exists yet for these; they are hand-built today:
+
+- **Suggestion / prompt chip** — the clickable pill above the chat composer.
+- **Chat message bubble** and the **thinking timeline**.
+- **Citation** — sources are rendered as markdown links and entity widgets.

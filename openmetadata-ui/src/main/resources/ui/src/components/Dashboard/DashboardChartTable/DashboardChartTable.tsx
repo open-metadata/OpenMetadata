@@ -83,10 +83,7 @@ export const DashboardChartTable = ({
 
   const [charts, setCharts] = useState<ChartType[]>([]);
   const [isChartsLoading, setIsChartsLoading] = useState<boolean>(true);
-  const [editChart, setEditChart] = useState<{
-    chart: ChartType;
-    index: number;
-  }>();
+  const [editChart, setEditChart] = useState<ChartType>();
   const { filters: chartFilters, setFilters } = useTableFilters(
     INITIAL_CHART_FILTERS
   );
@@ -156,27 +153,25 @@ export const DashboardChartTable = ({
     }
   }, [listChartIds, chartFilters.showDeletedCharts]);
 
-  const handleUpdateChart = (chart: ChartType, index: number) => {
-    setEditChart({ chart, index });
+  const handleUpdateChart = (chart: ChartType) => {
+    setEditChart(chart);
   };
 
   const closeEditChartModal = (): void => {
     setEditChart(undefined);
   };
 
+  // Match by id, not row position: the table's sort and tag filter reorder
+  // rows, so a row index does not point into `charts`.
   const chartDescriptionUpdateHandler = async (
-    index: number,
     chartId: string,
     patch: Array<Operation>
   ) => {
     try {
       const response = await updateChart(chartId, patch);
-      setCharts((prevCharts) => {
-        const charts = [...prevCharts];
-        charts[index] = response;
-
-        return charts;
-      });
+      setCharts((prevCharts) =>
+        prevCharts.map((chart) => (chart.id === chartId ? response : chart))
+      );
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
@@ -185,17 +180,13 @@ export const DashboardChartTable = ({
   const onChartUpdate = async (chartDescription: string) => {
     if (editChart) {
       const updatedChart = {
-        ...editChart.chart,
+        ...editChart,
         description: chartDescription,
       };
-      const jsonPatch = compare(charts[editChart.index], updatedChart);
+      const jsonPatch = compare(editChart, updatedChart);
 
       try {
-        await chartDescriptionUpdateHandler(
-          editChart.index,
-          editChart.chart.id,
-          jsonPatch
-        );
+        await chartDescriptionUpdateHandler(editChart.id, jsonPatch);
       } catch (error) {
         showErrorToast(error as AxiosError);
       } finally {
@@ -351,7 +342,7 @@ export const DashboardChartTable = ({
               hasEditPermission={editDescriptionPermissions}
               index={index}
               isReadOnly={dashboardDetails?.deleted}
-              onClick={() => handleUpdateChart(record, index)}
+              onClick={() => handleUpdateChart(record)}
             />
           );
         },
@@ -482,16 +473,16 @@ export const DashboardChartTable = ({
       />
       {editChart && (
         <EntityAttachmentProvider
-          entityFqn={editChart.chart.fullyQualifiedName}
+          entityFqn={editChart.fullyQualifiedName}
           entityType={EntityType.CHART}>
           <ModalWithMarkdownEditor
             header={t('label.edit-chart-name', {
-              name: getEntityName(editChart.chart),
+              name: getEntityName(editChart),
             })}
             placeholder={t('label.enter-field-description', {
               field: t('label.chart'),
             })}
-            value={editChart.chart.description ?? ''}
+            value={editChart.description ?? ''}
             visible={Boolean(editChart)}
             onCancel={closeEditChartModal}
             onSave={onChartUpdate}

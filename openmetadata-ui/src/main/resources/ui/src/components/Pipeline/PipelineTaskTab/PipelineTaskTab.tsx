@@ -108,10 +108,7 @@ export const PipelineTaskTab = () => {
   const [selectedExecution] = useState<PipelineStatus | undefined>(
     pipelineDetails.pipelineStatus
   );
-  const [editTask, setEditTask] = useState<{
-    task: Task;
-    index: number;
-  }>();
+  const [editTask, setEditTask] = useState<Task>();
   const { deleted } = pipelineDetails ?? {};
   const [_expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
@@ -246,13 +243,15 @@ export const PipelineTaskTab = () => {
 
   const onTaskUpdate = async (taskDescription: string) => {
     if (editTask) {
-      const updatedTasks = [...(pipelineDetails.tasks ?? [])];
-
-      const updatedTask = {
-        ...editTask.task,
-        description: taskDescription,
-      };
-      updatedTasks[editTask.index] = updatedTask;
+      // Match by name, not row position: the table's sort and tag filter
+      // reorder rows, so a row index does not point into `pipelineDetails.tasks`.
+      // Spread the stored task, not the row: filtered rows carry `children`,
+      // which the API rejects on a task.
+      const updatedTasks = (pipelineDetails.tasks ?? []).map((task) =>
+        task.name === editTask.name
+          ? { ...task, description: taskDescription }
+          : task
+      );
 
       const updatedPipeline = { ...pipelineDetails, tasks: updatedTasks };
       await onUpdate(updatedPipeline);
@@ -277,13 +276,10 @@ export const PipelineTaskTab = () => {
       )
     );
 
-    const updatedTask = {
-      ...editColumnTag,
-      tags: [...(prevTags as TagLabel[]), ...newTags],
-    } as Task;
-
-    const updatedTasks: Task[] = [...(pipelineDetails.tasks ?? [])].map(
-      (task) => (task.name === editColumnTag.name ? updatedTask : task)
+    const updatedTasks: Task[] = (pipelineDetails.tasks ?? []).map((task) =>
+      task.name === editColumnTag.name
+        ? { ...task, tags: [...(prevTags as TagLabel[]), ...newTags] }
+        : task
     );
 
     const updatedPipeline = { ...pipelineDetails, tasks: updatedTasks };
@@ -352,12 +348,7 @@ export const PipelineTaskTab = () => {
             hasEditPermission={editDescriptionPermission}
             index={index}
             isReadOnly={deleted}
-            onClick={() =>
-              setEditTask({
-                task: record,
-                index: (currentPage - 1) * pageSize + index,
-              })
-            }
+            onClick={() => setEditTask(record)}
           />
         ),
       },
@@ -416,8 +407,6 @@ export const PipelineTaskTab = () => {
       editGlossaryTermsPermission,
       handleTableTagSelection,
       editDescriptionPermission,
-      currentPage,
-      pageSize,
       tagFilterState,
     ]
   );
@@ -475,16 +464,16 @@ export const PipelineTaskTab = () => {
 
       {editTask && (
         <EntityAttachmentProvider
-          entityFqn={editTask.task.fullyQualifiedName}
+          entityFqn={editTask.fullyQualifiedName}
           entityType={EntityType.PIPELINE}>
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.task'),
-            })}: "${getEntityName(editTask.task)}"`}
+            })}: "${getEntityName(editTask)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.task-lowercase'),
             })}
-            value={editTask.task.description ?? ''}
+            value={editTask.description ?? ''}
             visible={Boolean(editTask)}
             onCancel={closeEditTaskModal}
             onSave={onTaskUpdate}

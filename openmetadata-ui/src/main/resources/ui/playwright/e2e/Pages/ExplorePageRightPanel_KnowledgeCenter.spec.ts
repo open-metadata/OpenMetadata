@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { KnowledgeCenterClass } from '../../support/entity/KnowledgeCenterClass';
 import { expect, test as baseTest } from '../../support/fixtures/userPages';
 import { Glossary } from '../../support/glossary/Glossary';
@@ -36,6 +37,9 @@ import {
   addOwnerInKCPanel,
   navigateToKCEntity,
 } from '../Utils/ExplorePageRightPanelUtils';
+
+const PANEL_TEST =
+  'src/test/browser/explore-right-panel/ExploreRightPanel.KnowledgeCenter.browser.test.tsx';
 
 // Test data setup
 export const knowledgeCenter = new KnowledgeCenterClass();
@@ -133,518 +137,471 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
 
   test.describe('Explore page right panel tests', () => {
     test.describe('Overview panel CRUD operations', () => {
-      test('Should update description for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should update description for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await overview.navigateToOverviewTab();
-        await overview.shouldBeVisible();
-        await overview.shouldShowDescriptionSection();
+          await overview.navigateToOverviewTab();
+          await overview.shouldBeVisible();
+          await overview.shouldShowDescriptionSection();
 
-        const descriptionToUpdate = `knowledgeCenter Test description - ${uuid()}`;
-        await overview.editDescription(descriptionToUpdate);
-        await overview.shouldShowDescriptionWithText(descriptionToUpdate);
-      });
+          const descriptionToUpdate = `knowledgeCenter Test description - ${uuid()}`;
+          await overview.editDescription(descriptionToUpdate);
+          await overview.shouldShowDescriptionWithText(descriptionToUpdate);
+        }
+      );
 
-      test('Should update/edit tags for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should update/edit tags for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await overview.editTags(tagToUpdate);
-        await overview.shouldShowTagsSection();
-        await overview.shouldShowTag(tagToUpdate);
-      });
+          await overview.editTags(tagToUpdate);
+          await overview.shouldShowTagsSection();
+          await overview.shouldShowTag(tagToUpdate);
+        }
+      );
 
-      test('Should update/edit glossary terms for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should update/edit glossary terms for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await overview.editGlossaryTerms(glossaryTermToUpdate);
-        await overview.shouldShowGlossaryTermsSection();
-      });
+          await overview.editGlossaryTerms(glossaryTermToUpdate);
+          await overview.shouldShowGlossaryTermsSection();
+        }
+      );
 
-      test('Should update owners for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelLoaded();
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should update owners for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelLoaded();
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await addOwnerInKCPanel(adminPage, user1.getUserDisplayName());
-        await expectOwnerInPanel(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData),
-          user1
-        );
-      });
+          await addOwnerInKCPanel(adminPage, user1.getUserDisplayName());
+          await expectOwnerInPanel(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData),
+            user1
+          );
+        }
+      );
     });
 
     test.describe('Right panel validation by asset type', () => {
-      test('validates visible/hidden tabs and tab content for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelLoaded();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'validates visible/hidden tabs and tab content for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelLoaded();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        // knowledgeCenter supports Overview tab only — Lineage, Data Quality, and Custom Properties are hidden
-        await expect(
-          rightPanel.getTabLocator(RIGHT_PANEL_TAB.OVERVIEW)
-        ).toBeVisible();
-        await expect(
-          rightPanel.getTabLocator(RIGHT_PANEL_TAB.LINEAGE)
-        ).not.toBeVisible();
-        await expect(
-          rightPanel.getTabLocator(RIGHT_PANEL_TAB.DATA_QUALITY)
-        ).not.toBeVisible();
-        await expect(
-          rightPanel.getTabLocator(RIGHT_PANEL_TAB.CUSTOM_PROPERTIES)
-        ).not.toBeVisible();
-      });
+          // knowledgeCenter supports Overview tab only — Lineage, Data Quality, and Custom Properties are hidden
+          await expect(
+            rightPanel.getTabLocator(RIGHT_PANEL_TAB.OVERVIEW)
+          ).toBeVisible();
+          await expect(
+            rightPanel.getTabLocator(RIGHT_PANEL_TAB.LINEAGE)
+          ).not.toBeVisible();
+          await expect(
+            rightPanel.getTabLocator(RIGHT_PANEL_TAB.DATA_QUALITY)
+          ).not.toBeVisible();
+          await expect(
+            rightPanel.getTabLocator(RIGHT_PANEL_TAB.CUSTOM_PROPERTIES)
+          ).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Overview panel - Removal operations', () => {
-      test('Should remove tag for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should remove tag for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await overview.editTags(tagToUpdate);
-        await overview.shouldShowTagsSection();
-        await overview.shouldShowTag(tagToUpdate);
+          await overview.editTags(tagToUpdate);
+          await overview.shouldShowTagsSection();
+          await overview.shouldShowTag(tagToUpdate);
 
-        await overview.removeTag([tagToUpdate]);
-        await waitForAllLoadersToDisappear(adminPage);
+          await overview.removeTag([tagToUpdate]);
+          await waitForAllLoadersToDisappear(adminPage);
 
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        const tagElement = adminPage.getByTestId(
-          `tag-${testClassification.data.name}.${testTag.data.name}`
-        );
-        await expect(tagElement).not.toBeVisible();
-      });
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          const tagElement = adminPage.getByTestId(
+            `tag-${testClassification.data.name}.${testTag.data.name}`
+          );
+          await expect(tagElement).not.toBeVisible();
+        }
+      );
 
-      test('Should remove glossary term for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should remove glossary term for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelVisible();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await overview.editGlossaryTerms(glossaryTermToUpdate);
-        await overview.shouldShowGlossaryTermsSection();
+          await overview.editGlossaryTerms(glossaryTermToUpdate);
+          await overview.shouldShowGlossaryTermsSection();
 
-        await overview.removeGlossaryTerm([glossaryTermToUpdate]);
-        await waitForAllLoadersToDisappear(adminPage);
+          await overview.removeGlossaryTerm([glossaryTermToUpdate]);
+          await waitForAllLoadersToDisappear(adminPage);
 
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        const glossarySection = adminPage.locator('.glossary-terms-section');
-        await expect(
-          glossarySection.getByText(glossaryTermToUpdate)
-        ).not.toBeVisible();
-      });
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          const glossarySection = adminPage.locator('.glossary-terms-section');
+          await expect(
+            glossarySection.getByText(glossaryTermToUpdate)
+          ).not.toBeVisible();
+        }
+      );
 
-      test('Should remove user owner for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelLoaded();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
+      test(
+        'Should remove user owner for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage, rightPanel, overview }) => {
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await rightPanel.waitForPanelLoaded();
+          rightPanel.setEntityConfigByType('knowledgeCenter');
 
-        await addOwnerInKCPanel(adminPage, user1.getUserDisplayName());
-        await expectOwnerInPanel(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData),
-          user1
-        );
+          await addOwnerInKCPanel(adminPage, user1.getUserDisplayName());
+          await expectOwnerInPanel(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData),
+            user1
+          );
 
-        await overview.removeOwner([user1.getUserDisplayName()], 'Users');
-        await waitForAllLoadersToDisappear(adminPage);
+          await overview.removeOwner([user1.getUserDisplayName()], 'Users');
+          await waitForAllLoadersToDisappear(adminPage);
 
-        await waitForOwnerIndexed(
-          adminPage,
-          knowledgeCenter.responseData.fullyQualifiedName,
-          'page',
-          user1.responseData.id,
-          false,
-          { timeout: 90_000 }
-        );
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        const ownerElement = adminPage
-          .getByTestId('owners-section')
-          .getByText(user1.getUserDisplayName());
-        await expect(ownerElement).not.toBeVisible();
-      });
+          await waitForOwnerIndexed(
+            adminPage,
+            knowledgeCenter.responseData.fullyQualifiedName,
+            'page',
+            user1.responseData.id,
+            false,
+            { timeout: 90_000 }
+          );
+          await navigateToKCEntity(
+            adminPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          const ownerElement = adminPage
+            .getByTestId('owners-section')
+            .getByText(user1.getUserDisplayName());
+          await expect(ownerElement).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Overview panel - Deleted entity verification', () => {
-      test('Should verify deleted user not visible in owner selection for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-        browser,
-      }) => {
-        const deletedUser = new UserClass();
-        const { apiContext, afterAction } = await performAdminLogin(browser);
+      test(
+        'Should verify deleted user not visible in owner selection for knowledgeCenter',
+        migratedTo.javaIT(
+          'UserResourceIT#test_hardDeletedUser_leavesTheUserSearchIndex'
+        ),
+        async ({ adminPage, rightPanel, overview, browser }) => {
+          const deletedUser = new UserClass();
+          const { apiContext, afterAction } = await performAdminLogin(browser);
 
-        try {
-          await deletedUser.create(apiContext);
+          try {
+            await deletedUser.create(apiContext);
 
-          await navigateToKCEntity(
-            adminPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelLoaded();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
-
-          await addOwnerInKCPanel(adminPage, deletedUser.getUserDisplayName());
-          await overview.shouldShowOwner(deletedUser.getUserDisplayName());
-
-          await deletedUser.delete(apiContext);
-          await adminPage.reload();
-          await rightPanel.waitForPanelLoaded();
-
-          const deletedOwnerLocator =
-            await overview.verifyDeletedOwnerNotVisible(
-              deletedUser.getUserDisplayName(),
-              'Users'
+            await navigateToKCEntity(
+              adminPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
             );
-          await expect(deletedOwnerLocator).not.toBeVisible();
-        } finally {
-          await afterAction();
-        }
-      });
+            await rightPanel.waitForPanelLoaded();
+            rightPanel.setEntityConfigByType('knowledgeCenter');
 
-      test('Should verify deleted tag not visible in tag selection for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-        browser,
-      }) => {
-        const deletedClassification = new ClassificationClass();
-        const deletedTag = new TagClass({
-          classification: deletedClassification.data.name,
-        });
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-
-        try {
-          await deletedClassification.create(apiContext);
-          await deletedTag.create(apiContext);
-
-          const deletedTagDisplayName =
-            deletedTag.responseData?.displayName ?? deletedTag.data.displayName;
-
-          await navigateToKCEntity(
-            adminPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
-
-          await overview.editTags(deletedTagDisplayName);
-          await overview.shouldShowTag(deletedTagDisplayName);
-
-          await deletedTag.delete(apiContext);
-          await deletedClassification.delete(apiContext);
-          await adminPage.reload();
-          await rightPanel.waitForPanelLoaded();
-
-          const deletedTagLocator = await overview.verifyDeletedTagNotVisible(
-            deletedTagDisplayName
-          );
-          await expect(deletedTagLocator).not.toBeVisible();
-        } finally {
-          await afterAction();
-        }
-      });
-
-      test('Should verify deleted glossary term not visible in selection for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-        browser,
-      }) => {
-        const deletedGlossary = new Glossary();
-        const deletedGlossaryTerm = new GlossaryTerm(deletedGlossary);
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-
-        try {
-          await deletedGlossary.create(apiContext);
-          await deletedGlossaryTerm.create(apiContext);
-
-          const deletedTermDisplayName =
-            deletedGlossaryTerm.responseData?.displayName ??
-            deletedGlossaryTerm.data.displayName;
-
-          await navigateToKCEntity(
-            adminPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
-
-          await overview.editGlossaryTerms(deletedTermDisplayName);
-          await overview.shouldShowGlossaryTermsSection();
-
-          await deletedGlossaryTerm.delete(apiContext);
-          await deletedGlossary.delete(apiContext);
-          await adminPage.reload();
-          await rightPanel.waitForPanelLoaded();
-
-          const deletedTermLocator =
-            await overview.verifyDeletedGlossaryTermNotVisible(
-              deletedTermDisplayName
+            await addOwnerInKCPanel(
+              adminPage,
+              deletedUser.getUserDisplayName()
             );
-          await expect(deletedTermLocator).not.toBeVisible();
-        } finally {
-          await afterAction();
+            await overview.shouldShowOwner(deletedUser.getUserDisplayName());
+
+            await deletedUser.delete(apiContext);
+            await adminPage.reload();
+            await rightPanel.waitForPanelLoaded();
+
+            const deletedOwnerLocator =
+              await overview.verifyDeletedOwnerNotVisible(
+                deletedUser.getUserDisplayName(),
+                'Users'
+              );
+            await expect(deletedOwnerLocator).not.toBeVisible();
+          } finally {
+            await afterAction();
+          }
         }
-      });
+      );
+
+      test(
+        'Should verify deleted tag not visible in tag selection for knowledgeCenter',
+        migratedTo.javaIT(
+          'TagResourceIT#test_hardDeletedTag_leavesTheTagSearchIndex'
+        ),
+        async ({ adminPage, rightPanel, overview, browser }) => {
+          const deletedClassification = new ClassificationClass();
+          const deletedTag = new TagClass({
+            classification: deletedClassification.data.name,
+          });
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+
+          try {
+            await deletedClassification.create(apiContext);
+            await deletedTag.create(apiContext);
+
+            const deletedTagDisplayName =
+              deletedTag.responseData?.displayName ??
+              deletedTag.data.displayName;
+
+            await navigateToKCEntity(
+              adminPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfigByType('knowledgeCenter');
+
+            await overview.editTags(deletedTagDisplayName);
+            await overview.shouldShowTag(deletedTagDisplayName);
+
+            await deletedTag.delete(apiContext);
+            await deletedClassification.delete(apiContext);
+            await adminPage.reload();
+            await rightPanel.waitForPanelLoaded();
+
+            const deletedTagLocator = await overview.verifyDeletedTagNotVisible(
+              deletedTagDisplayName
+            );
+            await expect(deletedTagLocator).not.toBeVisible();
+          } finally {
+            await afterAction();
+          }
+        }
+      );
+
+      test(
+        'Should verify deleted glossary term not visible in selection for knowledgeCenter',
+        migratedTo.javaIT(
+          'GlossaryTermResourceIT#test_hardDeletedGlossaryTerm_leavesTheGlossaryTermSearchIndex'
+        ),
+        async ({ adminPage, rightPanel, overview, browser }) => {
+          const deletedGlossary = new Glossary();
+          const deletedGlossaryTerm = new GlossaryTerm(deletedGlossary);
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+
+          try {
+            await deletedGlossary.create(apiContext);
+            await deletedGlossaryTerm.create(apiContext);
+
+            const deletedTermDisplayName =
+              deletedGlossaryTerm.responseData?.displayName ??
+              deletedGlossaryTerm.data.displayName;
+
+            await navigateToKCEntity(
+              adminPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfigByType('knowledgeCenter');
+
+            await overview.editGlossaryTerms(deletedTermDisplayName);
+            await overview.shouldShowGlossaryTermsSection();
+
+            await deletedGlossaryTerm.delete(apiContext);
+            await deletedGlossary.delete(apiContext);
+            await adminPage.reload();
+            await rightPanel.waitForPanelLoaded();
+
+            const deletedTermLocator =
+              await overview.verifyDeletedGlossaryTermNotVisible(
+                deletedTermDisplayName
+              );
+            await expect(deletedTermLocator).not.toBeVisible();
+          } finally {
+            await afterAction();
+          }
+        }
+      );
     });
 
     test.describe('Data Steward User - Permission Verification', () => {
-      test('Should allow Data Steward to edit description for knowledgeCenter', async ({
-        dataStewardPage,
-      }) => {
-        await navigateToKCEntity(
-          dataStewardPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataStewardPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
+      test(
+        'Should allow Data Steward to edit description for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataStewardPage }) => {
+          await navigateToKCEntity(
+            dataStewardPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataStewardPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
 
-        const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-        rightPanelDS.setEntityConfigByType('knowledgeCenter');
-        rightPanelDS.setRolePermissions('DataSteward');
+          const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+          rightPanelDS.setEntityConfigByType('knowledgeCenter');
+          rightPanelDS.setRolePermissions('DataSteward');
 
-        const overviewDS = new OverviewPageObject(rightPanelDS);
-        await overviewDS.navigateToOverviewTab();
+          const overviewDS = new OverviewPageObject(rightPanelDS);
+          await overviewDS.navigateToOverviewTab();
 
-        const descriptionToUpdate = `DataSteward description - ${uuid()}`;
-        await overviewDS.editDescription(descriptionToUpdate);
-        await overviewDS.shouldShowDescriptionWithText(descriptionToUpdate);
-      });
+          const descriptionToUpdate = `DataSteward description - ${uuid()}`;
+          await overviewDS.editDescription(descriptionToUpdate);
+          await overviewDS.shouldShowDescriptionWithText(descriptionToUpdate);
+        }
+      );
 
-      test('Should allow Data Steward to edit owners for knowledgeCenter', async ({
-        dataStewardPage,
-      }) => {
-        await navigateToKCEntity(
-          dataStewardPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
+      test(
+        'Should allow Data Steward to edit owners for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataStewardPage }) => {
+          await navigateToKCEntity(
+            dataStewardPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
 
-        const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-        await rightPanelDS.waitForPanelLoaded();
-        rightPanelDS.setEntityConfigByType('knowledgeCenter');
-        rightPanelDS.setRolePermissions('DataSteward');
+          const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+          await rightPanelDS.waitForPanelLoaded();
+          rightPanelDS.setEntityConfigByType('knowledgeCenter');
+          rightPanelDS.setRolePermissions('DataSteward');
 
-        const overviewDS = new OverviewPageObject(rightPanelDS);
-        await addOwnerInKCPanel(dataStewardPage, user1.getUserDisplayName());
-        await overviewDS.shouldShowOwner(user1.getUserDisplayName());
-      });
+          const overviewDS = new OverviewPageObject(rightPanelDS);
+          await addOwnerInKCPanel(dataStewardPage, user1.getUserDisplayName());
+          await overviewDS.shouldShowOwner(user1.getUserDisplayName());
+        }
+      );
 
-      test('Should allow Data Steward to edit tags for knowledgeCenter', async ({
-        dataStewardPage,
-      }) => {
-        await navigateToKCEntity(
-          dataStewardPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataStewardPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
+      test(
+        'Should allow Data Steward to edit tags for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataStewardPage }) => {
+          await navigateToKCEntity(
+            dataStewardPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataStewardPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
 
-        const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-        rightPanelDS.setEntityConfigByType('knowledgeCenter');
-        rightPanelDS.setRolePermissions('DataSteward');
+          const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+          rightPanelDS.setEntityConfigByType('knowledgeCenter');
+          rightPanelDS.setRolePermissions('DataSteward');
 
-        const overviewDS = new OverviewPageObject(rightPanelDS);
-        await overviewDS.editTags(tagToUpdate);
-        await overviewDS.shouldShowTag(tagToUpdate);
-      });
+          const overviewDS = new OverviewPageObject(rightPanelDS);
+          await overviewDS.editTags(tagToUpdate);
+          await overviewDS.shouldShowTag(tagToUpdate);
+        }
+      );
 
-      test('Should allow Data Steward to edit glossary terms for knowledgeCenter', async ({
-        dataStewardPage,
-      }) => {
-        await navigateToKCEntity(
-          dataStewardPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataStewardPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
+      test(
+        'Should allow Data Steward to edit glossary terms for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataStewardPage }) => {
+          await navigateToKCEntity(
+            dataStewardPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataStewardPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
 
-        const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-        rightPanelDS.setEntityConfigByType('knowledgeCenter');
-        rightPanelDS.setRolePermissions('DataSteward');
+          const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+          rightPanelDS.setEntityConfigByType('knowledgeCenter');
+          rightPanelDS.setRolePermissions('DataSteward');
 
-        const overviewDS = new OverviewPageObject(rightPanelDS);
-        await overviewDS.editGlossaryTerms(glossaryTermToUpdate);
-        await overviewDS.shouldShowGlossaryTermsSection();
-      });
+          const overviewDS = new OverviewPageObject(rightPanelDS);
+          await overviewDS.editGlossaryTerms(glossaryTermToUpdate);
+          await overviewDS.shouldShowGlossaryTermsSection();
+        }
+      );
 
-      test('Should NOT show restricted edit buttons for Data Steward for knowledgeCenter', async ({
-        dataStewardPage,
-      }) => {
-        await navigateToKCEntity(
-          dataStewardPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataStewardPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
+      test(
+        'Should NOT show restricted edit buttons for Data Steward for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataStewardPage }) => {
+          await navigateToKCEntity(
+            dataStewardPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataStewardPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
 
-        const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-        rightPanelDS.setEntityConfigByType('knowledgeCenter');
+          const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+          rightPanelDS.setEntityConfigByType('knowledgeCenter');
 
-        const overviewDS = new OverviewPageObject(rightPanelDS);
-        await overviewDS.navigateToOverviewTab();
+          const overviewDS = new OverviewPageObject(rightPanelDS);
+          await overviewDS.navigateToOverviewTab();
 
-        // DataSteward: canEditDomains=false, canEditDataProducts=false
-        // Note: edit-tier is not applicable for knowledgeCenter
-        const summaryPanel = dataStewardPage.locator(
-          '[data-testid="entity-summary-panel-container"]'
-        );
-        await expect(summaryPanel.getByTestId('add-domain')).not.toBeVisible();
-        await expect(
-          summaryPanel.getByTestId('edit-data-products')
-        ).not.toBeVisible();
-        await expect(summaryPanel.getByTestId('edit-tier')).not.toBeVisible();
-      });
+          // DataSteward: canEditDomains=false, canEditDataProducts=false
+          // Note: edit-tier is not applicable for knowledgeCenter
+          const summaryPanel = dataStewardPage.locator(
+            '[data-testid="entity-summary-panel-container"]'
+          );
+          await expect(
+            summaryPanel.getByTestId('add-domain')
+          ).not.toBeVisible();
+          await expect(
+            summaryPanel.getByTestId('edit-data-products')
+          ).not.toBeVisible();
+          await expect(summaryPanel.getByTestId('edit-tier')).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Data Consumer User - Permission Verification', () => {
-      test('Should allow Data Consumer to edit description for knowledgeCenter', async ({
-        dataConsumerPage,
-      }) => {
-        await navigateToKCEntity(
-          dataConsumerPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataConsumerPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
-
-        const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-        rightPanelDC.setEntityConfigByType('knowledgeCenter');
-        rightPanelDC.setRolePermissions('DataConsumer');
-
-        const overviewDC = new OverviewPageObject(rightPanelDC);
-        await overviewDC.navigateToOverviewTab();
-
-        const descriptionToUpdate = `DataConsumer description - ${uuid()}`;
-        await overviewDC.editDescription(descriptionToUpdate);
-        await overviewDC.shouldShowDescriptionWithText(descriptionToUpdate);
-      });
-
-      test('Should allow Data Consumer to edit tags for knowledgeCenter', async ({
-        dataConsumerPage,
-      }) => {
-        await navigateToKCEntity(
-          dataConsumerPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataConsumerPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
-
-        const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-        rightPanelDC.setEntityConfigByType('knowledgeCenter');
-        rightPanelDC.setRolePermissions('DataConsumer');
-
-        const overviewDC = new OverviewPageObject(rightPanelDC);
-        await overviewDC.editTags(tagToUpdate);
-        await overviewDC.shouldShowTag(tagToUpdate);
-      });
-
-      test('Should allow Data Consumer to edit glossary terms for knowledgeCenter', async ({
-        dataConsumerPage,
-      }) => {
-        await navigateToKCEntity(
-          dataConsumerPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await dataConsumerPage
-          .locator('[data-testid="entity-summary-panel-container"]')
-          .waitFor({ state: 'visible' });
-
-        const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-        rightPanelDC.setEntityConfigByType('knowledgeCenter');
-        rightPanelDC.setRolePermissions('DataConsumer');
-
-        const overviewDC = new OverviewPageObject(rightPanelDC);
-        await overviewDC.editGlossaryTerms(glossaryTermToUpdate);
-        await overviewDC.shouldShowGlossaryTermsSection();
-      });
-
-      test('Should follow Data Consumer role policies for ownerless knowledgeCenter', async ({
-        browser,
-      }) => {
-        const { page: dataConsumerPage, afterAction } = await performUserLogin(
-          browser,
-          user1
-        );
-
-        try {
+      test(
+        'Should allow Data Consumer to edit description for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataConsumerPage }) => {
           await navigateToKCEntity(
             dataConsumerPage,
             getEntityDisplayName(knowledgeCenter.responseData)
@@ -655,135 +612,213 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
 
           const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
           rightPanelDC.setEntityConfigByType('knowledgeCenter');
+          rightPanelDC.setRolePermissions('DataConsumer');
 
           const overviewDC = new OverviewPageObject(rightPanelDC);
           await overviewDC.navigateToOverviewTab();
 
-          // DataConsumer: canEditDomains=false, canEditDataProducts=false
-          // Note: edit-tier is not applicable for knowledgeCenter
-          const summaryPanel = dataConsumerPage.locator(
-            '[data-testid="entity-summary-panel-container"]'
-          );
-          await expect(
-            summaryPanel.getByTestId('add-domain')
-          ).not.toBeVisible();
-          await expect(
-            summaryPanel.getByTestId('edit-data-products')
-          ).not.toBeVisible();
-        } finally {
-          await afterAction();
+          const descriptionToUpdate = `DataConsumer description - ${uuid()}`;
+          await overviewDC.editDescription(descriptionToUpdate);
+          await overviewDC.shouldShowDescriptionWithText(descriptionToUpdate);
         }
-      });
+      );
+
+      test(
+        'Should allow Data Consumer to edit tags for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataConsumerPage }) => {
+          await navigateToKCEntity(
+            dataConsumerPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataConsumerPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
+
+          const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+          rightPanelDC.setEntityConfigByType('knowledgeCenter');
+          rightPanelDC.setRolePermissions('DataConsumer');
+
+          const overviewDC = new OverviewPageObject(rightPanelDC);
+          await overviewDC.editTags(tagToUpdate);
+          await overviewDC.shouldShowTag(tagToUpdate);
+        }
+      );
+
+      test(
+        'Should allow Data Consumer to edit glossary terms for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ dataConsumerPage }) => {
+          await navigateToKCEntity(
+            dataConsumerPage,
+            getEntityDisplayName(knowledgeCenter.responseData)
+          );
+          await dataConsumerPage
+            .locator('[data-testid="entity-summary-panel-container"]')
+            .waitFor({ state: 'visible' });
+
+          const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+          rightPanelDC.setEntityConfigByType('knowledgeCenter');
+          rightPanelDC.setRolePermissions('DataConsumer');
+
+          const overviewDC = new OverviewPageObject(rightPanelDC);
+          await overviewDC.editGlossaryTerms(glossaryTermToUpdate);
+          await overviewDC.shouldShowGlossaryTermsSection();
+        }
+      );
+
+      test(
+        'Should follow Data Consumer role policies for ownerless knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ browser }) => {
+          const { page: dataConsumerPage, afterAction } =
+            await performUserLogin(browser, user1);
+
+          try {
+            await navigateToKCEntity(
+              dataConsumerPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await dataConsumerPage
+              .locator('[data-testid="entity-summary-panel-container"]')
+              .waitFor({ state: 'visible' });
+
+            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+            rightPanelDC.setEntityConfigByType('knowledgeCenter');
+
+            const overviewDC = new OverviewPageObject(rightPanelDC);
+            await overviewDC.navigateToOverviewTab();
+
+            // DataConsumer: canEditDomains=false, canEditDataProducts=false
+            // Note: edit-tier is not applicable for knowledgeCenter
+            const summaryPanel = dataConsumerPage.locator(
+              '[data-testid="entity-summary-panel-container"]'
+            );
+            await expect(
+              summaryPanel.getByTestId('add-domain')
+            ).not.toBeVisible();
+            await expect(
+              summaryPanel.getByTestId('edit-data-products')
+            ).not.toBeVisible();
+          } finally {
+            await afterAction();
+          }
+        }
+      );
     });
 
     test.describe('Overview panel - Description removal', () => {
-      test('Should clear description for knowledgeCenter', async ({
-        adminPage,
-      }) => {
-        const {
-          page: authenticatedPage,
-          apiContext,
-          afterAction,
-        } = await performAdminLogin(adminPage.context().browser()!, {
-          navigate: true,
-        });
-        const rightPanel = new RightPanelPageObject(authenticatedPage);
-        const localOverview = new OverviewPageObject(rightPanel);
-
-        try {
-          await navigateToKCEntity(
-            authenticatedPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
-
-          const descriptionText = `Description to remove - ${uuid()}`;
-          await localOverview.editDescription(descriptionText);
-          await waitForSearchIndexed(
+      test(
+        'Should clear description for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage }) => {
+          const {
+            page: authenticatedPage,
             apiContext,
-            knowledgeCenter.responseData.fullyQualifiedName,
-            'page',
-            {
-              timeout: 90_000,
-              queryFilter: JSON.stringify({
-                query: { match_phrase: { description: descriptionText } },
-              }),
-            }
-          );
-          await localOverview.shouldShowDescriptionWithText(descriptionText);
+            afterAction,
+          } = await performAdminLogin(adminPage.context().browser()!, {
+            navigate: true,
+          });
+          const rightPanel = new RightPanelPageObject(authenticatedPage);
+          const localOverview = new OverviewPageObject(rightPanel);
 
-          await localOverview.editDescription('');
+          try {
+            await navigateToKCEntity(
+              authenticatedPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfigByType('knowledgeCenter');
 
-          await waitForSearchIndexed(
-            apiContext,
-            knowledgeCenter.responseData.fullyQualifiedName,
-            'page',
-            {
-              timeout: 90_000,
-              queryFilter: JSON.stringify({
-                query: {
-                  bool: {
-                    must_not: [{ match: { description: descriptionText } }],
+            const descriptionText = `Description to remove - ${uuid()}`;
+            await localOverview.editDescription(descriptionText);
+            await waitForSearchIndexed(
+              apiContext,
+              knowledgeCenter.responseData.fullyQualifiedName,
+              'page',
+              {
+                timeout: 90_000,
+                queryFilter: JSON.stringify({
+                  query: { match_phrase: { description: descriptionText } },
+                }),
+              }
+            );
+            await localOverview.shouldShowDescriptionWithText(descriptionText);
+
+            await localOverview.editDescription('');
+
+            await waitForSearchIndexed(
+              apiContext,
+              knowledgeCenter.responseData.fullyQualifiedName,
+              'page',
+              {
+                timeout: 90_000,
+                queryFilter: JSON.stringify({
+                  query: {
+                    bool: {
+                      must_not: [{ match: { description: descriptionText } }],
+                    },
                   },
-                },
-              }),
-            }
-          );
+                }),
+              }
+            );
 
-          await navigateToKCEntity(
-            authenticatedPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
+            await navigateToKCEntity(
+              authenticatedPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await rightPanel.waitForPanelVisible();
 
-          await localOverview.shouldShowEmptyDescription();
-        } finally {
-          await afterAction();
+            await localOverview.shouldShowEmptyDescription();
+          } finally {
+            await afterAction();
+          }
         }
-      });
+      );
     });
 
     test.describe('Overview panel - Multi-tag operations', () => {
-      test('Should add multiple tags simultaneously for knowledgeCenter', async ({
-        adminPage,
-      }) => {
-        const { page: authenticatedPage, afterAction } =
-          await performAdminLogin(adminPage.context().browser()!, {
-            navigate: true,
-          });
-        const rightPanel = new RightPanelPageObject(authenticatedPage);
-        const localOverview = new OverviewPageObject(rightPanel);
+      test(
+        'Should add multiple tags simultaneously for knowledgeCenter',
+        migratedTo.browser(PANEL_TEST),
+        async ({ adminPage }) => {
+          const { page: authenticatedPage, afterAction } =
+            await performAdminLogin(adminPage.context().browser()!, {
+              navigate: true,
+            });
+          const rightPanel = new RightPanelPageObject(authenticatedPage);
+          const localOverview = new OverviewPageObject(rightPanel);
 
-        try {
-          await navigateToKCEntity(
-            authenticatedPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
+          try {
+            await navigateToKCEntity(
+              authenticatedPage,
+              getEntityDisplayName(knowledgeCenter.responseData)
+            );
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfigByType('knowledgeCenter');
 
-          // Add first tag
-          await localOverview.editTags(tagToUpdate);
-          await localOverview.shouldShowTag(tagToUpdate);
+            // Add first tag
+            await localOverview.editTags(tagToUpdate);
+            await localOverview.shouldShowTag(tagToUpdate);
 
-          // Add second tag (via edit)
-          const secondTag =
-            testTag2.responseData?.displayName ?? testTag2.data.displayName;
-          await localOverview.editTags(secondTag);
-          await localOverview.shouldShowTag(secondTag);
+            // Add second tag (via edit)
+            const secondTag =
+              testTag2.responseData?.displayName ?? testTag2.data.displayName;
+            await localOverview.editTags(secondTag);
+            await localOverview.shouldShowTag(secondTag);
 
-          // Both tags should be visible
-          await localOverview.shouldShowTag(tagToUpdate);
-          await localOverview.shouldShowTag(secondTag);
+            // Both tags should be visible
+            await localOverview.shouldShowTag(tagToUpdate);
+            await localOverview.shouldShowTag(secondTag);
 
-          // Cleanup: remove both tags
-          await localOverview.removeTag([secondTag]);
-          await localOverview.removeTag([tagToUpdate]);
-        } finally {
-          await afterAction();
+            // Cleanup: remove both tags
+            await localOverview.removeTag([secondTag]);
+            await localOverview.removeTag([tagToUpdate]);
+          } finally {
+            await afterAction();
+          }
         }
-      });
+      );
     });
   });
 });

@@ -16,6 +16,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Edit01 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PAGE_SIZE_LARGE } from '../../../constants/constants';
@@ -32,7 +33,16 @@ import { getDataProductDetailsPath } from '../../../utils/RouterUtils';
 import DataProductsSelectList from '../../DataProducts/DataProductsSelectList/DataProductsSelectList';
 import Loader from '../Loader/Loader';
 import { DataProductsSectionProps } from './DataProductsSection.interface';
-import './DataProductsSection.less';
+
+const SECTION_CLASS = 'data-products-section';
+const HEADER_CLASS =
+  'data-products-header tw:flex tw:items-center tw:gap-2 tw:px-3.5 tw:pb-3';
+const CONTENT_CLASS = 'data-products-content tw:px-3.5 tw:pb-4';
+const SHOW_MORE_CLASS = classNames(
+  'show-more-data-products-button tw:flex tw:h-auto tw:w-full tw:cursor-pointer tw:items-center tw:justify-start',
+  'tw:border-none tw:bg-transparent tw:p-0 tw:text-(length:--tw-text-xs) tw:font-normal tw:text-(--theme-primary-7)',
+  'tw:transition-all tw:duration-200 tw:ease-[ease] tw:hover:underline'
+);
 
 const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
   dataProducts = [],
@@ -188,7 +198,9 @@ const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
   const dataProductsDisplay = useMemo(
     () => (
       <div className="data-products-display">
-        <div className="data-products-list" data-testid="data-products-list">
+        <div
+          className="data-products-list tw:flex tw:flex-wrap tw:gap-2"
+          data-testid="data-products-list">
           {(showAllDataProducts
             ? displayDataProducts
             : displayDataProducts.slice(0, maxVisibleDataProducts)
@@ -207,7 +219,7 @@ const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
           ))}
           {displayDataProducts.length > maxVisibleDataProducts && (
             <button
-              className="show-more-data-products-button"
+              className={SHOW_MORE_CLASS}
               type="button"
               onClick={() => setShowAllDataProducts(!showAllDataProducts)}>
               {showAllDataProducts
@@ -264,27 +276,27 @@ const DataProductsSectionV1: React.FC<DataProductsSectionProps> = ({
 
   if (!displayDataProducts?.length) {
     return (
-      <div className="data-products-section">
-        <div className="data-products-header">
+      <div className={SECTION_CLASS}>
+        <div className={HEADER_CLASS}>
           <Typography size="text-xs" weight="semibold">
             {t('label.data-product-plural')}
           </Typography>
           {editButton}
         </div>
-        <div className="data-products-content">{emptyContent}</div>
+        <div className={CONTENT_CLASS}>{emptyContent}</div>
       </div>
     );
   }
 
   return (
-    <div className="data-products-section">
-      <div className="data-products-header">
+    <div className={SECTION_CLASS}>
+      <div className={HEADER_CLASS}>
         <Typography size="text-xs" weight="semibold">
           {t('label.data-product-plural')}
         </Typography>
         {editButton}
       </div>
-      <div className="data-products-content">{dataProductsContent}</div>
+      <div className={CONTENT_CLASS}>{dataProductsContent}</div>
     </div>
   );
 };

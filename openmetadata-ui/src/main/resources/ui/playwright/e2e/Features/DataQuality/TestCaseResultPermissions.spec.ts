@@ -20,6 +20,7 @@ import {
   TABLE_EDIT_RESULTS_POLICY,
   VIEW_RESULTS_POLICY,
 } from '../../../constant/dataQualityPermissions';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -200,6 +201,9 @@ test.describe(
     });
 
     test.describe('Positive - View Results', () => {
+      // Not migrated: the test case page shows results to anyone who can open
+      // it, so only the server decides who reads them, and no Java IT checks
+      // a view-only grant reading results yet.
       test('User with TEST_CASE.VIEW_ALL can view test case and results in UI', async ({
         viewResultsPage,
       }) => {
@@ -254,207 +258,233 @@ test.describe(
     });
 
     test.describe('Positive - Edit Results', () => {
-      test('User with TEST_CASE.EDIT_ALL can see edit action on test case', async ({
-        editResultsPage,
-      }) => {
-        await visitProfilerPage(editResultsPage, table);
-        const actionDropdown = editResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          editResultsPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await editResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TEST_CASE.EDIT_ALL can see edit action on test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ editResultsPage }) => {
+          await visitProfilerPage(editResultsPage, table);
+          const actionDropdown = editResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            editResultsPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await editResultsPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with TABLE.EDIT_TESTS can see edit action on test case (alternative)', async ({
-        tableEditResultsPage,
-      }) => {
-        await visitProfilerPage(tableEditResultsPage, table);
-        const actionDropdown = tableEditResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          tableEditResultsPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await tableEditResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TABLE.EDIT_TESTS can see edit action on test case (alternative)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditResultsPage }) => {
+          await visitProfilerPage(tableEditResultsPage, table);
+          const actionDropdown = tableEditResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            tableEditResultsPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await tableEditResultsPage.keyboard.press('Escape');
+        }
+      );
     });
 
     test.describe('Positive - Delete Results', () => {
-      test('User with TABLE.DELETE + TEST_CASE.DELETE can see delete option for test case', async ({
-        deleteResultsPage,
-      }) => {
-        await visitProfilerPage(deleteResultsPage, table);
-        const actionDropdown = deleteResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          deleteResultsPage.getByTestId(`delete-${testCaseName}`)
-        ).toBeVisible();
-        await deleteResultsPage.keyboard.press('Escape');
-      });
+      test(
+        'User with TABLE.DELETE + TEST_CASE.DELETE can see delete option for test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ deleteResultsPage }) => {
+          await visitProfilerPage(deleteResultsPage, table);
+          const actionDropdown = deleteResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            deleteResultsPage.getByTestId(`delete-${testCaseName}`)
+          ).toBeVisible();
+          await deleteResultsPage.keyboard.press('Escape');
+        }
+      );
     });
 
     test.describe('Negative - Edit Results', () => {
-      test('User with only VIEW cannot see edit action and cannot POST results', async ({
-        viewResultsPage,
-      }) => {
-        await visitProfilerPage(viewResultsPage, table);
-        const actionDropdown = viewResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+      test(
+        'User with only VIEW cannot see edit action and cannot POST results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#viewOnlyUserCannotCreateResult_403'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitProfilerPage(viewResultsPage, table);
+          const actionDropdown = viewResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await viewResultsPage.keyboard.press('Escape');
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await viewResultsPage.keyboard.press('Escape');
 
-        const { apiContext } = await getApiContext(viewResultsPage);
-        const res = await apiContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Should be forbidden.',
-              testCaseStatus: 'Success',
-              testResultValue: [{ name: 'value', value: '10' }],
-              timestamp: getCurrentMillis() + 9000,
-            },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
-
-      test('User with only VIEW cannot PATCH results', async ({
-        viewResultsPage,
-      }) => {
-        await visitProfilerPage(viewResultsPage, table);
-        const actionDropdown = viewResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await viewResultsPage.keyboard.press('Escape');
-
-        const { apiContext } = await getApiContext(viewResultsPage);
-
-        const res = await apiContext.patch(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${resultTimestamp}`,
-          {
-            data: [
-              {
-                op: 'add',
-                path: '/testCaseFailureStatus',
-                value: {
-                  testCaseFailureStatusType: 'Resolved',
-                  testCaseFailureReason: 'FalsePositive',
-                },
+          const { apiContext } = await getApiContext(viewResultsPage);
+          const res = await apiContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Should be forbidden.',
+                testCaseStatus: 'Success',
+                testResultValue: [{ name: 'value', value: '10' }],
+                timestamp: getCurrentMillis() + 9000,
               },
-            ],
-            headers: { 'Content-Type': 'application/json-patch+json' },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
+
+      test(
+        'User with only VIEW cannot PATCH results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#viewOnlyUserCannotPatchResult_403'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitProfilerPage(viewResultsPage, table);
+          const actionDropdown = viewResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await viewResultsPage.keyboard.press('Escape');
+
+          const { apiContext } = await getApiContext(viewResultsPage);
+
+          const res = await apiContext.patch(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}/${resultTimestamp}`,
+            {
+              data: [
+                {
+                  op: 'add',
+                  path: '/testCaseFailureStatus',
+                  value: {
+                    testCaseFailureStatusType: 'Resolved',
+                    testCaseFailureReason: 'FalsePositive',
+                  },
+                },
+              ],
+              headers: { 'Content-Type': 'application/json-patch+json' },
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
     });
 
     test.describe('Positive - Delete Results (ANY logic)', () => {
-      test('User with only TEST_CASE.DELETE (no TABLE.DELETE) can DELETE results', async ({
-        partialDeleteTcPage,
-        adminPage,
-      }) => {
-        await visitProfilerPage(partialDeleteTcPage, table);
-        await visitTestCaseDetailsPage(partialDeleteTcPage);
-        await waitForAllLoadersToDisappear(partialDeleteTcPage);
-        await expect(
-          partialDeleteTcPage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
+      test(
+        'User with only TEST_CASE.DELETE (no TABLE.DELETE) can DELETE results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#testCaseOnlyDeletePermissionIsSufficient'
+        ),
+        async ({ partialDeleteTcPage, adminPage }) => {
+          await visitProfilerPage(partialDeleteTcPage, table);
+          await visitTestCaseDetailsPage(partialDeleteTcPage);
+          await waitForAllLoadersToDisappear(partialDeleteTcPage);
+          await expect(
+            partialDeleteTcPage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
 
-        const { apiContext: adminContext } = await getApiContext(adminPage);
-        const ts = getCurrentMillis() + 10000;
-        const postRes = await adminContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Partial delete attempt (TC only).',
-              testCaseStatus: 'Failed',
-              testResultValue: [{ name: 'value', value: '0' }],
-              timestamp: ts,
-            },
-          }
-        );
+          const { apiContext: adminContext } = await getApiContext(adminPage);
+          const ts = getCurrentMillis() + 10000;
+          const postRes = await adminContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Partial delete attempt (TC only).',
+                testCaseStatus: 'Failed',
+                testResultValue: [{ name: 'value', value: '0' }],
+                timestamp: ts,
+              },
+            }
+          );
 
-        const { apiContext } = await getApiContext(partialDeleteTcPage);
-        const res = await apiContext.delete(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${ts}`
-        );
-        expect(res.status()).toBe(200);
-
-        if (!res.ok() && postRes.ok()) {
-          await adminContext.delete(
+          const { apiContext } = await getApiContext(partialDeleteTcPage);
+          const res = await apiContext.delete(
             `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
               testCaseFqn
             )}/${ts}`
           );
-        }
-      });
+          expect(res.status()).toBe(200);
 
-      test('User with only TABLE.DELETE (no TEST_CASE.DELETE) can DELETE results', async ({
-        partialDeleteTablePage,
-        adminPage,
-      }) => {
-        await visitProfilerPage(partialDeleteTablePage, table);
-        await visitTestCaseDetailsPage(partialDeleteTablePage);
-        await expect(
-          partialDeleteTablePage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
-
-        const { apiContext: adminContext } = await getApiContext(adminPage);
-        const ts = getCurrentMillis() + 11000;
-        const postRes = await adminContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Partial delete attempt (Table only).',
-              testCaseStatus: 'Failed',
-              testResultValue: [{ name: 'value', value: '0' }],
-              timestamp: ts,
-            },
+          if (!res.ok() && postRes.ok()) {
+            await adminContext.delete(
+              `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+                testCaseFqn
+              )}/${ts}`
+            );
           }
-        );
+        }
+      );
 
-        const { apiContext } = await getApiContext(partialDeleteTablePage);
-        const res = await apiContext.delete(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${ts}`
-        );
-        expect(res.status()).toBe(200);
+      test(
+        'User with only TABLE.DELETE (no TEST_CASE.DELETE) can DELETE results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#tableOnlyDeletePermissionIsSufficient'
+        ),
+        async ({ partialDeleteTablePage, adminPage }) => {
+          await visitProfilerPage(partialDeleteTablePage, table);
+          await visitTestCaseDetailsPage(partialDeleteTablePage);
+          await expect(
+            partialDeleteTablePage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
 
-        if (!res.ok() && postRes.ok()) {
-          await adminContext.delete(
+          const { apiContext: adminContext } = await getApiContext(adminPage);
+          const ts = getCurrentMillis() + 11000;
+          const postRes = await adminContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Partial delete attempt (Table only).',
+                testCaseStatus: 'Failed',
+                testResultValue: [{ name: 'value', value: '0' }],
+                timestamp: ts,
+              },
+            }
+          );
+
+          const { apiContext } = await getApiContext(partialDeleteTablePage);
+          const res = await apiContext.delete(
             `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
               testCaseFqn
             )}/${ts}`
           );
+          expect(res.status()).toBe(200);
+
+          if (!res.ok() && postRes.ok()) {
+            await adminContext.delete(
+              `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+                testCaseFqn
+              )}/${ts}`
+            );
+          }
         }
-      });
+      );
     });
   }
 );

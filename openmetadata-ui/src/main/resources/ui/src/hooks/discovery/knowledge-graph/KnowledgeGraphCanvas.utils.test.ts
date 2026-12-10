@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 
-import type { EdgeData, NodeData } from '@antv/g6';
+import type { EdgeData, Graph, NodeData } from '@antv/g6';
 import {
   displayedNodeId,
+  focusPendingNode,
   getContextEdgeStyle,
   isEdgeLabelVisible,
   matchesSelection,
@@ -184,6 +185,32 @@ describe('KnowledgeGraphCanvas.utils', () => {
       const style = getContextEdgeStyle(someEdge, rooted, 'lanes', false, 2);
 
       expect(style.strokeOpacity).toBe(1);
+    });
+  });
+
+  describe('focusPendingNode', () => {
+    it('focuses a node card that mounts after the draw has resolved', async () => {
+      const graph = {
+        focusElement: jest.fn().mockResolvedValue(undefined),
+      } as unknown as Graph;
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const pending = { current: 'column-299' };
+
+      await focusPendingNode(graph, [node('column-299')], pending, container);
+
+      expect(graph.focusElement).toHaveBeenCalledWith('column-299', false);
+      expect(pending.current).toBeNull();
+
+      // The card's own React root commits later than the draw.
+      const card = document.createElement('button');
+      card.setAttribute('data-node-id', 'column-299');
+      container.appendChild(card);
+      await Promise.resolve();
+
+      expect(document.activeElement).toBe(card);
+
+      container.remove();
     });
   });
 });

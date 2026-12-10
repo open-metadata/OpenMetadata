@@ -1,0 +1,19 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/matchOntologyDeclinedDefinitions.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MatchOntologyDeclinedDefinitionsRequest",
+  "description": "Candidate operations, as they would be put in a new change set, to match against an ontology's declined definitions.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.MatchOntologyDeclinedDefinitions",
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "../../type/ontologyChangeOperation.json"
+      },
+      "maxItems": 1000
+    }
+  },
+  "required": ["candidates"],
+  "additionalProperties": false
+}

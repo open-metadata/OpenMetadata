@@ -139,10 +139,12 @@ export const DiffViewNew = ({
 
   return (
     <div
-      className={classNames('w-full overflow-y-auto p-md border-radius-xs', {
-        'diff-view-container-card': !showDescTitle,
-        'diff-view-container-card-right-panel': showDescTitle,
-      })}
+      className={classNames(
+        'w-full overflow-y-auto p-md border-radius-xs tw:border-[0.5px] tw:border-secondary tw:bg-surface',
+        showDescTitle
+          ? 'diff-view-container-card-right-panel tw:max-h-100'
+          : 'diff-view-container-card tw:max-h-50'
+      )}
       style={{
         ...(showDescTitle
           ? {
@@ -155,7 +157,10 @@ export const DiffViewNew = ({
             }),
       }}>
       {showDescTitle && (
-        <Typography className="task-tab-description-header">
+        <Typography
+          className="task-tab-description-header tw:text-primary"
+          size="text-sm"
+          weight="semibold">
           {t('label.description')}
         </Typography>
       )}

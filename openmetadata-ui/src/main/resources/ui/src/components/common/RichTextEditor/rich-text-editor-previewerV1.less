@@ -68,3 +68,29 @@
   text-overflow: ellipsis;
   white-space: normal;
 }
+
+// Lets the toggle continue on the line where the text ends.
+.has-inline-toggle {
+  .rich-text-editor-container,
+  .markdown-parser,
+  .block-editor-wrapper,
+  .block-editor-wrapper > div,
+  .tiptap.ProseMirror,
+  .tiptap.ProseMirror > p:last-child {
+    display: inline;
+  }
+  // An inline paragraph drops its top margin; restore the gap to the paragraph above.
+  .tiptap.ProseMirror > p:last-child:not(:first-child)::before {
+    content: '';
+    display: block;
+    margin-top: calc(var(--tw-spacing) * 2.5);
+  }
+  // A non-breaking space glues the toggle to the last word, so the toggle
+  // never starts a line on its own; the last word wraps with it instead.
+  .description-toggle {
+    white-space: nowrap;
+    &::before {
+      content: '\00a0';
+    }
+  }
+}

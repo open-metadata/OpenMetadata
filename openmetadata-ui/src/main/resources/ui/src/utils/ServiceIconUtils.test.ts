@@ -17,7 +17,7 @@ jest.mock(
   { virtual: true }
 );
 
-import rill from '../assets/svg/service-icon-rill.svg';
+import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {

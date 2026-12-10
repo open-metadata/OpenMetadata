@@ -54,7 +54,7 @@ def test_mapped_source_matches_ci_targeted_plan(tmp_path: Path) -> None:
         plan.reasons["playwright/e2e/Pages/Lineage/PlatformLineage.spec.ts"]
         == "impact-mapped"
     )
-    assert plan.reasons["playwright/e2e/Flow/Navbar.spec.ts"] == "smoke"
+    assert plan.reasons["playwright/e2e/Features/Dashboards.spec.ts"] == "smoke"
     assert "canary" not in plan.reasons.values()
     assert plan.unmapped_code_files == []
 

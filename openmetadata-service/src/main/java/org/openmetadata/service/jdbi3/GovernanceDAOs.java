@@ -288,9 +288,11 @@ public interface GovernanceDAOs {
       return "fqnHash";
     }
 
+    // Both lookups are backed by idx_data_contract_entity_entity_id (2.1.2 migration): a column on
+    // MySQL, an index on the same json expression on Postgres.
     @ConnectionAwareSqlQuery(
         value =
-            "SELECT json FROM data_contract_entity WHERE JSON_EXTRACT(json, '$.entity.id') = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
+            "SELECT json FROM data_contract_entity WHERE entityId = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =

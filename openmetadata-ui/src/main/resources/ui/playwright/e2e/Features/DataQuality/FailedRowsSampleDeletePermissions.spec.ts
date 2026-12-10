@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { DATA_CONSUMER_RULES } from '../../../constant/permission';
 import {
   PolicyClass,
@@ -144,57 +145,71 @@ test.describe(
       await afterAction();
     });
 
-    test('hides sample Delete from a user whose role grants only EditAll on test cases', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
+    test(
+      'hides sample Delete from a user whose role grants only EditAll on test cases',
+      migratedTo.split(
+        'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx',
+        'TestCaseResourceIT#failedRowsSampleDelete_isAdvertisedOnTestCaseAndEvaluatedPerEntity'
+      ),
+      async ({ freshUserPage: { page, user } }) => {
+        const table = await createFailedTestCaseWithSample();
 
-      try {
-        await assignOnlyRole(user, roles.editAllOnly.role);
-        await openTestCaseResults(page, table);
-        // The EditAll grant shows the parameter edit button from the same test case
-        // permission that gates Delete, so the absence below is checked once it applied.
-        await expect(page.getByTestId('edit-parameter-icon')).toBeVisible();
+        try {
+          await assignOnlyRole(user, roles.editAllOnly.role);
+          await openTestCaseResults(page, table);
+          // The EditAll grant shows the parameter edit button from the same test case
+          // permission that gates Delete, so the absence below is checked once it applied.
+          await expect(page.getByTestId('edit-parameter-icon')).toBeVisible();
 
-        await expect(page.getByTestId('sample-data-manage-button')).toHaveCount(
-          0
-        );
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
+          await expect(
+            page.getByTestId('sample-data-manage-button')
+          ).toHaveCount(0);
+        } finally {
+          await table.delete(await getWorkerAdminAPIContext());
+        }
       }
-    });
+    );
 
-    test('lets the table owner delete the failed-rows sample', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
+    test(
+      'lets the table owner delete the failed-rows sample',
+      migratedTo.split(
+        'src/test/browser/data-quality/test-case-details/TestCaseDetailsPermissions.browser.test.tsx',
+        'TestCaseResourceIT#failedRowsSampleDelete_isAdvertisedOnTestCaseAndEvaluatedPerEntity'
+      ),
+      async ({ freshUserPage: { page, user } }) => {
+        const table = await createFailedTestCaseWithSample();
 
-      try {
-        await table.setOwner(await getWorkerAdminAPIContext(), {
-          id: user.responseData.id,
-          type: 'user',
-        });
-        await openTestCaseResults(page, table);
+        try {
+          await table.setOwner(await getWorkerAdminAPIContext(), {
+            id: user.responseData.id,
+            type: 'user',
+          });
+          await openTestCaseResults(page, table);
 
-        await deleteFailedRowsSample(page);
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
+          await deleteFailedRowsSample(page);
+        } finally {
+          await table.delete(await getWorkerAdminAPIContext());
+        }
       }
-    });
+    );
 
-    test('lets a user granted only DeleteTestCaseFailedRowsSample delete the sample', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
+    test(
+      'lets a user granted only DeleteTestCaseFailedRowsSample delete the sample',
+      migratedTo.javaIT(
+        'TestCaseResourceIT#failedRowsSampleDelete_isAdvertisedOnTestCaseAndEvaluatedPerEntity'
+      ),
+      async ({ freshUserPage: { page, user } }) => {
+        const table = await createFailedTestCaseWithSample();
 
-      try {
-        await assignOnlyRole(user, roles.deleteSampleOnly.role);
-        await openTestCaseResults(page, table);
+        try {
+          await assignOnlyRole(user, roles.deleteSampleOnly.role);
+          await openTestCaseResults(page, table);
 
-        await deleteFailedRowsSample(page);
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
+          await deleteFailedRowsSample(page);
+        } finally {
+          await table.delete(await getWorkerAdminAPIContext());
+        }
       }
-    });
+    );
   }
 );

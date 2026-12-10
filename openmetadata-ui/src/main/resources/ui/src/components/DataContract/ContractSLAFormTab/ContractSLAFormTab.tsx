@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -45,7 +46,6 @@ import { generateSelectOptionsFromString } from '../../../utils/DataContract/Dat
 import { getColumnOptionsFromTableColumn } from '../../../utils/TablePureUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-sla-form-tab.less';
 
 // Number inputs hold strings: the core Input trims its value on blur.
 interface ContractSLAFormValues {
@@ -501,13 +501,23 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <div className="sla-form-card-container">
-      <Typography className="sla-form-card-title">{title}</Typography>
-      <Typography className="sla-form-card-description">
-        {description}
-      </Typography>
-      {children}
-    </div>
+    <Card className="sla-form-card-container">
+      <Card.Content>
+        <Typography
+          className="sla-form-card-title tw:block tw:text-secondary"
+          size="text-sm"
+          weight="semibold">
+          {title}
+        </Typography>
+        <Typography
+          className="sla-form-card-description tw:mb-6 tw:block"
+          color="secondary"
+          size="text-sm">
+          {description}
+        </Typography>
+        {children}
+      </Card.Content>
+    </Card>
   );
 
   const renderPair = (left: ReactNode, right: ReactNode) => (

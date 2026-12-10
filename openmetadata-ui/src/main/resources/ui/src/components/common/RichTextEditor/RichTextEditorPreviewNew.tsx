@@ -168,7 +168,9 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
           data-testid={`read-${readMore ? 'less' : 'more'}-button`}
           size="sm"
           onPress={handleReadMoreToggle}>
-          {readMore ? t('label.view-less') : t('label.view-more')}
+          {readMore
+            ? t('label.show-less-lowercase')
+            : t('label.show-more-lowercase')}
         </Button>
       )}
     </div>

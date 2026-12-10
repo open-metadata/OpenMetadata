@@ -109,6 +109,23 @@ class OntologyPackInstallationsTest {
   }
 
   @Test
+  void refusesALibraryDraftWhoseDefinitionsAreNotNamedAfterThePack() {
+    final var selected = catalog.loadSelected("sosa-ssn", List.of("ssn"));
+    final var operations =
+        reconcile(
+            selected.body(), RdfSerializationFormat.parse(selected.format()), emptySnapshot, "");
+    final var draft =
+        new OntologyChangeSet()
+            .withOntology(root.getEntityReference())
+            .withBaseWorkingRevision(emptySnapshot.state().getWorkingRevision())
+            .withOperations(operations)
+            .withUndoCursor(operations.size())
+            .withSourcePack(OntologyPackInstallations.sourcePack(selected));
+
+    assertRejected(draft, emptySnapshot);
+  }
+
+  @Test
   void rejectsUnexpandedModulesAndGlossaryScope() {
     assertThrows(
         BadRequestException.class,
@@ -512,7 +529,11 @@ class OntologyPackInstallationsTest {
       final String packId, final List<String> modules, final Snapshot snapshot) {
     final var selected = catalog.loadSelected(packId, modules);
     final var operations =
-        reconcile(selected.body(), RdfSerializationFormat.parse(selected.format()), snapshot);
+        reconcile(
+            selected.body(),
+            RdfSerializationFormat.parse(selected.format()),
+            snapshot,
+            OntologyPackInstallations.namePrefix(selected.manifest().getId()));
     final var draft =
         new OntologyChangeSet()
             .withOntology(root.getEntityReference())
@@ -527,7 +548,15 @@ class OntologyPackInstallationsTest {
 
   private List<OntologyChangeOperation> reconcile(
       final String rdf, final RdfSerializationFormat format, final Snapshot snapshot) {
-    final var importer = new NativeOntologyRdfImporter();
+    return reconcile(rdf, format, snapshot, "");
+  }
+
+  private List<OntologyChangeOperation> reconcile(
+      final String rdf,
+      final RdfSerializationFormat format,
+      final Snapshot snapshot,
+      final String namePrefix) {
+    final var importer = new NativeOntologyRdfImporter(namePrefix);
     final var model = importer.parse(rdf, format);
     try {
       return new ArrayList<>(importer.reconcile(model, snapshot).getOperations());

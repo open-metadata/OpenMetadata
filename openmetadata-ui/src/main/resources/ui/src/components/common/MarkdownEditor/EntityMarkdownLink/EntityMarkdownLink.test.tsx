@@ -51,6 +51,7 @@ jest.mock('../../PopOverCard/EntityPopOverCard', () => ({
   ),
 }));
 
+const mockHasEntityLink = jest.fn().mockReturnValue(false);
 const mockGetEntityLink = jest.fn(
   (
     type: string,
@@ -97,10 +98,13 @@ jest.mock('../../../../utils/EntityUtilClassBase', () => ({
         serviceFqn
       ),
     getEntityTypes: () => Object.values(EntityType),
+    hasEntityLink: (type: string) => mockHasEntityLink(type),
   },
 }));
 
 describe('EntityMarkdownLink', () => {
+  afterEach(() => mockHasEntityLink.mockReturnValue(false));
+
   const renderWithRouter = (component: React.ReactElement) => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -299,6 +303,51 @@ describe('EntityMarkdownLink', () => {
     expect(link).not.toHaveAttribute('target');
   });
 
+  it.each([
+    ['#testDefinition/columnValuesToBeBetween', 'Between'],
+    [
+      '#testCaseResolutionStatus/7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0440',
+      'Incident',
+    ],
+    ['#dataInsightCustomChart/assets_with_owners', 'Owner coverage'],
+    ['#llmModel/ai_llm.claude_sonnet', 'claude-sonnet'],
+    ['#mcpServer/mcp_registry.collate_mcp', 'collate-mcp'],
+    ['#aiApplication/support_copilot', 'Support Copilot'],
+    ['#promptTemplate/summarise_table', 'Summarise table'],
+    ['#contextMemory/mem_8f2a', 'Fiscal year'],
+    ['#task/TASK-00042', 'TASK-00042'],
+    ['#announcement/snowflake_migration', 'Migration'],
+    ['#learningResource/dq_basics', 'Data quality basics'],
+  ])(
+    'keeps the hover card but no link for %s, a type with no page',
+    (href, text) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>{text}</EntityMarkdownLink>
+      );
+
+      expect(screen.getByTestId('entity-popover-card')).toHaveTextContent(text);
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    }
+  );
+
+  it('links a type with no OpenMetadata page once a downstream build routes it', () => {
+    // Collate routes its AI asset pages, and says so through hasEntityLink.
+    mockHasEntityLink.mockImplementation(
+      (type: string) => type === EntityType.LLM_MODEL
+    );
+
+    renderWithRouter(
+      <EntityMarkdownLink href="#llmModel/ai_llm.claude_sonnet">
+        claude-sonnet
+      </EntityMarkdownLink>
+    );
+
+    expect(screen.getByRole('link', { name: 'claude-sonnet' })).toHaveAttribute(
+      'href',
+      mockGetEntityLink(EntityType.LLM_MODEL, 'ai_llm.claude_sonnet')
+    );
+  });
+
   it('should render regular link for unknown entity type', () => {
     renderWithRouter(
       <EntityMarkdownLink href="#unknowntype/some.entity">
@@ -310,6 +359,46 @@ describe('EntityMarkdownLink', () => {
 
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute('href', '#unknowntype/some.entity');
+  });
+
+  describe('link protocols', () => {
+    it.each([
+      'javascript:alert(1)',
+      'JavaScript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+    ])('drops the href for %s', (href) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>Unsafe</EntityMarkdownLink>
+      );
+
+      expect(screen.getByText('Unsafe')).toHaveAttribute('href', '');
+    });
+
+    it.each(['mailto:user@example.com', '/settings/members', '#section'])(
+      'keeps the href for %s',
+      (href) => {
+        renderWithRouter(
+          <EntityMarkdownLink href={href}>Safe</EntityMarkdownLink>
+        );
+
+        expect(screen.getByText('Safe')).toHaveAttribute('href', href);
+      }
+    );
+
+    it('opens an https link in a new tab', () => {
+      renderWithRouter(
+        <EntityMarkdownLink href="https://docs.open-metadata.org">
+          Docs
+        </EntityMarkdownLink>
+      );
+
+      const link = screen.getByText('Docs');
+
+      expect(link).toHaveAttribute('href', 'https://docs.open-metadata.org');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
   });
 
   describe('ingestionPipeline entity links', () => {

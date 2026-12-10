@@ -13,6 +13,7 @@ public final class OntologyMapper implements EntityMapper<Ontology, CreateOntolo
         .withLayer(request.getLayer())
         .withPrefixes(request.getPrefixes())
         .withApprovalRule(request.getApprovalRule())
+        .withMappingSource(request.getMappingSource())
         .withProvider(request.getProvider());
   }
 }

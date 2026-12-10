@@ -24,7 +24,6 @@ import {
   useState,
   type SetStateAction,
 } from 'react';
-import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -1261,11 +1260,12 @@ export const Lineage = ({
       entity?: SourceType,
       isPlatformLineage: boolean = false
     ) => {
-      flushSync(() => {
-        setEntity(entity);
-        setEntityFqn(entity?.fullyQualifiedName ?? '');
-        setEntityType(entityType);
-      });
+      // Not flushSync: the canvas and the table call this from an effect, where
+      // React cannot flush and warns. The store write below is what has to be
+      // synchronous.
+      setEntity(entity);
+      setEntityFqn(entity?.fullyQualifiedName ?? '');
+      setEntityType(entityType);
 
       // The local -> store mirror effect only re-runs on the next render;
       // push the update synchronously here too so store-only consumers
@@ -1276,7 +1276,6 @@ export const Lineage = ({
         entityFqn: entity?.fullyQualifiedName ?? '',
       });
 
-      // This runs after React states are committed
       setIsPlatformLineage(isPlatformLineage);
       if (isPlatformLineage && !entity) {
         onPlatformViewChange(LineagePlatformView.Service);

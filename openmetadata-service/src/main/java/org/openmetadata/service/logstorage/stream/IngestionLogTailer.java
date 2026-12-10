@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.logstorage.stream;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -45,7 +46,7 @@ public final class IngestionLogTailer {
   private final LongSupplier nanoTime;
   private final Runnable onTerminate;
 
-  private final List<LogStreamSubscriber> subscribers = new ArrayList<>();
+  private final List<Viewer> viewers = new ArrayList<>();
   private final Deque<LogChunk> replay = new ArrayDeque<>();
 
   private final long startedAt;
@@ -57,16 +58,27 @@ public final class IngestionLogTailer {
   private boolean replayTruncated;
   private long streamedBytes;
   private String cursor;
+  private long offset;
   private boolean terminated;
   private LogSourceUnavailableException sourceError;
 
   public IngestionLogTailer(
       LogStreamRun run, LogStreamSettings settings, LongSupplier nanoTime, Runnable onTerminate) {
+    this(run, settings, nanoTime, onTerminate, -1);
+  }
+
+  IngestionLogTailer(
+      LogStreamRun run,
+      LogStreamSettings settings,
+      LongSupplier nanoTime,
+      Runnable onTerminate,
+      long startOffset) {
     this.run = run;
     this.settings = settings;
     this.nanoTime = nanoTime;
     this.onTerminate = onTerminate;
     this.cursor = run.startCursor();
+    this.offset = startOffset;
     this.startedAt = nanoTime.getAsLong();
     this.lastContentAt = startedAt;
     this.lastProbeAt = startedAt;
@@ -78,14 +90,44 @@ public final class IngestionLogTailer {
    * {@code false} when the stream has already ended, in which case the caller should start a fresh
    * one.
    */
-  public synchronized boolean attach(LogStreamSubscriber subscriber, String fromCursor) {
-    boolean attached = false;
-    if (!terminated) {
-      replayTo(subscriber, fromCursor);
-      subscribers.add(subscriber);
-      attached = true;
+  public boolean attach(LogStreamSubscriber subscriber, String fromCursor) {
+    return attach(subscriber, fromCursor, null);
+  }
+
+  synchronized boolean attach(
+      LogStreamSubscriber subscriber, String fromCursor, WindowStart window) {
+    if (terminated) {
+      return false;
     }
-    return attached;
+    Viewer viewer = new Viewer(subscriber, fromCursor, window == null ? -1 : window.offset());
+    if (window == null) {
+      replayTo(subscriber, fromCursor);
+    } else {
+      if (window.snapshot() != null) {
+        subscriber.send(window.snapshot());
+      }
+      replayWindow(viewer);
+    }
+    viewers.add(viewer);
+    return true;
+  }
+
+  synchronized boolean attachFromReplay(
+      LogStreamSubscriber subscriber, String fromCursor, WindowStart window) {
+    return window.offset() >= firstAvailableOffset()
+        && window.offset() <= offset
+        && attach(subscriber, fromCursor, window);
+  }
+
+  private long firstAvailableOffset() {
+    return replay.isEmpty() ? offset : replay.getFirst().startOffset();
+  }
+
+  private void replayWindow(Viewer viewer) {
+    if (viewer.startOffset() < firstAvailableOffset()) {
+      viewer.subscriber().send(truncationNotice());
+    }
+    replay.forEach(chunk -> deliverChunk(viewer, chunk, true));
   }
 
   /**
@@ -135,8 +177,8 @@ public final class IngestionLogTailer {
 
   /** Detaches a viewer. The last one leaving ends the stream, so an unwatched run is never read. */
   public synchronized void detach(LogStreamSubscriber subscriber) {
-    subscribers.remove(subscriber);
-    if (subscribers.isEmpty()) {
+    viewers.removeIf(viewer -> viewer.subscriber() == subscriber);
+    if (viewers.isEmpty()) {
       stop();
     }
   }
@@ -183,12 +225,12 @@ public final class IngestionLogTailer {
             .withEventType(LogStreamEventType.ERROR)
             .withRunId(run.runId())
             .withMessage(message);
-    subscribers.forEach(
-        subscriber -> {
-          subscriber.send(event);
-          subscriber.close();
+    viewers.forEach(
+        viewer -> {
+          viewer.subscriber().send(event);
+          viewer.subscriber().close();
         });
-    subscribers.clear();
+    viewers.clear();
     stop();
   }
 
@@ -197,8 +239,8 @@ public final class IngestionLogTailer {
    * is their signal to reconnect from the last cursor they saw.
    */
   private void abort() {
-    subscribers.forEach(LogStreamSubscriber::close);
-    subscribers.clear();
+    viewers.forEach(viewer -> viewer.subscriber().close());
+    viewers.clear();
     stop();
   }
 
@@ -207,7 +249,7 @@ public final class IngestionLogTailer {
   }
 
   public synchronized int viewerCount() {
-    return subscribers.size();
+    return viewers.size();
   }
 
   public synchronized String cursor() {
@@ -221,7 +263,13 @@ public final class IngestionLogTailer {
       if (chunk == null || (chunk.isEmpty() && Objects.equals(cursor, chunk.cursor()))) {
         break;
       }
+      if (offset >= 0 && (chunk.startOffset() < 0 || chunk.endOffset() < chunk.startOffset())) {
+        sourceError =
+            new LogSourceUnavailableException("A log window source must return byte offsets.");
+        break;
+      }
       cursor = chunk.cursor();
+      offset = chunk.endOffset();
       bytes += publish(chunk);
       if (bytes >= settings.maxBytesPerTick()) {
         break;
@@ -239,7 +287,10 @@ public final class IngestionLogTailer {
     if (!chunk.isEmpty()) {
       bytes = chunk.size();
       remember(chunk);
-      broadcast(logsEvent(chunk.content(), false));
+      viewers.removeIf(viewer -> !deliverChunk(viewer, chunk, false));
+      if (viewers.isEmpty()) {
+        stop();
+      }
     }
     return bytes;
   }
@@ -270,11 +321,21 @@ public final class IngestionLogTailer {
     }
   }
 
-  private void broadcast(LogStreamEvent event) {
-    subscribers.removeIf(subscriber -> !deliver(subscriber, event));
-    if (subscribers.isEmpty()) {
-      stop();
+  private boolean deliverChunk(Viewer viewer, LogChunk chunk, boolean replayed) {
+    String content = chunk.content();
+    if (viewer.startOffset() >= 0) {
+      if (chunk.endOffset() <= viewer.startOffset()) {
+        return true;
+      }
+      if (chunk.startOffset() < viewer.startOffset()) {
+        // This viewer's snapshot ended inside a page read by the shared producer.
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        int skip = Math.toIntExact(viewer.startOffset() - chunk.startOffset());
+        content = new String(bytes, skip, bytes.length - skip, StandardCharsets.UTF_8);
+      }
     }
+    LogStreamEvent event = logsEvent(content, replayed).withAfter(chunk.cursor());
+    return deliver(viewer.subscriber(), event);
   }
 
   /**
@@ -352,15 +413,15 @@ public final class IngestionLogTailer {
         new LogStreamEvent()
             .withEventType(LogStreamEventType.COMPLETE)
             .withRunId(run.runId())
-            .withAfter(cursor)
             .withReason(reason)
             .withMessage(message(reason));
-    subscribers.forEach(
-        subscriber -> {
-          subscriber.send(event);
-          subscriber.close();
+    viewers.forEach(
+        viewer -> {
+          String endCursor = viewer.startOffset() > offset ? viewer.startCursor() : cursor;
+          viewer.subscriber().send(event.withAfter(endCursor));
+          viewer.subscriber().close();
         });
-    subscribers.clear();
+    viewers.clear();
     stop();
   }
 
@@ -413,6 +474,11 @@ public final class IngestionLogTailer {
       case IDLE_TIMEOUT -> "No new logs for this run. Reconnect with the last cursor to resume.";
     };
   }
+
+  /** The exclusive position where one viewer's initial snapshot or resume cursor ends. */
+  public record WindowStart(long offset, LogStreamEvent snapshot) {}
+
+  private record Viewer(LogStreamSubscriber subscriber, String startCursor, long startOffset) {}
 
   /** Everything a tailer needs to follow one run. */
   public record LogStreamRun(

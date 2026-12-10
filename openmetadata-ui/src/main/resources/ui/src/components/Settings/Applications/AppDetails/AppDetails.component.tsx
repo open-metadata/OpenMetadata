@@ -64,6 +64,7 @@ import { getRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
 import { getSettingPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import {
@@ -83,7 +84,6 @@ import AppRunsHistory from '../AppRunsHistory/AppRunsHistory.component';
 import AppSchedule from '../AppSchedule/AppSchedule.component';
 import { ApplicationTabs } from '../MarketPlaceAppDetails/MarketPlaceAppDetails.interface';
 import McpApplicationConfiguration from '../McpApplicationConfiguration/McpApplicationConfiguration';
-import './app-details.less';
 import { AppAction } from './AppDetails.interface';
 import applicationsClassBase from './ApplicationsClassBase';
 
@@ -622,7 +622,7 @@ const AppDetails = () => {
         title={runtimeDisabledReason}
         triggerClassName="tw:inline-flex">
         <div
-          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge"
+          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge tw:mx-0 tw:-mt-1 tw:mb-2 tw:w-max"
           data-testid="runtime-disabled-badge">
           <SlashCircle01 className="tw:flex tw:mr-1 tw:shrink-0" size={12} />
           {t('label.disabled')}
@@ -632,7 +632,8 @@ const AppDetails = () => {
   };
 
   const renderDeveloperUrl = () => {
-    if (!appData?.developerUrl) {
+    const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+    if (!developerUrl) {
       return null;
     }
 
@@ -642,7 +643,7 @@ const AppDetails = () => {
         <Typography>
           <a
             className="text-xs"
-            href={appData?.developerUrl}
+            href={developerUrl}
             rel="noopener noreferrer"
             target="_blank">
             <Box
@@ -747,7 +748,7 @@ const AppDetails = () => {
           <Box
             inline
             align="center"
-            className="layout-space layout-space-horizontal app-details-header w-full"
+            className="layout-space layout-space-horizontal app-details-header w-full tw:*:last:w-full"
             gap={6}
             itemClassName="layout-space-item">
             <AppLogo appName={appData?.fullyQualifiedName ?? ''} />

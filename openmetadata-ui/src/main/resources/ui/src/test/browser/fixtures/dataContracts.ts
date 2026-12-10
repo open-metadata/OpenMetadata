@@ -176,6 +176,11 @@ export const serveDataContracts = (
     http.get('/api/v1/dataContracts/entity', () =>
       stored ? HttpResponse.json(stored) : notFound()
     ),
+    // Edit diffs against the stored contract, read by id; the entity view can carry the parent's
+    // status and description, so it is not what a patch applies to.
+    http.get('/api/v1/dataContracts/:id', ({ params }) =>
+      stored?.id === params.id ? HttpResponse.json(stored) : notFound()
+    ),
     http.post('/api/v1/dataContracts', async ({ request }) => {
       const create = (await request.json()) as CreateDataContract;
       server.creates.push(create);

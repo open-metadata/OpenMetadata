@@ -356,7 +356,7 @@ jobs:
 
       - name: Setup Node.js
         if: env.SKIP_LEG != 'true'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: 'openmetadata-ui/src/main/resources/ui/.nvmrc'
 
@@ -396,7 +396,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: env.SKIP_LEG != 'true'
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
         continue-on-error: true
         timeout-minutes: 10
         with:

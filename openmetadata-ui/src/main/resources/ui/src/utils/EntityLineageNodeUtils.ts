@@ -531,6 +531,9 @@ export const getNodeLineageData = (node: EntityReference) => {
       'databaseSchema',
       'service',
       'lineageSqlQueries',
+      // Architecture layers can be assigned by tag.
+      // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
+      'tags',
     ]) as unknown as LineageEntityReference),
     flattenChildren: getFlattenChildrenFromEntity(node),
   };

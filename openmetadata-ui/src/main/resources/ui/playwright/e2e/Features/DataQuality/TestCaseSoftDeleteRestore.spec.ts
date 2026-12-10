@@ -13,6 +13,7 @@
 import { APIRequestContext, expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { TEST_CASE_LAST_RUN_BANNER_TEST_IDS } from '../../../constant/dataQuality';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import {
@@ -40,6 +41,13 @@ const APP_MODES = [
     openApp: enableAiAppMode,
   },
 ];
+
+// The list's delete and restore requests and Show Deleted are in the browser
+// test; what search/list returns after each is in the Java IT.
+const LIST_SOFT_DELETE_RESTORE = migratedTo.split(
+  'src/test/browser/data-quality/test-cases/TestCasesList.browser.test.tsx',
+  'TestCaseResourceIT#test_searchListIncludeDeletedReflectsSoftDeleteAndRestore'
+);
 
 const waitForTestCaseListInclude = (
   page: Page,
@@ -234,123 +242,132 @@ for (const { label, testCaseListPath, openApp } of APP_MODES) {
         await afterAction();
       });
 
-      test('soft deletes an active test case and lists it as deleted', async ({
-        page,
-      }) => {
-        await openApp(page);
-        await openTestCaseList(
-          page,
-          testCaseListPath,
-          softDeleteTestCaseName,
-          'non-deleted'
-        );
+      test(
+        'soft deletes an active test case and lists it as deleted',
+        LIST_SOFT_DELETE_RESTORE,
+        async ({ page }) => {
+          await openApp(page);
+          await openTestCaseList(
+            page,
+            testCaseListPath,
+            softDeleteTestCaseName,
+            'non-deleted'
+          );
 
-        await page
-          .getByTestId(`action-dropdown-${softDeleteTestCaseName}`)
-          .click();
-        await page.getByTestId(`delete-${softDeleteTestCaseName}`).click();
-        await expect(page.getByTestId('delete-modal')).toBeVisible();
-        await expect(page.getByTestId('modal-header')).toHaveText(
-          `Delete "${softDeleteTestCaseName}" Test Case`
-        );
-        await expect(page.getByTestId('soft-delete')).toBeVisible();
+          await page
+            .getByTestId(`action-dropdown-${softDeleteTestCaseName}`)
+            .click();
+          await page.getByTestId(`delete-${softDeleteTestCaseName}`).click();
+          await expect(page.getByTestId('delete-modal')).toBeVisible();
+          await expect(page.getByTestId('modal-header')).toHaveText(
+            `Delete "${softDeleteTestCaseName}" Test Case`
+          );
+          await expect(page.getByTestId('soft-delete')).toBeVisible();
 
-        const deleteResponse = page.waitForResponse(
-          (response) =>
-            response
-              .url()
-              .includes(
-                `/api/v1/dataQuality/testCases/${softDeleteTestCaseId}`
-              ) &&
-            response.url().includes('hardDelete=false') &&
-            response.request().method() === 'DELETE'
-        );
-        const activeListRefresh = waitForTestCaseListResponse(page);
-        await page.getByTestId('confirm-button').click();
-        const deleted = await deleteResponse;
-        expect(new URL(deleted.url()).searchParams.get('recursive')).toBe(
-          'true'
-        );
-        expect(deleted.ok()).toBe(true);
-        await activeListRefresh;
-        await toastNotification(page, /deleted successfully!/);
-        await expect(
-          page.getByTestId(softDeleteTestCaseName)
-        ).not.toBeVisible();
+          const deleteResponse = page.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .includes(
+                  `/api/v1/dataQuality/testCases/${softDeleteTestCaseId}`
+                ) &&
+              response.url().includes('hardDelete=false') &&
+              response.request().method() === 'DELETE'
+          );
+          const activeListRefresh = waitForTestCaseListResponse(page);
+          await page.getByTestId('confirm-button').click();
+          const deleted = await deleteResponse;
+          expect(new URL(deleted.url()).searchParams.get('recursive')).toBe(
+            'true'
+          );
+          expect(deleted.ok()).toBe(true);
+          await activeListRefresh;
+          await toastNotification(page, /deleted successfully!/);
+          await expect(
+            page.getByTestId(softDeleteTestCaseName)
+          ).not.toBeVisible();
 
-        const deletedListResponse = waitForTestCaseListInclude(page, 'deleted');
-        await page.getByTestId('show-deleted').click();
-        await deletedListResponse;
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId(softDeleteTestCaseName)).toBeVisible();
-      });
+          const deletedListResponse = waitForTestCaseListInclude(
+            page,
+            'deleted'
+          );
+          await page.getByTestId('show-deleted').click();
+          await deletedListResponse;
+          await waitForAllLoadersToDisappear(page);
+          await expect(page.getByTestId(softDeleteTestCaseName)).toBeVisible();
+        }
+      );
 
-      test('restores an API-deleted test case without losing its details', async ({
-        page,
-      }) => {
-        await openApp(page);
-        await openTestCaseList(
-          page,
-          testCaseListPath,
-          restoreTestCaseName,
-          'deleted'
-        );
+      test(
+        'restores an API-deleted test case without losing its details',
+        LIST_SOFT_DELETE_RESTORE,
+        async ({ page }) => {
+          await openApp(page);
+          await openTestCaseList(
+            page,
+            testCaseListPath,
+            restoreTestCaseName,
+            'deleted'
+          );
 
-        await page
-          .getByTestId(`action-dropdown-${restoreTestCaseName}`)
-          .click();
-        await page.getByTestId(`restore-${restoreTestCaseName}`).click();
-        const confirmationModal = page.getByTestId('confirmation-modal');
-        const restoreButton = confirmationModal.getByTestId('save-button');
+          await page
+            .getByTestId(`action-dropdown-${restoreTestCaseName}`)
+            .click();
+          await page.getByTestId(`restore-${restoreTestCaseName}`).click();
+          const confirmationModal = page.getByTestId('confirmation-modal');
+          const restoreButton = confirmationModal.getByTestId('save-button');
 
-        // Ant Design's modal root is a zero-size portal wrapper, so the visible
-        // action inside the dialog is the reliable signal that it is interactive.
-        await expect(restoreButton).toBeVisible();
-        await expect(confirmationModal.getByTestId('body-text')).toContainText(
-          restoreTestCaseDisplayName
-        );
+          // Ant Design's modal root is a zero-size portal wrapper, so the visible
+          // action inside the dialog is the reliable signal that it is interactive.
+          await expect(restoreButton).toBeVisible();
+          await expect(
+            confirmationModal.getByTestId('body-text')
+          ).toContainText(restoreTestCaseDisplayName);
 
-        const restoreResponse = page.waitForResponse(
-          (response) =>
-            response.url().endsWith('/api/v1/dataQuality/testCases/restore') &&
-            response.request().method() === 'PUT'
-        );
-        const deletedListRefresh = waitForTestCaseListResponse(page);
-        await restoreButton.click();
-        await restoreResponse;
-        await deletedListRefresh;
-        await expect(page.getByTestId(restoreTestCaseName)).not.toBeVisible();
+          const restoreResponse = page.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .endsWith('/api/v1/dataQuality/testCases/restore') &&
+              response.request().method() === 'PUT'
+          );
+          const deletedListRefresh = waitForTestCaseListResponse(page);
+          await restoreButton.click();
+          await restoreResponse;
+          await deletedListRefresh;
+          await expect(page.getByTestId(restoreTestCaseName)).not.toBeVisible();
 
-        const activeListResponse = waitForTestCaseListInclude(
-          page,
-          'non-deleted'
-        );
-        await page.getByTestId('show-deleted').click();
-        await activeListResponse;
-        await expect(page.getByTestId(restoreTestCaseName)).toBeVisible();
+          const activeListResponse = waitForTestCaseListInclude(
+            page,
+            'non-deleted'
+          );
+          await page.getByTestId('show-deleted').click();
+          await activeListResponse;
+          await expect(page.getByTestId(restoreTestCaseName)).toBeVisible();
 
-        const detailResponse = waitForTestCaseDetailsResponse(page);
-        await page.getByTestId(restoreTestCaseName).getByRole('link').click();
-        await detailResponse;
+          const detailResponse = waitForTestCaseDetailsResponse(page);
+          await page.getByTestId(restoreTestCaseName).getByRole('link').click();
+          await detailResponse;
 
-        await expect(
-          page.getByTestId('entity-header-display-name')
-        ).toContainText(restoreTestCaseDisplayName);
-        await expect(page.getByTestId('entity-header-name')).toContainText(
-          restoreTestCaseName
-        );
-        await expect(page.getByTestId('viewer-container')).toContainText(
-          restoreTestCaseDescription
-        );
-        // The row is keyed on the parameter's name; its label is the
-        // definition's display name ("Count").
-        await expect(
-          page.getByTestId('configuration-parameter-columnCount')
-        ).toContainText('4');
-        await expect(
-          page.getByTestId('tags-container').getByTestId('tag-PII.Sensitive')
-        ).toBeVisible();
-      });
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toContainText(restoreTestCaseDisplayName);
+          await expect(page.getByTestId('entity-header-name')).toContainText(
+            restoreTestCaseName
+          );
+          await expect(page.getByTestId('viewer-container')).toContainText(
+            restoreTestCaseDescription
+          );
+          // The row is keyed on the parameter's name; its label is the
+          // definition's display name ("Count").
+          await expect(
+            page.getByTestId('configuration-parameter-columnCount')
+          ).toContainText('4');
+          await expect(
+            page.getByTestId('tags-container').getByTestId('tag-PII.Sensitive')
+          ).toBeVisible();
+        }
+      );
 
       test('keeps an API-deleted test case read-only except for restore', async ({
         page,

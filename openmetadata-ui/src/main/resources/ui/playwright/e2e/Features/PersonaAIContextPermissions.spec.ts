@@ -12,6 +12,7 @@
  */
 import { EntityType } from '../../../src/enums/entity.enum';
 import { ContextRule } from '../../../src/generated/type/personaContextDefinition';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { getDefaultAdminAPIContext, uuid } from '../../utils/common';
@@ -62,62 +63,76 @@ test.describe(
       await afterAction();
     });
 
-    test('a read-only user sees the rules and no way to change them', async ({
-      dataConsumerPage: page,
-    }) => {
-      test.slow();
+    test(
+      'a read-only user sees the rules and no way to change them',
+      migratedTo.split(
+        'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx',
+        'PersonaAIContextIT#aiContextRulesAreReadableByAnyUserButEditableOnlyByAdmins'
+      ),
+      async ({ dataConsumerPage: page }) => {
+        test.slow();
 
-      await test.step('the configuration endpoint serves a non-admin', async () => {
-        const response = await openPersonaAIContext(page, persona.data.name);
+        await test.step('the configuration endpoint serves a non-admin', async () => {
+          const response = await openPersonaAIContext(page, persona.data.name);
+
+          expect(response.status()).toBe(200);
+        });
+
+        await test.step('the rules render', async () => {
+          await expect(
+            page.getByTestId('context-rule-card').filter({ hasText: RULE_NAME })
+          ).toBeVisible();
+        });
+
+        await test.step('no mutation affordance is offered', async () => {
+          await expect(page.getByTestId('add-context-rule')).not.toBeVisible();
+          await expect(
+            page.getByTestId('empty-add-context-rule')
+          ).not.toBeVisible();
+          await expect(page.getByTestId('edit-context-rule')).not.toBeVisible();
+          await expect(
+            page.getByTestId('delete-context-rule')
+          ).not.toBeVisible();
+          await expect(
+            page.getByTestId('persona-ai-context-settings-card')
+          ).toHaveAttribute('data-disabled', 'true');
+        });
+
+        await test.step('preview is withheld because the document endpoint stays admin-only', async () => {
+          await expect(
+            page.getByTestId('preview-persona-context')
+          ).not.toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'an admin reaches the same page with the edit affordances',
+      migratedTo.browser(
+        'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        test.slow();
+
+        const response = await openPersonaAIContext(
+          adminPage,
+          persona.data.name
+        );
 
         expect(response.status()).toBe(200);
-      });
-
-      await test.step('the rules render', async () => {
         await expect(
-          page.getByTestId('context-rule-card').filter({ hasText: RULE_NAME })
+          adminPage
+            .getByTestId('context-rule-card')
+            .filter({ hasText: RULE_NAME })
         ).toBeVisible();
-      });
-
-      await test.step('no mutation affordance is offered', async () => {
-        await expect(page.getByTestId('add-context-rule')).not.toBeVisible();
+        await expect(adminPage.getByTestId('add-context-rule')).toBeVisible();
         await expect(
-          page.getByTestId('empty-add-context-rule')
-        ).not.toBeVisible();
-        await expect(page.getByTestId('edit-context-rule')).not.toBeVisible();
-        await expect(page.getByTestId('delete-context-rule')).not.toBeVisible();
+          adminPage.getByTestId('preview-persona-context')
+        ).toBeVisible();
         await expect(
-          page.getByTestId('persona-ai-context-settings-card')
-        ).toHaveAttribute('data-disabled', 'true');
-      });
-
-      await test.step('preview is withheld because the document endpoint stays admin-only', async () => {
-        await expect(
-          page.getByTestId('preview-persona-context')
-        ).not.toBeVisible();
-      });
-    });
-
-    test('an admin reaches the same page with the edit affordances', async ({
-      adminPage,
-    }) => {
-      test.slow();
-
-      const response = await openPersonaAIContext(adminPage, persona.data.name);
-
-      expect(response.status()).toBe(200);
-      await expect(
-        adminPage
-          .getByTestId('context-rule-card')
-          .filter({ hasText: RULE_NAME })
-      ).toBeVisible();
-      await expect(adminPage.getByTestId('add-context-rule')).toBeVisible();
-      await expect(
-        adminPage.getByTestId('preview-persona-context')
-      ).toBeVisible();
-      await expect(
-        adminPage.getByTestId('persona-ai-context-settings-card')
-      ).toHaveAttribute('data-disabled', 'false');
-    });
+          adminPage.getByTestId('persona-ai-context-settings-card')
+        ).toHaveAttribute('data-disabled', 'false');
+      }
+    );
   }
 );

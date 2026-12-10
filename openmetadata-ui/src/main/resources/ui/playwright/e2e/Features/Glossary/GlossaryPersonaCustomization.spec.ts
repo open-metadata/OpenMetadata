@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { ECustomizedGovernance } from '../../../constant/customizeDetail';
+import { migratedTo } from '../../../constant/migration';
 import { GlobalSettingOptions } from '../../../constant/settings';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { Glossary } from '../../../support/glossary/Glossary';
@@ -120,87 +121,14 @@ test.afterAll(
 );
 
 test.describe('Glossary persona customization', () => {
-  test('Customize UI lists every documented Glossary Term tab including Relations Graph', async ({
-    adminPage,
-  }) => {
-    test.setTimeout(test.info().timeout * 3);
+  test(
+    'Customize UI lists every documented Glossary Term tab including Relations Graph',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPersonaCustomization.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.setTimeout(test.info().timeout * 3);
 
-    const personaListResponse = adminPage.waitForResponse(`/api/v1/personas?*`);
-    await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-    await personaListResponse;
-
-    await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
-
-    await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-    await adminPage.getByText('Governance').click();
-    await adminPage.getByText('Glossary Term', { exact: true }).click();
-
-    await waitForAllLoadersToDisappear(adminPage);
-
-    const expectedTabs = getCustomizeDetailsDefaultTabs(
-      ECustomizedGovernance.GLOSSARY_TERM
-    );
-
-    const tabs = adminPage
-      .getByTestId('customize-tab-card')
-      .getByRole('button')
-      .filter({ hasNotText: 'Add Tab' });
-
-    await expect(tabs).toHaveCount(expectedTabs.length);
-
-    for (const tabName of expectedTabs) {
-      await expect(
-        adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-${tabName}`)
-      ).toBeVisible();
-    }
-  });
-
-  test('Customize UI lists Relations Graph at the Glossary parent level', async ({
-    adminPage,
-  }) => {
-    test.setTimeout(test.info().timeout * 3);
-
-    const personaListResponse = adminPage.waitForResponse(`/api/v1/personas?*`);
-    await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-    await personaListResponse;
-
-    await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
-
-    await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-    await adminPage.getByText('Governance').click();
-    await adminPage.getByTestId('Glossary').click();
-
-    await waitForAllLoadersToDisappear(adminPage);
-
-    const expectedTabs = getCustomizeDetailsDefaultTabs(
-      ECustomizedGovernance.GLOSSARY
-    );
-
-    const tabs = adminPage
-      .getByTestId('customize-tab-card')
-      .getByRole('button')
-      .filter({ hasNotText: 'Add Tab' });
-
-    await expect(tabs).toHaveCount(expectedTabs.length);
-
-    for (const tabName of expectedTabs) {
-      await expect(
-        adminPage
-          .getByTestId('customize-tab-card')
-          .getByTestId(`tab-${tabName}`)
-      ).toBeVisible();
-    }
-  });
-
-  test('Saving a persona Glossary Term customization keeps Relations Graph visible on the term page', async ({
-    adminPage,
-    userPage,
-  }) => {
-    test.setTimeout(test.info().timeout * 3);
-
-    await test.step('open Glossary Term customize UI and save without touching tabs', async () => {
       const personaListResponse =
         adminPage.waitForResponse(`/api/v1/personas?*`);
       await settingClick(adminPage, GlobalSettingOptions.PERSONA);
@@ -214,44 +142,136 @@ test.describe('Glossary persona customization', () => {
 
       await waitForAllLoadersToDisappear(adminPage);
 
-      await adminPage.getByTestId('save-button').click();
-
-      await toastNotification(
-        adminPage,
-        /^Page layout (created|updated) successfully\.$/
+      const expectedTabs = getCustomizeDetailsDefaultTabs(
+        ECustomizedGovernance.GLOSSARY_TERM
       );
-    });
 
-    await test.step('visit glossary term as persona user and assert all tabs render', async () => {
-      await redirectToHomePage(userPage);
-      await glossaryTerm.visitEntityPage(userPage);
-      await waitForAllLoadersToDisappear(userPage);
+      const tabs = adminPage
+        .getByTestId('customize-tab-card')
+        .getByRole('button')
+        .filter({ hasNotText: 'Add Tab' });
 
-      await expect(
-        userPage.getByRole('tab', { name: 'Relations Graph' })
-      ).toBeVisible();
-      await expect(
-        userPage.getByRole('tab', { name: 'Overview' })
-      ).toBeVisible();
-      await expect(
-        userPage.getByRole('tab', { name: 'Glossary Terms' })
-      ).toBeVisible();
-      await expect(userPage.getByRole('tab', { name: 'Assets' })).toBeVisible();
-      await expect(
-        userPage.getByRole('tab', { name: 'Activity Feeds & Tasks' })
-      ).toBeVisible();
-      await expect(
-        userPage.getByRole('tab', { name: 'Custom Properties' })
-      ).toBeVisible();
-      await expect(
-        userPage.getByRole('tab', { name: 'Data Observability' })
-      ).toBeVisible();
-    });
+      await expect(tabs).toHaveCount(expectedTabs.length);
 
-    await test.step('Relations Graph tab is clickable and opens the ontology explorer', async () => {
-      await userPage.getByRole('tab', { name: 'Relations Graph' }).click();
+      for (const tabName of expectedTabs) {
+        await expect(
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-${tabName}`)
+        ).toBeVisible();
+      }
+    }
+  );
 
-      await expect(userPage.getByTestId('ontology-explorer')).toBeVisible();
-    });
-  });
+  test(
+    'Customize UI lists Relations Graph at the Glossary parent level',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPersonaCustomization.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.setTimeout(test.info().timeout * 3);
+
+      const personaListResponse =
+        adminPage.waitForResponse(`/api/v1/personas?*`);
+      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+      await personaListResponse;
+
+      await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
+
+      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+      await adminPage.getByText('Governance').click();
+      await adminPage.getByTestId('Glossary').click();
+
+      await waitForAllLoadersToDisappear(adminPage);
+
+      const expectedTabs = getCustomizeDetailsDefaultTabs(
+        ECustomizedGovernance.GLOSSARY
+      );
+
+      const tabs = adminPage
+        .getByTestId('customize-tab-card')
+        .getByRole('button')
+        .filter({ hasNotText: 'Add Tab' });
+
+      await expect(tabs).toHaveCount(expectedTabs.length);
+
+      for (const tabName of expectedTabs) {
+        await expect(
+          adminPage
+            .getByTestId('customize-tab-card')
+            .getByTestId(`tab-${tabName}`)
+        ).toBeVisible();
+      }
+    }
+  );
+
+  test(
+    'Saving a persona Glossary Term customization keeps Relations Graph visible on the term page',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPersonaCustomization.browser.test.tsx'
+    ),
+    async ({ adminPage, userPage }) => {
+      test.setTimeout(test.info().timeout * 3);
+
+      await test.step('open Glossary Term customize UI and save without touching tabs', async () => {
+        const personaListResponse =
+          adminPage.waitForResponse(`/api/v1/personas?*`);
+        await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+        await personaListResponse;
+
+        await navigateToPersonaWithPagination(
+          adminPage,
+          persona.data.name,
+          true
+        );
+
+        await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+        await adminPage.getByText('Governance').click();
+        await adminPage.getByText('Glossary Term', { exact: true }).click();
+
+        await waitForAllLoadersToDisappear(adminPage);
+
+        await adminPage.getByTestId('save-button').click();
+
+        await toastNotification(
+          adminPage,
+          /^Page layout (created|updated) successfully\.$/
+        );
+      });
+
+      await test.step('visit glossary term as persona user and assert all tabs render', async () => {
+        await redirectToHomePage(userPage);
+        await glossaryTerm.visitEntityPage(userPage);
+        await waitForAllLoadersToDisappear(userPage);
+
+        await expect(
+          userPage.getByRole('tab', { name: 'Relations Graph' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Overview' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Glossary Terms' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Assets' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Activity Feeds & Tasks' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Custom Properties' })
+        ).toBeVisible();
+        await expect(
+          userPage.getByRole('tab', { name: 'Data Observability' })
+        ).toBeVisible();
+      });
+
+      await test.step('Relations Graph tab is clickable and opens the ontology explorer', async () => {
+        await userPage.getByRole('tab', { name: 'Relations Graph' }).click();
+
+        await expect(userPage.getByTestId('ontology-explorer')).toBeVisible();
+      });
+    }
+  );
 });

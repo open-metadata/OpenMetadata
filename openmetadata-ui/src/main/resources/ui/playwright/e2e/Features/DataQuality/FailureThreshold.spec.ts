@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Locator, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { fillCodeEditor } from '../../../utils/codeEditor';
 import {
@@ -150,114 +151,125 @@ test.describe(
      * 3. Pick "at least", a percentage unit and a threshold; the preview reads as a sentence.
      * 4. Save and reopen the test; the stored enums and restored sentence labels match.
      */
-    test('Enum parameters render as sentences, not raw values', async ({
-      page,
-    }) => {
-      const testCaseName = `pw_threshold_sql_${uuid()}`;
-      await visitCreateTestCasePanelFromEntityPage(page, table);
-      await page
-        .getByTestId('test-case-name')
-        .locator('input')
-        .fill(testCaseName);
-      await selectTestType(page, 'Custom SQL Query');
-      await fillCodeEditor(
-        page,
-        page.getByTestId('code-mirror-container'),
-        `SELECT * FROM ${table.entity.name}`
-      );
+    test(
+      'Enum parameters render as sentences, not raw values',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const testCaseName = `pw_threshold_sql_${uuid()}`;
+        await visitCreateTestCasePanelFromEntityPage(page, table);
+        await page
+          .getByTestId('test-case-name')
+          .locator('input')
+          .fill(testCaseName);
+        await selectTestType(page, 'Custom SQL Query');
+        await fillCodeEditor(
+          page,
+          page.getByTestId('code-mirror-container'),
+          `SELECT * FROM ${table.entity.name}`
+        );
 
-      const operator = page.locator('#testCaseFormV1_params_operator');
+        const operator = page.locator('#testCaseFormV1_params_operator');
 
-      await test.step('Operator options are sentences', async () => {
-        await expectListboxOptions(operator, async (listbox) => {
-          for (const label of [
-            'at most',
-            'fewer than',
-            'at least',
-            'more than',
-            'exactly',
-            'anything other than',
-          ]) {
+        await test.step('Operator options are sentences', async () => {
+          await expectListboxOptions(operator, async (listbox) => {
+            for (const label of [
+              'at most',
+              'fewer than',
+              'at least',
+              'more than',
+              'exactly',
+              'anything other than',
+            ]) {
+              await expect(
+                listbox.getByRole('option', { name: label, exact: true })
+              ).toBeVisible({ timeout: 2000 });
+            }
+            await expect(listbox).not.toContainText(/[<>]|==|!=/, {
+              timeout: 2000,
+            });
+          });
+          const listbox = page.getByRole('listbox');
+
+          await selectOptionWithRetry(
+            operator,
+            listbox.getByRole('option', { name: 'at least', exact: true })
+          );
+
+          await expect(listbox).toBeHidden();
+          await expect(operator).toContainText('at least');
+          await expect(operator).not.toContainText('>=');
+        });
+
+        await test.step('Threshold unit options are sentences', async () => {
+          const unit = page.locator('#testCaseFormV1_params_thresholdUnit');
+          await expectListboxOptions(unit, async (listbox) => {
             await expect(
-              listbox.getByRole('option', { name: label, exact: true })
+              listbox.getByRole('option', { name: 'rows', exact: true })
             ).toBeVisible({ timeout: 2000 });
-          }
-          await expect(listbox).not.toContainText(/[<>]|==|!=/, {
-            timeout: 2000,
+            await expect(listbox).not.toContainText(/ABSOLUTE|PERCENTAGE/, {
+              timeout: 2000,
+            });
           });
+          const listbox = page.getByRole('listbox');
+
+          await selectOptionWithRetry(
+            unit,
+            listbox.getByRole('option', {
+              name: '% of table rows',
+              exact: true,
+            })
+          );
+
+          await expect(unit).toContainText('% of table rows');
+          await expect(unit).not.toContainText('PERCENTAGE');
         });
-        const listbox = page.getByRole('listbox');
 
-        await selectOptionWithRetry(
-          operator,
-          listbox.getByRole('option', { name: 'at least', exact: true })
-        );
+        await test.step('Preview restates the threshold in words', async () => {
+          await page.fill('#testCaseFormV1_params_threshold', '10');
 
-        await expect(listbox).toBeHidden();
-        await expect(operator).toContainText('at least');
-        await expect(operator).not.toContainText('>=');
-      });
-
-      await test.step('Threshold unit options are sentences', async () => {
-        const unit = page.locator('#testCaseFormV1_params_thresholdUnit');
-        await expectListboxOptions(unit, async (listbox) => {
           await expect(
-            listbox.getByRole('option', { name: 'rows', exact: true })
-          ).toBeVisible({ timeout: 2000 });
-          await expect(listbox).not.toContainText(/ABSOLUTE|PERCENTAGE/, {
-            timeout: 2000,
-          });
+            page.getByTestId('threshold-preview-sentence')
+          ).toHaveText(
+            'Pass when the query returns at least 10% of table rows.'
+          );
         });
-        const listbox = page.getByRole('listbox');
 
-        await selectOptionWithRetry(
-          unit,
-          listbox.getByRole('option', { name: '% of table rows', exact: true })
-        );
+        await test.step('Saved enums restore their sentence labels', async () => {
+          const response = await submitTestCaseForm(page);
+          const created = await response.json();
 
-        await expect(unit).toContainText('% of table rows');
-        await expect(unit).not.toContainText('PERCENTAGE');
-      });
+          expect(created.parameterValues).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ name: 'operator', value: '>=' }),
+              expect.objectContaining({
+                name: 'thresholdUnit',
+                value: 'PERCENTAGE',
+              }),
+              expect.objectContaining({ name: 'threshold', value: '10' }),
+            ])
+          );
 
-      await test.step('Preview restates the threshold in words', async () => {
-        await page.fill('#testCaseFormV1_params_threshold', '10');
+          await visitDataQualityTab(page, table);
+          await clickEditTestCaseButton(page, testCaseName);
 
-        await expect(page.getByTestId('threshold-preview-sentence')).toHaveText(
-          'Pass when the query returns at least 10% of table rows.'
-        );
-      });
-
-      await test.step('Saved enums restore their sentence labels', async () => {
-        const response = await submitTestCaseForm(page);
-        const created = await response.json();
-
-        expect(created.parameterValues).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ name: 'operator', value: '>=' }),
-            expect.objectContaining({
-              name: 'thresholdUnit',
-              value: 'PERCENTAGE',
-            }),
-            expect.objectContaining({ name: 'threshold', value: '10' }),
-          ])
-        );
-
-        await visitDataQualityTab(page, table);
-        await clickEditTestCaseButton(page, testCaseName);
-
-        await expect(operator).toContainText('at least');
-        await expect(operator).not.toContainText('>=');
-        const unit = page.locator('#testCaseFormV1_params_thresholdUnit');
-        await expect(unit).toContainText('% of table rows');
-        await expect(unit).not.toContainText('PERCENTAGE');
-        await expect(
-          page.locator('#testCaseFormV1_params_threshold')
-        ).toHaveValue('10');
-        await expect(page.getByTestId('threshold-preview-sentence')).toHaveText(
-          'Pass when the query returns at least 10% of table rows.'
-        );
-      });
-    });
+          await expect(operator).toContainText('at least');
+          await expect(operator).not.toContainText('>=');
+          const unit = page.locator('#testCaseFormV1_params_thresholdUnit');
+          await expect(unit).toContainText('% of table rows');
+          await expect(unit).not.toContainText('PERCENTAGE');
+          await expect(
+            page.locator('#testCaseFormV1_params_threshold')
+          ).toHaveValue('10');
+          await expect(
+            page.getByTestId('threshold-preview-sentence')
+          ).toHaveText(
+            'Pass when the query returns at least 10% of table rows.'
+          );
+        });
+      }
+    );
 
     /**
      * Seeded strict and relative results display their thresholds
@@ -272,111 +284,117 @@ test.describe(
      * 3. Seed the same 3-in-100 run on both.
      * 4. The strict run reads Failed with no tolerance; the relative run reads Success at 5% of rows.
      */
-    test('Seeded strict and relative results display their thresholds', async ({
-      page,
-    }) => {
-      const column = table.entity.columns[0].name;
-      const relativeName = `pw_not_null_relative_${uuid()}`;
-      const strictName = `pw_not_null_strict_${uuid()}`;
-      let relativeFqn = '';
-      let strictFqn = '';
+    test(
+      'Seeded strict and relative results display their thresholds',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-case-details/TestCaseResults.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const column = table.entity.columns[0].name;
+        const relativeName = `pw_not_null_relative_${uuid()}`;
+        const strictName = `pw_not_null_strict_${uuid()}`;
+        let relativeFqn = '';
+        let strictFqn = '';
 
-      await test.step('Create the relative test in the form', async () => {
-        await visitCreateTestCasePanelFromEntityPage(page, table);
-        await page
-          .getByTestId('select-table-card')
-          .getByText('Column Level')
-          .click();
+        await test.step('Create the relative test in the form', async () => {
+          await visitCreateTestCasePanelFromEntityPage(page, table);
+          await page
+            .getByTestId('select-table-card')
+            .getByText('Column Level')
+            .click();
 
-        await selectOptionWithRetry(
-          page.locator('[id="root/column"]'),
-          page.getByRole('option', { name: column, exact: true })
-        );
-        await expect(page.getByRole('listbox')).toBeHidden();
+          await selectOptionWithRetry(
+            page.locator('[id="root/column"]'),
+            page.getByRole('option', { name: column, exact: true })
+          );
+          await expect(page.getByRole('listbox')).toBeHidden();
 
-        await page
-          .getByTestId('test-case-name')
-          .locator('input')
-          .fill(relativeName);
-        await selectTestType(page, 'Column Values To Be Not Null');
+          await page
+            .getByTestId('test-case-name')
+            .locator('input')
+            .fill(relativeName);
+          await selectTestType(page, 'Column Values To Be Not Null');
 
-        await page.fill(
-          '#testCaseFormV1_params_threshold',
-          String(RELATIVE_THRESHOLD)
-        );
-        await selectOptionWithRetry(
-          page.locator('#testCaseFormV1_params_thresholdUnit'),
-          page.getByRole('option', { name: '% of rows', exact: true })
-        );
+          await page.fill(
+            '#testCaseFormV1_params_threshold',
+            String(RELATIVE_THRESHOLD)
+          );
+          await selectOptionWithRetry(
+            page.locator('#testCaseFormV1_params_thresholdUnit'),
+            page.getByRole('option', { name: '% of rows', exact: true })
+          );
 
-        await expect(page.getByTestId('threshold-preview-sentence')).toHaveText(
-          `Fail when more than ${RELATIVE_THRESHOLD}% of rows in ${column} fail this test.`
-        );
+          await expect(
+            page.getByTestId('threshold-preview-sentence')
+          ).toHaveText(
+            `Fail when more than ${RELATIVE_THRESHOLD}% of rows in ${column} fail this test.`
+          );
 
-        const response = await submitTestCaseForm(page);
-        const created = await response.json();
+          const response = await submitTestCaseForm(page);
+          const created = await response.json();
 
-        expect(created.parameterValues).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              name: 'threshold',
-              value: String(RELATIVE_THRESHOLD),
-            }),
-            expect.objectContaining({
-              name: 'thresholdUnit',
-              value: 'PERCENTAGE',
-            }),
-          ])
-        );
+          expect(created.parameterValues).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                name: 'threshold',
+                value: String(RELATIVE_THRESHOLD),
+              }),
+              expect.objectContaining({
+                name: 'thresholdUnit',
+                value: 'PERCENTAGE',
+              }),
+            ])
+          );
 
-        relativeFqn = created.fullyQualifiedName;
-      });
+          relativeFqn = created.fullyQualifiedName;
+        });
 
-      const { apiContext, afterAction } = await getApiContext(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      try {
-        await test.step('Create the strict test and seed both runs', async () => {
-          const strict = await table.createTestCase(apiContext, {
-            name: strictName,
-            entityLink: `<#E::table::${table.entityResponseData.fullyQualifiedName}::columns::${column}>`,
-            testDefinition: 'columnValuesToBeNotNull',
-            parameterValues: [],
+        try {
+          await test.step('Create the strict test and seed both runs', async () => {
+            const strict = await table.createTestCase(apiContext, {
+              name: strictName,
+              entityLink: `<#E::table::${table.entityResponseData.fullyQualifiedName}::columns::${column}>`,
+              testDefinition: 'columnValuesToBeNotNull',
+              parameterValues: [],
+            });
+            strictFqn = strict.fullyQualifiedName as string;
+
+            await seedNotNullResult(apiContext, table, strictFqn, 'Failed', {
+              value: 0,
+              unit: 'ABSOLUTE',
+            });
+            await seedNotNullResult(apiContext, table, relativeFqn, 'Success', {
+              value: RELATIVE_THRESHOLD,
+              unit: 'PERCENTAGE',
+            });
           });
-          strictFqn = strict.fullyQualifiedName as string;
+        } finally {
+          await afterAction();
+        }
+        await enableAiAppMode(page);
 
-          await seedNotNullResult(apiContext, table, strictFqn, 'Failed', {
-            value: 0,
-            unit: 'ABSOLUTE',
-          });
-          await seedNotNullResult(apiContext, table, relativeFqn, 'Success', {
-            value: RELATIVE_THRESHOLD,
-            unit: 'PERCENTAGE',
+        await test.step('The strict test fails with no tolerance', async () => {
+          await openTestCaseDetailsPage(page, strictFqn);
+
+          await expectRunDetails(page, {
+            status: 'Failed',
+            threshold: 'No tolerance',
+            failed: `${NULL_ROWS} row(s) (3.00%)`,
           });
         });
-      } finally {
-        await afterAction();
+
+        await test.step('The relative test passes at 5% of rows', async () => {
+          await openTestCaseDetailsPage(page, relativeFqn);
+
+          await expectRunDetails(page, {
+            status: 'Success',
+            threshold: `${RELATIVE_THRESHOLD}% of rows`,
+            failed: `3.00% (${NULL_ROWS} row(s))`,
+          });
+        });
       }
-      await enableAiAppMode(page);
-
-      await test.step('The strict test fails with no tolerance', async () => {
-        await openTestCaseDetailsPage(page, strictFqn);
-
-        await expectRunDetails(page, {
-          status: 'Failed',
-          threshold: 'No tolerance',
-          failed: `${NULL_ROWS} row(s) (3.00%)`,
-        });
-      });
-
-      await test.step('The relative test passes at 5% of rows', async () => {
-        await openTestCaseDetailsPage(page, relativeFqn);
-
-        await expectRunDetails(page, {
-          status: 'Success',
-          threshold: `${RELATIVE_THRESHOLD}% of rows`,
-          failed: `3.00% (${NULL_ROWS} row(s))`,
-        });
-      });
-    });
+    );
   }
 );

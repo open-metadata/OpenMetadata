@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect, Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import { createNewPage, redirectToHomePage } from '../../../utils/common';
@@ -74,37 +75,51 @@ test.describe('Glossary Voting', () => {
     await expect(downvoteButton).not.toHaveAttribute('data-active');
   };
 
-  test('should upvote, downvote, and remove vote on glossary', async ({
-    page,
-  }) => {
-    await testVoting(page, glossary, 'glossaries');
-  });
+  test(
+    'should upvote, downvote, and remove vote on glossary',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPageBasics.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await testVoting(page, glossary, 'glossaries');
+    }
+  );
 
-  test('should upvote, downvote, and remove vote on glossary term', async ({
-    page,
-  }) => {
-    await testVoting(page, glossaryTerm, 'glossaryTerms');
-  });
+  test(
+    'should upvote, downvote, and remove vote on glossary term',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPageBasics.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await testVoting(page, glossaryTerm, 'glossaryTerms');
+    }
+  );
 
-  test('should persist vote after page reload', async ({ page }) => {
-    await glossary.visitEntityPage(page);
+  test(
+    'should persist vote after page reload',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryPageBasics.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await glossary.visitEntityPage(page);
 
-    const upvoteButton = page.getByTestId('up-vote-btn');
-    const voteResponse = page.waitForResponse('/api/v1/glossaries/*/vote');
-    await upvoteButton.click();
-    await voteResponse;
+      const upvoteButton = page.getByTestId('up-vote-btn');
+      const voteResponse = page.waitForResponse('/api/v1/glossaries/*/vote');
+      await upvoteButton.click();
+      await voteResponse;
 
-    await expect(upvoteButton).toHaveAttribute('data-active', 'true');
+      await expect(upvoteButton).toHaveAttribute('data-active', 'true');
 
-    const reloadResponse = page.waitForResponse(
-      '/api/v1/glossaryTerms?directChildrenOf=*'
-    );
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await reloadResponse;
+      const reloadResponse = page.waitForResponse(
+        '/api/v1/glossaryTerms?directChildrenOf=*'
+      );
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await reloadResponse;
 
-    await expect(page.getByTestId('up-vote-btn')).toHaveAttribute(
-      'data-active',
-      'true'
-    );
-  });
+      await expect(page.getByTestId('up-vote-btn')).toHaveAttribute(
+        'data-active',
+        'true'
+      );
+    }
+  );
 });

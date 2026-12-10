@@ -28,6 +28,8 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 registerFilterSeparationSuite({
   suiteName: 'Table',
   reindexEntityType: 'table',
+  // The one entity type that still runs the live pass end to end.
+  keepLive: true,
   // The service facet only isolates this entity if it owns its service.
   entityFactory: () => new TableClass({ service: new DatabaseServiceClass() }),
 });

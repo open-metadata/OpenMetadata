@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page, Route } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { redirectToHomePage } from '../../utils/common';
 import {
   enableSSOEditMode,
@@ -117,138 +118,154 @@ test.describe('SSO Test Login', { tag: ['@sso', '@basic'] }, () => {
     await enableSSOEditMode(page);
   });
 
-  test('should offer one Test Login button, which replaces Test Configuration', async ({
-    page,
-  }) => {
-    await selectSSOProvider(page, 'google');
-
-    await expect(
-      page.getByTestId('test-login-sso-configuration')
-    ).toBeVisible();
-    await expect(page.getByTestId('test-sso-configuration')).toHaveCount(0);
-    await expect(page.locator('.sso-save-warning')).toBeVisible();
-  });
-
-  test('should stop at the configuration check and show its problems', async ({
-    page,
-  }) => {
-    let signInStarted = false;
-    await mockConfigurationCheck(page, {
-      status: 'failed',
-      errors: [
-        {
-          field: 'authenticationConfiguration.ldapConfiguration.host',
-          error: 'The LDAP server is not reachable',
-        },
-      ],
-    });
-    await page.route(START_URL, (route) => {
-      signInStarted = true;
-
-      return route.abort();
-    });
-
-    await selectSSOProvider(page, 'ldap');
-
-    const configurationChecked = page.waitForResponse(VALIDATE_URL);
-    await page.getByTestId('test-login-sso-configuration').click();
-    await configurationChecked;
-
-    const dialog = page.getByRole('dialog');
-
-    await expect(
-      dialog.getByTestId('sso-test-login-stage-configuration')
-    ).toContainText('The LDAP server is not reachable');
-    await expect(dialog).toContainText(/stopped before signing in/i);
-    await expect(page.getByTestId('save-sso-configuration')).toBeDisabled();
-    expect(signInStarted).toBe(false);
-  });
-
-  for (const provider of OIDC_PROVIDERS) {
-    test(`should offer Test Login for ${provider} as a public client`, async ({
-      page,
-    }) => {
-      await selectSSOProvider(page, provider);
-      await switchToPublicClient(page);
+  test(
+    'should offer one Test Login button, which replaces Test Configuration',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      await selectSSOProvider(page, 'google');
 
       await expect(
         page.getByTestId('test-login-sso-configuration')
       ).toBeVisible();
-    });
-  }
+      await expect(page.getByTestId('test-sso-configuration')).toHaveCount(0);
+      await expect(page.locator('.sso-save-warning')).toBeVisible();
+    }
+  );
 
-  test('should offer Test Login for a confidential client', async ({
-    page,
-  }) => {
-    await selectSSOProvider(page, 'google');
-
-    // Google defaults to the confidential client type.
-    await expect(
-      page.getByRole('radio', { name: /confidential/i })
-    ).toBeChecked();
-    await expect(
-      page.getByTestId('test-login-sso-configuration')
-    ).toBeVisible();
-  });
-
-  for (const provider of ['saml', 'ldap']) {
-    test(`should offer Test Login for ${provider}`, async ({ page }) => {
-      await selectSSOProvider(page, provider);
-
-      await expect(
-        page.getByTestId('test-login-sso-configuration')
-      ).toBeVisible();
-    });
-  }
-
-  test('should show the resolved identity when the test login succeeds', async ({
-    page,
-  }) => {
-    await mockConfigurationCheck(page, { status: 'success' });
-    await page.route(VALIDATE_TOKEN_URL, fulfillJson(SIGNED_IN_RESULT));
-
-    await selectSSOProvider(page, 'google');
-    await switchToPublicClient(page);
-    await injectTestIdToken(page);
-
-    const validateResponse = page.waitForResponse(VALIDATE_TOKEN_URL);
-    await page.getByTestId('test-login-sso-configuration').click();
-    await validateResponse;
-
-    const dialog = page.getByRole('dialog');
-
-    await expect(dialog.getByTestId('sso-test-login-details')).toBeVisible();
-    await expect(dialog).toContainText('alice@example.com');
-    await expect(dialog).toContainText('DataConsumer');
-    await expect(dialog).toContainText('Engineering');
-  });
-
-  test('should show the failure reason when the configuration would reject the login', async ({
-    page,
-  }) => {
-    await mockConfigurationCheck(page, { status: 'success' });
-    await page.route(
-      VALIDATE_TOKEN_URL,
-      fulfillJson({
+  test(
+    'should stop at the configuration check and show its problems',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      let signInStarted = false;
+      await mockConfigurationCheck(page, {
         status: 'failed',
         errors: [
-          'The resolved identity does not satisfy the configured principal-domain rules.',
+          {
+            field: 'authenticationConfiguration.ldapConfiguration.host',
+            error: 'The LDAP server is not reachable',
+          },
         ],
-      })
+      });
+      await page.route(START_URL, (route) => {
+        signInStarted = true;
+
+        return route.abort();
+      });
+
+      await selectSSOProvider(page, 'ldap');
+
+      const configurationChecked = page.waitForResponse(VALIDATE_URL);
+      await page.getByTestId('test-login-sso-configuration').click();
+      await configurationChecked;
+
+      const dialog = page.getByRole('dialog');
+
+      await expect(
+        dialog.getByTestId('sso-test-login-stage-configuration')
+      ).toContainText('The LDAP server is not reachable');
+      await expect(dialog).toContainText(/stopped before signing in/i);
+      await expect(page.getByTestId('save-sso-configuration')).toBeDisabled();
+      expect(signInStarted).toBe(false);
+    }
+  );
+
+  for (const provider of OIDC_PROVIDERS) {
+    test(
+      `should offer Test Login for ${provider} as a public client`,
+      migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+      async ({ page }) => {
+        await selectSSOProvider(page, provider);
+        await switchToPublicClient(page);
+
+        await expect(
+          page.getByTestId('test-login-sso-configuration')
+        ).toBeVisible();
+      }
     );
+  }
 
-    await selectSSOProvider(page, 'google');
-    await switchToPublicClient(page);
-    await injectTestIdToken(page);
+  test(
+    'should offer Test Login for a confidential client',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      await selectSSOProvider(page, 'google');
 
-    const validateResponse = page.waitForResponse(VALIDATE_TOKEN_URL);
-    await page.getByTestId('test-login-sso-configuration').click();
-    await validateResponse;
+      // Google defaults to the confidential client type.
+      await expect(
+        page.getByRole('radio', { name: /confidential/i })
+      ).toBeChecked();
+      await expect(
+        page.getByTestId('test-login-sso-configuration')
+      ).toBeVisible();
+    }
+  );
 
-    await expect(page.getByRole('dialog')).toContainText(
-      /principal-domain rules/i
+  for (const provider of ['saml', 'ldap']) {
+    test(
+      `should offer Test Login for ${provider}`,
+      migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+      async ({ page }) => {
+        await selectSSOProvider(page, provider);
+
+        await expect(
+          page.getByTestId('test-login-sso-configuration')
+        ).toBeVisible();
+      }
     );
-  });
+  }
+
+  test(
+    'should show the resolved identity when the test login succeeds',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      await mockConfigurationCheck(page, { status: 'success' });
+      await page.route(VALIDATE_TOKEN_URL, fulfillJson(SIGNED_IN_RESULT));
+
+      await selectSSOProvider(page, 'google');
+      await switchToPublicClient(page);
+      await injectTestIdToken(page);
+
+      const validateResponse = page.waitForResponse(VALIDATE_TOKEN_URL);
+      await page.getByTestId('test-login-sso-configuration').click();
+      await validateResponse;
+
+      const dialog = page.getByRole('dialog');
+
+      await expect(dialog.getByTestId('sso-test-login-details')).toBeVisible();
+      await expect(dialog).toContainText('alice@example.com');
+      await expect(dialog).toContainText('DataConsumer');
+      await expect(dialog).toContainText('Engineering');
+    }
+  );
+
+  test(
+    'should show the failure reason when the configuration would reject the login',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      await mockConfigurationCheck(page, { status: 'success' });
+      await page.route(
+        VALIDATE_TOKEN_URL,
+        fulfillJson({
+          status: 'failed',
+          errors: [
+            'The resolved identity does not satisfy the configured principal-domain rules.',
+          ],
+        })
+      );
+
+      await selectSSOProvider(page, 'google');
+      await switchToPublicClient(page);
+      await injectTestIdToken(page);
+
+      const validateResponse = page.waitForResponse(VALIDATE_TOKEN_URL);
+      await page.getByTestId('test-login-sso-configuration').click();
+      await validateResponse;
+
+      await expect(page.getByRole('dialog')).toContainText(
+        /principal-domain rules/i
+      );
+    }
+  );
 
   test('should sign a confidential client in on the server and read the outcome back', async ({
     page,
@@ -302,59 +319,63 @@ test.describe('SSO Test Login', { tag: ['@sso', '@basic'] }, () => {
     await expect.poll(() => popup.isClosed()).toBe(true);
   });
 
-  test('should hold a new configuration until an LDAP Test Login signs in', async ({
-    page,
-  }) => {
-    await mockConfigurationCheck(page, { status: 'success' });
-    await page.route(
-      START_URL,
-      fulfillJson({
+  test(
+    'should hold a new configuration until an LDAP Test Login signs in',
+    migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+    async ({ page }) => {
+      await mockConfigurationCheck(page, { status: 'success' });
+      await page.route(
+        START_URL,
+        fulfillJson({
+          testSessionId: 'e2e-session',
+          protocol: 'ldap',
+          requiresCredentials: true,
+        })
+      );
+      await page.route(
+        CREDENTIALS_URL,
+        fulfillJson({ ...SIGNED_IN_RESULT, protocol: 'ldap' })
+      );
+
+      await selectSSOProvider(page, 'ldap');
+
+      const saveButton = page.getByTestId('save-sso-configuration');
+      const saveAnywayButton = page.getByTestId(
+        'save-anyway-sso-configuration'
+      );
+
+      await expect(saveButton).toBeDisabled();
+      await expect(saveAnywayButton).toBeVisible();
+
+      const configurationChecked = page.waitForRequest(VALIDATE_URL);
+      await page.getByTestId('test-login-sso-configuration').click();
+      await configurationChecked;
+      const dialog = page.getByRole('dialog');
+      await dialog
+        .getByTestId('sso-test-login-email')
+        .getByRole('textbox')
+        .fill('alice@example.com');
+      await dialog
+        .getByTestId('sso-test-login-password')
+        .locator('input')
+        .fill('s3cret');
+
+      const credentialsRequest = page.waitForRequest(CREDENTIALS_URL);
+      await dialog.getByTestId('sso-test-login-submit-credentials').click();
+
+      expect((await credentialsRequest).postDataJSON()).toEqual({
         testSessionId: 'e2e-session',
-        protocol: 'ldap',
-        requiresCredentials: true,
-      })
-    );
-    await page.route(
-      CREDENTIALS_URL,
-      fulfillJson({ ...SIGNED_IN_RESULT, protocol: 'ldap' })
-    );
+        email: 'alice@example.com',
+        password: 's3cret',
+      });
+      await expect(dialog.getByTestId('sso-test-login-details')).toBeVisible();
 
-    await selectSSOProvider(page, 'ldap');
+      await dialog.getByTestId('sso-test-login-close').click();
 
-    const saveButton = page.getByTestId('save-sso-configuration');
-    const saveAnywayButton = page.getByTestId('save-anyway-sso-configuration');
-
-    await expect(saveButton).toBeDisabled();
-    await expect(saveAnywayButton).toBeVisible();
-
-    const configurationChecked = page.waitForRequest(VALIDATE_URL);
-    await page.getByTestId('test-login-sso-configuration').click();
-    await configurationChecked;
-    const dialog = page.getByRole('dialog');
-    await dialog
-      .getByTestId('sso-test-login-email')
-      .getByRole('textbox')
-      .fill('alice@example.com');
-    await dialog
-      .getByTestId('sso-test-login-password')
-      .locator('input')
-      .fill('s3cret');
-
-    const credentialsRequest = page.waitForRequest(CREDENTIALS_URL);
-    await dialog.getByTestId('sso-test-login-submit-credentials').click();
-
-    expect((await credentialsRequest).postDataJSON()).toEqual({
-      testSessionId: 'e2e-session',
-      email: 'alice@example.com',
-      password: 's3cret',
-    });
-    await expect(dialog.getByTestId('sso-test-login-details')).toBeVisible();
-
-    await dialog.getByTestId('sso-test-login-close').click();
-
-    await expect(saveButton).toBeEnabled();
-    await expect(saveAnywayButton).not.toBeVisible();
-  });
+      await expect(saveButton).toBeEnabled();
+      await expect(saveAnywayButton).not.toBeVisible();
+    }
+  );
 });
 
 test.describe(
@@ -375,23 +396,25 @@ test.describe(
       await expect(page.getByTestId('save-sso-configuration')).toBeVisible();
     });
 
-    test('should gate an edit only when it changes how users sign in', async ({
-      page,
-    }) => {
-      const saveButton = page.getByTestId('save-sso-configuration');
-      const saveAnywayButton = page.getByTestId(
-        'save-anyway-sso-configuration'
-      );
+    test(
+      'should gate an edit only when it changes how users sign in',
+      migratedTo.browser('src/test/browser/sso/SsoTestLogin.browser.test.tsx'),
+      async ({ page }) => {
+        const saveButton = page.getByTestId('save-sso-configuration');
+        const saveAnywayButton = page.getByTestId(
+          'save-anyway-sso-configuration'
+        );
 
-      await formField(page, 'sessionExpiry').fill('7200');
+        await formField(page, 'sessionExpiry').fill('7200');
 
-      await expect(saveButton).toBeEnabled();
-      await expect(saveAnywayButton).not.toBeVisible();
+        await expect(saveButton).toBeEnabled();
+        await expect(saveAnywayButton).not.toBeVisible();
 
-      await formField(page, 'clientId').fill('another-client-id');
+        await formField(page, 'clientId').fill('another-client-id');
 
-      await expect(saveButton).toBeDisabled();
-      await expect(saveAnywayButton).toBeVisible();
-    });
+        await expect(saveButton).toBeDisabled();
+        await expect(saveAnywayButton).toBeVisible();
+      }
+    );
   }
 );

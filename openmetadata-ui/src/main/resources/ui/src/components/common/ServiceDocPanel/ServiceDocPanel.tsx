@@ -67,6 +67,8 @@ interface ServiceDocPanelProp {
   isWorkflow?: boolean;
   workflowType?: PipelineType;
   selectedEntity?: SearchedDataProps['data'][number]['_source'];
+  /** Renders the selected-entity summary block above the docs (default true). */
+  showEntitySummary?: boolean;
 }
 
 const supportedLocales = Object.values(SupportedLocales) as string[];
@@ -608,6 +610,7 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
   isWorkflow,
   workflowType,
   selectedEntity,
+  showEntitySummary = true,
 }) => {
   const { i18n, t } = useTranslation();
 
@@ -947,16 +950,18 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
 
     return (
       <>
-        <div className="entity-summary-in-docs" data-id="selected-entity">
-          {selectedEntity && (
-            <EntitySummaryPanel
-              entityDetails={{
-                details: selectedEntity,
-              }}
-              handleClosePanel={noop}
-            />
-          )}
-        </div>
+        {showEntitySummary && (
+          <div className="entity-summary-in-docs" data-id="selected-entity">
+            {selectedEntity && (
+              <EntitySummaryPanel
+                entityDetails={{
+                  details: selectedEntity,
+                }}
+                handleClosePanel={noop}
+              />
+            )}
+          </div>
+        )}
         <RichTextEditorPreviewerV1
           className={`service-doc-content${
             focusedMode ? ' service-doc-content-focused' : ''
@@ -980,6 +985,7 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
     selectedEntity,
     serviceName,
     serviceType,
+    showEntitySummary,
     t,
   ]);
 

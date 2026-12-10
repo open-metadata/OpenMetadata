@@ -487,7 +487,7 @@ class NativeOntologyCsvCodecTest {
   @Test
   void previewRefusesPropertyMetadataTheKindCannotCarryNamingTheColumn() {
     final String dataOnly =
-        "Only data properties can define enum values, units or identifier intent";
+        "Only data properties can define enum values, units, identifier intent or display-name intent";
     assertEquals(
         "CSV row 2, column unit: " + dataOnly,
         previewErrorOf(

@@ -22,6 +22,14 @@ import i18n from '../utils/i18next/LocalUtil';
 export const TAB_GRID_MAX_COLUMNS = 8;
 export const GRID_ROW_HEIGHT = 100;
 export const GRID_VERTICAL_MARGIN = 16;
+// react-grid-layout rounds each item's `left` and `width` independently, so the
+// last column can land 1px past the container; 1px of horizontal padding pulls
+// the right edge in to `width - 1`, which the rounding can never exceed.
+export const TAB_GRID_PADDING: [number, number] = [1, 0];
+// Inset of a custom tab's widgets from its frame. react-grid-layout counts it
+// when it sizes the grid to its rows; CSS padding it does not, so the last row
+// would overflow the frame.
+export const CUSTOM_TAB_GRID_PADDING: [number, number] = [12, 12];
 
 export type GridSizes = keyof typeof WidgetWidths | 'full';
 

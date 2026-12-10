@@ -271,16 +271,6 @@ export const selectOption = async (
   }
 };
 
-export const selectRange = async (
-  _page: Page,
-  ruleLocator: Locator,
-  startDate: string,
-  endDate: string
-) => {
-  await ruleLocator.getByTestId('query-date-value-0').fill(startDate);
-  await ruleLocator.getByTestId('query-date-value-1').fill(endDate);
-};
-
 export const fillRule = async (
   page: Page,
   {
