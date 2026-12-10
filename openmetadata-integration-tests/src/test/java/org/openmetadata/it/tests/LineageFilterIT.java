@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.util.UriTestUtils.assertHttpStatusFor;
+import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -252,6 +253,22 @@ public class LineageFilterIT {
     assertEquals(
         Set.of(diamondRoot.getFullyQualifiedName() + "->" + diamondSide.getFullyQualifiedName()),
         edgesInto(lineage, "downstreamEdges", diamondSide));
+  }
+
+  @Test
+  void getLineage_parentFqnWithoutAFilterIsRefused() {
+    assertHttpStatusFor(
+        client,
+        400,
+        HttpMethod.GET,
+        GET_LINEAGE_PATH
+            + "/"
+            + DOWNSTREAM
+            + "?type=table&upstreamDepth=0&downstreamDepth=2&fqn="
+            + encodeURIComponent(diamondRoot.getFullyQualifiedName())
+            + "&parent_fqn="
+            + encodeURIComponent(diamondHub.getFullyQualifiedName()),
+        null);
   }
 
   @Test

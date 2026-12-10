@@ -770,21 +770,7 @@ public class SubResourceAuthorizationIT {
     addLineage(behind, outside);
     addLineage(outside, root);
     addLineage(inside, root);
-    String email = ns.shortPrefix("domonly") + "@test.openmetadata.org";
-    SdkClients.adminClient()
-        .users()
-        .create(
-            new CreateUser()
-                .withName(ns.shortPrefix("domonly"))
-                .withEmail(email)
-                .withDomains(List.of(allowed.getFullyQualifiedName()))
-                .withRoles(
-                    List.of(
-                        SdkClients.adminClient()
-                            .roles()
-                            .getByName("DomainOnlyAccessRole")
-                            .getId())));
-    OpenMetadataClient restricted = SdkClients.createClient(email, email, new String[] {});
+    OpenMetadataClient restricted = domainOnlyClient(ns, "domonly", allowed);
     LineageAggregationRequest request = fqnAggregation(root);
     Awaitility.await("the admin aggregate names every node of the lineage")
         .atMost(Duration.ofSeconds(60))
@@ -796,6 +782,103 @@ public class SubResourceAuthorizationIT {
                     .containsAll(lowerFqns(root, outside, behind, inside)));
 
     assertEquals(lowerFqns(root, inside), bucketKeys(restricted, request));
+  }
+
+  /**
+   * A filtered Load more pages a node's children out of the walk from the root. It must show what
+   * asking for that node as the root shows: not a neighbour the caller cannot view, nor an asset
+   * reachable only through it, and a node the caller cannot view is a 403.
+   */
+  @Test
+  void lineageParentPage_leavesOutWhatIsReachableOnlyThroughAHiddenAsset(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "pp_root", List.of());
+    Table parent = createTable(ns, schema, "pp_parent", List.of());
+    Table open = createTable(ns, schema, "pp_open", List.of());
+    Table sensitive = createTable(ns, schema, "pp_sensitive", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "pp_behind", List.of());
+    addLineage(root, parent);
+    addLineage(parent, open);
+    addLineage(parent, sensitive);
+    addLineage(sensitive, behind);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("parentpage"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page = parentPagePath(root, parent);
+    Awaitility.await("the admin's page of the parent's children reaches the asset behind")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(open.getFullyQualifiedName()), view);
+    assertFalse(view.contains(sensitive.getFullyQualifiedName()), view);
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
+    assertHttpStatusFor(denied, 403, HttpMethod.GET, parentPagePath(root, sensitive), null);
+  }
+
+  /**
+   * A domain-restricted user pages a node's children like anyone else: the domain filter keeps what
+   * is reachable from that node, not only from the root the page leaves out.
+   */
+  @Test
+  void lineageParentPage_showsADomainUserTheChildrenInTheirDomain(TestNamespace ns) {
+    Domain allowed = createDomain(ns, "pp_allowed");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTableInDomain(ns, schema, "ppd_root", allowed);
+    Table parent = createTableInDomain(ns, schema, "ppd_parent", allowed);
+    Table child = createTableInDomain(ns, schema, "ppd_child", allowed);
+    addLineage(root, parent);
+    addLineage(parent, child);
+    OpenMetadataClient restricted = domainOnlyClient(ns, "ppdomain", allowed);
+    String page = parentPagePath(root, parent);
+    Awaitility.await("the admin's page of the parent's children holds the child")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(child.getFullyQualifiedName()));
+
+    String view = restricted.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(child.getFullyQualifiedName()), view);
+  }
+
+  /** A filtered Load more: the children of {@code parent}, walked from {@code root}. */
+  private static String parentPagePath(Table root, Table parent) {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"serviceType\":\""
+            + root.getServiceType().value()
+            + "\"}}]}}}";
+    return "/v1/lineage/getLineage/Downstream?type=table&upstreamDepth=0&downstreamDepth=3"
+        + "&from=0&size=10&fqn="
+        + encodeURIComponent(root.getFullyQualifiedName())
+        + "&parent_fqn="
+        + encodeURIComponent(parent.getFullyQualifiedName())
+        + "&query_filter="
+        + encodeURIComponent(filter);
+  }
+
+  private static OpenMetadataClient domainOnlyClient(TestNamespace ns, String name, Domain domain) {
+    String email = ns.shortPrefix(name) + "@test.openmetadata.org";
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(ns.shortPrefix(name))
+                .withEmail(email)
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withRoles(
+                    List.of(
+                        SdkClients.adminClient()
+                            .roles()
+                            .getByName("DomainOnlyAccessRole")
+                            .getId())));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

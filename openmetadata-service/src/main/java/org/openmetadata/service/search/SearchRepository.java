@@ -5354,10 +5354,18 @@ public class SearchRepository {
     return searchLineageWithDirection(lineageRequest, null);
   }
 
+  /**
+   * A page of a node's children holds that node, not the root, so the domain filter keeps what is
+   * reachable from it, as it would were that node the root.
+   */
   public SearchLineageResult searchLineageWithDirection(
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageWithDirection(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+    String pageRoot =
+        lineageRequest.getParentFqn() == null
+            ? lineageRequest.getFqn()
+            : lineageRequest.getParentFqn();
+    return LineageDomainFilter.prune(result, subjectContext, pageRoot);
   }
 
   /**

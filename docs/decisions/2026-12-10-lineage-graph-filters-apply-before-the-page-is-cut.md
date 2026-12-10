@@ -31,8 +31,11 @@ whole lineage first.
   `parent_fqn` set to that node and `from` to the children it shows. The page comes from the same
   walk from the root, so it holds exactly the children the count promised, at their depth from the
   root. Asking for the node itself instead would walk from it: on a diamond, a node the root
-  reaches directly would become its child, and the page would repeat or move nodes. A request
-  naming a parent takes this path with or without a filter.
+  reaches directly would become its child, and the page would repeat or move nodes.
+- `parent_fqn` needs a node-level filter that keeps paths, and is a 400 without one: only the
+  filtered walk counts children this way. The parent is authorized as a root, and the domain and
+  view filters keep what is reachable from it, so a page of a node's children shows what asking
+  for that node as the root would.
 - For the count to hold, a filtered page draws only the edge from each parent to each child shown
   under it, always its first children in name order. An edge between two shown nodes of the same
   level, or back toward the root, is not drawn.

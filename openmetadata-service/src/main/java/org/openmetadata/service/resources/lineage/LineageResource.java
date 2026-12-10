@@ -35,6 +35,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -83,6 +84,7 @@ import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.LineageFilterClassifier;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -118,6 +120,22 @@ public class LineageResource {
     this.searchLineagePermissionFilter = new SearchLineagePermissionFilter(authorizer);
     this.wholeLineagePermissionFilter = SearchLineagePermissionFilter.forWholeLineage(authorizer);
     this.sceneResolver = new LineageSceneResolver(hydrator);
+  }
+
+  /**
+   * A page of a node's children other than the root's is cut from the filtered walk from the root,
+   * so its counts hold only for a request that keeps the paths to a node-level filter's matches.
+   */
+  private static void validateParentPage(
+      String parentFqn, String queryFilter, Boolean preservePaths) {
+    boolean filtered =
+        Boolean.TRUE.equals(preservePaths)
+            && LineageFilterClassifier.classify(queryFilter).hasNodeLevelFilters();
+    if (!nullOrEmpty(parentFqn) && !filtered) {
+      throw new BadRequestException(
+          "parent_fqn pages a node's children within a filtered lineage: it needs a query_filter on"
+              + " node fields and preserve_paths");
+    }
   }
 
   private static void validateTemporalBounds(Long startTime, Long endTime) {
@@ -593,7 +611,7 @@ public class LineageResource {
           int size,
       @Parameter(
               description =
-                  "The node of the lineage of `fqn` whose children `from` and `size` page. The lineage is still walked from `fqn`, so the children are the ones counted for that node. Defaults to `fqn`.")
+                  "With a node-level `query_filter`: the node of the lineage of `fqn` whose children `from` and `size` page. The lineage is still walked from `fqn`, so the children are the ones its filtered count promised. Defaults to `fqn`.")
           @QueryParam("parent_fqn")
           String parentFqn,
       @Parameter(
@@ -618,7 +636,10 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
+    validateParentPage(parentFqn, queryFilter, preservePaths);
     authorizeLineageRoot(securityContext, entityType, fqn);
+    // A page of a node's children reveals what asking for that node as the root would.
+    authorizeLineageRoot(securityContext, null, parentFqn);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
@@ -634,14 +655,15 @@ public class LineageResource {
                     .withDirection(direction)
                     .withLayerFrom(from)
                     .withLayerSize(size)
-                    .withParentFqn(parentFqn)
+                    .withParentFqn(nullOrEmpty(parentFqn) ? null : parentFqn)
                     .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
                     .withColumnFilter(columnFilter)
                     .withPreservePaths(preservePaths)
                     .withStartTime(startTime)
                     .withEndTime(endTime),
                 subjectContext);
-    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
+    String pageRoot = nullOrEmpty(parentFqn) ? fqn : parentFqn;
+    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, pageRoot);
   }
 
   @GET
