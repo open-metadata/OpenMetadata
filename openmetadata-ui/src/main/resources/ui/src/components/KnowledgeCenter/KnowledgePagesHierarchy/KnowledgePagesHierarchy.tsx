@@ -1088,7 +1088,7 @@ const KnowledgePagesHierarchy = forwardRef<
 
             <ModalOverlay
               isOpen={Boolean(movedPage)}
-              style={{ zIndex: 999 }}
+              style={{ zIndex: 999 }} // style-guard-allow: overlay must sit above the hierarchy drawer
               onOpenChange={(open) => {
                 if (!open) {
                   setMovedPage(undefined);

@@ -324,6 +324,17 @@ const AppearanceConfigSettingsPage = () => {
                     style={{ ...getLayoutGutter(16, 16) }}>
                     {themeFormFields.map((field) => {
                       const currentColor = formState[field.name];
+                      // The swatches preview the picked brand colour, which no token holds.
+                      const filledSwatchStyle = {
+                        background: currentColor,
+                        borderColor: currentColor,
+                        color: 'white',
+                      };
+                      const outlinedSwatchStyle = {
+                        borderColor: currentColor,
+                        color: currentColor,
+                      };
+                      const textSwatchStyle = { color: currentColor };
 
                       return (
                         <Grid.Item
@@ -375,11 +386,7 @@ const AppearanceConfigSettingsPage = () => {
                                       brand colour that core Button colours can't express. */}
                                     <span
                                       className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                      style={{
-                                        background: currentColor,
-                                        borderColor: currentColor,
-                                        color: 'white',
-                                      }}>
+                                      style={filledSwatchStyle}>
                                       {startCase(
                                         toString(field.name).replace(
                                           'Color',
@@ -389,10 +396,7 @@ const AppearanceConfigSettingsPage = () => {
                                     </span>
                                     <span
                                       className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                      style={{
-                                        borderColor: currentColor,
-                                        color: currentColor,
-                                      }}>
+                                      style={outlinedSwatchStyle}>
                                       <Share07
                                         className="tw:shrink-0"
                                         size={14}
@@ -400,10 +404,7 @@ const AppearanceConfigSettingsPage = () => {
                                     </span>
                                     <span
                                       className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                      style={{
-                                        borderColor: currentColor,
-                                        color: currentColor,
-                                      }}>
+                                      style={outlinedSwatchStyle}>
                                       {startCase(
                                         toString(field.name).replace(
                                           'Color',
@@ -413,13 +414,11 @@ const AppearanceConfigSettingsPage = () => {
                                     </span>
                                     <Globe01
                                       size={32}
-                                      style={{
-                                        color: currentColor,
-                                      }}
+                                      style={textSwatchStyle}
                                     />
                                     <span
                                       className="tw:inline-flex tw:items-center tw:text-sm tw:font-semibold"
-                                      style={{ color: currentColor }}>
+                                      style={textSwatchStyle}>
                                       {t('label.link')}
                                     </span>
                                   </Box>
