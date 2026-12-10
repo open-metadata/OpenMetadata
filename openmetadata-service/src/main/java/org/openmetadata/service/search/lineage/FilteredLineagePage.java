@@ -24,6 +24,7 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
  * root's children are paged by {@code from} and {@code size}; every deeper level shows at most
  * {@code size} children of the nodes shown above it. Each node reports how many kept children it
  * has, so a client pages the rest of them with {@code from} set to the children it already shows.
+ * See ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
  */
 public final class FilteredLineagePage {
 
