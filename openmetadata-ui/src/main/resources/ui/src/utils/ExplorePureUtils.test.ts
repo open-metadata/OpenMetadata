@@ -213,6 +213,34 @@ describe('getNonChipQuickFilter', () => {
     ).toBeUndefined();
   });
 
+  it('keeps whole a should clause whose bool carries more than a chip rebuilds', () => {
+    const withMustNot: QueryFieldInterface = {
+      bool: {
+        should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }],
+        must_not: [NO_TEST_SUITE],
+      },
+    };
+    const optionalShould: QueryFieldInterface = {
+      bool: {
+        should: [{ term: { 'tier.tagFQN': 'Tier.Tier2' } }],
+        minimum_should_match: 0,
+      },
+    };
+    const quickFilter = {
+      query: { bool: { must: [TYPE_CLAUSE, withMustNot, optionalShould] } },
+    };
+
+    expect(
+      getSelectedValuesFromQuickFilter(CHIP_DROPDOWN_ITEMS, quickFilter)
+    ).toEqual({
+      'label.data-asset-plural': [{ key: 'table', label: 'table' }],
+      'label.tier': [],
+    });
+    expect(getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, quickFilter)).toEqual({
+      query: { bool: { must: [withMustNot, optionalShould] } },
+    });
+  });
+
   it('keeps a plain term on a field with no dropdown', () => {
     const notDeleted: QueryFieldInterface = { term: { deleted: false } };
 

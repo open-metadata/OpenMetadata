@@ -96,14 +96,25 @@ export const getParseValueFromLocation = (
   return result;
 };
 
-/** The values a `must` clause can offer the chips: its `should` options, or itself when it is a plain `term`. */
+/**
+ * The values a `must` clause can offer the chips: its `should` options, or
+ * itself when it is a plain `term`. A chip edit rebuilds the clause as a bare
+ * `should`, so a `bool` that carries anything else (`must_not`, `filter`, a
+ * `minimum_should_match` other than 1) offers none and stays whole.
+ */
 const getChipCandidates = (
   clause: QueryFieldInterface
 ): QueryFieldInterface[] => {
-  if (clause.bool?.should) {
-    return castArray(
-      clause.bool.should as QueryFieldInterface | QueryFieldInterface[]
-    );
+  const { bool } = clause;
+
+  if (bool?.should) {
+    const rebuildsUnchanged =
+      isEmpty(omit(bool, ['should', 'minimum_should_match'])) &&
+      (bool.minimum_should_match ?? 1) === 1;
+
+    return rebuildsUnchanged
+      ? castArray(bool.should as QueryFieldInterface | QueryFieldInterface[])
+      : [];
   }
 
   return clause.term ? [clause] : [];
@@ -596,6 +607,12 @@ export const getQuickFilterMust = (
  * a chip value — the parse `getSelectedValuesFromQuickFilter` runs, which also
  * reads a plain `term` on a dropdown field, as the curated-assets link sends —
  * so a removed chip cannot come back from a kept clause.
+ *
+ * Trade-off: one chip value is enough, so a clause mixing chip options with
+ * others (`should: [term tier, prefix tier]`) goes to the chips, and the first
+ * chip edit drops the `prefix`. Counting it only when every option is a chip
+ * would keep it, but then `getSelectedValuesFromQuickFilter` must skip that
+ * clause too, or a removed chip would come back. No link sends that mix today.
  */
 export const getNonChipQuickFilter = (
   dropdownItems: SearchDropdownOption[],
