@@ -23,10 +23,12 @@ only values of the loaded nodes. Impact Analysis did not have the problem becaus
 whole lineage first.
 
 ## Decision
-- With a node-level filter, `/getLineage` and `/getLineage/{direction}` walk the whole lineage
-  within the requested depth (structural filters only, slim documents), find the matches with one
-  search over the walked nodes, keep the nodes on the path from the root to each match, and only
-  then cut the page. Whole documents are loaded for the returned page only.
+- With a node-level filter, a lineage search walks the whole lineage within the requested depth
+  (structural filters only, slim documents), finds the matches with one search over the walked
+  nodes, and keeps the nodes on the path from the root to each match. `/getLineage` and
+  `/getLineage/{direction}` ask for a graph page (`graphPage`), cut only then by the rules below.
+  Any other caller, such as the CSV export or the MCP root cause tool, gets every kept node and
+  every edge between them. Whole documents are loaded for the returned nodes only.
 - A node's children are its kept neighbours one level further from the root, in FQN order. The
   root's children are paged by `from` and `size`; each deeper level shows at most `size` children
   of the nodes shown above it. Each node's `paging` count is its number of kept children. A client
@@ -37,17 +39,18 @@ whole lineage first.
   reaches directly would become its child, and the page would repeat or move nodes.
 - `parent_fqn` needs a node-level filter that keeps paths, and is a 400 without one: only the
   filtered walk counts children this way. A parent the caller cannot view is a 403, as a root is.
-- For the count to hold, a filtered page draws only the edge from each parent to each child shown
+- For the count to hold, a graph page draws only the edge from each parent to each child shown
   under it, always its first children in name order. An edge between two shown nodes of the same
   level, or back toward the root, is not drawn.
-- What a non-admin may see of a filtered page, root or parent, is decided on the whole lineage the
-  page is cut from, walked from the root without the node-level filter: the domain filter and the
-  view-permission filter keep the nodes the root reaches through nodes the caller may see, there
-  as on an unfiltered graph, and the page keeps only those. The page's own edges cannot decide
-  it: they are only tree links, and a parent page leaves the root out. This is the rule
-  `filterPage` already applies to entity-count pages (ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view,
-  v2), and it checks up to 10,000 nodes, as the aggregation does. A node it keeps whose drawn
-  parent it hides is shown without an edge to it.
+- What a non-admin may see of a filtered lineage, a graph page (root or parent) or an export, is
+  decided on the whole lineage it is cut from, walked from the root without the node-level
+  filter: the domain filter and the view-permission filter keep the nodes the root reaches through
+  nodes the caller may see, there as on an unfiltered graph, and the result keeps only those. A
+  graph page's own edges cannot decide it: they are only tree links, and a parent page leaves the
+  root out. This is the rule `filterPage` applies to entity-count pages
+  (ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view, v2), whose graph is
+  likewise walked without the node-level filter, and it checks up to 10,000 nodes, as the
+  aggregation does. A node it keeps whose drawn parent it hides is shown without an edge to it.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -66,10 +69,11 @@ whole lineage first.
 - A walk reads at most 10,000 documents per level, the search engine's default result window.
 
 ## Consequences
-A filter finds every match within the depth, so the graph and Impact Analysis agree. Every API
-caller of a filtered `/getLineage` gets the same parent-to-child edges, the MCP root cause tool
-included: it still gets every node, but not an edge between two nodes of the same level, which
-the path preserver this replaces returned. A filtered
+A filter finds every match within the depth, so the graph and Impact Analysis agree. A REST
+caller of a filtered `/getLineage` gets the graph page's parent-to-child edges, not an edge
+between two nodes of the same level, which the path preserver this replaces returned; internal
+callers that do not page, such as the export and the MCP root cause tool, still get every edge
+between kept nodes. A filtered
 request costs a whole-lineage walk of slim documents plus two searches; results of filtered
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.

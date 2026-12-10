@@ -1049,21 +1049,20 @@ public class LineageRepository {
       Long endTime,
       SubjectContext subjectContext) {
     try {
+      SearchLineageRequest request =
+          new SearchLineageRequest()
+              .withFqn(fqn)
+              .withUpstreamDepth(upstreamDepth)
+              .withDownstreamDepth(downstreamDepth)
+              .withQueryFilter(queryFilter)
+              .withIncludeDeleted(deleted)
+              .withIsConnectedVia(isConnectedVia(entityType))
+              .withStartTime(startTime)
+              .withEndTime(endTime)
+              .withDirection(null);
       SearchLineageResult response =
-          Entity.getSearchRepository()
-              .searchLineage(
-                  new SearchLineageRequest()
-                      .withFqn(fqn)
-                      .withUpstreamDepth(upstreamDepth)
-                      .withDownstreamDepth(downstreamDepth)
-                      .withQueryFilter(queryFilter)
-                      .withIncludeDeleted(deleted)
-                      .withIsConnectedVia(isConnectedVia(entityType))
-                      .withStartTime(startTime)
-                      .withEndTime(endTime)
-                      .withDirection(null),
-                  subjectContext);
-      response = SearchLineagePermissionFilter.filterFor(subjectContext, response, fqn);
+          Entity.getSearchRepository().searchLineage(request, subjectContext);
+      response = SearchLineagePermissionFilter.filterLineageFor(subjectContext, response, request);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 

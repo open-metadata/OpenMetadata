@@ -79,7 +79,7 @@ public final class FilteredLineagePage {
    * keep has no page.
    */
   public Selection select(String parentFqn, int from, int size) {
-    Selection selection = new Selection(new LinkedHashMap<>(), new HashSet<>());
+    Selection selection = new Selection(new LinkedHashMap<>(), new HashSet<>(), false);
     if (kept.contains(parentFqn)) {
       selection.shown().put(parentFqn, depthByFqn.get(parentFqn));
       addLevels(selection, downstreamChildren, parentFqn, from, size);
@@ -89,13 +89,25 @@ public final class FilteredLineagePage {
   }
 
   /**
-   * A page: the nodes shown with their depths, and the links from each parent to the children
-   * shown under it. A parent's links are always its first children in name order, so the number of
-   * a parent's links is where the next page of its children starts.
+   * Every node the filter keeps, with its depth, and every edge between two of them: the filtered
+   * lineage as a whole, for a caller that does not page a graph, such as an export.
    */
-  public record Selection(Map<String, Integer> shown, Set<String> links) {
+  public Selection all() {
+    Map<String, Integer> shown = new LinkedHashMap<>();
+    kept.forEach(fqn -> shown.put(fqn, depthByFqn.get(fqn)));
+    return new Selection(shown, Set.of(), true);
+  }
+
+  /**
+   * The nodes shown with their depths, and which edges between them to draw. A page links each
+   * parent to the children shown under it, always its first children in name order, so the number
+   * of a parent's links is where the next page of its children starts. The whole filtered lineage
+   * draws every edge between two shown nodes.
+   */
+  public record Selection(Map<String, Integer> shown, Set<String> links, boolean everyEdge) {
     public boolean isLink(String parent, String child) {
-      return links.contains(linkKey(parent, child));
+      boolean bothShown = shown.containsKey(parent) && shown.containsKey(child);
+      return everyEdge ? bothShown : links.contains(linkKey(parent, child));
     }
   }
 

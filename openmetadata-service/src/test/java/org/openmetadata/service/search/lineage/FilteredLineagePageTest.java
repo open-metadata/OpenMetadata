@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
@@ -195,6 +196,20 @@ class FilteredLineagePageTest {
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("b"));
 
     assertEquals(Map.of(), page.select("a", 0, 50).shown());
+  }
+
+  @Test
+  void theWholeFilteredLineageHasEveryKeptNodeAndEveryEdgeBetweenThem() {
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "b", 1);
+    walk.downstream("a", "b", 1).downstream("b", "c", 2).downstream(ROOT, "other", 1);
+
+    FilteredLineagePage.Selection all =
+        FilteredLineagePage.of(walk.result, ROOT, Set.of("a", "c")).all();
+
+    assertEquals(Map.of(ROOT, 0, "a", 1, "b", 1, "c", 2), all.shown());
+    assertTrue(all.isLink("a", "b"));
+    assertTrue(all.isLink("b", "c"));
+    assertFalse(all.isLink(ROOT, "other"));
   }
 
   @Test

@@ -464,9 +464,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public static final int MAX_SEARCH_HITS = 10000;
 
   /**
-   * A page of the lineage graph that matches a node-level filter (service, domain, owner, name...).
-   * The walk covers the whole graph within the requested depth, so a match is found wherever it
-   * sits; the page is cut only after the filter is applied. See {@link FilteredLineagePage}.
+   * The lineage that matches a node-level filter (service, domain, owner, name...). The walk covers
+   * the whole graph within the requested depth, so a match is found wherever it sits. A graph page
+   * is cut only after the filter is applied; any other caller gets every kept node and every edge
+   * between them. See {@link FilteredLineagePage}.
    */
   protected SearchLineageResult searchFilteredLineage(
       SearchLineageRequest request, LineageWalk lineageWalk) throws IOException {
@@ -475,7 +476,9 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
     String parentFqn = request.getParentFqn() == null ? request.getFqn() : request.getParentFqn();
     FilteredLineagePage.Selection selection =
-        page.select(parentFqn, request.getLayerFrom(), request.getLayerSize());
+        Boolean.TRUE.equals(request.getGraphPage())
+            ? page.select(parentFqn, request.getLayerFrom(), request.getLayerSize())
+            : page.all();
     return filteredResult(
         page, selection, shownDocuments(selection.shown().keySet(), walk, request), request);
   }

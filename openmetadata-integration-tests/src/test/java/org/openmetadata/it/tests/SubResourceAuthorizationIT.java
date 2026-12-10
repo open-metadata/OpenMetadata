@@ -1148,7 +1148,7 @@ public class SubResourceAuthorizationIT {
   /**
    * A filtered page draws each node under one parent. A node whose drawn parent the caller cannot
    * view, but which the root reaches another way through nodes they can view, is still shown, as it
-   * is without the filter.
+   * is without the filter; and so in a filtered export and a filtered Impact Analysis.
    */
   @Test
   void lineageFilteredPage_keepsANodeTheRootReachesAnotherWay(TestNamespace ns) {
@@ -1169,22 +1169,34 @@ public class SubResourceAuthorizationIT {
             "table",
             MetadataOperation.VIEW_BASIC,
             "matchAnyTag('" + PII_SENSITIVE + "')");
-    String path =
-        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=3&fqn="
-            + encodeURIComponent(root.getFullyQualifiedName())
-            + "&query_filter="
-            + encodeURIComponent(fqnFilter(match, beside));
-    Awaitility.await("the admin's filtered page shows the match")
+    String fqn = encodeURIComponent(root.getFullyQualifiedName());
+    String filter = "&query_filter=" + encodeURIComponent(fqnFilter(match, beside));
+    String graph =
+        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=3&fqn=" + fqn + filter;
+    List<String> paths =
+        List.of(
+            graph,
+            "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=3&fqn=" + fqn + filter,
+            "/v1/lineage/getLineageByEntityCount?entityType=table&direction=Downstream"
+                + "&nodeDepth=3&fqn="
+                + fqn
+                + filter);
+    Awaitility.await("the admin finds the match on every path")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
-        .until(() -> nodeKeys(adminGet(path)).contains(match.getFullyQualifiedName()));
+        .untilAsserted(
+            () -> {
+              for (String path : paths) {
+                assertTrue(adminGet(path).contains(match.getFullyQualifiedName()), path);
+              }
+            });
 
-    Set<String> nodes =
-        nodeKeys(denied.getHttpClient().executeForString(HttpMethod.GET, path, null));
-
-    assertTrue(nodes.contains(match.getFullyQualifiedName()), nodes.toString());
-    assertFalse(nodes.contains(hidden.getFullyQualifiedName()), nodes.toString());
+    for (String path : paths) {
+      String view = denied.getHttpClient().executeForString(HttpMethod.GET, path, null);
+      assertTrue(view.contains(match.getFullyQualifiedName()), path + " -> " + view);
+      assertFalse(view.contains(hidden.getFullyQualifiedName()), path + " -> " + view);
+    }
   }
 
   /**

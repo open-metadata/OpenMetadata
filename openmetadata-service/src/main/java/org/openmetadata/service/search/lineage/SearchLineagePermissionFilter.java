@@ -116,6 +116,25 @@ public class SearchLineagePermissionFilter {
         : lineage;
   }
 
+  /**
+   * For a lineage searched with {@code request} and read after it, such as an export job, decided
+   * as the user who asked. A filtered lineage is checked against the whole lineage it is cut from,
+   * as {@link #filterLineagePage} does.
+   */
+  public static SearchLineageResult filterLineageFor(
+      SubjectContext subjectContext, SearchLineageResult lineage, SearchLineageRequest request) {
+    SearchLineageResult view = lineage;
+    if (needsFiltering(subjectContext)) {
+      view =
+          AbstractLineageGraphBuilder.isFilteredPage(request)
+              ? forWholeLineage(Entity.getAuthorizer())
+                  .filterLineagePage(
+                      securityContextOf(subjectContext), subjectContext, lineage, request)
+              : filterFor(subjectContext, lineage, request.getFqn());
+    }
+    return view;
+  }
+
   /** {@link #filterPage} for an entity-count page read after its request, such as an export job. */
   public static SearchLineageResult filterPageFor(
       SubjectContext subjectContext, SearchLineageResult page, EntityCountLineageRequest request) {
@@ -222,7 +241,10 @@ public class SearchLineagePermissionFilter {
         .withDirection(page.getDirection())
         .withUpstreamDepth(upstream ? depth : 0)
         .withDownstreamDepth(upstream ? 0 : depth)
-        .withQueryFilter(page.getQueryFilter())
+        // The graph the page is cut from, not narrowed by its node-level filter: what the root
+        // reaches through nodes the caller can view is decided on the lineage as it is.
+        .withQueryFilter(
+            LineageFilterClassifier.classify(page.getQueryFilter()).getStructuralFilterOnly())
         .withIncludeDeleted(page.getIncludeDeleted())
         .withIsConnectedVia(page.getIsConnectedVia())
         .withStartTime(page.getStartTime())
