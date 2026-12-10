@@ -99,6 +99,7 @@ import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
@@ -975,19 +976,14 @@ public class LineageRepository {
       throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType);
     SearchLineageResult result =
-        SearchLineagePermissionFilter.filterFor(
+        SearchLineagePermissionFilter.filterLineageFor(
             subjectContext,
-            Entity.getSearchRepository()
-                .searchLineageForExport(
-                    fqn,
-                    upstreamDepth,
-                    downstreamDepth,
-                    queryFilter,
-                    deleted,
-                    entityType,
-                    subjectContext),
-            fqn);
+            Entity.getSearchRepository().searchLineage(request, subjectContext),
+            request);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
     addRecords(csvFile, result.getUpstreamEdges().values().stream().toList());

@@ -1200,6 +1200,51 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
+   * A filtered export keeps what the root reaches through nodes the caller can view on the whole
+   * lineage, not only on the paths the filter keeps: X is kept as the path to the match through a
+   * node they cannot view, and the root reaches it another way, through nodes the filter leaves
+   * out.
+   */
+  @Test
+  void lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "fx_root", List.of());
+    Table hidden = createTable(ns, schema, "fx_hidden", List.of(piiSensitiveTag()));
+    Table path = createTable(ns, schema, "fx_path", List.of());
+    Table match = createTable(ns, schema, "fx_match", List.of());
+    Table around = createTable(ns, schema, "fx_around", List.of());
+    Table beside = createTable(ns, schema, "fx_beside", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, path);
+    addLineage(path, match);
+    addLineage(root, around);
+    addLineage(around, beside);
+    addLineage(beside, path);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("filteredexport"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String export =
+        "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=3&fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(fqnFilter(match));
+    Awaitility.await("the admin's filtered export lists the match")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(export).contains(match.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, export, null);
+
+    assertTrue(view.contains(match.getFullyQualifiedName()), view);
+    assertTrue(view.contains(path.getFullyQualifiedName()), view);
+    assertFalse(view.contains(hidden.getFullyQualifiedName()), view);
+  }
+
+  /**
    * A page of a node's children shows only what the root reaches through nodes the caller can
    * view: a node behind an asset they cannot view has no children to page, even though they can
    * view it.

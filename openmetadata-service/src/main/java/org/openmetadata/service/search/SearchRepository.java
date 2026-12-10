@@ -5372,7 +5372,11 @@ public class SearchRepository {
       SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext) {
     return AbstractLineageGraphBuilder.isFilteredPage(request)
         ? LineageDomainFilter.pruneFilteredPage(
-            result, subjectContext, request.getFqn(), () -> walkedNodes(request, subjectContext))
+            result,
+            subjectContext,
+            request.getFqn(),
+            Boolean.TRUE.equals(request.getGraphPage()),
+            () -> walkedNodes(request, subjectContext))
         : LineageDomainFilter.prune(result, subjectContext, request.getFqn());
   }
 
@@ -5387,9 +5391,24 @@ public class SearchRepository {
   /**
    * The whole lineage a filtered page is cut from, walked from its root within its depths, without
    * its node-level filter, as the caller's domains let the root reach it. Each node carries what
-   * the view-permission filter checks.
+   * the view-permission filter checks. The domain and the view checks of one request both ask for
+   * it, so it is walked once per request object and dropped with it.
    */
   public SearchLineageResult lineageWalkedForPage(
+      SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
+    SearchLineageResult walk = walksByRequest.getIfPresent(page);
+    if (walk == null) {
+      walk = walkWholeLineage(page, subjectContext);
+      walksByRequest.put(page, walk);
+    }
+    return walk;
+  }
+
+  /** Keyed by the request object itself: weak keys compare by identity. */
+  private final Cache<SearchLineageRequest, SearchLineageResult> walksByRequest =
+      Caffeine.newBuilder().weakKeys().maximumSize(256).build();
+
+  private SearchLineageResult walkWholeLineage(
       SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
     SearchLineageRequest whole =
         JsonUtils.deepCopy(page, SearchLineageRequest.class)
@@ -5582,16 +5601,26 @@ public class SearchRepository {
       String entityType,
       SubjectContext subjectContext)
       throws IOException {
-    SearchLineageResult result =
-        searchClient.searchLineage(
-            new SearchLineageRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withIsConnectedVia(isConnectedVia(entityType)));
-    return LineageDomainFilter.prune(result, subjectContext, fqn);
+    return searchLineage(
+        exportRequest(fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType),
+        subjectContext);
+  }
+
+  /** The lineage search an export runs: the whole lineage within its depths, not a graph page. */
+  public static SearchLineageRequest exportRequest(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType) {
+    return new SearchLineageRequest()
+        .withFqn(fqn)
+        .withUpstreamDepth(upstreamDepth)
+        .withDownstreamDepth(downstreamDepth)
+        .withQueryFilter(queryFilter)
+        .withIncludeDeleted(deleted)
+        .withIsConnectedVia(isConnectedVia(entityType));
   }
 
   public Response searchByField(

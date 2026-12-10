@@ -4075,6 +4075,25 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void aRequestsDomainAndViewChecksShareOneWalkOfTheWholeLineage() throws IOException {
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult().withNodes(new HashMap<>()));
+    SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn("svc.db.schema.orders")
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withQueryFilter("{\"query\":{\"term\":{\"serviceType\":\"Mysql\"}}}");
+
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(JsonUtils.deepCopy(page, SearchLineageRequest.class), null);
+
+    // Once for the request, and once more for an equal but separate request.
+    verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  @Test
   void initializeNLQServiceSupportsDisabledAndEnabledModes() {
     NaturalLanguageSearchConfiguration disabledConfig =
         new NaturalLanguageSearchConfiguration().withEnabled(false);

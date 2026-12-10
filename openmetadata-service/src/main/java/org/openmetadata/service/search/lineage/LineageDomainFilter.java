@@ -69,23 +69,24 @@ public final class LineageDomainFilter {
   }
 
   /**
-   * {@link #prune} for a filtered page, whose own edges are only tree links and which may leave the
-   * root out. A node the root reaches through visible nodes on the page itself is kept; only when a
-   * visible node is cut off on the page is {@code wholeLineage} asked for the nodes the root
-   * reaches on the whole lineage the page is cut from.
+   * {@link #prune} for a filtered lineage, decided on {@code wholeLineage}: the nodes the root
+   * reaches on the whole lineage it is cut from. A graph page draws only links that walk found, so
+   * a node the root reaches through visible nodes on the page itself is settled there, and the
+   * walk is asked for only when a visible node is cut off on the page. Any other filtered lineage
+   * draws edges the walk never followed, so it is always decided on the walk.
    */
   public static SearchLineageResult pruneFilteredPage(
       SearchLineageResult page,
       SubjectContext subjectContext,
       String rootFqn,
+      boolean graphPage,
       Supplier<Set<String>> wholeLineage) {
     if (shouldApply(subjectContext) && page != null && !nullOrEmpty(page.getNodes())) {
-      Set<String> visible = visibleNodes(page, subjectContext);
+      boolean settlesOnThePage = graphPage && page.getNodes().containsKey(rootFqn);
+      Set<String> visible = settlesOnThePage ? visibleNodes(page, subjectContext) : Set.of();
       Set<String> keep =
-          page.getNodes().containsKey(rootFqn)
-              ? reachableFromRoot(page, visible, rootFqn)
-              : new HashSet<>();
-      if (!keep.containsAll(visible)) {
+          settlesOnThePage ? reachableFromRoot(page, visible, rootFqn) : new HashSet<>();
+      if (!settlesOnThePage || !keep.containsAll(visible)) {
         keep.addAll(wholeLineage.get());
       }
       retain(page, keep);

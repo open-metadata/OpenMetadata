@@ -200,12 +200,12 @@ public class SearchLineagePermissionFilter {
   }
 
   /**
-   * A filtered page draws only each parent's links to its first children, and a page of a node's
-   * children leaves the root out, so its own edges cannot always say which of its nodes the root
-   * reaches through nodes the caller can view. A node the root reaches through viewable nodes on the
-   * page itself is kept: those edges are real. Only when a viewable node is cut off on the page is
-   * the whole lineage the page is cut from walked from the root to decide it, and the page keeps
-   * the nodes that walk keeps.
+   * A filtered lineage is decided on the whole lineage it is cut from, walked from the root: the
+   * page keeps the nodes the root reaches there through nodes the caller can view. A graph page
+   * draws only links the walk found, so a node the root reaches through viewable nodes on the page
+   * itself is settled there, and the walk is needed only when a viewable node is cut off on the page,
+   * as on a page of a node's children, which leaves the root out. Any other filtered lineage draws
+   * every edge between its nodes, some the walk never followed, so it is always decided on the walk.
    */
   public SearchLineageResult filterLineagePage(
       SecurityContext securityContext,
@@ -214,13 +214,17 @@ public class SearchLineagePermissionFilter {
       SearchLineageRequest request) {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
       String rootFqn = request.getFqn();
+      boolean settlesOnThePage =
+          Boolean.TRUE.equals(request.getGraphPage()) && isRooted(page, rootFqn);
       Set<String> viewable =
-          visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn);
+          settlesOnThePage
+              ? visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn)
+              : Set.of();
       Set<String> keep =
-          isRooted(page, rootFqn)
+          settlesOnThePage
               ? LineageDomainFilter.reachableFromRoot(page, viewable, rootFqn)
               : new HashSet<>();
-      if (!keep.containsAll(viewable)) {
+      if (!settlesOnThePage || !keep.containsAll(viewable)) {
         keep.addAll(reachableOnTheWalk(securityContext, request, subjectContext));
       }
       // The caller was authorized to view the root before the page was read.

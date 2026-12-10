@@ -121,9 +121,73 @@ class SearchLineagePermissionFilterTest {
     }
   }
 
+  /**
+   * The whole filtered lineage draws every edge between its nodes, here X to V, which the walk from
+   * the root never followed: X is reached only through H, which the caller cannot view. A graph
+   * page and the whole filtered lineage keep the same nodes, the ones the walk keeps.
+   */
+  @Test
+  void aFilteredLineageKeepsWhatTheWalkKeepsWhateverEdgesItDraws() throws Exception {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    SearchRepository previous = Entity.getSearchRepository();
+    SearchRepository search = mock(SearchRepository.class);
+    when(search.lineageWalkedForPage(any(), any()))
+        .thenAnswer(invocation -> lineage(List.of("R->V", "R->H", "H->X")));
+    SearchLineagePermissionFilter filter =
+        SearchLineagePermissionFilter.forWholeLineage(mock(Authorizer.class));
+    try {
+      Entity.setSearchRepository(search);
+
+      SearchLineageResult graphPage =
+          filter.filterLineagePage(
+              mock(SecurityContext.class),
+              restricted,
+              lineage(List.of("R->V", "R->H", "H->X")),
+              filteredLineage("R", true));
+      SearchLineageResult whole =
+          filter.filterLineagePage(
+              mock(SecurityContext.class),
+              restricted,
+              lineage(List.of("R->V", "R->H", "H->X", "X->V")),
+              filteredLineage("R", false));
+
+      assertEquals(Set.of("R", "V"), graphPage.getNodes().keySet());
+      assertEquals(Set.of("R", "V"), whole.getNodes().keySet());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  private static SearchLineageRequest filteredLineage(String rootFqn, boolean graphPage) {
+    return filteredPage(null).withFqn(rootFqn).withGraphPage(graphPage);
+  }
+
+  /** Tables joined by {@code from->to} edges; H carries no id, so the caller cannot view it. */
+  private static SearchLineageResult lineage(List<String> edgeNames) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    for (String name : edgeNames) {
+      String[] ends = name.split("->");
+      for (String end : ends) {
+        nodes.put(end, "H".equals(end) ? node(end) : tableNode(end));
+      }
+      edges.put(
+          name,
+          new EsLineageData()
+              .withFromEntity(new RelationshipRef().withFullyQualifiedName(ends[0]))
+              .withToEntity(new RelationshipRef().withFullyQualifiedName(ends[1])));
+    }
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(edges);
+  }
+
   private static SearchLineageRequest filteredPage(String parentFqn) {
     return new SearchLineageRequest()
         .withFqn(ROOT)
+        .withGraphPage(true)
         .withPreservePaths(true)
         .withParentFqn(parentFqn)
         .withQueryFilter(

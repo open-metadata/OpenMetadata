@@ -9,8 +9,9 @@
   `getLineage_parentFqnWithoutAFilterIsRefused`, `aggregate_*`),
   `SubResourceAuthorizationIT` (`lineageAggregate_*`, `lineageParentPage_*`,
   `lineageFilteredPage_keepsANodeTheRootReachesAnotherWay`,
+  `lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage`,
   `lineageSearch_aFilteredPipelineKeepsTheTableItWrites`),
-  `FilteredLineagePageTest`, `LineageBeyondLoadedPage.spec.ts`
+  `FilteredLineagePageTest`, `SearchLineagePermissionFilterTest`, `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
 
@@ -50,10 +51,13 @@ whole lineage first.
   root out. This is the rule `filterPage` applies to entity-count pages
   (ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view, v2), whose graph is
   likewise walked without the node-level filter, and it checks up to 10,000 nodes, as the
-  aggregation does. A page node the root reaches through visible nodes on the page itself is
-  settled there, since the page's edges are real; the whole lineage is walked only when a visible
-  node is cut off on the page (its drawn parent is hidden, or the page is a parent page). A node
-  it keeps whose drawn parent it hides is shown without an edge to it.
+  aggregation does. A graph page draws only links the walk found, so a page node the root
+  reaches through visible nodes on the page itself is settled there; the whole lineage is walked
+  only when a visible node is cut off on the page (its drawn parent is hidden, or the page is a
+  parent page). Any other filtered lineage, an export included, draws every edge between its
+  nodes, some the walk never followed, so it is always decided on the walk. One request walks the
+  whole lineage once, for both checks. A node kept whose drawn parent is hidden is shown without
+  an edge to it.
 - The root carries its child count for each requested direction, with or without a filter.
 - `POST /v1/lineage/aggregate` runs a `/search/aggregate` request over every entity of an entity's
   lineage within the given depths. It authorizes the root and filters the walked lineage by domain
@@ -81,8 +85,8 @@ request costs a whole-lineage walk of slim documents plus two searches; results 
 requests are not cached. A level with more than 10,000 nodes is still cut at 10,000. Revisit if
 levels that large appear, which would need a scrolling walk.
 
-A non-admin's filtered request walks the whole lineage a second time only when a visible node is
-cut off on its page, which every parent page is. A domain-restricted user's graph always carries a
+A non-admin's filtered graph page walks the whole lineage a second time only when a visible node
+is cut off on it, which every parent page is; a non-admin's filtered export always does. A domain-restricted user's graph always carries a
 domain clause, so every load, expand and Load more of theirs takes the whole walk. Measured on a
 local server (median of 7, the domain clause on every filtered load): on 1,500 direct children, a
 graph load took 39 ms without the clause and 113 ms with it as admin, 119 ms as a plain non-admin
