@@ -22,20 +22,29 @@ import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateContainer;
+import org.openmetadata.schema.api.data.CreateDirectory;
+import org.openmetadata.schema.api.data.CreateFile;
+import org.openmetadata.schema.api.data.CreateSpreadsheet;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Directory;
+import org.openmetadata.schema.entity.data.File;
+import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -178,35 +187,181 @@ public class EntityListDisplayNameSortIT {
     assertEquals(Set.copyOf(longLabels), Set.copyOf(walked.subList(1, 3)));
   }
 
+  /**
+   * Root-only listings narrow the rows with their own predicate (containers by FQN depth, drive
+   * assets by the absence of a parent CONTAINS edge). Their names run opposite to their labels and
+   * one nested row carries the lowest label, so a sorted page that dropped the root predicate or the
+   * sort, or a cursor that disagreed with the order, fails here.
+   */
   @Test
-  void keepsTheListFiltersWhenSorted(TestNamespace ns) {
+  void rootContainersSortByLabelAndPage(TestNamespace ns) {
     StorageService service = StorageServiceTestFactory.createS3(ns);
-    Container parent = createContainer(service, ns.prefix("z_parent"), "b " + ns.prefix("root"));
-    createContainer(service, ns.prefix("y_root"), "a " + ns.prefix("root"));
+    List<String> labels = rootLabels(ns);
+    Container first = null;
+    for (int i = 0; i < labels.size(); i++) {
+      Container root =
+          SdkClients.adminClient()
+              .containers()
+              .create(
+                  new CreateContainer()
+                      .withName(ns.prefix("c" + (labels.size() - i)))
+                      .withDisplayName(labels.get(i))
+                      .withService(service.getFullyQualifiedName()));
+      first = first == null ? root : first;
+    }
     SdkClients.adminClient()
         .containers()
         .create(
             new CreateContainer()
                 .withName(ns.prefix("nested"))
-                .withDisplayName("0 " + ns.prefix("nested"))
+                .withDisplayName(NESTED_LABEL)
                 .withService(service.getFullyQualifiedName())
-                .withParent(parent.getEntityReference()));
+                .withParent(first.getEntityReference()));
 
-    ListResponse<Container> roots =
+    assertRootWalk(
+        labels,
+        params -> SdkClients.adminClient().containers().list(rootParams(service.getName(), params)),
+        Container::getDisplayName);
+  }
+
+  @Test
+  void rootDirectoriesSortByLabelAndPage(TestNamespace ns) {
+    DriveService service = DriveServiceTestFactory.createGoogleDrive(ns);
+    List<String> labels = rootLabels(ns);
+    Directory first = null;
+    for (int i = 0; i < labels.size(); i++) {
+      Directory root =
+          SdkClients.adminClient()
+              .directories()
+              .create(
+                  new CreateDirectory()
+                      .withName(ns.prefix("d" + (labels.size() - i)))
+                      .withDisplayName(labels.get(i))
+                      .withService(service.getFullyQualifiedName()));
+      first = first == null ? root : first;
+    }
+    SdkClients.adminClient()
+        .directories()
+        .create(
+            new CreateDirectory()
+                .withName(ns.prefix("nested"))
+                .withDisplayName(NESTED_LABEL)
+                .withService(service.getFullyQualifiedName())
+                .withParent(first.getFullyQualifiedName()));
+
+    assertRootWalk(
+        labels,
+        params ->
+            SdkClients.adminClient().directories().list(rootParams(service.getName(), params)),
+        Directory::getDisplayName);
+  }
+
+  @Test
+  void rootFilesAndSpreadsheetsSortByLabelAndPage(TestNamespace ns) {
+    DriveService service = DriveServiceTestFactory.createGoogleDrive(ns);
+    Directory folder =
         SdkClients.adminClient()
-            .containers()
-            .list(
-                new ListParams()
-                    .setService(service.getFullyQualifiedName())
-                    .setLimit(50)
-                    .addQueryParam("root", "true")
-                    .addQueryParam("sortBy", "displayName")
-                    .addQueryParam("sortOrder", "asc"));
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName(ns.prefix("folder"))
+                    .withService(service.getFullyQualifiedName()));
+    List<String> labels = rootLabels(ns);
+    for (int i = 0; i < labels.size(); i++) {
+      SdkClients.adminClient()
+          .files()
+          .create(
+              new CreateFile()
+                  .withName(ns.prefix("f" + (labels.size() - i)))
+                  .withDisplayName(labels.get(i))
+                  .withService(service.getFullyQualifiedName()));
+      SdkClients.adminClient()
+          .spreadsheets()
+          .create(
+              new CreateSpreadsheet()
+                  .withName(ns.prefix("s" + (labels.size() - i)))
+                  .withDisplayName(labels.get(i))
+                  .withService(service.getFullyQualifiedName()));
+    }
+    SdkClients.adminClient()
+        .files()
+        .create(
+            new CreateFile()
+                .withName(ns.prefix("nested_file"))
+                .withDisplayName(NESTED_LABEL)
+                .withService(service.getFullyQualifiedName())
+                .withDirectory(folder.getFullyQualifiedName()));
+    SdkClients.adminClient()
+        .spreadsheets()
+        .create(
+            new CreateSpreadsheet()
+                .withName(ns.prefix("nested_sheet"))
+                .withDisplayName(NESTED_LABEL)
+                .withService(service.getFullyQualifiedName())
+                .withParent(folder.getEntityReference()));
 
-    assertEquals(
-        List.of("a " + ns.prefix("root"), "b " + ns.prefix("root")),
-        roots.getData().stream().map(Container::getDisplayName).toList());
-    assertEquals(2, roots.getPaging().getTotal());
+    assertRootWalk(
+        labels,
+        params -> SdkClients.adminClient().files().list(rootParams(service.getName(), params)),
+        File::getDisplayName);
+    assertRootWalk(
+        labels,
+        params ->
+            SdkClients.adminClient().spreadsheets().list(rootParams(service.getName(), params)),
+        Spreadsheet::getDisplayName);
+  }
+
+  private static final String NESTED_LABEL = "0 nested";
+
+  /** Labels in ascending order; each fixture gives them names in the opposite order. */
+  private static List<String> rootLabels(TestNamespace ns) {
+    return List.of("aa " + ns.prefix("r"), "Mm " + ns.prefix("r"), "zz " + ns.prefix("r"));
+  }
+
+  private static ListParams rootParams(String service, ListParams page) {
+    return page.setService(service).addQueryParam("root", "true");
+  }
+
+  /**
+   * Pages one row at a time forward in ascending order, back again from the last page, and once
+   * in descending order, checking the labels and the root-only total each way.
+   */
+  private static <T> void assertRootWalk(
+      List<String> labels, Function<ListParams, ListResponse<T>> list, Function<T, String> label) {
+    List<String> forward = new ArrayList<>();
+    ListResponse<T> page = list.apply(sortedPage("asc", null, null));
+    forward.addAll(page.getData().stream().map(label).toList());
+    assertEquals(labels.size(), page.getPaging().getTotal());
+    while (page.getPaging().getAfter() != null) {
+      page = list.apply(sortedPage("asc", page.getPaging().getAfter(), null));
+      forward.addAll(page.getData().stream().map(label).toList());
+    }
+    assertEquals(labels, forward);
+
+    List<String> backward = new ArrayList<>(page.getData().stream().map(label).toList());
+    while (page.getPaging().getBefore() != null) {
+      page = list.apply(sortedPage("asc", null, page.getPaging().getBefore()));
+      backward.addAll(0, page.getData().stream().map(label).toList());
+    }
+    assertEquals(labels, backward);
+
+    ListResponse<T> descending = list.apply(sortedPage("desc", null, null).setLimit(50));
+    assertEquals(labels.reversed(), descending.getData().stream().map(label).toList());
+  }
+
+  private static ListParams sortedPage(String sortOrder, String after, String before) {
+    ListParams params =
+        new ListParams()
+            .setLimit(1)
+            .addQueryParam("sortBy", "displayName")
+            .addQueryParam("sortOrder", sortOrder);
+    if (after != null) {
+      params.setAfter(after);
+    }
+    if (before != null) {
+      params.setBefore(before);
+    }
+    return params;
   }
 
   @Test
@@ -236,16 +391,5 @@ public class EntityListDisplayNameSortIT {
         List.of(ns.prefix("a_table"), ns.prefix("b_table")),
         page.getData().stream().map(Table::getName).toList());
     assertNotNull(page.getPaging());
-  }
-
-  private static Container createContainer(
-      StorageService service, String name, String displayName) {
-    return SdkClients.adminClient()
-        .containers()
-        .create(
-            new CreateContainer()
-                .withName(name)
-                .withDisplayName(displayName)
-                .withService(service.getFullyQualifiedName()));
   }
 }
