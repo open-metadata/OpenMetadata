@@ -58,6 +58,7 @@ import { patchTableDetails } from '../rest/tableAPI';
 import { patchClassification, patchTag } from '../rest/tagAPI';
 import { patchTeamDetail } from '../rest/teamsAPI';
 import { patchTopicDetails } from '../rest/topicsAPI';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
 import { ExtraServiceDropdownOptions } from './DatabaseServiceUtils';
@@ -234,6 +235,8 @@ const ENTITY_LINK_HANDLERS: Record<
   [EntityType.KPI]: ({ fullyQualifiedName }) => getKpiPath(fullyQualifiedName),
   [EntityType.KNOWLEDGE_PAGE]: ({ fullyQualifiedName, tab, subTab }) =>
     getKnowledgePagePath(fullyQualifiedName, tab, subTab),
+  [EntityType.CONTEXT_FILE]: () =>
+    contextCenterClassBase.getDocumentsListPath(),
   // No standalone detail page for a pipeline: route to the owning service's agents
   // tab. Callers without service context (prepareFeedLink) and unrecognised
   // categories fall back to the table-details default.

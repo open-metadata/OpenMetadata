@@ -12,7 +12,15 @@
  */
 import type { OldJsonTree } from '@react-awesome-query-builder/ui';
 import type { AxiosError } from 'axios';
-import { get, isEmpty, isObject, isString, isUndefined } from 'lodash';
+import {
+  castArray,
+  get,
+  isEmpty,
+  isObject,
+  isString,
+  isUndefined,
+  omit,
+} from 'lodash';
 import type { Bucket } from 'Models';
 import Qs, { ParsedQs } from 'qs';
 import type { Key } from 'react';
@@ -88,6 +96,30 @@ export const getParseValueFromLocation = (
   return result;
 };
 
+/**
+ * The values a `must` clause can offer the chips: its `should` options, or
+ * itself when it is a plain `term`. A chip edit rebuilds the clause as a bare
+ * `should`, so a `bool` that carries anything else (`must_not`, `filter`, a
+ * `minimum_should_match` other than 1) offers none and stays whole.
+ */
+const getChipCandidates = (
+  clause: QueryFieldInterface
+): QueryFieldInterface[] => {
+  const { bool } = clause;
+
+  if (bool?.should) {
+    const rebuildsUnchanged =
+      isEmpty(omit(bool, ['should', 'minimum_should_match'])) &&
+      (bool.minimum_should_match ?? 1) === 1;
+
+    return rebuildsUnchanged
+      ? castArray(bool.should as QueryFieldInterface | QueryFieldInterface[])
+      : [];
+  }
+
+  return clause.term ? [clause] : [];
+};
+
 export const getSelectedValuesFromQuickFilter = (
   dropdownItems: SearchDropdownOption[],
   queryFilter?: QueryFilterInterface
@@ -98,10 +130,7 @@ export const getSelectedValuesFromQuickFilter = (
 
   const mustFilters: Array<QueryFieldInterface> = (
     get(queryFilter, 'query.bool.must', []) as QueryFieldInterface[]
-  ).flatMap(
-    (item: QueryFieldInterface) =>
-      (item.bool?.should || []) as QueryFieldInterface[]
-  );
+  ).flatMap(getChipCandidates);
   const combinedData: Record<string, SearchDropdownOption[]> = {};
 
   dropdownItems.forEach((item) => {
@@ -568,6 +597,48 @@ export const getQuickFilterMust = (
   }
 
   return [];
+};
+
+/**
+ * The part of a quickFilter that no filter chip represents. Links into Explore
+ * send clauses the chips cannot show (a `must_not`, a nested owner query, a
+ * plain `term` on a field with no dropdown); rebuilding the filter from the
+ * chips alone dropped them. A `must` clause belongs to the chips once it yields
+ * a chip value — the parse `getSelectedValuesFromQuickFilter` runs, which also
+ * reads a plain `term` on a dropdown field, as the curated-assets link sends —
+ * so a removed chip cannot come back from a kept clause.
+ *
+ * Trade-off: one chip value is enough, so a clause mixing chip options with
+ * others (`should: [term tier, prefix tier]`) goes to the chips, and the first
+ * chip edit drops the `prefix`. Counting it only when every option is a chip
+ * would keep it, but then `getSelectedValuesFromQuickFilter` must skip that
+ * clause too, or a removed chip would come back. No link sends that mix today.
+ */
+export const getNonChipQuickFilter = (
+  dropdownItems: SearchDropdownOption[],
+  quickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const nonChipMust = getQueryFilterMust(quickFilter).filter((clause) =>
+    isEmpty(getParseValueFromLocation(getChipCandidates(clause), dropdownItems))
+  );
+  const otherBool = omit(quickFilter?.query?.bool, 'must');
+  const bool = isEmpty(nonChipMust)
+    ? otherBool
+    : { ...otherBool, must: nonChipMust };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
+};
+
+/** ANDs the chips' `must` clauses onto the part of the quickFilter no chip represents. */
+export const buildQuickFilterWithChips = (
+  chipMust: QueryFieldInterface[],
+  nonChipQuickFilter?: QueryFilterInterface
+): QueryFilterInterface | undefined => {
+  const must = [...chipMust, ...getQueryFilterMust(nonChipQuickFilter)];
+  const otherBool = omit(nonChipQuickFilter?.query?.bool, 'must');
+  const bool = isEmpty(must) ? otherBool : { ...otherBool, must };
+
+  return isEmpty(bool) ? undefined : { query: { bool } };
 };
 
 const SERVICE_DRILL_DOWN_KEYS: ReadonlySet<string> = new Set([

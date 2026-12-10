@@ -16,8 +16,10 @@ package org.openmetadata.service.csv;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.BadRequestException;
-import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -65,15 +67,12 @@ public final class CsvAsyncJobManager {
   // bounds of its own, not csvImportExport's (ADR:2026-10-31-column-csv-import-bounds).
   public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
+  private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
   // background_jobs.message is varchar(2048), background_job_logs.message varchar(4096).
   private static final int JOB_MESSAGE_CHARS = 2048;
   private static final int LOG_MESSAGE_CHARS = 4096;
 
-  // Import results above this size are kept in background_job_payload; the job row holds a
-  // reference so status polling never carries them.
-  private static final int INLINE_RESULT_CHARS = 1024 * 1024;
-  private static final String RESULT_PAYLOAD_PREFIX = "omcsv-payload-v1:";
   private static final Duration PAYLOAD_RETENTION = Duration.ofDays(7);
 
   // Retention. The per-user cap is the hard bound on how much export payload the
@@ -243,26 +242,30 @@ public final class CsvAsyncJobManager {
    * notification itself and out of {@link #getJob} so a large result (e.g. a recursive import) is
    * fetched once by the client, not pushed through the websocket relay on every pod.
    */
-  public CsvImportResult getImportResult(String jobId) throws IOException {
-    Long id = lookupIdOrNull(jobId);
-    String stored = id == null ? null : dao.findCsvJobResultById(id);
-    String result =
-        stored != null && stored.startsWith(RESULT_PAYLOAD_PREFIX)
-            ? readResultPayload(stored.substring(RESULT_PAYLOAD_PREFIX.length()))
-            : stored;
-    return nullOrEmpty(result) ? null : JsonUtils.readValue(result, CsvImportResult.class);
+  public CsvImportResult getImportResult(String jobId) {
+    final Long id = lookupIdOrNull(jobId);
+    final CsvImportResult parsed;
+    if (id == null) {
+      parsed = null;
+    } else {
+      final String result = dao.findCsvJobResultById(id);
+      parsed = nullOrEmpty(result) ? null : decodeImportResult(result);
+    }
+    return parsed;
   }
 
-  // A result released by retention reads as absent, like an expired export.
-  private String readResultPayload(String payloadId) throws IOException {
-    String result;
-    try {
-      result = payloadStore.readString(payloadId);
-    } catch (EOFException e) {
-      LOG.debug("Import result payload {} is no longer stored", payloadId, e);
-      result = null;
+  private static CsvImportResult decodeImportResult(final String stored) {
+    final String json;
+    if (CsvExportPayload.isCompressed(stored)) {
+      try (InputStream stream = CsvExportPayload.decompress(stored)) {
+        json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        throw new UncheckedIOException("Failed to decompress CSV import result", e);
+      }
+    } else {
+      json = stored;
     }
-    return result;
+    return JsonUtils.readValue(json, CsvImportResult.class);
   }
 
   /** Writes the job's uploaded CSV to {@code file}, from the payload store or a legacy inline arg. */
@@ -346,12 +349,12 @@ public final class CsvAsyncJobManager {
     int progress =
         result.getNumberOfRowsProcessed() == null ? 0 : result.getNumberOfRowsProcessed();
     int total = progress;
-    String json = JsonUtils.pojoToJson(result);
-    String stored =
-        json.length() > INLINE_RESULT_CHARS
-            ? RESULT_PAYLOAD_PREFIX + payloadStore.write(json)
+    final String json = JsonUtils.pojoToJson(result);
+    final String payload =
+        json.length() >= IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS
+            ? CsvExportPayload.compress(json)
             : json;
-    completeJob(jobId, stored, message, progress, total);
+    completeJob(jobId, payload, message, progress, total);
   }
 
   // The compressed CSV lives in the job row so any server can serve the download —

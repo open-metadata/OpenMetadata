@@ -10,14 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
-import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
+import { getConversationTimestamp } from '../ActivityFeedTab/ActivityFeedTab.utils';
 
 type MergedFeedItem =
   | { type: 'feed'; id: string; timestamp: number; feed: Conversation }
@@ -28,8 +29,6 @@ type MergedFeedItem =
       activity: ActivityEvent;
     };
 
-const getConversationTimestamp = (feed: Conversation): number =>
-  feed.updatedAt ?? feed.createdAt ?? 0;
 interface ActivityFeedListV1Props {
   feedList?: Conversation[];
   activityList?: ActivityEvent[];
@@ -179,7 +178,7 @@ const ActivityFeedListV1New = ({
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
             description={emptyPlaceholderDescription}
-            icon={<FeedEmptyIcon height={140} width={140} />}
+            icon={<TaskIcon />}
             title={emptyPlaceholderText}
           />
         </div>

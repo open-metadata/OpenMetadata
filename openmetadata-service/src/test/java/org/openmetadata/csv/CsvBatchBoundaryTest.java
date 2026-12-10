@@ -27,87 +27,47 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.csv.CsvHeader;
 
 class CsvBatchBoundaryTest {
-  private static final List<CsvHeader> RECURSIVE_LAYOUT =
+  private static final List<CsvHeader> HIERARCHY_HEADERS =
       List.of(
-          new CsvHeader().withName("name"),
-          new CsvHeader().withName(EntityCsv.FIELD_ENTITY_TYPE),
-          new CsvHeader().withName(EntityCsv.FIELD_FULLY_QUALIFIED_NAME));
-  private static final CsvBatchBoundary BOUNDARY = new CsvBatchBoundary(RECURSIVE_LAYOUT, 2);
+          new CsvHeader().withName("name").withRequired(true),
+          new CsvHeader().withName("entityType").withRequired(true),
+          new CsvHeader().withName("fullyQualifiedName").withRequired(false));
 
   @Test
-  void tableAndColumnRowsNameTheirTable() throws IOException {
-    List<CSVRecord> rows =
-        records(
-            "orders,table,svc.db.sch.orders",
-            "id,column,svc.db.sch.orders.id",
-            "city,column,svc.db.sch.orders.address.city",
-            "sch,databaseSchema,svc.db.sch",
-            "bad,column,svc.db.col",
-            "blank,column,");
+  void test_keepsTableAndColumnsInSameBatchPastNominalSize() throws IOException {
+    final String csv =
+        String.join(
+            "\n",
+            "name*,entityType*,fullyQualifiedName",
+            "t1,table,svc.db.s1.t1",
+            "c1,column,svc.db.s1.t1.c1",
+            "c2,column,svc.db.s1.t1.c2",
+            "t2,table,svc.db.s1.t2");
+    final List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
+    final CsvBatchBoundary boundary =
+        new CsvBatchBoundary(new CsvRecordOrderer(HIERARCHY_HEADERS), 2);
 
-    assertEquals("svc.db.sch.orders", BOUNDARY.tableOf(rows.get(0)));
-    assertEquals("svc.db.sch.orders", BOUNDARY.tableOf(rows.get(1)));
-    assertEquals("svc.db.sch.orders", BOUNDARY.tableOf(rows.get(2)));
-    assertNull(BOUNDARY.tableOf(rows.get(3)));
-    assertNull(BOUNDARY.tableOf(rows.get(4)));
-    assertNull(BOUNDARY.tableOf(rows.get(5)));
+    assertFalse(boundary.endsBatch(records, 2, 1));
+    assertFalse(boundary.endsBatch(records, 3, 2));
+    assertTrue(boundary.endsBatch(records, 4, 3));
+    assertTrue(boundary.endsBatch(records, 5, 1));
   }
 
   @Test
-  void aFullBatchRunsOnToTheEndOfItsTable() throws IOException {
-    List<CSVRecord> rows =
-        records(
-            "header,entityType,fullyQualifiedName",
-            "a,column,svc.db.sch.orders.a",
-            "b,column,svc.db.sch.orders.b",
-            "c,column,svc.db.sch.orders.c",
-            "x,column,svc.db.sch.items.x");
+  void test_tableOfExtractsTableFqnFromTableAndColumnRows() throws IOException {
+    final String csv =
+        String.join(
+            "\n",
+            "name*,entityType*,fullyQualifiedName",
+            "s1,databaseSchema,svc.db.s1",
+            "t1,table,svc.db.s1.t1",
+            "c1,column,svc.db.s1.t1.nested.c1");
+    final List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
+    final CsvBatchBoundary boundary =
+        new CsvBatchBoundary(new CsvRecordOrderer(HIERARCHY_HEADERS), 100);
 
-    assertFalse(BOUNDARY.endsBatch(rows, 2, 1));
-    assertFalse(BOUNDARY.endsBatch(rows, 3, 2));
-    assertTrue(BOUNDARY.endsBatch(rows, 4, 3));
-    assertTrue(BOUNDARY.endsBatch(rows, 5, 1));
-  }
-
-  @Test
-  void aTableRowAndItsColumnRowsStayInOneBatch() throws IOException {
-    List<CSVRecord> rows =
-        records(
-            "header,entityType,fullyQualifiedName",
-            "sch,databaseSchema,svc.db.sch",
-            "orders,table,svc.db.sch.orders",
-            "a,column,svc.db.sch.orders.a",
-            "items,table,svc.db.sch.items");
-
-    assertFalse(BOUNDARY.endsBatch(rows, 3, 2));
-    assertTrue(BOUNDARY.endsBatch(rows, 4, 3));
-  }
-
-  @Test
-  void aBatchEndsAtItsSizeBetweenRowsOfNoTable() throws IOException {
-    List<CSVRecord> rows =
-        records(
-            "header,entityType,fullyQualifiedName",
-            "db,database,svc.db",
-            "sch,databaseSchema,svc.db.sch",
-            "other,databaseSchema,svc.db.other");
-
-    assertTrue(BOUNDARY.endsBatch(rows, 3, 2));
-  }
-
-  @Test
-  void aLayoutWithoutEntityTypesEndsEachBatchAtItsSize() throws IOException {
-    CsvBatchBoundary boundary =
-        new CsvBatchBoundary(
-            List.of(new CsvHeader().withName("name"), new CsvHeader().withName("description")), 2);
-    List<CSVRecord> rows = records("name,description", "a,column", "b,column", "c,column");
-
-    assertNull(boundary.tableOf(rows.get(1)));
-    assertFalse(boundary.endsBatch(rows, 2, 1));
-    assertTrue(boundary.endsBatch(rows, 3, 2));
-  }
-
-  private static List<CSVRecord> records(String... lines) throws IOException {
-    return CSVFormat.DEFAULT.parse(new StringReader(String.join("\n", lines))).getRecords();
+    assertNull(boundary.tableOf(records.get(1)));
+    assertEquals("svc.db.s1.t1", boundary.tableOf(records.get(2)));
+    assertEquals("svc.db.s1.t1", boundary.tableOf(records.get(3)));
   }
 }

@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
@@ -50,6 +51,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class CsvImportExportJobHandler implements JobHandler {
+  private static final int IMPORT_PROGRESS_MIN_ROW_DELTA = 500;
+  private static final Duration IMPORT_PROGRESS_MIN_INTERVAL = Duration.ofSeconds(2);
+
   private final CsvAsyncJobManager jobManager;
   private final Predicate<String> isAdminUser;
   private final LongSupplier nanoTime;
@@ -163,13 +167,28 @@ public class CsvImportExportJobHandler implements JobHandler {
         new ThrottledCheckpoint(
             () -> jobManager.checkpoint(jobId), nanoTime, ThrottledCheckpoint.INTERVAL);
     return new CsvImportProgressCallback() {
+      private boolean reported;
+      private int lastReportedRows;
+      private long lastReportedAt;
+
+      // Each report is a database write and a websocket message: one per 500 rows or two seconds,
+      // whichever comes first, and always the first and the last.
       @Override
       public void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message) {
-        jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
-        sendImportMessage(
-            job.getCreatedBy(),
-            new CSVImportMessage(
-                jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+        long now = nanoTime.getAsLong();
+        if (!reported
+            || rowsProcessed >= totalRows
+            || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
+            || now - lastReportedAt >= IMPORT_PROGRESS_MIN_INTERVAL.toNanos()) {
+          reported = true;
+          lastReportedRows = rowsProcessed;
+          lastReportedAt = now;
+          jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
+          sendImportMessage(
+              job.getCreatedBy(),
+              new CSVImportMessage(
+                  jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+        }
       }
 
       @Override

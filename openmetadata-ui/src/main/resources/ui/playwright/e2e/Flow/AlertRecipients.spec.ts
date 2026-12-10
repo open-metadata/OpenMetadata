@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { AlertDetails } from '../../constant/alert.interface';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import {
@@ -39,22 +40,49 @@ const INSIDE_THE_PLATFORM = [
 
 // What the server says each selection reaches. Glossary terms and users have no followers, so the
 // form never offers someone delivery cannot find.
-const OFFERED: Array<{ sources: string[]; recipients: string[] }> = [
-  { sources: ['task'], recipients: ['Assignees', 'Mentions', 'Owners'] },
-  { sources: ['conversation'], recipients: ['Mentions', 'Owners'] },
+// Each case is asserted on the capabilities API by the named CapabilitiesIT method.
+const PLATFORM_RECIPIENTS_IT =
+  'CapabilitiesIT#offersTheRecipientsInsideThePlatformTheSourcesReach';
+const ACTIVITY_RECIPIENTS_IT =
+  'CapabilitiesIT#activitySourcesOfferTheRecipientsTheyReach';
+const ENTITY_RECIPIENTS_IT =
+  'CapabilitiesIT#entitySourceOffersTheOwnersAndFollowersItsTypeHolds';
+
+const OFFERED: Array<{
+  sources: string[];
+  recipients: string[];
+  javaIT: string;
+}> = [
+  {
+    sources: ['task'],
+    recipients: ['Assignees', 'Mentions', 'Owners'],
+    javaIT: PLATFORM_RECIPIENTS_IT,
+  },
+  {
+    sources: ['conversation'],
+    recipients: ['Mentions', 'Owners'],
+    javaIT: ACTIVITY_RECIPIENTS_IT,
+  },
   {
     sources: ['table'],
     recipients: ['Admins', 'Followers', 'Owners', 'Teams', 'Users'],
+    javaIT: ENTITY_RECIPIENTS_IT,
   },
   {
     sources: ['task', 'conversation'],
     recipients: ['Assignees', 'Mentions', 'Owners'],
+    javaIT: ACTIVITY_RECIPIENTS_IT,
   },
   {
     sources: ['glossaryTerm'],
     recipients: ['Admins', 'Owners', 'Teams', 'Users'],
+    javaIT: ENTITY_RECIPIENTS_IT,
   },
-  { sources: ['user'], recipients: ['Admins', 'Teams', 'Users'] },
+  {
+    sources: ['user'],
+    recipients: ['Admins', 'Teams', 'Users'],
+    javaIT: ENTITY_RECIPIENTS_IT,
+  },
 ];
 
 const DISPLAY_NAMES: Record<string, string> = {
@@ -79,83 +107,93 @@ const openRecipientList = async (page: Page) => {
 };
 
 test.describe('Recipients inside the platform', () => {
-  for (const { sources, recipients } of OFFERED) {
-    test(`follow what ${sources.join(' and ')} reach`, async ({ page }) => {
-      const [first, ...others] = sources;
-      await visitNotificationAlertPage(page);
-      const firstAnswered = waitForCapabilitiesOf(page, [first]);
-      await inputBasicAlertInformation({
-        page,
-        name: generateAlertName(),
-        sourceName: first,
-        sourceDisplayName: DISPLAY_NAMES[first],
-      });
-      await firstAnswered;
-      const chosen = [first];
-      for (const source of others) {
-        await addAlertSource(page, source, chosen);
-        chosen.push(source);
-      }
-      await page.getByTestId('add-destination-button').click();
-      const list = await openRecipientList(page);
-
-      for (const category of INSIDE_THE_PLATFORM) {
-        const option = list.getByRole('option', {
-          exact: true,
-          name: category,
+  for (const { sources, recipients, javaIT } of OFFERED) {
+    test(
+      `follow what ${sources.join(' and ')} reach`,
+      migratedTo.javaIT(javaIT),
+      async ({ page }) => {
+        const [first, ...others] = sources;
+        await visitNotificationAlertPage(page);
+        const firstAnswered = waitForCapabilitiesOf(page, [first]);
+        await inputBasicAlertInformation({
+          page,
+          name: generateAlertName(),
+          sourceName: first,
+          sourceDisplayName: DISPLAY_NAMES[first],
         });
-        if (recipients.includes(category)) {
-          await expect(option).toBeVisible();
-        } else {
-          await expect(option).toHaveCount(0);
+        await firstAnswered;
+        const chosen = [first];
+        for (const source of others) {
+          await addAlertSource(page, source, chosen);
+          chosen.push(source);
+        }
+        await page.getByTestId('add-destination-button').click();
+        const list = await openRecipientList(page);
+
+        for (const category of INSIDE_THE_PLATFORM) {
+          const option = list.getByRole('option', {
+            exact: true,
+            name: category,
+          });
+          if (recipients.includes(category)) {
+            await expect(option).toBeVisible();
+          } else {
+            await expect(option).toHaveCount(0);
+          }
         }
       }
-    });
+    );
   }
 
-  test('a saved recipient the sources no longer reach still opens and saves', async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const created = await apiContext.post('/api/v1/events/subscriptions', {
-      data: {
-        name: generateAlertName(),
-        alertType: 'Notification',
-        resources: ['task'],
-        enabled: true,
-        destinations: [{ category: 'Followers', type: 'Email' }],
-      },
-    });
-    expect(created.ok()).toBeTruthy();
-    const alert: AlertDetails = await created.json();
-    const category = page
-      .getByTestId('destination-category-select-0')
-      .getByRole('combobox');
+  test(
+    'a saved recipient the sources no longer reach still opens and saves',
+    migratedTo.split(
+      'src/test/browser/alerts/AlertForm.browser.test.tsx',
+      'AlertDefinitionIT#recipientTheSourcesNoLongerReachIsKeptOnSave'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const created = await apiContext.post('/api/v1/events/subscriptions', {
+        data: {
+          name: generateAlertName(),
+          alertType: 'Notification',
+          resources: ['task'],
+          enabled: true,
+          destinations: [{ category: 'Followers', type: 'Email' }],
+        },
+      });
+      expect(created.ok()).toBeTruthy();
+      const alert: AlertDetails = await created.json();
+      const category = page
+        .getByTestId('destination-category-select-0')
+        .getByRole('combobox');
 
-    try {
-      await visitNotificationAlertPage(page);
-      await visitAlertDetailsPage(page, alert);
-      await expect(category).toHaveValue('Followers');
+      try {
+        await visitNotificationAlertPage(page);
+        await visitAlertDetailsPage(page, alert);
+        await expect(category).toHaveValue('Followers');
 
-      await visitEditAlertPage(page, alert);
-      await expect(category).toHaveValue('Followers');
-      const saved = page.waitForResponse(
-        (response) =>
-          response.url().includes(`/api/v1/events/subscriptions/${alert.id}`) &&
-          response.request().method() === 'PATCH'
-      );
-      await page.getByTestId('save-button').click();
-      const response = await saved;
+        await visitEditAlertPage(page, alert);
+        await expect(category).toHaveValue('Followers');
+        const saved = page.waitForResponse(
+          (response) =>
+            response
+              .url()
+              .includes(`/api/v1/events/subscriptions/${alert.id}`) &&
+            response.request().method() === 'PATCH'
+        );
+        await page.getByTestId('save-button').click();
+        const response = await saved;
 
-      expect(response.status()).toBe(200);
-      const body: AlertDetails = await response.json();
-      expect(body.destinations[0].category).toBe('Followers');
-    } finally {
-      await apiContext.delete(
-        `/api/v1/events/subscriptions/${alert.id}?hardDelete=true`
-      );
-      await afterAction();
+        expect(response.status()).toBe(200);
+        const body: AlertDetails = await response.json();
+        expect(body.destinations[0].category).toBe('Followers');
+      } finally {
+        await apiContext.delete(
+          `/api/v1/events/subscriptions/${alert.id}?hardDelete=true`
+        );
+        await afterAction();
+      }
     }
-  });
+  );
 });

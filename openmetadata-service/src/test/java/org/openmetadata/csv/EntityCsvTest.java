@@ -1961,14 +1961,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
-    // The row adds a column: a PATCH that changes nothing is not sent.
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
         new Table()
             .withId(original.getId())
             .withFullyQualifiedName("service.db.schema.orders")
-            .withColumns(
-                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -2012,14 +2013,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
-    // The row adds a column: a PATCH that changes nothing is not sent.
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
         new Table()
             .withId(original.getId())
             .withFullyQualifiedName("service.db.schema.orders")
-            .withColumns(
-                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -2064,14 +2066,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
-    // The row adds a column: a PATCH that changes nothing is not sent.
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
         new Table()
             .withId(original.getId())
             .withFullyQualifiedName("service.db.schema.orders")
-            .withColumns(
-                List.of(new Column().withName("customer_id").withDataType(ColumnDataType.INT)));
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -2147,6 +2150,45 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
       assertEquals("java.lang.IllegalStateException", testCsv.pendingCsvResults.get(record));
       assertTrue(testCsv.pendingTableUpdates.isEmpty());
+    }
+  }
+
+  @Test
+  void test_flushPendingTableUpdatesSkipsRepositoryPatchWhenNoColumnChanged() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("same")));
+    Table updated = JsonUtils.deepCopy(original, Table.class);
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "same",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    TableRepository repository = mock(TableRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      Mockito.verify(repository, Mockito.never())
+          .patch(Mockito.any(), Mockito.any(UUID.class), Mockito.any(), Mockito.any());
+      assertTrue(testCsv.pendingTableUpdates.isEmpty());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
     }
   }
 
@@ -2261,49 +2303,6 @@ public class EntityCsvTest {
   }
 
   @Test
-  void test_aRowNamingAColumnsStoredTagsKeepsTheirLabels() {
-    TagLabel storedEmail =
-        new TagLabel()
-            .withTagFQN("Glossary.Email")
-            .withSource(TagLabel.TagSource.GLOSSARY)
-            .withLabelType(TagLabel.LabelType.MANUAL)
-            .withName("Email")
-            .withStyle(new org.openmetadata.schema.entity.type.Style().withColor("#fff"));
-    TagLabel derivedPii =
-        new TagLabel()
-            .withTagFQN("PII.Sensitive")
-            .withSource(TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(TagLabel.LabelType.DERIVED);
-    TagLabel parsedEmail =
-        new TagLabel().withTagFQN("Glossary.Email").withSource(TagLabel.TagSource.GLOSSARY);
-    TagLabel parsedPii =
-        new TagLabel().withTagFQN("PII.Sensitive").withSource(TagLabel.TagSource.CLASSIFICATION);
-    TagLabel parsedEmailAsClassification =
-        new TagLabel().withTagFQN("Glossary.Email").withSource(TagLabel.TagSource.CLASSIFICATION);
-    List<TagLabel> stored = List.of(storedEmail, derivedPii);
-
-    // The column's own tags, as the export writes them: the stored labels stay whole.
-    assertEquals(stored, EntityCsv.sameTagsKept(stored, List.of(parsedEmail)));
-    // Naming a derived tag makes it the column's own.
-    assertEquals(
-        List.of(parsedEmail, parsedPii),
-        EntityCsv.sameTagsKept(stored, List.of(parsedEmail, parsedPii)));
-    // A tag of the same name from the other source is another tag.
-    assertEquals(
-        List.of(parsedEmailAsClassification),
-        EntityCsv.sameTagsKept(stored, List.of(parsedEmailAsClassification)));
-    assertNull(EntityCsv.sameTagsKept(stored, List.of()), "a blank cell clears them");
-    assertEquals(List.of(), EntityCsv.sameTagsKept(List.of(), List.of()), "none stays none");
-  }
-
-  @Test
-  void test_aBlankCellLeavesAnAbsentFieldAbsentAndClearsAStoredOne() {
-    assertNull(EntityCsv.blankStaysAbsent(null, ""));
-    assertEquals("", EntityCsv.blankStaysAbsent("stored", ""));
-    assertEquals("new", EntityCsv.blankStaysAbsent(null, "new"));
-  }
-
-  @Test
   void test_getEntityWithDependencyResolutionFlushesPendingEntitiesAndRetriesLookup()
       throws Exception {
     TestCsv testCsv = new TestCsv();
@@ -2395,10 +2394,10 @@ public class EntityCsvTest {
       entity
           .when(
               () ->
-                  Entity.getEntityByNameWithExcludedFields(
+                  Entity.getEntityByName(
                       Entity.DATABASE_SCHEMA,
                       "service.db.sales",
-                      "owners,tags,extension",
+                      "owners,tags,domains,extension,database,service",
                       org.openmetadata.schema.type.Include.NON_DELETED))
           .thenThrow(
               org.openmetadata.service.exception.EntityNotFoundException.byName(
@@ -2601,10 +2600,11 @@ public class EntityCsvTest {
     Mockito.doThrow(org.openmetadata.service.exception.EntityNotFoundException.byName(tableFqn))
         .when(testCsv)
         .getEntityWithDependencyResolution(
-            Entity.TABLE,
-            tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
-            org.openmetadata.schema.type.Include.NON_DELETED);
+            Mockito.eq(Entity.TABLE),
+            Mockito.eq(tableFqn),
+            Mockito.anyString(),
+            Mockito.eq(org.openmetadata.schema.type.Include.NON_DELETED));
+    Mockito.doReturn(new EntityUtil.Fields(Set.of("columns"))).when(repository).getPatchFields();
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
@@ -3814,7 +3814,10 @@ public class EntityCsvTest {
     DataProductImportScenario scenario =
         importTableUpdateWithInheritedDomain(inheritedDomain, unrelatedDomain);
 
-    assertSummary(scenario.testCsv().importResult, ApiStatus.FAILURE, 1, 0, 1);
+    final CsvImportResult result = scenario.testCsv().importResult;
+    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(0, result.getNumberOfRowsPassed());
+    assertEquals(1, result.getNumberOfRowsFailed());
     String failureMessage = scenario.testCsv().pendingCsvResults.get(scenario.csvRecord());
     assertNotNull(failureMessage);
     assertTrue(

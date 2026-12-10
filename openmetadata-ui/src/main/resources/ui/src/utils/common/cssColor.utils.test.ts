@@ -119,6 +119,28 @@ describe('resolveCssColor', () => {
     expect(spy).toHaveBeenCalledTimes(202);
   });
 
+  it('probes a token that does not resolve once, and answers each caller with its own fallback', () => {
+    const spy = jest
+      .spyOn(window, 'getComputedStyle')
+      .mockReturnValue(mockComputedStyle(''));
+
+    expect(resolveCssColor('var(--color-not-defined)', '#111111')).toBe(
+      '#111111'
+    );
+
+    const probes = spy.mock.calls.length;
+
+    expect(resolveCssColor('var(--color-not-defined)', '#222222')).toBe(
+      '#222222'
+    );
+    expect(spy).toHaveBeenCalledTimes(probes);
+
+    document.documentElement.classList.add('dark-mode');
+    resolveCssColor('var(--color-not-defined)', '#111111');
+
+    expect(spy.mock.calls.length).toBeGreaterThan(probes);
+  });
+
   it('returns the fallback for transparent or non-color values', () => {
     jest
       .spyOn(window, 'getComputedStyle')

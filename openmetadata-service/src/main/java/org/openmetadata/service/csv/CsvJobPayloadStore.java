@@ -29,7 +29,7 @@ import java.util.zip.GZIPOutputStream;
 import org.openmetadata.service.jobs.JobDAO;
 
 /**
- * Keeps CSV job payloads too large for one row — import uploads and import results — in {@code
+ * Keeps a CSV import's upload, too large for one row, in {@code
  * background_job_payload} as gzip+base64 text split into slices. Any server can read a payload, as
  * with export results, and no single statement comes near the database's packet limit, so the size
  * of an import is bounded by configuration rather than by the jobs table.
@@ -64,14 +64,6 @@ public final class CsvJobPayloadStore {
         OutputStream out = Files.newOutputStream(file)) {
       in.transferTo(out);
     }
-  }
-
-  public String readString(String payloadId) throws IOException {
-    String content;
-    try (InputStream in = open(payloadId)) {
-      content = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-    }
-    return content;
   }
 
   public void delete(String payloadId) {

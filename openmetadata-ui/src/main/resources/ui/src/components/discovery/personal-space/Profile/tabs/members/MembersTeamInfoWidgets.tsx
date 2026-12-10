@@ -37,7 +37,10 @@ import {
 import { Team, TeamType } from '../../../../../../generated/entity/teams/team';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
-import { getWebhookIcon } from '../../../../../../utils/TeamUtils';
+import {
+  getWebhookIcon,
+  getWebhookIconClassName,
+} from '../../../../../../utils/TeamUtils';
 import DomainSelect from '../../../../../common/DomainSelect/DomainSelect';
 import { DomainSelectTrigger } from '../../../../../common/DomainSelect/DomainSelectTrigger';
 import DomainTags from '../../../../../common/DomainTags/DomainTags';
@@ -502,7 +505,14 @@ const SubscriptionField: FC<MembersTeamInfoWidgetsProps> = ({
         className={`${valueTextClass(keys.length > 0)} tw:w-full`}
         direction="row"
         gap={2}>
-        {SubIcon && <SubIcon aria-hidden height={16} width={16} />}
+        {SubIcon && (
+          <SubIcon
+            aria-hidden
+            className={getWebhookIconClassName(subKey as SUBSCRIPTION_WEBHOOK)}
+            height={16}
+            width={16}
+          />
+        )}
         <Typography
           as="div"
           className="tw:truncate tw:text-left"

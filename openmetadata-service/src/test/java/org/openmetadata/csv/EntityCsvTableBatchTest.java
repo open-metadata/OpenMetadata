@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response.Status;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -40,6 +41,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
+import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -116,6 +118,7 @@ class EntityCsvTableBatchTest {
     assertEquals(20, result.getNumberOfRowsPassed());
   }
 
+  // A cancel takes effect once the batch it lands in is written and indexed (ADR 2026-12-07).
   @Test
   void anImportOfParsedRecordsStopsWhenItsJobIsCancelled() throws IOException {
     Table orders = store("orders", 3);
@@ -138,34 +141,18 @@ class EntityCsvTableBatchTest {
           CsvJobCancelledException.class, () -> importer.importCsv(records, false, cancelled));
     }
 
-    assertTrue(patchedTables.isEmpty());
+    assertEquals(List.of(orders.getId()), patchedTables);
   }
 
   @Test
-  void aCancelledImportStillIndexesAndAnnouncesWhatItHadWritten() throws IOException {
+  void aStoppedImportStillIndexesAndAnnouncesWhatItHadWritten() throws IOException {
     Table orders = store("orders", 3);
-    WrittenThenCancelledCsv importer = new WrittenThenCancelledCsv(orders);
+    WrittenThenStoppedCsv importer = new WrittenThenStoppedCsv(orders);
     List<CSVRecord> records = importer.parse(csvEditing(orders));
-    CsvImportProgressCallback cancelOnSecondRow =
-        new CsvImportProgressCallback() {
-          private int checkpoints;
-
-          @Override
-          public void onProgress(int rowsProcessed, int totalRows, int batch, String message) {}
-
-          @Override
-          public void checkpoint() {
-            if (++checkpoints == 2) {
-              throw new CsvJobCancelledException("42");
-            }
-          }
-        };
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       stubCatalog(entity);
-      assertThrows(
-          CsvJobCancelledException.class,
-          () -> importer.importCsv(records, false, cancelOnSecondRow));
+      assertThrows(ConnectionException.class, () -> importer.importCsv(records, false, null));
     }
 
     assertEquals(
@@ -270,10 +257,11 @@ class EntityCsvTableBatchTest {
    * Its first row stands for an early dependency flush: an entity written mid-batch, whose search
    * document and change event wait for the batch's end.
    */
-  private static final class WrittenThenCancelledCsv extends EntityCsv<EntityInterface<?>> {
+  // Its first row writes an entity; its second loses the database, which stops the import.
+  private static final class WrittenThenStoppedCsv extends EntityCsv<EntityInterface<?>> {
     private final Table written;
 
-    WrittenThenCancelledCsv(Table written) {
+    WrittenThenStoppedCsv(Table written) {
       super(Entity.DATABASE, RECURSIVE_LAYOUT, "admin");
       this.written = written;
     }
@@ -289,7 +277,9 @@ class EntityCsvTableBatchTest {
 
     @Override
     protected void createEntity(CSVPrinter printer, List<CSVRecord> records) throws IOException {
-      getNextRecord(printer, records);
+      if (getNextRecord(printer, records).getRecordNumber() > 2) {
+        throw new ConnectionException(new SQLException("Connection lost"));
+      }
       pendingSearchIndexUpdates.add(written);
       pendingChangeEvents.add("{}");
     }

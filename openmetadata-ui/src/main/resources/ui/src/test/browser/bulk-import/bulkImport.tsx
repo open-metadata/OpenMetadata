@@ -566,9 +566,15 @@ export const applyChanges = async (
   toast: string
 ): Promise<ImportRequest> => {
   const sent = csv.requests.length;
-  await userEvent.click(button('Update'));
+  const notification = page.getByText(toast);
 
-  await expect.element(page.getByText(toast)).toBeVisible();
+  // A second import can show the same message; observe only its new notification.
+  await expect.element(notification).not.toBeInTheDocument();
+  // The toast can expire before Playwright returns from the click on a busy runner.
+  await Promise.all([
+    expect.element(notification).toBeVisible(),
+    userEvent.click(button('Update')),
+  ]);
   // The page may add its own query (e.g. a service's showDeletedTables).
   await expect
     .poll(() => currentUrl().split('?')[0])

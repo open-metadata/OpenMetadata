@@ -1,11 +1,14 @@
 package org.openmetadata.service.csv;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
@@ -42,6 +45,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jobs.BackgroundJobException;
+import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
 
 class CsvImportExportJobHandlerTest {
@@ -242,5 +246,62 @@ class CsvImportExportJobHandlerTest {
     importCallback.checkpoint();
     exportCallback.checkpoint();
     verify(jobs, times(4)).checkpoint("7");
+  }
+
+  @Test
+  void importThrottlesProgressDatabaseWritesAcrossSmallBatches() {
+    CsvAsyncJobManager jobs = mock(CsvAsyncJobManager.class);
+    CollectionDAO dao = mock(CollectionDAO.class, RETURNS_DEEP_STUBS);
+    when(dao.userDAO().findEntityByName(anyString()))
+        .thenThrow(new EntityNotFoundException("No websocket recipient"));
+    BackgroundJob job = new BackgroundJob().withId(42L).withCreatedBy("editor");
+    CsvImportExportJobHandler handler =
+        new CsvImportExportJobHandler(jobs, user -> false, () -> 0L);
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(dao);
+      CsvImportProgressCallback callback = handler.importProgressCallback(job);
+      for (int batch = 1; batch <= 10; batch++) {
+        callback.onProgress(batch * 100, 1000, batch, "batch " + batch);
+      }
+    }
+    // 10 rapid 100-row batches throttle down to 3 writes: batch 1 (100), batch 6 (600), final
+    // (1000).
+    verify(jobs, times(3)).updateProgress(eq("42"), anyInt(), eq(1000), anyString());
+  }
+
+  @Test
+  void completeImportJobCompressesLargeResultsAndRoundTripsCleanly() {
+    JobDAO jobDao = mock(JobDAO.class);
+    CsvAsyncJobManager.initialize(jobDao);
+    String largeCsv = "status,details,name\n" + "success,Entity updated,row\n".repeat(4000);
+    CsvImportResult largeResult =
+        new CsvImportResult()
+            .withStatus(ApiStatus.SUCCESS)
+            .withNumberOfRowsProcessed(4000)
+            .withNumberOfRowsPassed(4000)
+            .withImportResultsCsv(largeCsv);
+
+    CsvAsyncJobManager.getInstance().completeImportJob("77", largeResult, "Import completed.");
+
+    ArgumentCaptor<String> storedPayload = ArgumentCaptor.forClass(String.class);
+    verify(jobDao)
+        .completeJob(
+            eq(77L),
+            eq("COMPLETED"),
+            storedPayload.capture(),
+            eq("Import completed."),
+            eq(4000),
+            eq(4000),
+            anyLong(),
+            anyLong());
+    assertTrue(CsvExportPayload.isCompressed(storedPayload.getValue()));
+    assertTrue(storedPayload.getValue().length() < largeCsv.length() / 5);
+
+    when(jobDao.findCsvJobResultById(77L)).thenReturn(storedPayload.getValue());
+    CsvImportResult decoded = CsvAsyncJobManager.getInstance().getImportResult("77");
+    assertNotNull(decoded);
+    assertEquals(ApiStatus.SUCCESS, decoded.getStatus());
+    assertEquals(4000, decoded.getNumberOfRowsProcessed());
+    assertEquals(largeCsv, decoded.getImportResultsCsv());
   }
 }

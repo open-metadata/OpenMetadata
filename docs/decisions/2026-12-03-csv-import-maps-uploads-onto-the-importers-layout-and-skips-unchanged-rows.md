@@ -105,7 +105,7 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    `column.arrayDataType` keeps its stored element type, and an ARRAY column a file adds must name
    one. An existing column keeps its position: a row's place in a partial file says nothing about
    it. A column the file adds goes after its siblings.
-5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
+5. **Uploads live in `background_job_payload`**, gzip+base64 in 4 MB
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is
    `csvImportExport.maxImportBytes`; the entity import has no row cap (the column search import

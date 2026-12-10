@@ -324,6 +324,17 @@ const AppearanceConfigSettingsPage = () => {
                     style={{ ...getLayoutGutter(16, 16) }}>
                     {themeFormFields.map((field) => {
                       const currentColor = formState[field.name];
+                      // The swatches preview the picked brand colour, which no token holds.
+                      const filledSwatchStyle = {
+                        background: currentColor,
+                        borderColor: currentColor,
+                        color: 'white',
+                      };
+                      const outlinedSwatchStyle = {
+                        borderColor: currentColor,
+                        color: currentColor,
+                      };
+                      const textSwatchStyle = { color: currentColor };
 
                       return (
                         <Grid.Item
@@ -369,52 +380,48 @@ const AppearanceConfigSettingsPage = () => {
                               className="layout-column tw:block"
                               style={{ placeSelf: 'center' }}>
                               <Card className="theme-preview">
-                                <Card.Content className="tw:flex tw:flex-row tw:gap-4">
-                                  {/* Colour swatches, not buttons: they preview an arbitrary
+                                <Card.Content>
+                                  <Box gap={4}>
+                                    {/* Colour swatches, not buttons: they preview an arbitrary
                                       brand colour that core Button colours can't express. */}
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      background: currentColor,
-                                      borderColor: currentColor,
-                                      color: 'white',
-                                    }}>
-                                    {startCase(
-                                      toString(field.name).replace('Color', '')
-                                    )}
-                                  </span>
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      borderColor: currentColor,
-                                      color: currentColor,
-                                    }}>
-                                    <Share07
-                                      className="tw:shrink-0"
-                                      size={14}
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={filledSwatchStyle}>
+                                      {startCase(
+                                        toString(field.name).replace(
+                                          'Color',
+                                          ''
+                                        )
+                                      )}
+                                    </span>
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={outlinedSwatchStyle}>
+                                      <Share07
+                                        className="tw:shrink-0"
+                                        size={14}
+                                      />
+                                    </span>
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={outlinedSwatchStyle}>
+                                      {startCase(
+                                        toString(field.name).replace(
+                                          'Color',
+                                          ''
+                                        )
+                                      )}
+                                    </span>
+                                    <Globe01
+                                      size={32}
+                                      style={textSwatchStyle}
                                     />
-                                  </span>
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      borderColor: currentColor,
-                                      color: currentColor,
-                                    }}>
-                                    {startCase(
-                                      toString(field.name).replace('Color', '')
-                                    )}
-                                  </span>
-                                  <Globe01
-                                    size={32}
-                                    style={{
-                                      color: currentColor,
-                                    }}
-                                  />
-                                  <span
-                                    className="tw:inline-flex tw:items-center tw:text-sm tw:font-semibold"
-                                    style={{ color: currentColor }}>
-                                    {t('label.link')}
-                                  </span>
+                                    <span
+                                      className="tw:inline-flex tw:items-center tw:text-sm tw:font-semibold"
+                                      style={textSwatchStyle}>
+                                      {t('label.link')}
+                                    </span>
+                                  </Box>
                                 </Card.Content>
                               </Card>
                             </Box>

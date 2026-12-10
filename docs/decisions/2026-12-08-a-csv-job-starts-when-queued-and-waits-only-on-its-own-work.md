@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-08 (initial)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `GenericBackgroundWorkerTest#aJobQueuedWhileThePollerIsIdleRunsWithoutWaitingOutThePoll`, `ThrottledCheckpointTest`, `BulkImportVersionSummaryTest`, `OpenSearchBulkSinkSimpleTest#aFlushReturnsAsSoonAsTheLastInFlightBulkFinishes`, `ElasticSearchBulkSinkSimpleTest#aFlushReturnsAsSoonAsTheLastInFlightBulkFinishes`
-- **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows, ADR:2026-12-03-csv-column-rows-patch-each-table-once-and-index-in-bulk
+- **Related:** ADR:2026-12-03-csv-import-maps-uploads-onto-the-importers-layout-and-skips-unchanged-rows, ADR:2026-12-07-a-recursive-csv-import-groups-each-table-and-stores-large-results-compressed
 
 ## Context
 
@@ -27,7 +27,9 @@ about 8 s of that. The rest was waiting, and none of it on the import's own work
 1. **Queuing a CSV job wakes this server's idle job poller** (`GenericBackgroundWorker.jobQueued`).
    A job queued on another server is still found by polling, at most 10 s later.
 2. **A CSV import or export checks for cancellation at most once a second**
-   (`ThrottledCheckpoint`); the first check is immediate, so a cancel stops a job within a second.
+   (`ThrottledCheckpoint`); the first check is immediate. An export checks per row, so a cancel
+   stops it within a second; an import checks once a batch is written and indexed
+   (ADR:2026-12-07-a-recursive-csv-import-groups-each-table-and-stores-large-results-compressed).
 3. **A bulk-import version keeps the counts and the rows that changed something or failed, at most
    1,000 of them** (`BulkImportVersionSummary.MAX_ROWS`), each as status, details and name, then a
    line saying how many were left out. An unchanged row wrote nothing, so it is not part of what

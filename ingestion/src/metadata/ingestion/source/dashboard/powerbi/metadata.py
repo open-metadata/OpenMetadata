@@ -101,6 +101,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     DataflowExportResponse,
     Datamart,
     Dataset,
+    FabricDataflow,
     Group,
     PowerBIDashboard,
     PowerBiMeasureModel,
@@ -213,8 +214,11 @@ class PowerbiSource(DashboardServiceSource):
                             self.dashboard_listing,
                         )
                     )
+                    # Tiles and tables are read only for the dashboards and data models the
+                    # filters keep; the workspace still lists every one, for the listing counters.
                     for dashboard in workspace.dashboards:
-                        # add the tiles to the dashboards
+                        if not self._kept_dashboard(dashboard):
+                            continue
                         dashboard.tiles.extend(
                             self.client.api_client.fetch_all_org_tiles(group_id=workspace.id, dashboard_id=dashboard.id)
                             or []
@@ -236,7 +240,8 @@ class PowerbiSource(DashboardServiceSource):
                         )
                     )
                     for dataset in workspace.datasets:
-                        # add the tables to the datasets
+                        if not self._kept_datamodel(dataset):
+                            continue
                         dataset.tables.extend(
                             self.client.api_client.fetch_dataset_tables(group_id=workspace.id, dataset_id=dataset.id)
                             or []
@@ -244,6 +249,15 @@ class PowerbiSource(DashboardServiceSource):
                     yield workspace
             else:
                 logger.error("Unable to fetch any PowerBI workspaces")
+
+    def _kept_dashboard(self, dashboard: PowerBIDashboard) -> bool:
+        """Whether `get_dashboard` will process the dashboard. Decides only; it does not report."""
+        name = self.get_dashboard_name(dashboard)
+        return bool(name) and not filter_by_dashboard(self.source_config.dashboardFilterPattern, name)
+
+    def _kept_datamodel(self, dataset: Dataset) -> bool:
+        """Whether `_filtered_datamodels` will keep the dataset. Decides only; it does not report."""
+        return bool(dataset.name) and not filter_by_datamodel(self.source_config.dataModelFilterPattern, dataset.name)
 
     def _paginate_project_filter_pattern(self, filter_pattern):
         """
@@ -905,7 +919,9 @@ class PowerbiSource(DashboardServiceSource):
         Get All the Powerbi Datasets, Dataflows, and Datamarts
         """
         workspace = self.context.get().workspace  # pyright: ignore[reportAttributeAccessIssue]
-        return workspace.datasets + workspace.dataflows + (workspace.datamarts or [])
+        return (
+            workspace.datasets + workspace.dataflows + (workspace.fabric_dataflows or []) + (workspace.datamarts or [])
+        )
 
     def _filtered_datamodels(self) -> list:
         """Filtered datamodels for the current workspace, memoised on first call."""
@@ -963,10 +979,14 @@ class PowerbiSource(DashboardServiceSource):
                         workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
                         dataflow_id=dataset.id,
                     )
-                    # dataflow export api for detailed metadata
-                    # api: https://api.powerbi.com/v1.0/myorg/admin/dataflows/DATAFLOW_ID/export
-                    # doc: https://learn.microsoft.com/en-us/rest/api/power-bi/admin/dataflows-export-dataflow-as-admin
-                    dataflow_export = self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    dataflow_export = (
+                        self.client.api_client.fetch_dataflow_definition(
+                            workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
+                            dataflow_id=dataset.id,
+                        )
+                        if isinstance(dataset, FabricDataflow)
+                        else self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    )
                     if dataflow_export:
                         self.state.cache_dataflow_export(dataset.id, dataflow_export)
                         datamodel_columns = self._get_dataflow_column_info(dataflow_export)
@@ -1701,6 +1721,14 @@ class PowerbiSource(DashboardServiceSource):
             if isinstance(table_info_list, list):
                 return table_info_list
 
+            # DirectLake entity partitions expose the source table as a bare name, without its
+            # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+            schema_name = table.source[0].schemaName
+            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
+            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+                return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
+
             return None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error to parse table source: {exc}")
@@ -1775,7 +1803,15 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",
@@ -1966,7 +2002,11 @@ class PowerbiSource(DashboardServiceSource):
         """Create lineage between dataset and upstreamDataflow."""
         yield from self._emit_om_target_lineage(
             to_entity=datamodel_entity,
-            target_ids=(u.targetDataflowId for u in datamodel.upstreamDataflows or []),
+            # A Dataflow Gen2 with CI/CD is linked only as an item relation, not in upstreamDataflows
+            target_ids=dict.fromkeys(
+                [u.targetDataflowId for u in datamodel.upstreamDataflows or []]
+                + [r.dependentOnArtifactId for r in datamodel.relations or [] if r.relationType == "Association"]
+            ),
             target=DATAMODEL_TARGET,
             error_name="Dataset and UpstreamDataflow Lineage",
         )
@@ -2686,7 +2726,7 @@ class PowerbiSource(DashboardServiceSource):
                 if isinstance(dashboard_details, Dataset):
                     access_right = owner.datasetUserAccessRight
                 elif isinstance(dashboard_details, Dataflow):
-                    access_right = owner.dataflowUserAccessRight
+                    access_right = owner.dataflowUserAccessRight or owner.artifactUserAccessRight
                 elif isinstance(dashboard_details, Datamart):
                     access_right = owner.datamartUserAccessRight
                 elif isinstance(dashboard_details, PowerBIReport):

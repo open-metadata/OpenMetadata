@@ -79,7 +79,7 @@ public final class RdfSparqlService {
   public String selectJsonWithoutInference(final String sparql, final AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     String raw =
-        scope.requiresUserPolicyPushdown()
+        KnowledgeGraphAccess.filtersFor(scope)
             ? repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope)
             : repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType);
     return SparqlQueryLimits.requireBoundedOutput(raw);
@@ -122,7 +122,7 @@ public final class RdfSparqlService {
   private QueryResult inferredQuery(
       String sparql, ResultFormat format, String inferenceLevel, AccessScope scope) {
     RdfRepository.InferenceQueryResult result =
-        scope.requiresUserPolicyPushdown()
+        KnowledgeGraphAccess.filtersFor(scope)
             ? repository.executeSparqlQueryWithInferenceResult(
                 sparql, format.mediaType, inferenceLevel, scope)
             : repository.executeSparqlQueryWithInferenceResult(
@@ -136,7 +136,7 @@ public final class RdfSparqlService {
 
   private QueryResult directQuery(String sparql, ResultFormat format, AccessScope scope) {
     String raw =
-        scope.requiresUserPolicyPushdown()
+        KnowledgeGraphAccess.filtersFor(scope)
             ? repository.executeAssertedSparqlQuery(sparql, format.mediaType, scope)
             : repository.executeAssertedSparqlQuery(sparql, format.mediaType);
     return new QueryResult(

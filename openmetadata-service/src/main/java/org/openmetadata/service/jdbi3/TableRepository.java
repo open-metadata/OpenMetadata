@@ -77,6 +77,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.apache.commons.lang3.tuple.Triple;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -2896,10 +2897,6 @@ public class TableRepository extends EntityRepository<Table> {
       } else if (!appliedRows.isEmpty()) {
         patchColumns(originalEntity, printer, appliedRows, table);
       }
-      // Each result above sets the count to its own row's number, and the written rows are
-      // reported after any row that failed alone, which may come later in the file.
-      CSVRecord lastRow = csvRecords.get(csvRecords.size() - 1);
-      importResult.withNumberOfRowsProcessed((int) lastRow.getRecordNumber() - 1);
     }
 
     // Every row is applied to the one table, written as one patch: a row that cannot be applied
@@ -2925,13 +2922,15 @@ public class TableRepository extends EntityRepository<Table> {
       if (Boolean.FALSE.equals(importResult.getDryRun())) { // If not dry run, create the entity
         try {
           JsonPatch jsonPatch = JsonUtils.getJsonPatch(originalTable, table);
-          RestUtil.PatchResponse<Table> response =
-              repository.patch(null, table.getId(), importedBy, jsonPatch);
-          UUID pendingChangeRequestId = response.pendingChangeRequestId();
-          if (pendingChangeRequestId != null) {
-            result = pendingApprovalDetail(pendingChangeRequestId);
+          if (!jsonPatch.toJsonArray().isEmpty()) {
+            RestUtil.PatchResponse<Table> response =
+                repository.patch(null, table.getId(), importedBy, jsonPatch);
+            UUID pendingChangeRequestId = response.pendingChangeRequestId();
+            if (pendingChangeRequestId != null) {
+              result = pendingApprovalDetail(pendingChangeRequestId);
+            }
+            recordPatchEvent(response);
           }
-          recordPatchEvent(response);
         } catch (Exception ex) {
           for (CSVRecord csvRecord : records) {
             importFailure(resultsPrinter, failureMessage(ex), csvRecord);
@@ -2989,13 +2988,17 @@ public class TableRepository extends EntityRepository<Table> {
       Column column = processRecord ? columnFor(printer, csvRecord, stored) : null;
       if (column != null) {
         column
-            .withDisplayName(csvRecord.get(1))
-            .withDescription(csvRecord.get(2))
-            .withDataTypeDisplay(csvRecord.get(3))
+            .withDisplayName(
+                CsvEntityDiff.preserveEmptyAsExisting(column.getDisplayName(), csvRecord.get(1)))
+            .withDescription(
+                CsvEntityDiff.preserveEmptyAsExisting(column.getDescription(), csvRecord.get(2)))
+            .withDataTypeDisplay(
+                CsvEntityDiff.preserveEmptyAsExisting(
+                    column.getDataTypeDisplay(), csvRecord.get(3)))
             .withDataType(dataType)
             .withArrayDataType(arrayDataType)
             .withDataLength(dataLength)
-            .withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
+            .withTags(CsvEntityDiff.resolveTags(column.getTags(), tagLabels));
       }
       return column != null;
     }
@@ -3032,7 +3035,7 @@ public class TableRepository extends EntityRepository<Table> {
       if (path.length == 1) {
         List<Column> tableColumns =
             table.getColumns() == null ? new ArrayList<>() : table.getColumns();
-        column.withOrdinalPosition(nextOrdinalPosition(tableColumns));
+        column.withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(tableColumns));
         tableColumns.add(column);
         table.withColumns(tableColumns);
       } else {
@@ -3049,7 +3052,9 @@ public class TableRepository extends EntityRepository<Table> {
         } else {
           List<Column> children =
               nullOrEmpty(parent.getChildren()) ? new ArrayList<>() : parent.getChildren();
-          column.withName(path[path.length - 1]).withOrdinalPosition(nextOrdinalPosition(children));
+          column
+              .withName(path[path.length - 1])
+              .withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(children));
           children.add(column);
           parent.withChildren(children);
         }

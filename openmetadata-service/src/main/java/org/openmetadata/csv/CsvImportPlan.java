@@ -23,21 +23,17 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.IntStream;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.csv.CsvImportResult;
-import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * The outcome of {@link CsvImportPlanner}: the canonical CSV to run through the pipeline, and the
@@ -48,8 +44,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public final class CsvImportPlan {
   private static final String RECORD_SEPARATOR = "\r\n";
   private static final int FAILED_STATUS_LENGTH = 256;
-  private static final String UNNAMED_ROW = "\u0000row ";
-  private static final String STORED_PROCEDURE = "storedProcedure";
 
   private final List<Row> rows;
   private final List<String> headers;
@@ -83,20 +77,10 @@ public final class CsvImportPlan {
   /**
    * What the planner knew when it built the plan, including how many columns the file's header
    * names.
-   *
-   * @param treeColumn the output column holding each row's fully qualified name when the import's
-   *     rows form a hierarchy (keyed by entityType and fullyQualifiedName), so they are imported in
-   *     tree order; -1 otherwise
-   * @param treeTypeColumn the output column holding each row's entityType in such an import, or -1
    */
   record Settings(
-      boolean skipUnchanged,
-      boolean hasCurrentState,
-      Ambiguity ambiguity,
-      int headerColumns,
-      int treeColumn,
-      int treeTypeColumn) {
-    static final Settings PASS_THROUGH = new Settings(false, false, Ambiguity.NONE, 0, -1, -1);
+      boolean skipUnchanged, boolean hasCurrentState, Ambiguity ambiguity, int headerColumns) {
+    static final Settings PASS_THROUGH = new Settings(false, false, Ambiguity.NONE, 0);
   }
 
   /**
@@ -194,79 +178,11 @@ public final class CsvImportPlan {
     return csv;
   }
 
-  /**
-   * The rows to import, in the order the pipeline is given them. A hierarchy's rows go in tree
-   * order: each entity before its descendants, siblings in the order the file first names them, and
-   * rows of one name in file order, so a table's rows are adjacent however the file is sorted. A
-   * file sorted in a spreadsheet scatters a table's column rows, and the pipeline patches a table
-   * once per batch that holds one of its rows; in tree order it patches each table once
-   * (ADR:2026-12-03-csv-column-rows-patch-each-table-once-and-index-in-bulk). A file in export
-   * order keeps its order, except that a stored procedure named like a table follows that table's
-   * rows. The blanked-row numbers count rows in this order, and {@link #mergeResults} puts results
-   * back in file order by their values.
-   */
   private List<Row> rowsToImport() {
-    List<Row> toImport =
-        rows.stream()
-            .filter(row -> !row.failsFirst())
-            .filter(row -> !(settings.skipUnchanged() && row.unchanged()))
-            .toList();
-    return settings.treeColumn() < 0
-        ? toImport
-        : inTreeOrder(toImport, settings.treeColumn(), settings.treeTypeColumn());
-  }
-
-  /**
-   * {@code rows} in tree order by the fully qualified name at {@code fqnColumn}. Each row is placed
-   * by where the file first names each of its ancestors and itself, so a parent, named first by
-   * itself or by any of its descendants, comes before all of them. A stored procedure, which has no
-   * rows below it, can share its name with a table in its schema; it follows that table's rows, so
-   * the importer finds the table's rows together and not under the procedure's name.
-   */
-  static List<Row> inTreeOrder(List<Row> rows, int fqnColumn, int typeColumn) {
-    List<List<String>> paths = new ArrayList<>(rows.size());
-    Map<List<String>, Integer> firstNamed = new HashMap<>();
-    for (int i = 0; i < rows.size(); i++) {
-      List<String> path = treePath(rows.get(i), fqnColumn, i);
-      paths.add(path);
-      for (int depth = 1; depth <= path.size(); depth++) {
-        firstNamed.putIfAbsent(List.copyOf(path.subList(0, depth)), i);
-      }
-    }
-    List<int[]> places = new ArrayList<>(rows.size());
-    for (int i = 0; i < rows.size(); i++) {
-      List<String> path = paths.get(i);
-      boolean followsItsName = isStoredProcedure(rows.get(i), typeColumn);
-      int[] place = new int[path.size() + (followsItsName ? 1 : 0)];
-      for (int depth = 1; depth <= path.size(); depth++) {
-        place[depth - 1] = firstNamed.get(path.subList(0, depth));
-      }
-      if (followsItsName) {
-        place[path.size()] = Integer.MAX_VALUE;
-      }
-      places.add(place);
-    }
-    // A stable sort: rows that share a place keep their file order.
-    List<Integer> order = new ArrayList<>(IntStream.range(0, rows.size()).boxed().toList());
-    order.sort((a, b) -> Arrays.compare(places.get(a), places.get(b)));
-    return order.stream().map(rows::get).toList();
-  }
-
-  private static boolean isStoredProcedure(Row row, int typeColumn) {
-    return typeColumn >= 0
-        && STORED_PROCEDURE.equalsIgnoreCase(CsvRows.valueOf(row.cells(), typeColumn));
-  }
-
-  // A row with no name it can be placed by stays a root of its own, at its place in the file.
-  private static List<String> treePath(Row row, int fqnColumn, int index) {
-    String fqn = CsvRows.valueOf(row.cells(), fqnColumn);
-    List<String> path;
-    try {
-      path = fqn.isBlank() ? List.of() : List.of(FullyQualifiedName.split(fqn));
-    } catch (RuntimeException e) {
-      path = List.of(fqn);
-    }
-    return path.isEmpty() ? List.of(UNNAMED_ROW + index) : path;
+    return rows.stream()
+        .filter(row -> !row.failsFirst())
+        .filter(row -> !(settings.skipUnchanged() && row.unchanged()))
+        .toList();
   }
 
   /** The columns the file lacks and the plan filled: from the export, or for some rows blanks. */
