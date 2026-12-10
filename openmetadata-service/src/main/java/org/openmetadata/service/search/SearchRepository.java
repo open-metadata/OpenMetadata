@@ -3383,7 +3383,7 @@ public class SearchRepository {
 
   // Each propagated field adds a separator, so a change whose fields produced no statement leaves a
   // blank script. The engine rejects it at compile time, and failed compiles are not cached: every
-  // one spends the engine's per-5-minute compile budget the other propagation scripts need.
+  // one spends the engine's compile budget that other scripts need.
   private static boolean hasScript(Pair<String, Map<String, Object>> updates) {
     return !nullOrEmpty(updates.getKey()) && !updates.getKey().isBlank();
   }
