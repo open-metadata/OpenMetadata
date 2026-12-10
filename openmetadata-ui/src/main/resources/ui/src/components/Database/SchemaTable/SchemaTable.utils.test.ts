@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { getColumnFilterParams } from './SchemaTable.utils';
+import { getColumnFilterParams, getLastPage } from './SchemaTable.utils';
 
 describe('getColumnFilterParams', () => {
   it('returns no params when no header filter is set', () => {
@@ -45,5 +45,16 @@ describe('getColumnFilterParams', () => {
         missingDescription: true,
       })
     ).toEqual({ missingDescription: true });
+  });
+});
+
+describe('getLastPage', () => {
+  it('returns the page holding the last row', () => {
+    expect(getLastPage(26, 25)).toBe(2);
+    expect(getLastPage(25, 25)).toBe(1);
+  });
+
+  it('returns page 1 when there are no rows', () => {
+    expect(getLastPage(0, 25)).toBe(1);
   });
 });
