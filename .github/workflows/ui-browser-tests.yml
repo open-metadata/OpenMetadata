@@ -255,7 +255,10 @@ jobs:
         with:
           name: browser-selection
           path: ${{ env.UI_DIR }}
-      - name: Run browser tests with coverage
+      # Coverage feeds the impact map, which only runs on code that reaches main write, so a pull
+      # request skips it and runs about 30% faster
+      # (ADR:2026-12-10-pull-request-browser-tests-run-without-coverage).
+      - name: Run browser tests
         id: tests
         working-directory: ${{ env.UI_DIR }}
         continue-on-error: true
@@ -271,7 +274,8 @@ jobs:
           if [ "${{ needs.select.outputs.mode }}" = "selected" ]; then
             mapfile -t files < <(jq -r '.tests[]' selection.json)
           fi
-          yarn test:ui:coverage --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
+          script=${{ github.event_name == 'pull_request' && 'test:ui:run' || 'test:ui:coverage' }}
+          yarn "$script" --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
             --passWithNoTests --reporter=default --reporter=blob "${files[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
@@ -322,8 +326,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # The changed-code coverage diffs against the base (HEAD^1).
-          fetch-depth: 2
       - uses: ./.github/actions/ui-browser-setup
       - uses: actions/download-artifact@v8
         with:
@@ -337,7 +339,8 @@ jobs:
       - name: Merge shard reports
         working-directory: ${{ env.UI_DIR }}
         run: |
-          npx vitest --config vitest.browser.config.ts --merge-reports --coverage \
+          npx vitest --config vitest.browser.config.ts --merge-reports \
+            ${{ github.event_name != 'pull_request' && '--coverage' || '' }} \
             --reporter=default --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
       # The browser half of the daily UI coverage trend (ui-coverage-trend.yml).
@@ -362,17 +365,13 @@ jobs:
           path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
           if-no-files-found: ignore
           retention-days: 30
-      # Every run reports its failed tests with their errors; a pull request
-      # also gets the coverage of the lines it changed (HEAD^1 is its base).
+      # Every run reports what ran and its failed tests with their errors.
       - name: Write the report
         if: always() && needs.select.result == 'success'
         working-directory: ${{ env.UI_DIR }}
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
-          node scripts/browser-tests-report.mjs ${BASE:+--base "$BASE"} --selection selection.json \
-            --junit src/test/browser/junit.xml \
-            --coverage src/test/browser/coverage/coverage-final.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/browser-tests-report.mjs --selection selection.json \
+            --junit src/test/browser/junit.xml >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         if: github.event_name != 'pull_request'
         with:
