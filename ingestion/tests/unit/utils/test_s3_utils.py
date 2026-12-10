@@ -88,6 +88,8 @@ class TestListS3ObjectsHappyPath:
         client = _make_client(pages=[{"Contents": [{"Key": "a"}]}])
         result = list_s3_objects(client, Bucket="bkt")
         assert isinstance(result, Iterator)
+        assert next(result) == {"Key": "a"}
+        assert next(result, None) is None
 
     def test_passes_kwargs_through_to_paginate(self):
         client = _make_client(pages=[{"Contents": []}])

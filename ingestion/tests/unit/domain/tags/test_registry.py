@@ -320,7 +320,10 @@ class TestClearScope:
         assert len(registry.labels_for("svc.db.schema_alpha.tbl")) == 1
 
     def test_clear_scope_idempotent_on_unattached_scope(self, registry: TagRegistry):
+        registry.attach(**_attach_kwargs(registry, "svc.db.schema.tbl"))
         registry.clear_scope("svc.db.never_attached")  # must not raise
+        assert registry.labels_for("svc.db.never_attached") == []
+        assert [label.tagFQN.root for label in registry.labels_for("svc.db.schema.tbl")] == ["TestClass.TestTag"]
 
     @pytest.mark.parametrize("scope_fqn", ["svc.db", "svc.db.schema"])
     def test_attach_after_clear_starts_with_fresh_labels(self, registry: TagRegistry, scope_fqn):
