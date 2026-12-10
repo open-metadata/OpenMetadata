@@ -12,6 +12,7 @@
  */
 
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Profiler } from 'react';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { Task } from '../../../generated/entity/tasks/task';
@@ -46,12 +47,13 @@ import {
   listConversations,
   patchConversationReply,
 } from '../../../rest/conversationsAPI';
-import { listMyVisibleTasks } from '../../../rest/tasksAPI';
+import { addTaskComment, listMyVisibleTasks } from '../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import ActivityFeedProvider, {
   useActivityFeedProvider,
 } from './ActivityFeedProvider';
+import { useFeedActions } from './useFeedActions';
 import { useFeedTasks } from './useFeedLists';
 
 const mockUseApplicationStore = jest.fn(() => ({
@@ -319,13 +321,16 @@ describe('ActivityFeedProvider', () => {
 
     renderWithQueryClient(
       <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
         <DummyActivityCommentComponent activity={activity} />
       </ActivityFeedProvider>
     );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByTestId('post-comment'));
 
     await waitFor(() =>
-      expect(screen.getByTestId('reply-count')).toHaveTextContent('1')
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
     );
 
     expect(createActivityReply).toHaveBeenCalledTimes(1);
@@ -421,13 +426,47 @@ describe('ActivityFeedProvider', () => {
     );
     fireEvent.click(screen.getByTestId('edit-activity-reply'));
 
-    await waitFor(() => {
-      expect(patchConversationReply).toHaveBeenCalledWith(
-        activity.id,
-        activityReply.id,
-        [{ op: 'replace', path: '/message', value: 'Edited comment' }]
-      );
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-messages')).toHaveTextContent(
+        /^Edited comment$/
+      )
+    );
+
+    expect(patchConversationReply).toHaveBeenCalledWith(
+      activity.id,
+      activityReply.id,
+      [{ op: 'replace', path: '/message', value: 'Edited comment' }]
+    );
+    expect(listActivityReplies).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a deleted activity reply in place', async () => {
+    (listActivityReplies as jest.Mock).mockResolvedValue({
+      data: [activityReply],
+      paging: { total: 1 },
     });
+    (deleteConversationReply as jest.Mock).mockResolvedValue(undefined);
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
+        <DummyActivityReplyEditComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+    fireEvent.click(screen.getByTestId('delete-activity-reply'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('0')
+    );
+
+    expect(deleteConversationReply).toHaveBeenCalledWith(
+      activity.id,
+      activityReply.id
+    );
   });
 
   it('writes a reaction into the cached activity list', async () => {
@@ -649,6 +688,9 @@ describe('ActivityFeedProvider', () => {
         after: 'cursor-2',
       })
     );
+    await waitFor(() =>
+      expect(screen.getByTestId('replies-complete')).toHaveTextContent('true')
+    );
   });
 
   it('keeps the replies loading while a conversation drawer fetches them', async () => {
@@ -679,6 +721,65 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('posts-loading')).toHaveTextContent('true');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+  });
+
+  it("does not count a conversation's replies as read when reading them fails", async () => {
+    (listConversationReplies as jest.Mock).mockRejectedValueOnce(
+      new Error('boom')
+    );
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 12,
+              replies: [activityReply],
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('posts-loading')).toHaveTextContent('false')
+    );
+
+    expect(listConversationReplies).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+    expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1');
+  });
+
+  it('reads no replies for a conversation whose row already holds them all', async () => {
+    const replies = [1, 2, 3, 4].map((index) => ({
+      ...activityReply,
+      id: `reply-${index}`,
+    }));
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 4,
+              replies,
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('4');
+    expect(screen.getByTestId('posts-loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('true');
+    expect(listConversationReplies).not.toHaveBeenCalled();
   });
 
   describe('updateReactions rejection handling', () => {
@@ -770,7 +871,8 @@ const getAssigneeNames = (task?: Task) =>
   (task?.assignees ?? []).map((assignee) => assignee.name).join(',');
 
 const TaskReassignConsumer = () => {
-  const { selectedTask, setActiveTask, updateTask } = useActivityFeedProvider();
+  const { selectedTask, setActiveTask } = useActivityFeedProvider();
+  const { updateTask, postFeed } = useFeedActions();
   const { items: tasks } = useFeedTasks({});
 
   return (
@@ -790,6 +892,9 @@ const TaskReassignConsumer = () => {
           updateTask({ id: 'other-task', assignees: [] } as unknown as Task)
         }>
         update other
+      </button>
+      <button onClick={() => postFeed('A comment', 'other-task', true)}>
+        comment other
       </button>
       <output data-testid="list-assignees">{getAssigneeNames(tasks[0])}</output>
       <output data-testid="selected-assignees">
@@ -843,5 +948,79 @@ describe('updateTask keeps the open task drawer in sync', () => {
     expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
       'userA,teamB'
     );
+  });
+
+  it('leaves the open drawer alone when a different task is commented on', async () => {
+    (addTaskComment as jest.Mock).mockResolvedValueOnce({
+      id: 'other-task',
+      assignees: [],
+    });
+    await renderAndOpenTask();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('comment other'));
+    });
+
+    expect(addTaskComment).toHaveBeenCalledWith('other-task', 'A comment');
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      'userA,teamB'
+    );
+  });
+});
+
+const SelectionReader = () => {
+  const { selectedActivity, isDrawerOpen } = useActivityFeedProvider();
+
+  return (
+    <output data-testid="selection">
+      {`${selectedActivity?.id ?? 'none'}:${isDrawerOpen}`}
+    </output>
+  );
+};
+
+describe('a selection-only consumer', () => {
+  it('does not re-render when the replies load or a reply is posted', async () => {
+    let resolveReplies!: (value: unknown) => void;
+    (listActivityReplies as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveReplies = resolve;
+      })
+    );
+    (createActivityReply as jest.Mock).mockResolvedValue({
+      ...activityReply,
+      id: 'reply-2',
+    });
+    const onRender = jest.fn();
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <Profiler id="selection" onRender={onRender}>
+          <SelectionReader />
+        </Profiler>
+        <DummySetActiveActivityComponent activity={activity} />
+        <DummyActivityCommentComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
+
+    expect(screen.getByTestId('selection')).toHaveTextContent(
+      `${activity.id}:false`
+    );
+
+    const rendersOnSelect = onRender.mock.calls.length;
+
+    await act(async () => {
+      resolveReplies({ data: [activityReply], paging: { total: 1 } });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+    fireEvent.click(screen.getByTestId('post-comment'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('2')
+    );
+
+    expect(onRender).toHaveBeenCalledTimes(rendersOnSelect);
   });
 });
