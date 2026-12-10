@@ -90,7 +90,7 @@ class UsageSource(QueryParserSource, ABC):
         """
         if self.config.sourceConfig.config.queryLogFilePath:  # pyright: ignore[reportAttributeAccessIssue]
             yield from self.yield_table_queries_from_logs()
-        elif self.source_config.queryHistoryTable:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+        elif self.reads_query_history_table():
             yield from self.yield_table_queries_from_history_table()  # pyright: ignore[reportReturnType]
         else:
             yield from self.yield_table_queries()

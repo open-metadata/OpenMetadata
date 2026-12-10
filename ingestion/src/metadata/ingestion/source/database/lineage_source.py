@@ -363,7 +363,7 @@ class LineageSource(QueryParserSource, ABC):
         """
         if self.config.sourceConfig.config.queryLogFilePath:  # pyright: ignore[reportAttributeAccessIssue]
             yield from self.yield_table_queries_from_logs()
-        elif self.source_config.queryHistoryTable:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+        elif self.reads_query_history_table():
             yield from self.yield_table_query_from_history_table()
         else:
             logger.info(f"Scanning query logs for {self.start.date()} - {self.end.date()}")

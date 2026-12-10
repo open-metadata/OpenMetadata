@@ -138,10 +138,15 @@ class TestQueryHistoryTableLineage:
         assert len(queries) == 3
         assert all(q.query for q in queries)
 
-    def test_a_source_without_a_sql_connection_reads_nothing(self):
+    def test_a_source_without_a_sql_connection_keeps_its_own_query_log_read(self):
+        """Engine-less sources (e.g. Dremio reads job history over REST) must not lose their read."""
         source = _source(MssqlLineageSource, _workflow_source("DatabaseLineage"), engine=None)
 
-        assert list(source.get_table_query()) == []
+        with patch.object(MssqlLineageSource, "yield_table_query", return_value=iter(["built-in"])) as built_in:
+            queries = list(source.get_table_query())
+
+        assert queries == ["built-in"]
+        built_in.assert_called_once()
 
 
 class TestConnectorsThatIterateDatabases:
@@ -196,6 +201,15 @@ class TestQueryHistoryTableUsage:
         batches = list(source.get_table_query())
 
         assert [len(batch.queries) for batch in batches] == [1, 2]
+
+    def test_a_source_without_a_sql_connection_keeps_its_own_query_log_read(self):
+        source = _source(MssqlUsageSource, _workflow_source("DatabaseUsage"), engine=None)
+
+        with patch.object(MssqlUsageSource, "yield_table_queries", return_value=iter(["built-in"])) as built_in:
+            batches = list(source.get_table_query())
+
+        assert batches == ["built-in"]
+        built_in.assert_called_once()
 
 
 def test_mssql_renders_the_read_with_top_not_limit():

@@ -187,6 +187,13 @@ class QueryParserSource(Source, ABC):
     def get_engine(self):
         yield self.engine
 
+    def reads_query_history_table(self) -> bool:
+        """
+        Whether to read the user's queryHistoryTable. Sources without a SQL connection
+        (e.g. Dremio, which reads job history over REST) keep their own query log read.
+        """
+        return bool(getattr(self.source_config, "queryHistoryTable", None)) and self.engine is not None
+
     def query_history_table_statement(self, start_time: datetime, end_time: datetime) -> Select:
         """
         Read of the user's queryHistoryTable for queries started in [start_time, end_time).
@@ -209,13 +216,10 @@ class QueryParserSource(Source, ABC):
     def yield_query_history_table_rows(self, start_time: datetime, end_time: datetime) -> Iterator[dict]:
         """Rows of query_history_table_statement, keys lowercased."""
         table = self.source_config.queryHistoryTable  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
-        if self.engine is None:
-            logger.warning(f"Query History Table {table} needs a SQL connection, which {self.name} does not use")
-            return
         statement = self.query_history_table_statement(start_time, end_time)
         row_count = 0
         try:
-            with self.engine.connect() as conn:
+            with self.engine.connect() as conn:  # pyright: ignore[reportOptionalMemberAccess]
                 for row in conn.execute(statement):
                     row_count += 1
                     yield {key.lower(): value for key, value in row._asdict().items()}
