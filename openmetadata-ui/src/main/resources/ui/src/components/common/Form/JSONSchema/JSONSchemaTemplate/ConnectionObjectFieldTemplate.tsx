@@ -49,7 +49,6 @@ import {
 import { getMissingSchemaRequiredFieldsCountForSelectedBranch } from '../../../../../utils/ServiceConnectionUtils';
 import serviceUtilClassBase from '../../../../../utils/ServiceUtilClassBase';
 import { CoreObjectFieldTemplate } from '../../../FormBuilderV1/templates/CoreObjectFieldTemplate';
-import './connection-object-field-template.less';
 import { ObjectFieldTemplate } from './ObjectFieldTemplate';
 
 const SingleCredentialNote = ({ method }: { method: string }) => {
