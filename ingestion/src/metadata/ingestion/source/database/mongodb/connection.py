@@ -10,35 +10,208 @@
 #  limitations under the License.
 
 """
-Source connection handler
+Source connection handler for MongoDB.
+
+MongoDB speaks its own wire protocol, not SQL: a check's reported ``command`` is the
+server command it ran, and failures arrive as pymongo errors carrying a server code.
 """
 
-from functools import partial
+from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import TYPE_CHECKING, Any
+
 from pymongo import MongoClient
+from pymongo.errors import ConfigurationError, OperationFailure, ServerSelectionTimeoutError
 
-from metadata.generated.schema.entity.automations.workflow import (
-    Workflow as AutomationWorkflow,
-)
+from metadata.core.connections.test_connection import ErrorPack, Matchers, StepName, check, exception_chain, when
+from metadata.core.connections.test_connection.check import CheckError
+from metadata.core.connections.test_connection.checks.database import DatabaseStep
+from metadata.core.connections.test_connection.checks.summary import count, enumerated
+from metadata.core.connections.test_connection.network import NETWORK_ERRORS
+from metadata.core.connections.test_connection.records import Diagnosis, Evidence
+from metadata.core.connections.test_connection.scope import ProbeScope, probe_first
 from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import (
     MongoDBConnection as MongoDBConnectionConfig,
 )
-from metadata.generated.schema.entity.services.connections.testConnectionResult import (
-    TestConnectionResult,
-)
 from metadata.ingestion.connections.builders import get_connection_url_common
 from metadata.ingestion.connections.connection import BaseConnection
-from metadata.ingestion.connections.test_connections import test_connection_steps
-from metadata.ingestion.ometa.ometa_api import OpenMetadata
-from metadata.utils.constants import THREE_MIN
+from metadata.utils.constants import DEFAULT_DATABASE
+
+if TYPE_CHECKING:
+    from metadata.core.connections.lifetime import Borrowed
+    from metadata.core.connections.test_connection import ChecksProvider, Matcher
+
+# MongoDB's own databases: probed only after every user database, since a scoped user
+# is commonly refused on them.
+SYSTEM_DATABASES = ("admin", "config", "local")
+
+# Each probed database costs a listCollections call.
+MAX_DATABASES_TO_PROBE = 10
+
+# A selective schemaFilterPattern can keep nothing; cap the databases read while looking.
+MAX_DATABASES_TO_SCAN = 1000
+
+# Server codes for "this user may not run this command here" and "bad credentials".
+UNAUTHORIZED = 13
+AUTHENTICATION_FAILED = 18
+
+
+class MongoDBStep(StepName):
+    """The MongoDB-specific step, alongside the shared CheckAccess and GetDatabases."""
+
+    GetCollections = "GetCollections"
+
+
+def _server_code(*codes: int) -> Matcher:
+    """Match a MongoDB server error code anywhere in the cause chain."""
+    wanted = frozenset(codes)
+    return lambda error: any(getattr(current, "code", None) in wanted for current in exception_chain(error))
+
+
+MONGODB_ERRORS = ErrorPack(
+    when(_server_code(AUTHENTICATION_FAILED)).diagnose(
+        "Authentication failed",
+        fix="Check the username, password and authentication database (authSource in connectionOptions).",
+    ),
+    when(_server_code(UNAUTHORIZED)).diagnose(
+        "Not authorized",
+        fix="Grant the user listCollections on the databases ingestion reads, or narrow schemaFilterPattern "
+        "or databaseSchema to databases it can read.",
+    ),
+    when(Matchers.exception(ServerSelectionTimeoutError)).diagnose(
+        "MongoDB is unreachable",
+        fix="No server answered in time. Check hostPort, the scheme (mongodb+srv for Atlas), and that "
+        "the server accepts connections from where ingestion runs.",
+    ),
+    when(Matchers.exception(ConfigurationError)).diagnose(
+        "Invalid connection configuration",
+        fix="Check the scheme, hostPort and connectionOptions.",
+    ),
+).including(NETWORK_ERRORS)
+
+
+class _RefusedError(Exception):
+    """listCollections was refused on one database; the probe moves on to the next."""
+
+
+def _user_databases_first(names: list[str]) -> list[str]:
+    return sorted(names, key=lambda name: name in SYSTEM_DATABASES)
+
+
+class MongoDBChecks:
+    """Test-connection checks for MongoDB.
+
+    ``GetCollections`` probes a database ingestion would read: the configured
+    ``databaseSchema``, else the databases ``schemaFilterPattern`` keeps, user
+    databases before MongoDB's own. A database the user may not read moves the probe
+    on; it fails only when every probed database refuses.
+    ADR:2026-12-10-test-connection-probes-what-ingestion-reads"""
+
+    errors = MONGODB_ERRORS
+
+    def __init__(self, client: Borrowed[MongoClient], connection: MongoDBConnectionConfig, scope: ProbeScope) -> None:
+        self._client = client
+        self._connection = connection
+        self._scope = scope
+
+    @check(DatabaseStep.CheckAccess)
+    def check_access(self) -> Evidence:
+        command = "buildInfo"
+        try:
+            self._client.client.server_info()
+        except Exception as cause:
+            raise CheckError(cause, Evidence(command=command)) from cause
+        return Evidence(summary="connection established", command=command)
+
+    @check(DatabaseStep.GetDatabases)
+    def get_databases(self) -> Evidence:
+        pinned = self._connection.databaseSchema
+        if pinned:
+            return Evidence(summary=f"configured database '{pinned}'")
+        command = "listDatabases"
+        try:
+            names = self._client.client.list_database_names()
+        except Exception as cause:
+            raise CheckError(cause, Evidence(command=command)) from cause
+        caveat = None
+        if not names:
+            caveat = Diagnosis(
+                title="No databases visible",
+                remediation="The user can list no database. Grant it access to the databases to ingest.",
+            )
+        return Evidence(summary=enumerated(len(names), "database"), command=command, caveat=caveat)
+
+    @check(MongoDBStep.GetCollections)
+    def get_collections(self) -> Evidence:
+        pinned = self._connection.databaseSchema
+        candidates = [pinned] if pinned else None
+        command = "listDatabases"
+        refusals: list[BaseException] = []
+
+        def probe(database: str) -> Evidence | None:
+            nonlocal command
+            command = f"listCollections ({database})"
+            try:
+                names = self._client.client.get_database(database).list_collection_names()
+            except OperationFailure as cause:
+                if cause.code != UNAUTHORIZED:
+                    raise
+                refusals.append(cause)
+                raise _RefusedError(database) from cause
+            if not names:
+                return None
+            return Evidence(summary=f"{count(len(names), 'collection')} in database '{database}'", command=command)
+
+        try:
+            if candidates is None:
+                candidates = _user_databases_first(self._client.client.list_database_names())
+            run = probe_first(
+                candidates,
+                keep=self._keeps,
+                probe=probe,
+                scan_limit=MAX_DATABASES_TO_SCAN,
+                probe_limit=MAX_DATABASES_TO_PROBE,
+                skip_on=(_RefusedError,),
+            )
+        except Exception as cause:
+            raise CheckError(cause, Evidence(command=command)) from cause
+        if run.found is not None:
+            return run.found[1]
+        if run.skipped and len(run.skipped) == run.probed:
+            raise CheckError(refusals[-1], Evidence(command=command)) from refusals[-1]
+        return self._nothing_found(run.probed, command)
+
+    def _keeps(self, database: str) -> bool:
+        catalog = self._connection.__dict__.get("databaseName") or DEFAULT_DATABASE
+        return self._scope.keeps_schema(database, catalog)
+
+    def _nothing_found(self, probed: int, command: str) -> Evidence:
+        if not probed:
+            return Evidence(
+                summary="no database the filters keep",
+                command=command,
+                caveat=Diagnosis(
+                    title="Filters keep no database",
+                    remediation="schemaFilterPattern (or databaseSchema) excludes every database the user can "
+                    "list, so ingestion would collect nothing as configured.",
+                ),
+            )
+        return Evidence(
+            summary=f"no collections in the first {count(probed, 'kept database')}",
+            command=command,
+            caveat=Diagnosis(
+                title="No collections visible",
+                remediation="The databases the filters keep expose no collection. Verify the user's roles and "
+                "that schemaFilterPattern keeps the databases you expect.",
+            ),
+        )
 
 
 class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
     def _get_client(self) -> MongoClient:
         connection = self.service_connection
         mongo_url = get_connection_url_common(connection)
-        args = {}
+        args: dict[str, Any] = {}
 
         # Extended timeout configuration in connectionOptions:
         # serverSelectionTimeoutMS, connectTimeoutMS, socketTimeoutMS
@@ -49,47 +222,5 @@ class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
         self._on_close(client.close)
         return client
 
-    def test_connection(
-        self,
-        metadata: OpenMetadata,
-        automation_workflow: AutomationWorkflow | None = None,
-        timeout_seconds: int | None = THREE_MIN,
-    ) -> TestConnectionResult:
-        """
-        Test connection. This can be executed either as part
-        of a metadata workflow or during an Automation Workflow
-        """
-        client = self.client
-        service_connection = self.service_connection
-
-        class SchemaHolder(BaseModel):
-            database: str | None = None
-
-        holder = SchemaHolder()
-
-        def test_get_databases(client_: MongoClient, holder_: SchemaHolder, database_name: str | None = None):
-            # If database name is provided, use it directly instead of listing all databases
-            if database_name:
-                holder_.database = database_name
-            else:
-                for database in client_.list_database_names():
-                    holder_.database = database
-                    break
-
-        def test_get_collections(client_: MongoClient, holder_: SchemaHolder):
-            database = client_.get_database(holder_.database)
-            database.list_collection_names()
-
-        test_fn = {
-            "CheckAccess": client.server_info,
-            "GetDatabases": partial(test_get_databases, client, holder, service_connection.databaseSchema),
-            "GetCollections": partial(test_get_collections, client, holder),
-        }
-
-        return test_connection_steps(
-            metadata=metadata,
-            test_fn=test_fn,
-            service_type=service_connection.type.value,  # pyright: ignore[reportOptionalMemberAccess]
-            automation_workflow=automation_workflow,
-            timeout_seconds=timeout_seconds,
-        )
+    def checks(self) -> ChecksProvider:
+        return MongoDBChecks(client=self.borrow(), connection=self.service_connection, scope=self.probe_scope())

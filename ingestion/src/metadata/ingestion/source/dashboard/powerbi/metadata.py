@@ -14,7 +14,6 @@ import re
 import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -59,7 +58,6 @@ from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageD
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
-from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -72,12 +70,12 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
+from metadata.ingestion.source.dashboard.powerbi.client import project_filter_batches
 from metadata.ingestion.source.dashboard.powerbi.constants import (
     BIGQUERY_QUERY_EXPRESSION_KW,
     DATABRICKS_QUERY_EXPRESSION_KW,
     DEFAULT_REPORTS_PREFIX,
     M_TEXT_LITERAL_OR_COMMENT_PATTERN,
-    MAX_PROJECT_FILTER_SIZE,
     OWNER_ACCESS_RIGHTS_KEYWORDS,
     RDL_REPORT_FORMAT,
     RDL_REPORTS_PREFIX,
@@ -260,31 +258,8 @@ class PowerbiSource(DashboardServiceSource):
         return bool(dataset.name) and not filter_by_datamodel(self.source_config.dataModelFilterPattern, dataset.name)
 
     def _paginate_project_filter_pattern(self, filter_pattern):
-        """
-        paginate include filters if more then `10` filters
-        in single call
-        """
-        if not filter_pattern:
-            # default include filter needed to include all
-            # workspaces
-            return [FilterPattern(includes=[".*"])]
-        # case handling if only exclude filters
-        # are provided.
-        paginated_include_filters = [filter_pattern]
-        if filter_pattern.includes:
-            # if include filters are present then paginate them
-            # in the batch of `MAX_PROJECT_FILTER_SIZE` while
-            # keeping exclude filters same across all batches
-            include_filters = [
-                filter_pattern.includes[i : i + MAX_PROJECT_FILTER_SIZE]
-                for i in range(0, len(filter_pattern.includes), MAX_PROJECT_FILTER_SIZE)
-            ]
-            paginated_include_filters = []
-            for include_filter in include_filters:
-                filter_pattern_copy = deepcopy(filter_pattern)
-                filter_pattern_copy.includes = include_filter
-                paginated_include_filters.append(filter_pattern_copy)
-        return paginated_include_filters
+        """Split the project filter into OData-sized batches (see ``project_filter_batches``)."""
+        return project_filter_batches(filter_pattern)
 
     def get_admin_workspace_data(self) -> Iterable[Group | None]:
         """

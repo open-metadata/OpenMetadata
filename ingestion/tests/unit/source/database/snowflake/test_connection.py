@@ -31,9 +31,14 @@ from metadata.core.connections.test_connection.checks.database import (
     DatabaseStep,
 )
 from metadata.core.connections.test_connection.network import NetworkUnreachableError
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.entity.services.connections.database.snowflakeConnection import (
     SnowflakeConnection as SnowflakeConnectionConfig,
 )
+from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import (
+    DatabaseServiceMetadataPipeline,
+)
+from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.source.connections import get_connection
 from metadata.ingestion.source.database.snowflake.connection import (
     SNOWFLAKE_ERRORS,
@@ -506,3 +511,67 @@ def test_user_supplied_timeouts_still_win():
     connect_args = build_engine.call_args.kwargs["get_connection_args_fn"](config)
     assert connect_args["socket_timeout"] == 30
     assert connect_args["network_timeout"] == 120
+
+
+def _engine_listing(*names: str) -> MagicMock:
+    """An engine whose SHOW DATABASES returns ``names`` in order."""
+    engine = MagicMock()
+    rows = []
+    for name in names:
+        row = MagicMock()
+        row.name = name
+        rows.append(row)
+    engine.connect.return_value.__enter__.return_value.execute.return_value.all.return_value = rows
+    return engine
+
+
+def test_probe_database_is_the_first_the_pipeline_filter_keeps():
+    # The connection's own pattern keeps RESTRICTED; the run's pipeline pattern does not.
+    config = _config(databaseFilterPattern=FilterPattern(includes=["^RESTRICTED$"]))
+    scope = ProbeScope.of_pipeline(
+        DatabaseServiceMetadataPipeline(databaseFilterPattern=FilterPattern(includes=["^SALES$"])), "svc"
+    )
+    checks = SnowflakeChecks(
+        db=Borrowed.of(_engine_listing("RESTRICTED", "SALES")), service_connection=config, scope=scope
+    )
+
+    assert checks._database() == "SALES"
+
+
+def test_probe_database_uses_the_connection_filter_for_a_standalone_test():
+    config = _config(databaseFilterPattern=FilterPattern(excludes=["^SNOWFLAKE"]))
+    checks = SnowflakeChecks(
+        db=Borrowed.of(_engine_listing("SNOWFLAKE_SAMPLE_DATA", "SALES")), service_connection=config
+    )
+
+    assert checks._database() == "SALES"
+
+
+def test_probe_database_matches_fully_qualified_names_with_use_fqn_for_filtering():
+    pipeline = DatabaseServiceMetadataPipeline(
+        useFqnForFiltering=True, databaseFilterPattern=FilterPattern(includes=[r"^svc\.SALES$"])
+    )
+    checks = SnowflakeChecks(
+        db=Borrowed.of(_engine_listing("HR", "SALES")),
+        service_connection=_config(),
+        scope=ProbeScope.of_pipeline(pipeline, "svc"),
+    )
+
+    assert checks._database() == "SALES"
+
+
+def test_configured_database_bypasses_the_database_filter_as_ingestion_does():
+    engine = _engine_listing("SALES")
+    scope = ProbeScope(database=FilterPattern(excludes=["^MYDB$"]))
+    checks = SnowflakeChecks(db=Borrowed.of(engine), service_connection=_config(database="MYDB"), scope=scope)
+
+    assert checks._database() == "MYDB"
+    engine.connect.assert_not_called()
+
+
+def test_snowflake_checks_probe_with_the_scope_the_ingestion_run_set():
+    connection = SnowflakeConnection(_config())
+    scope = ProbeScope(database=FilterPattern(includes=["^SALES$"]))
+    connection.scope_to(scope)
+
+    assert connection.checks()._scope == scope
