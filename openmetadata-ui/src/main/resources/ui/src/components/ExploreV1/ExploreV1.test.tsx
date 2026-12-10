@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -785,6 +786,46 @@ describe('ExploreV1', () => {
 
       expect(onChangeAdvancedSearchQuickFilters).toHaveBeenCalledWith({
         query: { bool: { must: [typeClause], must_not: [noTestSuite] } },
+      });
+    });
+
+    it('keeps them when a tree leaf sets the type and the browse path', () => {
+      const onTreeSelect = jest.fn();
+      const browseFields = [
+        {
+          key: 'service.displayName.keyword',
+          label: 'label.service',
+          value: [{ key: 'sample_data', label: 'sample_data' }],
+        },
+      ];
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{ query: { bool: { must_not: [noTestSuite] } } }}
+          onTreeSelect={onTreeSelect}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      const { onTreeSelect: onLeafSelect } = (
+        ExploreTree as jest.Mock
+      ).mock.calls.at(-1)[0];
+      act(() => {
+        onLeafSelect({
+          browseFields,
+          typeField: {
+            key: 'entityType.keyword',
+            label: 'label.data-asset-plural',
+            value: [{ key: 'Table', label: 'Table' }],
+          },
+        });
+      });
+
+      expect(onTreeSelect).toHaveBeenCalledWith({
+        browseFields,
+        quickFilter: {
+          query: { bool: { must: [typeClause], must_not: [noTestSuite] } },
+        },
       });
     });
 
