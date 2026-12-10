@@ -403,7 +403,7 @@ reads.
 - Never JSON-Patch by array index (`/tags/1`, `/customProperties/3`) on shared documents — indexes
   shift under concurrent writes. Append with `/-`, address by name, or guard with a JSON Patch `test`
   op.
-- Specs that toggle server-wide config (auth config, search settings, `enableAccessControl`, data
+- Specs that toggle server-wide config (auth config, search settings, search enforcement in `/api/v1/rbac/preferences`, data
   asset rules) or trigger a **full reindex** must run in their dedicated single-worker project in
   `playwright.config.ts` (`sso-auth`, `DomainIsolation`, `Reindex`, `DataAssetRules*`, …). Never
   add them to the parallel `chromium` lane.
@@ -579,7 +579,7 @@ When adding `data-testid` to components:
 await page.waitForTimeout(5000);
 
 // WRONG - Brittle positional selectors
-await page.locator(".ant-btn-primary").first();
+await page.locator(".btn-primary").first();
 await page.locator(".table-row").last();
 await page.locator(".option").nth(2);
 
@@ -652,30 +652,28 @@ its own and focusing a hidden element is a silent no-op.
 Only for controls the browser activates with Enter (buttons, links, menu items). A checkbox needs
 Space; a custom widget may need its own key. Check the target is a real `<button>` before switching.
 
-### ⚠️ CRITICAL: The :visible Selector Chain Pattern
+### ⚠️ CRITICAL: Resolve Popup Options at Click Time
 
 **This is the #1 cause of dropdown flakiness!**
 
 ```typescript
 // ❌ WRONG - Storing :visible locator (becomes stale)
-const dropdown = page.locator(".ant-select-dropdown:visible");
+const dropdown = page.locator(".dropdown:visible");
 await dropdown.waitFor({ state: "visible" });
 const option = dropdown.locator('[title="Option"]');
 await option.click(); // FAILS - dropdown reference is stale!
 
-// ✅ CORRECT - Chain :visible selector directly (never store it)
-await page.click('[data-testid="select"]');
-const option = page
-  .locator(".ant-select-dropdown:visible")
-  .locator('[title="Option"]');
+// ✅ CORRECT - Resolve the option by role at click time (never store the popup)
+await page.getByTestId("select").click();
+const option = page.getByRole("option", { name: "Option" });
 await expect(option).toBeVisible();
 await option.click();
 
 // Verify dropdown closed
-await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+await expect(page.getByRole("listbox")).toBeHidden();
 ```
 
-**Why**: Stored `:visible` locators become stale when re-queried. Always chain them inline!
+**Why**: A stored popup locator goes stale when the popup re-renders. Resolve the option by role at click time instead of keeping a handle to the popup.
 
 ### Assert the Post-Click State
 
@@ -695,7 +693,7 @@ await option.click();
 
 // ✅ CORRECT - Manually close stubborn dropdowns
 await page.getByText("Header Text").click();
-await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+await expect(page.getByRole("listbox")).toBeHidden();
 
 // ✅ CORRECT - Scope to specific container
 await expect(
@@ -794,7 +792,7 @@ checkbox or radio button" — `.click()` the label instead.
 ### Ambiguous Page-Global Locators
 
 A locator that matches both a modal's editor and the page behind it is not fixed by `.first()` — the
-click lands on the page and fails with `ant-modal-wrap intercepts pointer events`. Scope it to the
+click lands on the page and fails because the modal overlay intercepts pointer events. Scope it to the
 dialog (`page.getByRole('dialog').getByTestId(...)`), or use the dedicated resolvers such as
 `fillDescriptionBox` / `getDescriptionBox` (`playwright/utils/common.ts`), which prefer the editor
 inside an open dialog.
@@ -1051,16 +1049,14 @@ await test.step("Update description", async () => {
 await test.step("Select from dropdown", async () => {
   await page.getByTestId("dropdown-trigger").click();
 
-  // CRITICAL: Chain :visible selector directly - never store it!
-  const option = page
-    .locator(".ant-select-dropdown:visible")
-    .locator('[title="Option Name"]');
+  // CRITICAL: Resolve the option by role at click time - never store the popup!
+  const option = page.getByRole("option", { name: "Option Name" });
 
   await expect(option).toBeVisible();
   await option.click();
 
   // Verify dropdown closed
-  await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+  await expect(page.getByRole("listbox")).toBeHidden();
 });
 ```
 

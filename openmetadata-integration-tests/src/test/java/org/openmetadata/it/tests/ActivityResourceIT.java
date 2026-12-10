@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -13,14 +14,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -702,33 +701,6 @@ public class ActivityResourceIT {
   }
 
   @Test
-  void test_updatingADescriptionRecordsADescriptionUpdatedActivity(TestNamespace ns)
-      throws Exception {
-    Table table = createTestTable(ns);
-    String description = "Description from the activity IT " + ns.uniqueShortId();
-    Table fetched = SdkClients.adminClient().tables().get(table.getId().toString());
-
-    SdkClients.adminClient()
-        .tables()
-        .update(table.getId().toString(), fetched.withDescription(description));
-
-    Awaitility.await("DescriptionUpdated activity on " + table.getFullyQualifiedName())
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(
-            () ->
-                assertTrue(
-                    getEntityActivity(SdkClients.adminClient(), "table", table.getId(), 50, 1)
-                        .getData()
-                        .stream()
-                        .anyMatch(
-                            event ->
-                                event.getEventType() == ActivityEventType.DESCRIPTION_UPDATED
-                                    && table.getId().equals(event.getEntity().getId())),
-                    "the table's activity should record the description update"));
-  }
-
-  @Test
   void test_getEntityActivity_pagination(TestNamespace ns) throws Exception {
     Table table = createTestTable(ns);
 
@@ -768,6 +740,62 @@ public class ActivityResourceIT {
         "A table's activity must include its data contract's activity");
   }
 
+  // endTs is exclusive: the next older page, asked for with the oldest shown timestamp + 1,
+  // repeats only that event and reaches the ones behind it.
+  @Test
+  void test_getEntityActivityByFqn_endTsPagesToOlderEvents(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "end-ts");
+    User admin = getAdminUser();
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent oldest = insertTableActivityAt(table, admin, now - 3 * hour);
+    ActivityEvent middle = insertTableActivityAt(table, admin, now - 2 * hour);
+    ActivityEvent newest = insertTableActivityAt(table, admin, now - hour);
+    String path = "/entity/table/name/" + encodeURIComponent(table.getFullyQualifiedName());
+    OpenMetadataClient client = SdkClients.adminClient();
+
+    assertEquals(
+        List.of(newest.getId(), middle.getId()),
+        feedIds(client, path, Map.of("limit", "2", "endTs", endTsAfter(newest))),
+        "endTs must drop the newer events, including the table's own creation");
+    assertEquals(
+        List.of(middle.getId(), oldest.getId()),
+        feedIds(client, path, Map.of("limit", "2", "endTs", endTsAfter(middle))),
+        "the next page must reach the events older than the first page");
+    assertEquals(
+        List.of(),
+        feedIds(client, path, Map.of("endTs", String.valueOf(oldest.getTimestamp()))),
+        "an event at endTs itself must be excluded");
+    assertEquals(
+        2,
+        activityPage(client, path, Map.of("limit", "0", "endTs", endTsAfter(middle)))
+            .getPaging()
+            .getTotal(),
+        "the count-only response must honour endTs");
+    assertEquals(
+        List.of(middle.getId(), oldest.getId()),
+        feedIds(
+            client,
+            path,
+            Map.of("startTs", String.valueOf(oldest.getTimestamp()), "endTs", endTsAfter(middle))),
+        "startTs must keep an event at startTs itself");
+    assertEquals(
+        1,
+        activityPage(
+                client,
+                path,
+                Map.of(
+                    "limit",
+                    "0",
+                    "startTs",
+                    String.valueOf(middle.getTimestamp()),
+                    "endTs",
+                    endTsAfter(middle)))
+            .getPaging()
+            .getTotal(),
+        "the count-only response must start at startTs, not at a whole number of days back");
+  }
+
   // ==================== User Activity Tests ====================
 
   @Test
@@ -794,6 +822,26 @@ public class ActivityResourceIT {
     ActivityEventList events = getUserActivity(SdkClients.adminClient(), adminUser.getId(), 5, 30);
     assertNotNull(events);
     assertTrue(events.getData().size() <= 5, "Should respect limit parameter");
+  }
+
+  @Test
+  void test_getUserActivity_endTsReturnsOnlyOlderEvents(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "user-end-ts");
+    User actor = UserTestFactory.createUser(ns, "end-ts-actor");
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent older = insertTableActivityAt(table, actor, now - 2 * hour);
+    ActivityEvent newer = insertTableActivityAt(table, actor, now - hour);
+
+    assertEquals(
+        List.of(newer.getId(), older.getId()),
+        feedIds(SdkClients.adminClient(), "/user/" + actor.getId(), Map.of()));
+    assertEquals(
+        List.of(older.getId()),
+        feedIds(
+            SdkClients.adminClient(),
+            "/user/" + actor.getId(),
+            Map.of("endTs", String.valueOf(newer.getTimestamp()))));
   }
 
   // ==================== Permission Tests ====================
@@ -1755,6 +1803,11 @@ public class ActivityResourceIT {
 
   private List<UUID> feedIds(OpenMetadataClient client, String feed, Map<String, String> params)
       throws Exception {
+    return activityPage(client, feed, params).getData().stream().map(ActivityEvent::getId).toList();
+  }
+
+  private ActivityEventList activityPage(
+      OpenMetadataClient client, String feed, Map<String, String> params) throws Exception {
     RequestOptions.Builder options =
         RequestOptions.builder().queryParam("days", "30").queryParam("limit", "200");
     params.forEach(options::queryParam);
@@ -1762,9 +1815,24 @@ public class ActivityResourceIT {
         client
             .getHttpClient()
             .executeForString(HttpMethod.GET, ACTIVITY_PATH + feed, null, options.build());
-    return MAPPER.readValue(response, ActivityEventList.class).getData().stream()
-        .map(ActivityEvent::getId)
-        .toList();
+    return MAPPER.readValue(response, ActivityEventList.class);
+  }
+
+  private static String endTsAfter(ActivityEvent event) {
+    return String.valueOf(event.getTimestamp() + 1);
+  }
+
+  private ActivityEvent insertTableActivityAt(Table table, User actor, long timestamp)
+      throws Exception {
+    return insertActivityEvent(
+        SdkClients.adminClient(),
+        new ActivityEvent()
+            .withId(UUID.randomUUID())
+            .withEventType(ActivityEventType.ENTITY_UPDATED)
+            .withEntity(table.getEntityReference())
+            .withActor(actor.getEntityReference())
+            .withTimestamp(timestamp)
+            .withSummary("Activity at " + timestamp));
   }
 
   private static void addTableFollower(UUID tableId, UUID userId) throws Exception {

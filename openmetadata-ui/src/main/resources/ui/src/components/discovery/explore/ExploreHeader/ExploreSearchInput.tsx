@@ -22,14 +22,14 @@ import {
 import {
   KeyboardSlash,
   Search,
+  Suggestions02,
+  SuggestionsActive as IconSuggestionsActive,
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconSuggestionsActive } from '../../../../assets/svg/ic-suggestions-active.svg';
-import { ReactComponent as IconSuggestionsBlue } from '../../../../assets/svg/ic-suggestions-blue.svg';
 import type { SearchIndex } from '../../../../enums/search.enum';
 import {
   isFocusWithinSearchControl,
@@ -207,7 +207,7 @@ export const ExploreSearchInput = ({
             <>
               <ButtonUtility
                 data-testid="explore-nlp-toggle"
-                icon={isNLPActive ? IconSuggestionsActive : IconSuggestionsBlue}
+                icon={isNLPActive ? IconSuggestionsActive : Suggestions02}
                 isDisabled={isDisabled}
                 size="lg"
                 tooltip={

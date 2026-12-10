@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.it.util.DataQualitySearchFixtures.RESERVED_CHARACTER_QUERIES;
 import static org.openmetadata.it.util.DataQualitySearchFixtures.SEARCH_CONVERGENCE_TIMEOUT;
@@ -27,8 +28,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -107,6 +111,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.type.ResourcePermission;
@@ -143,6 +148,8 @@ import org.slf4j.LoggerFactory;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
+  private static final String SEARCH_FILTER_TIER = "Tier.Tier2";
+
   private static final Logger LOG = LoggerFactory.getLogger(TestCaseResourceIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
   // The `fields` example documented on the testCaseResults search endpoints
@@ -8495,6 +8502,225 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(
         exception.getMessage().contains("NotAStatus"),
         "The error must name the invalid status but was: " + exception.getMessage());
+  }
+
+  /**
+   * The Data Quality page's filter bar narrows the test case search list by service, tag, tier,
+   * domain, test platform and test case type. The two test cases differ on every one of them, so
+   * each filter must list exactly one.
+   */
+  @Test
+  void test_searchListFiltersByServiceTagTierPlatformTypeAndDomain(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table classified =
+        createTable(ns, List.of(shared.PII_SENSITIVE_TAG_LABEL, tierLabel(SEARCH_FILTER_TIER)));
+    Table domained = client.tables().get(classified.getId().toString(), "domains");
+    domained.setDomains(List.of(shared.DOMAIN.getEntityReference()));
+    client.tables().update(domained.getId().toString(), domained);
+    Table plain = createTable(ns);
+    TestCase tableCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("filter_table_case"))
+            .forTable(classified)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    TestCase columnCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("filter_column_case"))
+            .forColumn(plain, "id")
+            .testDefinition(createDbtColumnDefinition(ns).getFullyQualifiedName())
+            .create();
+
+    Map<String, TestCase> onlyMatch = new LinkedHashMap<>();
+    onlyMatch.put(filter("serviceName", classified.getService().getName()), tableCase);
+    onlyMatch.put(filter("tags", shared.PII_SENSITIVE_TAG_LABEL.getTagFQN()), tableCase);
+    onlyMatch.put(filter("tier", SEARCH_FILTER_TIER), tableCase);
+    onlyMatch.put(filter("domain", shared.DOMAIN.getFullyQualifiedName()), tableCase);
+    onlyMatch.put(filter("testPlatforms", TestPlatform.DBT.value()), columnCase);
+    onlyMatch.put(filter("testCaseType", "column"), columnCase);
+    List<String> links = List.of(tableEntityLink(classified), tableEntityLink(plain));
+
+    Awaitility.await("each search/list filter lists only the test case that matches it")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                onlyMatch.forEach(
+                    (query, match) ->
+                        assertEquals(
+                            List.of(match.getName()),
+                            links.stream()
+                                .flatMap(
+                                    link -> searchListTestCaseNames(client, link, query).stream())
+                                .toList(),
+                            query)));
+  }
+
+  /**
+   * A soft-deleted test case leaves the default search list and is listed with include=deleted;
+   * a restore lists it again with the fields the edit drawer reads unchanged.
+   */
+  @Test
+  void test_searchListIncludeDeletedReflectsSoftDeleteAndRestore(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns, List.of(SharedEntities.get().PII_SENSITIVE_TAG_LABEL));
+    TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("soft_delete_listing"))
+            .displayName("Soft delete listing")
+            .description("Listed again after a restore")
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    String entityLink = tableEntityLink(table);
+    TestCase listed = awaitListedRow(client, entityLink, Include.NON_DELETED, testCase);
+
+    client
+        .testCases()
+        .delete(testCase.getId().toString(), Map.of("hardDelete", "false", "recursive", "true"));
+
+    Awaitility.await("a soft-deleted test case moves to the include=deleted list")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertNull(listedRow(client, entityLink, null, testCase));
+              assertNotNull(listedRow(client, entityLink, Include.DELETED, testCase));
+            });
+
+    client.testCases().restore(testCase.getId().toString());
+
+    TestCase restored = awaitListedRow(client, entityLink, Include.NON_DELETED, testCase);
+    assertEquals(listed.getDisplayName(), restored.getDisplayName());
+    assertEquals(listed.getDescription(), restored.getDescription());
+    assertEquals(listed.getParameterValues(), restored.getParameterValues());
+    assertEquals(tagFqns(listed), tagFqns(restored));
+    assertTrue(
+        tagFqns(restored).contains(SharedEntities.get().PII_SENSITIVE_TAG_LABEL.getTagFQN()),
+        "the restored test case keeps the tag it inherits from its table");
+  }
+
+  /**
+   * The test suite details page searches its test cases with an upper-cased fragment from the
+   * middle of a name. The match is case-insensitive and stays inside the suite.
+   */
+  @Test
+  void test_searchListWithinSuiteMatchesUpperCasedNameSubstring(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String token = "zq" + ns.uniqueShortId();
+    String name = "column" + token + "between";
+    TestCase inSuite = createRowCountTestCase(client, createTable(ns), name);
+    TestCase outsideSuite = createRowCountTestCase(client, createTable(ns), name);
+    TestSuite suite =
+        client.testSuites().create(new CreateTestSuite().withName(ns.prefix("substring_suite")));
+    addTestCasesToLogicalTestSuite(client, suite.getId(), List.of(inSuite.getId()));
+    String fragment = token.toUpperCase(Locale.ROOT);
+
+    Awaitility.await("an upper-cased mid-name fragment matches inside the suite only")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListIds(client, fragment, null)
+                      .containsAll(List.of(inSuite.getId(), outsideSuite.getId())),
+                  "both same-named test cases match the fragment without a suite scope");
+              assertEquals(
+                  List.of(inSuite.getId()), searchListIds(client, fragment, suite.getId()));
+            });
+  }
+
+  private static TagLabel tierLabel(String tierFqn) {
+    return new TagLabel()
+        .withTagFQN(tierFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
+  }
+
+  private static TestDefinition createDbtColumnDefinition(TestNamespace ns) {
+    CreateTestDefinition request =
+        new CreateTestDefinition()
+            .withName(ns.prefix("dbt_column"))
+            .withDescription("A column test run by dbt")
+            .withEntityType(TestDefinitionEntityType.COLUMN)
+            .withTestPlatforms(List.of(TestPlatform.DBT));
+    return SdkClients.adminClient().testDefinitions().create(request);
+  }
+
+  private static String filter(String param, String value) {
+    return param + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  private static List<String> tagFqns(TestCase testCase) {
+    return listOrEmpty(testCase.getTags()).stream().map(TagLabel::getTagFQN).sorted().toList();
+  }
+
+  private TestCase awaitListedRow(
+      OpenMetadataClient client, String entityLink, Include include, TestCase testCase) {
+    return Awaitility.await("test case listed with include=" + include)
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .until(() -> listedRow(client, entityLink, include, testCase), Objects::nonNull);
+  }
+
+  private static TestCase listedRow(
+      OpenMetadataClient client, String entityLink, Include include, TestCase testCase) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fields", "*")
+            .queryParam("entityLink", entityLink)
+            .queryParam("includeAllTests", "true")
+            .queryParam("limit", "100");
+    if (include != null) {
+      options.queryParam("include", include.value());
+    }
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/dataQuality/testCases/search/list", null, options.build());
+    return JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {})
+        .getData()
+        .stream()
+        .filter(row -> testCase.getId().equals(row.getId()))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static TestCase createRowCountTestCase(
+      OpenMetadataClient client, Table table, String name) {
+    return TestCaseBuilder.create(client)
+        .name(name)
+        .forTable(table)
+        .testDefinition("tableRowCountToEqual")
+        .parameter("value", "100")
+        .create();
+  }
+
+  private static List<UUID> searchListIds(OpenMetadataClient client, String q, UUID testSuiteId) {
+    RequestOptions.Builder options =
+        RequestOptions.builder().queryParam("q", q).queryParam("limit", "50");
+    if (testSuiteId != null) {
+      options.queryParam("testSuiteId", testSuiteId.toString());
+    }
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/dataQuality/testCases/search/list", null, options.build());
+    return JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {})
+        .getData()
+        .stream()
+        .map(TestCase::getId)
+        .toList();
   }
 
   private TestCase createTestCaseWithStatus(

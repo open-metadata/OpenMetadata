@@ -10,11 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ContextCard } from '@openmetadata/ui-core-components';
+import {
+  Badge,
+  ContextCard,
+  ContextCardHeaderProps,
+  ContextCardTone,
+} from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
 import searchClassBase from '../../../utils/SearchClassBase';
+import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
+import applicationsClassBase from '../../Settings/Applications/AppDetails/ApplicationsClassBase';
 import { EntityHoverCardDetails } from '../EntityHoverCardDetails/EntityHoverCardDetails';
 
 export interface EntityHoverCardBodyProps {
@@ -25,7 +32,34 @@ export interface EntityHoverCardBodyProps {
   viewMoreHref?: string;
   /** Shown with the type visuals, e.g. a pipeline run status on a lineage edge. */
   extraInfo?: ReactNode;
+  /** In place of `view.title`, when the title is a control, such as a user card's profile link. */
+  title?: ReactNode;
 }
+
+const TINT_TONES = new Set<string>(['error', 'warning', 'success']);
+
+/** The status tone the card takes, for a view that asks to be tinted by it. */
+const getStatusTone = (
+  view: HoverCardView,
+  status: HoverCardView['status']
+): ContextCardTone | undefined =>
+  view.tintByStatus && status && TINT_TONES.has(status.status)
+    ? (status.status as ContextCardTone)
+    : undefined;
+
+/** A person's avatar, an app's own icon, or the type's glyph. */
+const getHeaderIcon = (view: HoverCardView) => {
+  let icon: ContextCardHeaderProps['icon'] =
+    searchClassBase.getEntityIconMapper()[view.entityType]?.icon;
+
+  if (view.avatarName) {
+    icon = <ProfilePicture name={view.avatarName} size="md" />;
+  } else if (view.appName) {
+    icon = applicationsClassBase.getAppIcon(view.appName);
+  }
+
+  return icon;
+};
 
 /** The hover card's slots for one entity. The card and its surface come from `ContextHoverCard`. */
 export const EntityHoverCardBody = ({
@@ -34,9 +68,11 @@ export const EntityHoverCardBody = ({
   isUnavailable = false,
   viewMoreHref,
   extraInfo,
+  title,
 }: EntityHoverCardBodyProps) => {
   const { t } = useTranslation();
   const status = isForbidden ? undefined : view.status;
+  const tone = getStatusTone(view, status);
   let content: ReactNode = (
     <EntityHoverCardDetails
       extraInfo={extraInfo}
@@ -57,6 +93,7 @@ export const EntityHoverCardBody = ({
 
   return (
     <>
+      {tone && <ContextCard.Tone tone={tone} />}
       {status && (
         <ContextCard.Status
           label={status.label}
@@ -65,10 +102,17 @@ export const EntityHoverCardBody = ({
         />
       )}
       <ContextCard.Header
-        icon={searchClassBase.getEntityIconMapper()[view.entityType]?.icon}
+        icon={getHeaderIcon(view)}
         iconSrc={view.iconSrc}
         path={view.path}
-        title={view.title}
+        title={title ?? view.title}
+        titleBadge={
+          view.titleBadge && (
+            <Badge color={view.titleBadge.color} size="sm" type="color">
+              {view.titleBadge.label}
+            </Badge>
+          )
+        }
         typeLabel={view.typeLabel}
       />
       {content}
