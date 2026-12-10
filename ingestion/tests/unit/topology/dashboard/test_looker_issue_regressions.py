@@ -224,6 +224,18 @@ def test_subquery_sql_table_name_is_parsed_as_sql(sql_table_name: str) -> None:
     assert results[0].right.edge.fromEntity.id == catalog.tables["trino_service"].id
 
 
+def test_subquery_sql_table_name_reading_an_unparsed_view_waits_for_it() -> None:
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    view = LookMlView(name="table_details", sql_table_name="(select id from ${base.SQL_TABLE_NAME})")
+    with _stubbed_db_services(source) as catalog:
+        assert list(source.add_view_lineage(view, ExploreRef("finance_reports", "table_details_explore"))) == []
+        source._parsed_views["base"] = "select id from schema_prod.table_name"
+        results = list(source.build_lineage_for_unparsed_views())
+    assert len(results) == 1 and results[0].left is None
+    assert results[0].right.edge.fromEntity.id == catalog.tables["trino_service"].id
+
+
 REFERENCING_VIEWS = f"""
 view: fact_usage {{
   sql_table_name: {MODEL_CONDITIONAL_TABLE} ;;

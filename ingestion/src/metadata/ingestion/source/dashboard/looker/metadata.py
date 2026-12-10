@@ -243,17 +243,6 @@ def find_derived_references(sql_query: str) -> list[str]:
     return matches  # noqa: RET504
 
 
-def _unwrap_parentheses(sql: str) -> str:
-    """`(select ...)` -> `select ...`, since some dialects lose column lineage through the parentheses.
-    `(select ...) union all (select ...)` is kept whole: its first parenthesis closes before the end."""
-    depth = 0
-    for position, char in enumerate(sql):
-        depth += (char == "(") - (char == ")")
-        if depth == 0:
-            return sql[1:-1] if position == len(sql) - 1 else sql
-    return sql
-
-
 def compose_with_view_fields(
     column_lineage: Iterable[tuple[str, str]], fields_by_column: Mapping[str, set[str]]
 ) -> list[tuple[str, str]]:
@@ -1252,7 +1241,7 @@ class LookerSource(DashboardServiceSource):
             return None, derived_sql
         # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
         if (stripped := sql_table_name.strip()).startswith("(") and stripped.endswith(")"):
-            return None, self.replace_derived_references(_unwrap_parentheses(stripped))
+            return None, self.replace_derived_references(stripped)
         return sql_table_name, None
 
     def build_lineage_for_unparsed_views(self) -> Iterable[Either[AddLineageRequest]]:
@@ -1290,6 +1279,14 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _lineage_for_view_sql(self, view: LookMlView, sql_query: str) -> Iterable[Either[AddLineageRequest]]:
+        """Build lineage from the SQL a view reads, or defer the view until the views it references are parsed"""
+        if view_references := find_derived_references(sql_query):
+            self._defer_view(view, sql_query, view_references)
+            logger.warning(f"Not all references are replaced for view [{view.name}]. Parsing it later.")
+        else:
+            yield from self._build_lineage_for_view(view.name, sql_query, view)
 
     def _defer_view(self, view: LookMlView, sql_query: str, view_references: list[str]) -> None:
         """
@@ -1472,7 +1469,7 @@ class LookerSource(DashboardServiceSource):
                     view.name, sql_table_name, project_name, model_name
                 )
                 if derived_sql is not None:
-                    yield from self._build_lineage_for_view(view.name, derived_sql, view)
+                    yield from self._lineage_for_view_sql(view, derived_sql)
                 if sql_table_name is None:
                     return
 
@@ -1611,7 +1608,7 @@ class LookerSource(DashboardServiceSource):
                     explore.name,
                 )
                 if derived_sql is not None:
-                    yield from self._build_lineage_for_view(view.name, derived_sql, view)
+                    yield from self._lineage_for_view_sql(view, derived_sql)
                 if sql_table_name is None:
                     return
 
