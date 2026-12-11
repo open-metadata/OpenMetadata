@@ -29,6 +29,9 @@ const AiModeIntroVideo = () => {
   const currentUser = useApplicationStore((state) => state.currentUser);
   const { preferences, setPreference } = useCurrentUserPreferences();
   const [isDelayOver, setIsDelayOver] = useState(false);
+  // A failed save rolls the preference back; without this the modal would
+  // reopen right after the user closed it instead of on their next visit.
+  const [isDismissed, setIsDismissed] = useState(false);
   const isPending =
     Boolean(currentUser) && !preferences.hasSeenAiModeIntroVideo;
 
@@ -44,9 +47,12 @@ const AiModeIntroVideo = () => {
     return () => clearTimeout(timer);
   }, [isPending]);
 
-  return isPending && isDelayOver ? (
+  return isPending && isDelayOver && !isDismissed ? (
     <AiModeIntroVideoModal
-      onClose={() => setPreference({ hasSeenAiModeIntroVideo: true })}
+      onClose={() => {
+        setIsDismissed(true);
+        setPreference({ hasSeenAiModeIntroVideo: true });
+      }}
     />
   ) : null;
 };

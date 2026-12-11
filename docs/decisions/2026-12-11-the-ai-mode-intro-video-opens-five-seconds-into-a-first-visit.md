@@ -52,8 +52,8 @@ video explains and read as intrusive.
 - A first-time user sees the AI layout for five seconds before the video explains it. A user who
   only glances at AI mode is not interrupted, and still gets the video on a later visit.
 - An accidental click outside the modal counts as a dismissal; the video does not come back.
-- If saving the dismissal fails, the store rolls the flag back and shows an error, so the video
-  opens again.
+- If saving the dismissal fails, the store rolls the flag back and shows an error. The modal stays
+  closed for the rest of that visit and opens again on the user's next visit to AI mode.
 - Admins cannot change or turn off the video without a release. Installs with no internet access
   show a player that cannot load; its close button still dismisses it for good.
 - A new preference type needs a schema under `api/teams/preferences/`, an entry in

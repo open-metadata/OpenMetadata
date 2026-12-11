@@ -169,6 +169,32 @@ describe('AiModeIntroVideo', () => {
     );
   });
 
+  it('stays closed after a failed save and opens again on the next visit', async () => {
+    (putUserPreference as jest.Mock).mockRejectedValueOnce(
+      new Error('save failed')
+    );
+    const { unmount } = renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    advanceBy(SYNC_FLUSH_MS);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(seenFlag()).toBeNull();
+
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+
+    expect(introDialog()).not.toBeInTheDocument();
+
+    unmount();
+    render(<AiModeIntroVideo />);
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+
+    expect(introDialog()).toBeInTheDocument();
+  });
+
   it('stays closed for a user who already dismissed it', () => {
     renderForUser(true);
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
