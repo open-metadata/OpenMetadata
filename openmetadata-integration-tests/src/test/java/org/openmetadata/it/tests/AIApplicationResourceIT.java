@@ -1,16 +1,27 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.json.Json;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
+import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.LLMModelTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -28,10 +39,15 @@ import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.ModelConfiguration;
 import org.openmetadata.schema.entity.ai.ModelPurpose;
 import org.openmetadata.schema.entity.services.McpService;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.AIApplications;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.AIApplicationRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /**
  * Integration tests for AIApplication entity using SDK fluent API.
@@ -46,6 +62,102 @@ public class AIApplicationResourceIT {
   @BeforeAll
   static void setup() {
     AIApplications.setDefaultClient(SdkClients.adminClient());
+  }
+
+  @Test
+  void concurrentPatchesPreserveRemovedUpstreamApplication(final TestNamespace ns)
+      throws Exception {
+    final AIApplication upstream = draftApplication(ns, "upstream", List.of());
+    final AIApplication app =
+        draftApplication(ns, "downstream", List.of(upstream.getEntityReference()));
+    final var repository =
+        (AIApplicationRepository) Entity.getEntityRepository(Entity.AI_APPLICATION);
+    final var secondPatch =
+        repository.executeInTransaction(
+            () -> {
+              final var removed =
+                  repository.patch(
+                      null,
+                      app.getId(),
+                      "admin",
+                      Json.createPatchBuilder().remove("/upstreamApplications").build(),
+                      null);
+              assertNull(removed.entity().getUpstreamApplications());
+              // The competing PATCH reaches the database while this removal is still uncommitted.
+              final var pending = CompletableFuture.supplyAsync(() -> editDisplayName(app));
+              awaitPatchBlockedByRemoval(app.getId(), pending);
+              return pending;
+            });
+    assertEquals("Edited", secondPatch.get(60, TimeUnit.SECONDS).getDisplayName());
+    final AIApplication stored =
+        SdkClients.adminClient().aiApplications().get(app.getId().toString());
+    assertNull(
+        stored.getUpstreamApplications(),
+        "the concurrent display name edit restored the upstream application");
+    assertEquals("Edited", stored.getDisplayName());
+  }
+
+  private static AIApplication draftApplication(
+      final TestNamespace ns, final String label, final List<EntityReference> upstream) {
+    final CreateAIApplication request =
+        new CreateAIApplication()
+            .withName(ns.prefix(label))
+            .withApplicationType(ApplicationType.Agent)
+            .withUpstreamApplications(upstream);
+    final AIApplication app =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST, "/v1/aiApplications?asDraft=true", request, AIApplication.class);
+    return ns.trackRoot(Entity.AI_APPLICATION, app);
+  }
+
+  private static AIApplication editDisplayName(final AIApplication app) {
+    final var patch =
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "add", "path", "/displayName", "value", "Edited")));
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PATCH,
+            "/v1/aiApplications/name/" + app.getFullyQualifiedName(),
+            patch,
+            AIApplication.class);
+  }
+
+  private static void awaitPatchBlockedByRemoval(final UUID id, final CompletableFuture<?> patch) {
+    final boolean mysql = TestSuiteBootstrap.getConnectionType() == ConnectionType.MYSQL;
+    final var database = TestSuiteBootstrap.getDatabaseContainer();
+    final Jdbi observer =
+        mysql
+            ? Jdbi.create(database.getJdbcUrl(), "root", database.getPassword())
+            : TestSuiteBootstrap.getJdbi();
+    final String blocked =
+        mysql
+            ? """
+        SELECT EXISTS (SELECT 1 FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+        WHERE l.OBJECT_NAME IN ('ai_application_entity', 'entity_extension')
+        AND LOCATE(:id, l.LOCK_DATA) > 0)
+        """
+            : """
+        SELECT EXISTS (SELECT 1 FROM pg_locks l
+        JOIN ai_application_entity a ON a.xmax = l.transactionid
+        WHERE a.id = :id AND NOT l.granted)
+        """;
+    Awaitility.await()
+        .pollInterval(Duration.ofMillis(25))
+        .atMost(Duration.ofSeconds(30))
+        .until(
+            () ->
+                patch.isDone()
+                    || observer.withHandle(
+                        h ->
+                            h.createQuery(blocked)
+                                .bind("id", id.toString())
+                                .mapTo(Boolean.class)
+                                .one()));
+    assertFalse(patch.isDone(), "the second PATCH must be waiting on this entity's writer");
   }
 
   @Test
