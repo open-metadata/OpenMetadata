@@ -28,7 +28,6 @@ import {
   getShortRelativeTime,
 } from '../../../utils/date-time/DateTimeUtils';
 import UserPopOverCard from '../PopOverCard/UserPopOverCard';
-import './description-source-badge.less';
 import { DescriptionSourceBadgeProps } from './DescriptionSourceBadge.interface';
 
 interface BadgeConfig {
@@ -94,9 +93,12 @@ const ActorInfo = ({
 
   return (
     <span
-      className={classNames('description-source-text', {
-        'description-source-text-success': Boolean(config),
-      })}
+      className={classNames(
+        'description-source-text tw:inline-flex tw:items-center tw:gap-1 tw:text-[length:var(--tw-text-xs)] tw:font-medium',
+        {
+          'description-source-text-success': Boolean(config),
+        }
+      )}
       data-testid="source-actor">
       {config ? (
         <CheckCircleFilled className="tw:text-fg-brand-primary" size={12} />
@@ -106,7 +108,7 @@ const ActorInfo = ({
 
         <UserPopOverCard
           showUserName
-          className="text-grey-900 actor-username"
+          className="text-grey-900 actor-username tw:max-w-50"
           profileWidth={16}
           showUserProfile={false}
           userName={changedBy}
@@ -151,7 +153,7 @@ const DescriptionSourceBadge = ({
           <Tooltip title={t(config.tooltipKey)}>
             <output
               aria-live="polite"
-              className="description-source-icon"
+              className="description-source-icon tw:mr-1 tw:flex"
               data-testid={config.testId}>
               {config.icon}
             </output>
@@ -200,7 +202,9 @@ const DescriptionSourceBadge = ({
   );
 
   const timestampInfo = hasTimestampInfo ? (
-    <span className="description-source-time" data-testid="source-timestamp">
+    <span
+      className="description-source-time tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-500"
+      data-testid="source-timestamp">
       {relativeTime}
     </span>
   ) : null;
@@ -223,14 +227,16 @@ const DescriptionSourceBadge = ({
 
   return (
     <div
-      className="description-source-container"
+      className="description-source-container tw:inline-flex tw:flex-nowrap tw:gap-2 tw:[align-items:self-start]"
       data-testid="description-source-container">
       {renderTooltipContent}
       {hasMetadata && (
-        <div className="description-source-metadata">
+        <div className="description-source-metadata tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1.5">
           {actorInfo}
           {showSeparator && (
-            <span className="description-source-separator">•</span>
+            <span className="description-source-separator tw:text-xs tw:leading-none tw:text-utility-gray-400">
+              •
+            </span>
           )}
           {timestampInfo}
         </div>
