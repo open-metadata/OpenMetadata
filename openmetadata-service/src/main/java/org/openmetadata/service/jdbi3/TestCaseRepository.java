@@ -2836,8 +2836,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               testCase.setOwners(TestCaseWriteAuthRequests.directOwners(stored.getOwners()));
             }
 
-            // A row can name any table, so it is checked as the matching REST write, before anything
-            // is created for it (e.g. the table's test suite)
+            // A row can name any table, so it is checked as the matching REST write,
+            // before anything is created for it (e.g. the table's test suite)
             authorizeRowForAny(
                 () ->
                     isUpdate
