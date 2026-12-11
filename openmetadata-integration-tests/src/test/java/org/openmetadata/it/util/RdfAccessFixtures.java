@@ -67,6 +67,12 @@ public final class RdfAccessFixtures implements AutoCloseable {
   private final List<String> principals = new ArrayList<>();
   private long lastRunTimestamp;
 
+  private enum BotAccess {
+    OWN_POLICIES,
+    ADMINISTRATOR,
+    IMPERSONATION
+  }
+
   public RdfAccessFixtures(final String prefix) {
     this.prefix = prefix;
   }
@@ -122,7 +128,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
   }
 
   public String userToken(final String name, final List<UUID> roleIds) {
-    final String userName = (prefix + name + suffix).toLowerCase(Locale.ROOT);
+    final String userName = userName(name);
     final User user =
         admin
             .users()
@@ -147,25 +153,23 @@ public final class RdfAccessFixtures implements AutoCloseable {
     return prefix + name + suffix;
   }
 
-  /** A bot authorized on its own policies only; MCP has no impersonation header. */
+  /** A bot without an impersonation grant. */
   public String botToken(final String name, final List<UUID> roleIds) {
-    return botToken(name, roleIds, false, false);
+    return botToken(name, roleIds, BotAccess.OWN_POLICIES);
   }
 
   /** A bot whose account is an administrator when {@code administrator} is set. */
   public String botToken(final String name, final List<UUID> roleIds, final boolean administrator) {
-    return botToken(name, roleIds, administrator, false);
+    return botToken(
+        name, roleIds, administrator ? BotAccess.ADMINISTRATOR : BotAccess.OWN_POLICIES);
   }
 
-  /**
-   * A bot whose account is an administrator when {@code administrator} is set, and which may send
-   * the impersonation header when {@code allowImpersonation} is set.
-   */
-  public String botToken(
-      final String name,
-      final List<UUID> roleIds,
-      final boolean administrator,
-      final boolean allowImpersonation) {
+  /** A bot with the impersonation grant. */
+  public String impersonatingBotToken(final String name, final List<UUID> roleIds) {
+    return botToken(name, roleIds, BotAccess.IMPERSONATION);
+  }
+
+  private String botToken(final String name, final List<UUID> roleIds, final BotAccess access) {
     final String botUserName = botUserName(name);
     final User botUser =
         admin
@@ -175,7 +179,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
                     .withName(botUserName)
                     .withEmail(botUserName + "@test.com")
                     .withIsBot(true)
-                    .withIsAdmin(administrator)
+                    .withIsAdmin(access == BotAccess.ADMINISTRATOR)
                     .withRoles(roleIds)
                     .withAuthenticationMechanism(
                         new AuthenticationMechanism()
@@ -192,7 +196,8 @@ public final class RdfAccessFixtures implements AutoCloseable {
                 new CreateBot()
                     .withName(botUserName + "_bot")
                     .withBotUser(botUser.getName())
-                    .withAllowImpersonation(allowImpersonation));
+                    .withAllowImpersonation(
+                        access == BotAccess.IMPERSONATION ? Boolean.TRUE : null));
     cleanup.push(() -> admin.bots().delete(bot.getId()));
     return admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
   }
@@ -270,23 +275,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
             .withResources(List.of(resource))
             .withEffect(effect)
             .withCondition(condition);
-    final Policy policy =
-        admin
-            .policies()
-            .create(
-                new CreatePolicy()
-                    .withName(prefix + name + "Policy" + suffix)
-                    .withRules(List.of(rule)));
-    cleanup.push(() -> admin.policies().delete(policy.getId()));
-    final Role role =
-        admin
-            .roles()
-            .create(
-                new CreateRole()
-                    .withName(prefix + name + "Role" + suffix)
-                    .withPolicies(List.of(policy.getFullyQualifiedName())));
-    cleanup.push(() -> admin.roles().delete(role.getId()));
-    return role;
+    return roleWithRules(name, List.of(rule));
   }
 
   private Optional<Rule> removeDefaultGrant() {

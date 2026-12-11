@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -57,8 +58,8 @@ import org.openmetadata.service.rdf.RdfRepository;
  * that a deny policy refuses.
  *
  * <p>The callers are a user whose policy denies the tag, an administrator, a bot whose policy
- * denies the tag, an administrator bot, a bot that is allowed to impersonate and sends the
- * impersonation header naming the restricted user, and that same bot acting as itself.
+ * denies the tag, an administrator bot with the same deny rule, a bot that impersonates the
+ * restricted user, and that same bot acting as itself.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -126,11 +127,17 @@ class RdfAgentCallersIT {
 
   @AfterAll
   static void removeTheFixtures() {
-    if (restoreEnforcement != null) {
-      restoreEnforcement.run();
+    try {
+      if (restoreEnforcement != null) {
+        restoreEnforcement.run();
+      }
+    } finally {
+      try {
+        FIXTURES.close();
+      } finally {
+        NamespaceCleanup.deleteRoots(NAMESPACE.drainTrackedRoots());
+      }
     }
-    FIXTURES.close();
-    NamespaceCleanup.deleteRoots(NAMESPACE.drainTrackedRoots());
   }
 
   static Stream<Caller> allCallers() {
@@ -194,62 +201,105 @@ class RdfAgentCallersIT {
 
   @ParameterizedTest
   @MethodSource("restrictedCallers")
-  void refusedTableIsNamedNowhereInTheResponses(final Caller caller) throws Exception {
-    for (final String sparql : everyQueryShape()) {
-      final String body = body(caller, sparql);
-
-      final Set<String> leaked =
-          refusedForms().stream()
-              .filter(form -> body.toLowerCase(Locale.ROOT).contains(form.toLowerCase(Locale.ROOT)))
-              .collect(Collectors.toSet());
-      assertEquals(Set.of(), leaked, caller + " leaked through: " + sparql);
+  void responsesOmitIdentifiersOfTablesTheCallerMayNotView(final Caller caller) throws Exception {
+    final List<String> visibleTableQueries =
+        List.of(tablesQuery(), outgoingEdgesQuery(), incomingEdgesQuery());
+    for (final String sparql : visibleTableQueries) {
+      final String body = completeBody(caller, sparql);
+      assertTrue(body.contains(visibleTable.getId().toString()), sparql);
+      assertRefusedIdentifiersAbsent(body, sparql);
+    }
+    for (final String sparql : List.of(taggedTablesQuery(), countQuery())) {
+      assertRefusedIdentifiersAbsent(completeBody(caller, sparql), sparql);
     }
   }
 
-  /** The scan above only proves something if a caller who may see the table does get its names. */
+  private static void assertRefusedIdentifiersAbsent(final String body, final String sparql) {
+    final String lowerBody = body.toLowerCase(Locale.ROOT);
+    final Set<String> present =
+        refusedForms().stream()
+            .filter(form -> lowerBody.contains(form.toLowerCase(Locale.ROOT)))
+            .collect(Collectors.toSet());
+    assertEquals(Set.of(), present, sparql);
+  }
+
   @ParameterizedTest
   @MethodSource("privilegedCallers")
-  void refusedTableIsInTheResponsesOfCallersWhoMayView(final Caller caller) throws Exception {
-    final String body = body(caller, tablesQuery()) + body(caller, taggedTablesQuery());
+  void responsesIncludeIdentifiersOfTablesTheCallerMayView(final Caller caller) throws Exception {
+    final String iri = refusedTableIri();
+    for (final String sparql : List.of(tablesQuery(), taggedTablesQuery())) {
+      assertBodyContains(caller, sparql, iri, refusedTable.getFullyQualifiedName());
+    }
+    assertBodyContains(caller, outgoingEdgesQuery(), iri, CANARY);
+    assertBodyContains(caller, incomingEdgesQuery(), iri);
+  }
 
-    assertTrue(body.contains(refusedTable.getFullyQualifiedName()), body);
-    assertTrue(body.contains(refusedTable.getId().toString()), body);
+  private static void assertBodyContains(
+      final Caller caller, final String sparql, final String... expected) throws Exception {
+    final String body = completeBody(caller, sparql);
+    for (final String value : expected) {
+      assertTrue(body.contains(value), () -> sparql + " should return " + value);
+    }
   }
 
   @ParameterizedTest
   @MethodSource("allCallers")
-  void everyResponseIsComplete(final Caller caller) throws Exception {
-    for (final String sparql : everyQueryShape()) {
-      final AgentSparqlResponse response = parse(body(caller, sparql));
-
-      assertEquals(
-          AgentSparqlCompletenessStatus.COMPLETE,
-          response.getMetadata().getCompleteness().getStatus(),
-          sparql);
-    }
+  void tableVisibilityAppliesToDirectMatchesAggregatesAndLiteralSearch(final Caller caller) {
+    final String iri = "<" + refusedTableIri() + ">";
+    final String outgoing = iri + " ?p ?o";
+    final String incoming = "?s ?p " + iri;
+    final boolean mayView = caller.seesRefusedTable();
+    assertAll(
+        () -> assertHasRows(caller, "SELECT ?p ?o WHERE { " + outgoing + " }", mayView),
+        () -> assertHasRows(caller, "SELECT ?s ?p WHERE { " + incoming + " }", mayView),
+        () -> assertHasRows(caller, literalSearchQuery(), mayView),
+        () ->
+            assertEquals(
+                String.valueOf(mayView),
+                scalar(
+                    caller, "SELECT ?value WHERE { BIND(EXISTS { " + outgoing + " } AS ?value) }")),
+        () ->
+            assertEquals(
+                mayView,
+                Long.parseLong(
+                        scalar(caller, "SELECT (COUNT(*) AS ?value) WHERE { " + outgoing + " }"))
+                    > 0),
+        () -> assertEquals(mayView ? "1" : "0", scalar(caller, tagCountQuery())));
   }
 
-  /**
-   * The documented bypass: with graph enforcement off a caller is not filtered. It shows the other
-   * tests see the per-caller filter and not some other reason the table is missing.
-   */
+  private static void assertHasRows(
+      final Caller caller, final String sparql, final boolean expected) throws Exception {
+    assertEquals(expected, !query(caller, sparql).getResults().getBindings().isEmpty(), sparql);
+  }
+
+  private static String scalar(final Caller caller, final String sparql) throws Exception {
+    final List<AgentSparqlBinding> rows = query(caller, sparql).getResults().getBindings();
+    assertEquals(1, rows.size(), sparql);
+    return valueOf(rows.getFirst(), "value");
+  }
+
   @Test
-  void switchingGraphEnforcementOffLetsTheRestrictedCallerSeeTheRefusedTable() throws Exception {
-    final Caller restricted = callers.getFirst();
+  void switchingGraphEnforcementOffMakesBothTablesVisibleToRestrictedCallers() throws Exception {
+    final List<Caller> restricted = restrictedCallers().toList();
     final boolean wasEnforced =
         RbacPreferencesFixture.enforce(
             SdkClients.adminClient(), RbacPreferencesFixture.Surface.KNOWLEDGE_GRAPH, false);
     try {
-      assertEquals(
-          Set.of(visibleTable.getFullyQualifiedName(), refusedTable.getFullyQualifiedName()),
-          fqnsOf(query(restricted, tablesQuery())));
+      for (final Caller caller : restricted) {
+        assertEquals(
+            Set.of(visibleTable.getFullyQualifiedName(), refusedTable.getFullyQualifiedName()),
+            fqnsOf(query(caller, tablesQuery())),
+            caller.label());
+      }
     } finally {
       RbacPreferencesFixture.enforce(
           SdkClients.adminClient(), RbacPreferencesFixture.Surface.KNOWLEDGE_GRAPH, wasEnforced);
     }
 
-    assertEquals(
-        Set.of(visibleTable.getFullyQualifiedName()), fqnsOf(query(restricted, tablesQuery())));
+    for (final Caller caller : restricted) {
+      assertEquals(
+          caller.expectedTableFqns(), fqnsOf(query(caller, tablesQuery())), caller.label());
+    }
   }
 
   private static void seedTables() {
@@ -321,8 +371,8 @@ class RdfAgentCallersIT {
     final String restrictedUser = FIXTURES.userName("restricted");
     final String restrictedToken = FIXTURES.userToken("restricted", restrictedRoles);
     final String plainBotToken = FIXTURES.botToken("plainbot", restrictedRoles);
-    final String adminBotToken = FIXTURES.botToken("adminbot", List.of(), true, false);
-    final String agentBotToken = FIXTURES.botToken("agentbot", List.of(grant.getId()), false, true);
+    final String adminBotToken = FIXTURES.botToken("adminbot", restrictedRoles, true);
+    final String agentBotToken = FIXTURES.impersonatingBotToken("agentbot", List.of(grant.getId()));
     final String agentBot = FIXTURES.botUserName("agentbot");
     return List.of(
         new Caller("restricted user", restrictedToken, null, restrictedUser, false, false, false),
@@ -409,13 +459,22 @@ class RdfAgentCallersIT {
         + "\")) }";
   }
 
-  private static List<String> everyQueryShape() {
-    return List.of(
-        tablesQuery(),
-        countQuery(),
-        taggedTablesQuery(),
-        outgoingEdgesQuery(),
-        incomingEdgesQuery());
+  private static String literalSearchQuery() {
+    return "SELECT ?s ?p ?o WHERE { ?s ?p ?o . FILTER(isLiteral(?o) && CONTAINS(LCASE(STR(?o)), \""
+        + CANARY
+        + "\")) }";
+  }
+
+  private static String tagCountQuery() {
+    return "SELECT (COUNT(DISTINCT ?table) AS ?value) WHERE { ?table om:hasTag ?tag ."
+        + " ?tag om:fullyQualifiedName \""
+        + tagFqn
+        + "\" }";
+  }
+
+  private static String refusedTableIri() {
+    final String sparqlIri = RdfGraphAssertions.iri(Entity.TABLE, refusedTable);
+    return sparqlIri.substring(1, sparqlIri.length() - 1);
   }
 
   private static String inSchema() {
@@ -425,9 +484,8 @@ class RdfAgentCallersIT {
   private static List<String> refusedForms() {
     final String id = refusedTable.getId().toString();
     return List.of(
-        "entity/table/" + id,
+        refusedTableIri(),
         id,
-        id.replace("-", ""),
         refusedTable.getName(),
         refusedTable.getFullyQualifiedName(),
         CANARY);
@@ -445,16 +503,22 @@ class RdfAgentCallersIT {
 
   private static AgentSparqlResponse query(final Caller caller, final String sparql)
       throws Exception {
-    final AgentSparqlResponse response = parse(body(caller, sparql));
+    return requireComplete(body(caller, sparql), sparql);
+  }
+
+  private static String completeBody(final Caller caller, final String sparql) throws Exception {
+    final String body = body(caller, sparql);
+    requireComplete(body, sparql);
+    return body;
+  }
+
+  private static AgentSparqlResponse requireComplete(final String body, final String sparql) {
+    final AgentSparqlResponse response = JsonUtils.readValue(body, AgentSparqlResponse.class);
     assertEquals(
         AgentSparqlCompletenessStatus.COMPLETE,
         response.getMetadata().getCompleteness().getStatus(),
         sparql);
     return response;
-  }
-
-  private static AgentSparqlResponse parse(final String body) {
-    return JsonUtils.readValue(body, AgentSparqlResponse.class);
   }
 
   private static String body(final Caller caller, final String sparql) throws Exception {
