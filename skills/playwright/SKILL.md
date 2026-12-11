@@ -140,7 +140,7 @@ Read and apply the handbook sections in order:
 - Follow ALL patterns from the handbook exactly
 - No comments for obvious code (e.g., `// Create entity` before `entity.create()`)
 - Test independence - each test runs in any order
-- Reference examples: `playwright/e2e/Pages/DataContractInheritance.spec.ts`, `playwright/e2e/Features/Table.spec.ts`
+- Reference example: `playwright/e2e/Features/Table.spec.ts`
 
 **Generate tests that are production-ready, maintainable, and zero-flakiness by following the handbook patterns exactly.**
 

@@ -1221,18 +1221,6 @@ export const approveTagsTask = async (
   await expect(tagVisibility).toBeVisible();
 };
 
-export async function openColumnDropdown(page: Page): Promise<void> {
-  const dropdownButton = page.getByTestId('column-dropdown');
-
-  await expect(dropdownButton).toBeVisible();
-
-  await dropdownButton.click();
-
-  await page.getByTestId('column-dropdown-title').waitFor({
-    state: 'visible',
-  });
-}
-
 export async function closeColumnDropdown(page: Page): Promise<void> {
   const dropdownTitle = page.getByTestId('column-dropdown-title');
 
@@ -1247,16 +1235,6 @@ export async function closeColumnDropdown(page: Page): Promise<void> {
       await page.getByTestId('column-dropdown').click();
       await dropdownTitle.waitFor({ state: 'hidden' });
     });
-}
-
-export async function selectColumns(
-  page: Page,
-  columnKeys: string[]
-): Promise<void> {
-  for (const key of columnKeys) {
-    await page.getByTestId(`column-menu-item-${key}`).click();
-  }
-  await closeColumnDropdown(page);
 }
 
 export const addMultiOwnerInDialog = async (data: {
