@@ -1,10 +1,11 @@
 # CSV background jobs are capped per user and overall
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-11 (initial)
+- **Revisions:** v1 2026-12-11 (initial); v2 2026-12-11 (ontology bulk jobs capped too)
 - **Deciders:** sonika-shah
 - **Guard:** `CsvAsyncJobResourceIT` (`test_concurrentSubmissionsPastTheUserCapAreRefused`),
-  `CsvAsyncJobManagerTest`
+  `CsvAsyncJobManagerTest`, `OntologyBulkIT` (`refusesBackgroundJobsPastTheUserLimit`),
+  `OntologyBulkJobManagerTest`
 - **Related:** #40351, ADR:2026-12-10-a-background-job-keeps-its-uploaded-csv-only-while-it-runs
 
 ## Context
@@ -23,6 +24,9 @@ bounded how many jobs a user could queue, from one tab or several, or how many w
   locks the submitter's `user_entity` row, counts, and inserts in one transaction, so two tabs or
   two servers cannot both pass the per-user check. The queue limit is not serialized across users
   and can be passed by one job per user submitting at the same instant.
+- Ontology bulk jobs (`ONTOLOGY_BULK`) also store their upload, so they get the same limits with a
+  budget of their own (`OntologyBulkJobManager.MAX_ACTIVE_JOBS_PER_USER`, `MAX_QUEUED_JOBS`): an
+  ontology job never blocks a CSV export, and the refusal names ontology jobs.
 
 ## Consequences
 - The UI import flow runs its dry run before its apply, so a single import uses one slot at a time.

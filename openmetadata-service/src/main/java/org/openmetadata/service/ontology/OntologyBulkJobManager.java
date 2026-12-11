@@ -17,7 +17,10 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.time.Clock;
+import java.util.List;
 import org.openmetadata.schema.api.data.OntologyBulkJob;
 import org.openmetadata.schema.api.data.OntologyBulkJobArguments;
 import org.openmetadata.schema.api.data.OntologyBulkJobList;
@@ -26,9 +29,11 @@ import org.openmetadata.schema.api.data.OntologyBulkRequest;
 import org.openmetadata.schema.api.data.OntologyBulkResultArtifact;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.jobs.BackgroundJob;
+import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 public final class OntologyBulkJobManager implements OntologyBulkExecutionService.JobScheduler {
   public static final String HANDLER_NAME = "OntologyBulkJobHandler";
@@ -37,6 +42,13 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
   private static final String COMPLETED_MESSAGE = "Ontology bulk operation completed.";
   private static final String CANCEL_REQUESTED_MESSAGE = "Cancellation requested.";
   private static final String CANCELLED_MESSAGE = "Ontology bulk operation cancelled.";
+  // Each queued job holds its upload until a worker runs it, so the queue is bounded like CSV
+  // jobs, with its own budget (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
+  static final int MAX_ACTIVE_JOBS_PER_USER = 5;
+  static final int MAX_QUEUED_JOBS = 100;
+  private static final JobDAO.CsvJobLimits JOB_LIMITS =
+      new JobDAO.CsvJobLimits(
+          List.of(BackgroundJobTypes.ONTOLOGY_BULK), MAX_ACTIVE_JOBS_PER_USER, MAX_QUEUED_JOBS);
   private final JobDAO jobDao;
   private final Clock clock;
 
@@ -128,15 +140,30 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
 
   private long insert(
       final OntologyBulkJobArguments arguments, final int totalRows, final String user) {
-    return jobDao.insertTrackedJobInternal(
-        BackgroundJobTypes.ONTOLOGY_BULK,
-        HANDLER_NAME,
-        JsonUtils.pojoToJson(arguments),
-        user,
-        null,
-        0,
-        totalRows,
-        QUEUED_MESSAGE);
+    final JobDAO.CsvJobEnqueue enqueued =
+        jobDao.enqueueCsvJob(
+            new JobDAO.CsvJobInsert(
+                BackgroundJobTypes.ONTOLOGY_BULK,
+                HANDLER_NAME,
+                JsonUtils.pojoToJson(arguments),
+                user,
+                FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(user)),
+                totalRows,
+                QUEUED_MESSAGE),
+            JOB_LIMITS);
+    if (enqueued.refusal() != null) {
+      throw new WebApplicationException(
+          refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
+    }
+    return enqueued.jobId();
+  }
+
+  static String refusalMessage(final JobDAO.CsvJobRefusal refusal) {
+    return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
+        ? String.format(
+            "You already have %d ontology bulk jobs queued or running. Wait for one to finish before starting another.",
+            MAX_ACTIVE_JOBS_PER_USER)
+        : "Too many ontology bulk jobs are queued on the server. Try again in a few minutes.";
   }
 
   private BackgroundJob requireBackgroundJob(final long id) {

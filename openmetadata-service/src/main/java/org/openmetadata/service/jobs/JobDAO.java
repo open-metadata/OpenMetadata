@@ -504,6 +504,7 @@ public interface JobDAO {
       String jobArgs,
       String createdBy,
       String createdByNameHash,
+      int total,
       String message) {}
 
   /** The most CSV jobs one user may have queued or running, and the most queued overall. */
@@ -538,7 +539,7 @@ public interface JobDAO {
                   job.createdBy(),
                   null,
                   0,
-                  0,
+                  job.total(),
                   job.message()),
               null);
     }

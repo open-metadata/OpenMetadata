@@ -24,6 +24,7 @@ import static org.openmetadata.it.util.OntologyChangeSetTestSupport.applyOntolog
 import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,15 +50,18 @@ import org.openmetadata.schema.api.data.OntologyBulkRequest;
 import org.openmetadata.schema.api.data.OntologyBulkResultArtifact;
 import org.openmetadata.schema.api.data.OntologyBulkSubmission;
 import org.openmetadata.schema.api.data.OntologyBulkTemplate;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyChangeSetState;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.RateLimitException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
@@ -157,9 +161,10 @@ public class OntologyBulkIT {
 
   @Test
   void deniesCrossUserJobAccess(final TestNamespace namespace) {
-    final OpenMetadataClient owner = SdkClients.adminClient();
+    final JobOwner jobOwner = jobOwner(namespace, "denies");
+    final OpenMetadataClient owner = jobOwner.client();
     final OpenMetadataClient intruder = SdkClients.user1Client();
-    final Glossary glossary = createGlossary(owner, namespace);
+    final Glossary glossary = ownedGlossary(namespace, "BulkOntology", jobOwner);
     final long jobId = createBackgroundJob(owner, glossary, namespace).getId();
 
     assertForbidden(() -> intruder.ontologyBulk().getJob(jobId));
@@ -169,8 +174,9 @@ public class OntologyBulkIT {
 
   @Test
   void cancelJobRequestsCancellation(final TestNamespace namespace) {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final Glossary glossary = createGlossary(client, namespace);
+    final JobOwner jobOwner = jobOwner(namespace, "cancel");
+    final OpenMetadataClient client = jobOwner.client();
+    final Glossary glossary = ownedGlossary(namespace, "BulkOntology", jobOwner);
     final OntologyBulkJob submitted = createBackgroundJob(client, glossary, namespace);
     assertFalse(Boolean.TRUE.equals(submitted.getCancelRequested()));
 
@@ -182,8 +188,9 @@ public class OntologyBulkIT {
 
   @Test
   void finishedBackgroundJobDropsItsUploadedCsv(final TestNamespace namespace) {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final Glossary glossary = createGlossary(client, namespace);
+    final JobOwner jobOwner = jobOwner(namespace, "finished");
+    final OpenMetadataClient client = jobOwner.client();
+    final Glossary glossary = ownedGlossary(namespace, "BulkOntology", jobOwner);
     final OntologyBulkJob submitted = createBackgroundJob(client, glossary, namespace);
     await("ontology bulk background job completion")
         .atMost(Duration.ofSeconds(90))
@@ -234,6 +241,37 @@ public class OntologyBulkIT {
     }
   }
 
+  @Test
+  void refusesBackgroundJobsPastTheUserLimit(final TestNamespace namespace) {
+    final JobOwner jobOwner = jobOwner(namespace, "cap");
+    final Glossary glossary = ownedGlossary(namespace, "CappedOntology", jobOwner);
+    final List<Long> inFlight = new ArrayList<>();
+    try {
+      for (int i = 0; i < 5; i++) {
+        inFlight.add(
+            BackgroundJobRows.insertRunning(
+                BackgroundJobTypes.ONTOLOGY_BULK,
+                "{}",
+                jobOwner.user().getName(),
+                System.currentTimeMillis()));
+      }
+
+      final RateLimitException refused =
+          assertThrows(
+              RateLimitException.class,
+              () ->
+                  jobOwner
+                      .client()
+                      .ontologyBulk()
+                      .submit(request(glossary, namespace, largeCsv(namespace), true)));
+
+      assertEquals(429, refused.getStatusCode());
+      assertTrue(refused.getMessage().contains("already have 5 ontology bulk jobs"));
+    } finally {
+      inFlight.forEach(BackgroundJobRows::delete);
+    }
+  }
+
   private static void assertRequestWithoutCsv(final BackgroundJob job) {
     final JsonNode request = JsonUtils.valueToTree(job.getJobArgs()).path("request");
     assertFalse(request.has("csv"), "Job reads must not load the stored CSV: " + request);
@@ -243,9 +281,10 @@ public class OntologyBulkIT {
 
   @Test
   void listJobsIsCallerScopedAndBounded(final TestNamespace namespace) {
-    final OpenMetadataClient owner = SdkClients.adminClient();
+    final JobOwner jobOwner = jobOwner(namespace, "callerlist");
+    final OpenMetadataClient owner = jobOwner.client();
     final OpenMetadataClient other = SdkClients.user1Client();
-    final Glossary glossary = createGlossary(owner, namespace);
+    final Glossary glossary = ownedGlossary(namespace, "BulkOntology", jobOwner);
     final long ownedJobId = createBackgroundJob(owner, glossary, namespace).getId();
 
     assertTrue(containsJob(owner.ontologyBulk().listJobs(100), ownedJobId));
@@ -255,9 +294,10 @@ public class OntologyBulkIT {
 
   @Test
   void listJobsIsGlossaryScoped(final TestNamespace namespace) {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final Glossary glossaryA = createGlossary(client, namespace, "BulkOntologyA");
-    final Glossary glossaryB = createGlossary(client, namespace, "BulkOntologyB");
+    final JobOwner jobOwner = jobOwner(namespace, "glossarylist");
+    final OpenMetadataClient client = jobOwner.client();
+    final Glossary glossaryA = ownedGlossary(namespace, "BulkOntologyA", jobOwner);
+    final Glossary glossaryB = ownedGlossary(namespace, "BulkOntologyB", jobOwner);
     final long jobA = createBackgroundJob(client, glossaryA, namespace).getId();
     final long jobB = createBackgroundJob(client, glossaryB, namespace).getId();
 
@@ -292,6 +332,38 @@ public class OntologyBulkIT {
   private static void assertForbidden(final Executable action) {
     final ForbiddenException exception = assertThrows(ForbiddenException.class, action);
     assertEquals(403, exception.getStatusCode());
+  }
+
+  // Jobs count against a per-user limit, so tests that leave background jobs queued submit as their
+  // own user rather than the shared admin.
+  private record JobOwner(User user, OpenMetadataClient client) {}
+
+  private static JobOwner jobOwner(final TestNamespace namespace, final String label) {
+    final String userName = ("ontology_" + label + "_" + namespace.shortPrefix()).toLowerCase();
+    final String userEmail = userName + "@test.openmetadata.org";
+    final User user =
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(userName)
+                    .withEmail(userEmail)
+                    .withDescription("Ontology bulk job owner"));
+    return new JobOwner(
+        user, SdkClients.createClient(userName, userEmail, new String[] {"DataConsumer"}));
+  }
+
+  private static Glossary ownedGlossary(
+      final TestNamespace namespace, final String baseName, final JobOwner owner) {
+    final Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(namespace.prefix(baseName))
+                    .withDescription("Typed ontology bulk integration model")
+                    .withOwners(List.of(owner.user().getEntityReference())));
+    return namespace.trackRoot(Entity.GLOSSARY, glossary);
   }
 
   private static Glossary createGlossary(

@@ -64,7 +64,9 @@ import org.openmetadata.service.jobs.JobDAO;
  * <p>Export results live in the job row rather than on the local disk of whichever server ran the
  * job, so that a download served by any server in the cluster finds them.
  */
-@Execution(ExecutionMode.CONCURRENT)
+// Same-thread: every test submits as the shared admin, and admin's jobs count against the per-user
+// job limit (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class CsvAsyncJobResourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
