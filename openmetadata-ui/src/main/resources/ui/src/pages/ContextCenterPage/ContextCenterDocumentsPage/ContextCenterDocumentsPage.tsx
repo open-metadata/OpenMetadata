@@ -318,10 +318,15 @@ const ContextCenterDocumentsPage: FC = () => {
   // Loaded rows that may have left the search results since (deleted, moved out of the folder, or
   // edited so they no longer match): each moves the rows after it up one place.
   const rowsLeftResultsRef = useRef(0);
+  const loadedIdsRef = useRef<Set<string>>(new Set());
   const folderFetchGenerationRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
   const isLoadingMoreFoldersRef = useRef(false);
   const folderViewRef = useRef<DocumentFolderViewHandle>(null);
+
+  useEffect(() => {
+    loadedIdsRef.current = new Set(allDocuments.map((file) => file.id));
+  }, [allDocuments]);
 
   const fetchGlobalFileCount = useCallback(async () => {
     try {
@@ -526,31 +531,54 @@ const ContextCenterDocumentsPage: FC = () => {
       const isCurrentGeneration = () =>
         generation === fetchGenerationRef.current;
 
-      const runSearchFetch = async () => {
+      const readSearchPage = async (offset: number) => {
         const results = await fetchSearchResults({
           query: debouncedSearchQuery,
-          pageNumber: searchOffset / pageSize + 1,
+          pageNumber: offset / pageSize + 1,
           pageSize,
           searchIndex: SearchIndex.DRIVE_FILE,
           sortField: 'updatedAt',
           sortOrder: 'desc',
           queryFilter: documentsQueryFilter,
         });
+
+        return {
+          hits: results.hits.hits.map(
+            (hit) => hit._source as unknown as ContextFile
+          ),
+          total: results.hits.total?.value ?? results.hits.hits.length,
+        };
+      };
+
+      const holdsOnlyShownRows = (hits: ContextFile[]) =>
+        hits.length > 0 &&
+        hits.every((file) => loadedIdsRef.current.has(file.id));
+
+      const runSearchFetch = async () => {
+        let offset = searchOffset;
+        let page = await readSearchPage(offset);
+        // A stepped-back page can hold only rows already shown, which adds nothing to scroll to: read on.
+        while (
+          isLoadMore &&
+          isCurrentGeneration() &&
+          holdsOnlyShownRows(page.hits) &&
+          offset + pageSize < page.total
+        ) {
+          offset += pageSize;
+          searchOffsetRef.current = offset;
+          page = await readSearchPage(offset);
+        }
         if (!isCurrentGeneration()) {
           return;
         }
-        const hits = results.hits.hits.map(
-          (hit) => hit._source as unknown as ContextFile
-        );
+        const { hits } = page;
         setAllDocuments((prev) =>
           isLoadMore ? uniqBy([...prev, ...hits], 'id') : hits
         );
         // The header count has to track the result set it sits above. Without
         // this it keeps whatever runPagedFetch last wrote, so a search that
         // matches one file still reads "77 files".
-        setTotalFileCount(
-          results.hits.total?.value ?? results.hits.hits.length
-        );
+        setTotalFileCount(page.total);
       };
 
       const runPagedFetch = async () => {
@@ -584,7 +612,7 @@ const ContextCenterDocumentsPage: FC = () => {
         showErrorToast(err as AxiosError);
         // Step back so the next scroll asks for the page that failed instead of skipping it.
         if (isSearchPath && isLoadMore && isCurrentGeneration()) {
-          searchOffsetRef.current = searchOffset - pageSize;
+          searchOffsetRef.current -= pageSize;
         }
       } finally {
         if (isCurrentGeneration()) {
