@@ -135,6 +135,8 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
     [loadOptions, debounceTimeout]
   );
 
+  useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
+
   const tagOptions = useMemo(() => {
     const newTags = options.map((tag) => {
       const displayName = tag.data?.displayName;
