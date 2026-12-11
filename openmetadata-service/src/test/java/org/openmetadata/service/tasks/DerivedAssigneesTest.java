@@ -24,11 +24,15 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
+import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.NodeThresholds;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 
 class DerivedAssigneesTest {
@@ -129,6 +133,34 @@ class DerivedAssigneesTest {
 
     assertTrue(DerivedAssigneeRefresh.holdsDerived(task(), nobody));
     assertFalse(DerivedAssigneeRefresh.holdsDerived(task("alice"), nobody));
+  }
+
+  @Test
+  void aParentChangeReachesTheRefreshJobAsItWasQueued() {
+    ParentChange change =
+        new ParentChange(
+            "glossary",
+            UUID.randomUUID(),
+            "Business",
+            0.3,
+            Set.of("reviewers", "owners"),
+            "admin",
+            new ParentChange.Author(true, "ScraperBot"));
+    BackgroundJob job =
+        new BackgroundJob()
+            .withJobArgs(JsonUtils.readValue(JsonUtils.pojoToJson(change), Object.class));
+
+    assertEquals(change, DerivedAssigneeRefreshJob.argsOf(job));
+  }
+
+  @Test
+  void aTaskARefreshWroteKeepsFollowingItsRuleAfterTheEngineFellBehind() {
+    ApprovalStep step = step(Set.of(ALICE), Set.of());
+
+    assertTrue(
+        DerivedAssigneeRefresh.followsTheRule(
+            task("carol").withUpdatedBy(WorkflowEventConsumer.GOVERNANCE_BOT), step));
+    assertFalse(DerivedAssigneeRefresh.followsTheRule(task("carol").withUpdatedBy("admin"), step));
   }
 
   private static ApprovalStep step(Set<String> published, Set<String> voters) {

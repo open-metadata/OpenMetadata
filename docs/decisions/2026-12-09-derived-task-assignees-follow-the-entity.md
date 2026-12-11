@@ -1,7 +1,7 @@
 # Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
@@ -22,8 +22,11 @@ have left.
 ## Decision
 
 1. When an entity's `owners` or `reviewers` change, or it moves to another `parent` or `glossary`
-   — by anyone, bots included — the governance change-event consumer looks at every open task
-   about that entity or anything under it by FQN, after the change event is recorded. These are
+   — by anyone, bots included — the governance change-event consumer queues a background job that
+   looks at every open task about that entity or anything under it by FQN, after the change event
+   is recorded. The consumer never walks the tasks itself, so a parent with many open tasks under
+   it does not hold up the workflows of later events; a job a lost server left behind runs again,
+   which is safe because a refresh writes only what differs. These are
    the fields children inherit their assignees through; a new source that is an FQN ancestor of
    the tasks it feeds is added by naming its field in `ParentChange`. The change event must
    name the field: a CSV batch import records its versions without field changes today, so an
@@ -78,6 +81,18 @@ have left.
    does not listen. Existing workflows gain the inherited start event on the first server start after
    the upgrade, with no migration step (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts).
    v2 made this an opt-in start-node option; v3 removes the option.
+   - **Decided assets stay decided.** An inherited change never starts a workflow that owns an
+     asset's status (one that sets it, such as the seeded glossary-term approval or a Lifecycle
+     playbook) for an asset whose review already ended (Approved, Rejected or Deprecated): that
+     workflow decided it, and a run started by a parent's edit would re-decide it with nobody acting
+     on the asset (a cleared reviewer list would otherwise turn a rejection into an approval).
+     Workflows that do not set the status, such as a sink, still start. Open approvals of such an
+     asset still follow its new assignees (item 1), and its own edits start its workflow as today.
+   - **Who edited it.** Nobody edited the entity, so a run a parent's change started acts as the
+     governance bot: rules such as "updated by a reviewer" read the governance bot, never the
+     entity's own last editor nor a reviewer who edited the parent (which would otherwise approve
+     every term in review when a glossary reviewer edits the glossary), and what the run writes is
+     recorded as the system's. Bots still start only the workflows that list them.
    - **Which fields, which children.** Repositories apply inheritance in code, so
      `InheritedFields` declares it once (child type → parent type → fields), guarded by an
      integration test against real reads. A change reaches the types that inherit a changed field
@@ -118,9 +133,9 @@ left to its workflow, which starts again on the move. Revisit if team membership
 too, or if task volume under a single parent makes the page walk too slow for the consumer.
 
 Because every Default workflow listening to updates now starts on inherited changes, a parent's
-change reaches every child workflow on upgrade. The seeded glossary-term approval workflow starts
-for every term of a glossary whose owners, reviewers or domains change: a term with reviewers goes
-to In Review with a new approval, so approved terms are reviewed again, and an open approval is
-replaced by the new run's task, so votes already cast are lost and its assignees are notified
-again. A service's domain or tag change restarts the approval of the AI assets under it, and a
-Lifecycle playbook runs again for each child that inherits the changed field.
+change reaches every child workflow still in progress on upgrade: a glossary's owner, reviewer or
+domain change starts the seeded glossary-term approval again for each term in Draft or In Review,
+and an open approval is closed and replaced by the new run's task, so votes already cast on it are
+lost and its assignees are notified again. Approved, Rejected and Deprecated terms are left alone. A
+service's domain or tag change restarts the approval of the AI assets under it that are still in
+review, and a Lifecycle playbook runs again for each child still moving through its stages.

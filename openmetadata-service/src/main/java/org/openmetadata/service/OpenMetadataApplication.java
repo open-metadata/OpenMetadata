@@ -242,6 +242,7 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
@@ -621,6 +622,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     registry.register(new ContextMemoryExtractionJobHandler());
     registry.register(new MemoryGlossaryDerivationJobHandler());
     registry.register(new InheritedChangeFanOut());
+    registry.register(new DerivedAssigneeRefreshJob());
     return registry;
   }
 

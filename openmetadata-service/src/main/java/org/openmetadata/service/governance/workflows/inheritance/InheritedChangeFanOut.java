@@ -124,9 +124,7 @@ public class InheritedChangeFanOut implements JobHandler {
             .listDescendantsAfter(args.parentFqn(), args.afterHash(), PAGE_SIZE);
     final InheritedChange change =
         new InheritedChange(args.parentType(), args.parentId(), scope.fields());
-    final InheritedChangeDispatcher.Author author =
-        new InheritedChangeDispatcher.Author(args.updatedBy(), args.triggeringBot());
-    page.forEach(child -> startQuietly(scope.entityType(), child, change, author));
+    page.forEach(child -> startQuietly(scope.entityType(), child, change, args.triggeringBot()));
     next(args, page).ifPresent(InheritedChangeFanOut::queueNextPage);
   }
 
@@ -210,9 +208,9 @@ public class InheritedChangeFanOut implements JobHandler {
       final String entityType,
       final EntityIdFqnPair child,
       final InheritedChange change,
-      final InheritedChangeDispatcher.Author author) {
+      final String triggeringBot) {
     try {
-      InheritedChangeDispatcher.start(entityType, child.id, child.fqn, change, author);
+      InheritedChangeDispatcher.start(entityType, child.id, child.fqn, change, triggeringBot);
     } catch (RuntimeException e) {
       // Isolation boundary: one entity that cannot be started must not stop the rest of the page.
       LOG.warn(

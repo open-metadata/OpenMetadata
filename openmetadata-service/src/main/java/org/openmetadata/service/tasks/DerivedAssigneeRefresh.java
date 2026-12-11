@@ -125,7 +125,7 @@ public final class DerivedAssigneeRefresh {
     final DerivedAssignees derived = DerivedAssignees.of(task, step);
     if (holdsDerived(task, derived)) {
       syncStep(task, step, derived);
-    } else if (holdsWhatTheRulePublished(task, step)) {
+    } else if (followsTheRule(task, step)) {
       switch (derived.outcome()) {
         case APPROVE_AUTOMATICALLY -> approveAutomatically(repository, task, step);
         case REASSIGN -> reassign(repository, task, step, derived);
@@ -199,6 +199,16 @@ public final class DerivedAssigneeRefresh {
     return published;
   }
 
+  /**
+   * The task still follows its node's rule: it holds what the rule published, or a refresh wrote it
+   * last. A refresh that wrote the row and then failed on the engine leaves the step behind the row,
+   * so the row alone tells the next refresh that nobody reassigned it by hand.
+   */
+  static boolean followsTheRule(final Task task, final ApprovalStep step) {
+    return holdsWhatTheRulePublished(task, step)
+        || WorkflowEventConsumer.GOVERNANCE_BOT.equals(task.getUpdatedBy());
+  }
+
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */
   static boolean holdsWhatTheRulePublished(final Task task, final ApprovalStep step) {
     return publishedLessVoters(step).equals(links(task.getAssignees()));
@@ -255,8 +265,7 @@ public final class DerivedAssigneeRefresh {
    * its commit decided by it. The resolution's failure stays the one reported; anything the undo
    * fails on is attached to it.
    */
-  private static void undoAutomaticApproval(
-      final ApprovalStep step, final RuntimeException failure) {
+  static void undoAutomaticApproval(final ApprovalStep step, final RuntimeException failure) {
     try {
       ApprovalStepRuntime.cancelAutomaticApproval(step);
       if (step.reviewsChangeRequest()) {

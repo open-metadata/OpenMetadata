@@ -45,7 +45,7 @@ import org.openmetadata.service.governance.workflows.inheritance.InheritedChange
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
-import org.openmetadata.service.tasks.DerivedAssigneeRefresh;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.Registry;
 
 @Slf4j
@@ -240,11 +240,13 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
   }
 
   // Each listener is isolated from the other and from the event: a failed refresh still starts the
-  // children's workflows, and neither fails the event.
+  // children's workflows, and neither fails the event. Both run as background jobs, so a parent
+  // with
+  // many open tasks under it never holds up the workflows of later events.
   private static void refreshDerivedAssignees(ParentChange change) {
     if (change.changesAssigneeSources()) {
       try {
-        DerivedAssigneeRefresh.refreshAfter(change);
+        DerivedAssigneeRefreshJob.enqueue(change);
       } catch (RuntimeException e) {
         LOG.error(
             "Could not refresh the task assignees derived from {} {}",

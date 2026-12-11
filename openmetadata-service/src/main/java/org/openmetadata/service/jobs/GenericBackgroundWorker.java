@@ -252,11 +252,13 @@ public class GenericBackgroundWorker implements Managed {
         && Interruptions.isStopInterruption(failure);
   }
 
-  // A stopped inherited-change fan-out page is requeued too, so the walk goes on after a restart.
+  // A stopped inherited-change fan-out page or assignee refresh is requeued too, so it goes on
+  // after a restart.
   private static final Set<String> RECOVERED_AFTER_STOP =
       Set.of(
           BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
-          BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT);
+          BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT,
+          BackgroundJobTypes.DERIVED_ASSIGNEE_REFRESH);
 
   private void markJobAsFailedAndNotify(BackgroundJob job, BackgroundJobException e) {
     markJobAsFailed(job, e);

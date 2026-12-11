@@ -82,6 +82,7 @@ public final class WorkflowRerun {
             .toList();
     return GovernanceApprovalRegistry.startsOnInheritedChanges(workflow)
         && !fields.isEmpty()
+        && !InheritedChange.leavesDecided(workflow, entity)
         && changeTriggers(
             config,
             typeOf(entity),

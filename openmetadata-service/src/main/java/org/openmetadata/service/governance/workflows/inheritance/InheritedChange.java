@@ -15,14 +15,18 @@ package org.openmetadata.service.governance.workflows.inheritance;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
@@ -31,6 +35,13 @@ import org.openmetadata.service.util.FreshReadScope;
  * in place of the entity's own stored change, which the parent's edit never touched.
  */
 public record InheritedChange(String parentType, UUID parentId, List<String> fields) {
+  // An asset whose review ended: the workflow that owns its status decided it.
+  private static final Set<String> DECIDED =
+      Set.of(
+          EntityStatus.APPROVED.value(),
+          EntityStatus.REJECTED.value(),
+          EntityStatus.DEPRECATED.value());
+  private static final String STATUS_FIELD = "entityStatus";
 
   public String toVariable() {
     return JsonUtils.pojoToJson(this);
@@ -71,6 +82,18 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
             .map(field -> new FieldChange().withName(field).withNewValue(valueOf(childNode, field)))
             .toList();
     return followed.isEmpty() ? null : new ChangeDescription().withFieldsUpdated(followed);
+  }
+
+  /**
+   * Whether a run of {@code workflow} that a parent's change starts leaves {@code child} alone: the
+   * workflow owns the child's status, and the child's review already ended (Approved, Rejected or
+   * Deprecated). A parent's edit never re-decides it with nobody acting on the asset; a workflow
+   * that does not set the status, such as a sink, still starts.
+   */
+  public static boolean leavesDecided(
+      final WorkflowDefinition workflow, final EntityInterface<?> child) {
+    return EntityStatusWorkflows.ownsStage(workflow)
+        && DECIDED.contains(JsonUtils.valueToTree(child).path(STATUS_FIELD).asText(""));
   }
 
   // What the child now holds, as a change records a new value, so a node's value rules match it.

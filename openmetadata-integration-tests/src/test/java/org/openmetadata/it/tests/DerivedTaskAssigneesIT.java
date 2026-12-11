@@ -140,6 +140,62 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void glossaryReviewerChanges_leaveApprovedAndRejectedTermsAsTheyWere(TestNamespace ns)
+      throws Exception {
+    User first = shared().USER1;
+    Glossary glossary = createGlossary(ns, first);
+    GlossaryTerm approved = createTerm(glossary, null, "decided_approved", List.of(), List.of());
+    GlossaryTerm rejected = createTerm(glossary, null, "decided_rejected", List.of(), List.of());
+    GlossaryTerm open = createTerm(glossary, null, "in_review", List.of(), List.of());
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(),
+        awaitOpenTask(approved.getFullyQualifiedName(), Set.of(first.getId())),
+        "approve",
+        TaskResolutionType.Approved,
+        null);
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(),
+        awaitOpenTask(rejected.getFullyQualifiedName(), Set.of(first.getId())),
+        "reject",
+        TaskResolutionType.Rejected,
+        null);
+    awaitOpenTask(open.getFullyQualifiedName(), Set.of(first.getId()));
+    awaitTermStatus(approved, EntityStatus.APPROVED);
+    awaitTermStatus(rejected, EntityStatus.REJECTED);
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER2));
+
+    // The term still in review follows the new reviewer; the decided ones are not reopened.
+    awaitOpenTask(open.getFullyQualifiedName(), Set.of(shared().USER2.getId()));
+    holdTermStatuses(approved, rejected);
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of());
+
+    // With nobody left the term in review is approved, but a rejection is never turned into one.
+    awaitTermStatus(open, EntityStatus.APPROVED);
+    holdTermStatuses(approved, rejected);
+  }
+
+  private void awaitTermStatus(GlossaryTerm term, EntityStatus expected) {
+    Awaitility.await("%s is %s".formatted(term.getName(), expected))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> termStatus(term.getId()), expected::equals);
+  }
+
+  private void holdTermStatuses(GlossaryTerm approved, GlossaryTerm rejected) {
+    Awaitility.await("decided terms keep their status")
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
+        .until(
+            () ->
+                termStatus(approved.getId()) == EntityStatus.APPROVED
+                    && termStatus(rejected.getId()) == EntityStatus.REJECTED);
+  }
+
+  @Test
   void termMovedToAnotherParent_movesItsSubTermsApprovalToTheNewReviewers(TestNamespace ns)
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER3);

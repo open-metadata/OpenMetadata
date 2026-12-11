@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -38,29 +39,34 @@ import org.openmetadata.service.resources.feeds.MessageParser;
 public final class InheritedChangeDispatcher {
   private InheritedChangeDispatcher() {}
 
-  /** Who made the parent's change, as the child's runs record and filter it. */
-  public record Author(String updatedBy, String triggeringBot) {}
-
+  /**
+   * Starts the runs of one entity. {@code triggeringBot} is the bot that changed the parent, or null
+   * for a person: each workflow's filter checks it against the bots it lists.
+   */
   public static void start(
       final String entityType,
       final UUID entityId,
       final String entityFqn,
       final InheritedChange change,
-      final Author author) {
+      final String triggeringBot) {
     WorkflowHandler.getInstance()
         .triggerWithSignal(
             EventBasedEntityTrigger.getInheritedChangeSignalId(entityType),
-            variables(entityType, entityId, entityFqn, change, author));
+            variables(entityType, entityId, entityFqn, change, triggeringBot));
   }
 
-  // The variables an entity's own change event gives its runs, without a version: the run judges
-  // the inherited change instead.
-  private static Map<String, Object> variables(
+  /**
+   * The variables an entity's own change event gives its runs, without a version: the run judges
+   * the inherited change instead. Nobody edited the entity, so its runs act as the governance bot:
+   * a rule such as "updated by a reviewer" never holds because a reviewer edited the parent, and
+   * whatever the run writes is recorded as the system's, not as a person's who never touched it.
+   */
+  static Map<String, Object> variables(
       final String entityType,
       final UUID entityId,
       final String entityFqn,
       final InheritedChange change,
-      final Author author) {
+      final String triggeringBot) {
     final Map<String, Object> variables = new HashMap<>();
     variables.put(
         global(RELATED_ENTITY_VARIABLE),
@@ -68,11 +74,9 @@ public final class InheritedChangeDispatcher {
     variables.put(global(RELATED_ENTITY_ID_VARIABLE), entityId.toString());
     variables.put(global(TRIGGERING_EVENT_TYPE_VARIABLE), EventType.ENTITY_UPDATED.value());
     variables.put(global(INHERITED_CHANGE_VARIABLE), change.toVariable());
-    if (author.updatedBy() != null) {
-      variables.put(global(UPDATED_BY_VARIABLE), author.updatedBy());
-    }
-    if (author.triggeringBot() != null) {
-      variables.put(global(CHANGED_BY_BOT_VARIABLE), author.triggeringBot());
+    variables.put(global(UPDATED_BY_VARIABLE), WorkflowEventConsumer.GOVERNANCE_BOT);
+    if (triggeringBot != null) {
+      variables.put(global(CHANGED_BY_BOT_VARIABLE), triggeringBot);
     }
     return variables;
   }

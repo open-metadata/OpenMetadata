@@ -33,6 +33,7 @@ import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.slf4j.Logger;
@@ -100,11 +101,12 @@ public class FilterEntityImpl implements JavaDelegate {
     } else {
       passesFilter =
           passesExcludedFilter(
-              entityLinkStr,
-              TriggeringEvent.from(varHandler),
-              excludedFilter,
-              includeFields,
-              filterLogic);
+                  entityLinkStr,
+                  TriggeringEvent.from(varHandler),
+                  excludedFilter,
+                  includeFields,
+                  filterLogic)
+              && !leavesDecided(execution, varHandler, entityLinkStr);
     }
 
     // Duplicate-instance supersede is intentionally NOT done here. Deciding "the new event
@@ -117,6 +119,17 @@ public class FilterEntityImpl implements JavaDelegate {
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
+  }
+
+  // A run a parent's change started leaves an asset whose review ended to the workflow that decided
+  // it (InheritedChange#leavesDecided); any other run is judged by its change alone.
+  private boolean leavesDecided(
+      DelegateExecution execution, WorkflowVariableHandler varHandler, String entityLinkStr) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
+        && InheritedChange.leavesDecided(
+            Entity.getEntityByName(
+                Entity.WORKFLOW_DEFINITION, mainWorkflowName(execution), "", Include.NON_DELETED),
+            Entity.getEntity(MessageParser.EntityLink.parse(entityLinkStr), "*", Include.ALL));
   }
 
   // A suspended workflow starts no new run; the runs it already started keep going
