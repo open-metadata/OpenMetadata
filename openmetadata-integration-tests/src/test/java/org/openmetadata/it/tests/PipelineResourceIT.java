@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -443,6 +444,56 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     // Should not be able to get after hard delete
     assertThrows(Exception.class, () -> getEntity(pipeline.getId().toString()));
     assertThrows(Exception.class, () -> getEntityIncludeDeleted(pipeline.getId().toString()));
+  }
+
+  @Test
+  void test_hardDeletedPipelineLeavesNoRunsForItsNamesake(TestNamespace ns) throws Exception {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline = createPipelineWithRun(service, ns.prefix("pipeline_runs_hard_delete"));
+
+    hardDeleteEntity(pipeline.getId().toString());
+
+    assertEquals(0, countRuns(createPipelineNamed(service, pipeline.getName())));
+  }
+
+  @Test
+  void test_hardDeletedServiceLeavesNoRunsForItsPipelinesNamesakes(TestNamespace ns)
+      throws Exception {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline = createPipelineWithRun(service, ns.prefix("pipeline_runs_service_delete"));
+
+    SdkClients.adminClient()
+        .pipelineServices()
+        .delete(service.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    PipelineService namesake = PipelineServiceTestFactory.createAirflow(ns, service.getName());
+    assertEquals(0, countRuns(createPipelineNamed(namesake, pipeline.getName())));
+  }
+
+  private Pipeline createPipelineWithRun(PipelineService service, String name) throws Exception {
+    Pipeline pipeline = createPipelineNamed(service, name);
+    SdkClients.adminClient()
+        .pipelines()
+        .addPipelineStatus(
+            pipeline.getFullyQualifiedName(),
+            new PipelineStatus()
+                .withExecutionStatus(StatusType.Successful)
+                .withTimestamp(System.currentTimeMillis() - 60_000));
+    assertEquals(1, countRuns(pipeline));
+    return pipeline;
+  }
+
+  private Pipeline createPipelineNamed(PipelineService service, String name) {
+    return createEntity(
+        new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
+  }
+
+  private static int countRuns(Pipeline pipeline) throws Exception {
+    return SdkClients.adminClient()
+        .pipelines()
+        .listPipelineStatuses(pipeline.getFullyQualifiedName(), 0L, System.currentTimeMillis())
+        .getData()
+        .size();
   }
 
   @Test

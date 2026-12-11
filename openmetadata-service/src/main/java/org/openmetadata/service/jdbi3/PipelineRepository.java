@@ -753,6 +753,9 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
             pipeline.getId(),
             LineageDetails.Source.PIPELINE_LINEAGE.value(),
             Relationship.UPSTREAM.ordinal());
+    daoCollection
+        .entityExtensionTimeSeriesDao()
+        .delete(pipeline.getFullyQualifiedName(), PIPELINE_STATUS_EXTENSION);
   }
 
   @Override
