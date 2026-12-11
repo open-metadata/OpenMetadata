@@ -162,15 +162,26 @@ def test_direct_sql_builder_keeps_configured_arguments_on_success_and_failure(mo
     assert settings.connectionArguments.root == {"nested": {"original": True}}
 
 
-def test_presto_preserves_requests_options_and_explicit_false(monkeypatch):
+@pytest.mark.parametrize(
+    ("verify", "expected"),
+    [
+        ("/etc/ssl/presto-ca.pem", {"timeout": 30, "verify": "/etc/ssl/presto-ca.pem"}),
+        # An empty value would make requests skip certificate checks, so it must not be forwarded.
+        ("", {"timeout": 30}),
+        (None, {"timeout": 30}),
+    ],
+)
+def test_presto_merges_requests_options_and_never_forwards_empty_verify(monkeypatch, verify, expected):
+    from types import SimpleNamespace
+
     from metadata.ingestion.source.database.presto import connection as module
 
     settings = module.PrestoConnectionConfig(
-        hostPort="presto.example:8080", username="user", connectionArguments={"requests_kwargs": {"timeout": 30}}
+        hostPort="presto.example:8080",
+        username="user",
+        verify=verify,
+        connectionArguments={"requests_kwargs": {"timeout": 30}},
     )
-    settings = settings.model_copy(update={"verify": False})
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         module,
         "create_generic_db_connection",
@@ -179,7 +190,7 @@ def test_presto_preserves_requests_options_and_explicit_false(monkeypatch):
         ),
     )
     built = module.PrestoConnection(settings).client
-    assert built.connectionArguments.root["requests_kwargs"] == {"timeout": 30, "verify": False}
+    assert built.connectionArguments.root["requests_kwargs"] == expected
     assert settings.connectionArguments.root == {"requests_kwargs": {"timeout": 30}}
 
 

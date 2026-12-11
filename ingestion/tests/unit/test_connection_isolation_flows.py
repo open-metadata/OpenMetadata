@@ -520,3 +520,41 @@ def test_sampler_preserves_explicit_protocol_with_top_level_sasl_credentials():
     assert actual["security.protocol"] == "SASL_SSL"
     assert actual["enable.ssl.certificate.verification"] is False
     assert actual["sasl.username"] == "user"
+
+
+@pytest.mark.parametrize("has_dispose", [False, True])
+def test_query_parser_close_tolerates_non_sqlalchemy_engine(has_dispose):
+    """Sources built with get_engine=False may keep a REST or S3 client as ``engine``."""
+    from metadata.ingestion.source.database.query_parser_source import QueryParserSource
+
+    class Probe(QueryParserSource):
+        def get_table_query(self):
+            yield from ()
+
+        def prepare(self):
+            pass
+
+        def _iter(self):
+            yield from ()
+
+        @classmethod
+        def create(cls, config_dict, metadata, pipeline_name=None):
+            raise NotImplementedError
+
+    class Client:
+        disposed = False
+
+    client = Client()
+    if has_dispose:
+        client.dispose = lambda: setattr(client, "disposed", True)
+
+    data = source("server:5432").model_dump()
+    data["sourceConfig"] = {"config": {"type": "DatabaseUsage"}}
+    probe = Probe(Source.model_validate(data), None, get_engine=False)
+    probe.engine = client
+
+    probe.close()
+
+    assert probe.engine is None
+    assert client.disposed is has_dispose
+    probe.close()

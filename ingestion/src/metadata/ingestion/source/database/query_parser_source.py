@@ -208,9 +208,11 @@ class QueryParserSource(Source, ABC):
 
     def close(self):
         try:
-            if self.engine is not None:
-                self.engine.dispose()
-                self.engine = None
+            # Sources built with get_engine=False may store a non-SQLAlchemy client here.
+            dispose = getattr(self.engine, "dispose", None)
+            self.engine = None
+            if callable(dispose):
+                dispose()
         finally:
             if self.ssl_manager:
                 self.ssl_manager.cleanup_temp_files()

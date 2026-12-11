@@ -60,7 +60,8 @@ class PrestoConnection(IsolatedConnection[PrestoConnectionConfig, Engine]):
         arguments.root = root
         if connection.protocol:
             root["protocol"] = connection.protocol
-        if connection.verify is not None:
+        # verify is a string; an empty value must not reach requests, which reads a falsy verify as "skip TLS checks".
+        if connection.verify:
             root.setdefault("requests_kwargs", {})["verify"] = connection.verify
         engine = create_generic_db_connection(
             connection=connection,
