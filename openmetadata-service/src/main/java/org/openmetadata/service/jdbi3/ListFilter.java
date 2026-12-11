@@ -434,22 +434,24 @@ public class ListFilter extends Filter<ListFilter> {
     String assigneeIds = queryParams.get("assigneeIds");
     if (assigneeIds != null) {
       return String.format(
-          "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+          "(id IN (SELECT %s FROM entity_relationship "
               + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
               + "AND entity_relationship.fromId IN (%s) "
               + "AND entity_relationship.relation = %d))",
-          assigneeIds, Relationship.ASSIGNED_TO.ordinal());
+          taskIdOperand("entity_relationship.toId"),
+          assigneeIds,
+          Relationship.ASSIGNED_TO.ordinal());
     }
 
     String assigneeId = queryParams.get("assigneeId");
     if (assigneeId != null) {
       queryParams.put("assigneeIdParam", assigneeId);
       return String.format(
-          "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+          "(id IN (SELECT %s FROM entity_relationship "
               + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
               + "AND entity_relationship.fromId = :assigneeIdParam "
               + "AND entity_relationship.relation = %d))",
-          Relationship.ASSIGNED_TO.ordinal());
+          taskIdOperand("entity_relationship.toId"), Relationship.ASSIGNED_TO.ordinal());
     }
 
     String assigneeFqn = queryParams.get("assignee");
@@ -464,18 +466,20 @@ public class ListFilter extends Filter<ListFilter> {
             .collect(Collectors.joining(","));
     String inCondition = buildIndexedBindParams("assigneeFqnHash", hashCsv);
     return String.format(
-        "(id IN (SELECT er.toId FROM entity_relationship er "
+        "(id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN user_entity u ON er.fromId = u.id "
             + "WHERE er.fromEntity = 'user' "
             + "AND u.nameHash IN (%s) "
             + "AND er.relation = %d) "
-            + "OR id IN (SELECT er.toId FROM entity_relationship er "
+            + "OR id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN team_entity t ON er.fromId = t.id "
             + "WHERE er.fromEntity = 'team' "
             + "AND t.nameHash IN (%s) "
             + "AND er.relation = %d))",
+        taskIdOperand("er.toId"),
         inCondition,
         Relationship.ASSIGNED_TO.ordinal(),
+        taskIdOperand("er.toId"),
         inCondition,
         Relationship.ASSIGNED_TO.ordinal());
   }
@@ -491,11 +495,12 @@ public class ListFilter extends Filter<ListFilter> {
       return "";
     }
     return String.format(
-        "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+        "(id IN (SELECT %s FROM entity_relationship "
             + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
             + "AND entity_relationship.fromId IN (%s) "
             + "AND entity_relationship.toEntity = 'task' "
             + "AND entity_relationship.relation IN (%d, %d)))",
+        taskIdOperand("entity_relationship.toId"),
         buildIndexedBindParams("reviewerOrAssigneeId", ids),
         Relationship.ASSIGNED_TO.ordinal(),
         Relationship.REVIEWS.ordinal());
@@ -561,9 +566,10 @@ public class ListFilter extends Filter<ListFilter> {
     return nullOrEmpty(ids)
         ? ""
         : String.format(
-            "%s IN (SELECT toId FROM entity_relationship WHERE toEntity = '%s' "
+            "%s IN (SELECT %s FROM entity_relationship WHERE toEntity = '%s' "
                 + "AND relation = %d AND deleted = FALSE AND fromId IN (%s))",
             qualifyColumn(tableName, "id"),
+            taskIdOperand("toId"),
             Entity.TASK,
             Relationship.MENTIONED_IN.ordinal(),
             buildIndexedBindParams("aboutEntityId", ids));
@@ -573,9 +579,12 @@ public class ListFilter extends Filter<ListFilter> {
     return nullOrEmpty(queryParams.get("aboutEntityType"))
         ? ""
         : String.format(
-            "%s IN (SELECT toId FROM entity_relationship WHERE fromEntity = :aboutEntityType "
+            "%s IN (SELECT %s FROM entity_relationship WHERE fromEntity = :aboutEntityType "
                 + "AND toEntity = '%s' AND relation = %d AND deleted = FALSE)",
-            qualifyColumn(tableName, "id"), Entity.TASK, Relationship.MENTIONED_IN.ordinal());
+            qualifyColumn(tableName, "id"),
+            taskIdOperand("toId"),
+            Entity.TASK,
+            Relationship.MENTIONED_IN.ordinal());
   }
 
   /**
@@ -596,11 +605,11 @@ public class ListFilter extends Filter<ListFilter> {
     // as three FQN segments and match nothing.
     queryParams.put("mentionedUserHash", hashUserName(mentionedUser));
     return String.format(
-        "(id IN (SELECT fr.toFQN FROM field_relationship fr "
+        "(id IN (SELECT %s FROM field_relationship fr "
             + "WHERE fr.fromFQNHash = :mentionedUserHash "
             + "AND fr.toType = '%s' "
             + "AND fr.relation = %d))",
-        Entity.TASK, Relationship.MENTIONED_IN.ordinal());
+        taskIdOperand("fr.toFQN"), Entity.TASK, Relationship.MENTIONED_IN.ordinal());
   }
 
   /**
@@ -627,12 +636,12 @@ public class ListFilter extends Filter<ListFilter> {
             .collect(Collectors.joining(","));
     String inCondition = buildIndexedBindParams("createdByFqnHash", hashCsv);
     return String.format(
-        "(id IN (SELECT er.toId FROM entity_relationship er "
+        "(id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN user_entity u ON er.fromId = u.id "
             + "WHERE er.fromEntity = 'user' "
             + "AND u.nameHash IN (%s) "
             + "AND er.relation = %d))",
-        inCondition, Relationship.CREATED.ordinal());
+        taskIdOperand("er.toId"), inCondition, Relationship.CREATED.ordinal());
   }
 
   /**
@@ -1429,14 +1438,17 @@ public class ListFilter extends Filter<ListFilter> {
     }
 
     return String.format(
-        "(id IN (SELECT taskRel.toId FROM entity_relationship taskRel "
+        "(id IN (SELECT %s FROM entity_relationship taskRel "
             + "INNER JOIN entity_relationship ownerRel ON ownerRel.toId = taskRel.fromId "
             + "WHERE taskRel.toEntity = 'task' "
             + "AND taskRel.relation = %d "
             + "AND ownerRel.fromEntity IN ('user','team') "
             + "AND ownerRel.relation = %d "
             + "AND ownerRel.fromId IN (%s)))",
-        Relationship.MENTIONED_IN.ordinal(), Relationship.OWNS.ordinal(), ownedByIds);
+        taskIdOperand("taskRel.toId"),
+        Relationship.MENTIONED_IN.ordinal(),
+        Relationship.OWNS.ordinal(),
+        ownedByIds);
   }
 
   /**
@@ -1458,24 +1470,29 @@ public class ListFilter extends Filter<ListFilter> {
     if (visibleAssigneeIds != null) {
       conditions.add(
           String.format(
-              "id IN (SELECT entity_relationship.toId FROM entity_relationship "
+              "id IN (SELECT %s FROM entity_relationship "
                   + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
                   + "AND entity_relationship.fromId IN (%s) "
                   + "AND entity_relationship.relation = %d)",
-              visibleAssigneeIds, Relationship.ASSIGNED_TO.ordinal()));
+              taskIdOperand("entity_relationship.toId"),
+              visibleAssigneeIds,
+              Relationship.ASSIGNED_TO.ordinal()));
     }
 
     if (visibleOwnedByIds != null) {
       conditions.add(
           String.format(
-              "id IN (SELECT taskRel.toId FROM entity_relationship taskRel "
+              "id IN (SELECT %s FROM entity_relationship taskRel "
                   + "INNER JOIN entity_relationship ownerRel ON ownerRel.toId = taskRel.fromId "
                   + "WHERE taskRel.toEntity = 'task' "
                   + "AND taskRel.relation = %d "
                   + "AND ownerRel.fromEntity IN ('user','team') "
                   + "AND ownerRel.relation = %d "
                   + "AND ownerRel.fromId IN (%s))",
-              Relationship.MENTIONED_IN.ordinal(), Relationship.OWNS.ordinal(), visibleOwnedByIds));
+              taskIdOperand("taskRel.toId"),
+              Relationship.MENTIONED_IN.ordinal(),
+              Relationship.OWNS.ordinal(),
+              visibleOwnedByIds));
     }
 
     return "(" + String.join(" OR ", conditions) + ")";
@@ -2168,6 +2185,14 @@ public class ListFilter extends Filter<ListFilter> {
     return clauses.size() == 1 ? clauses.get(0) : "(" + String.join(" OR ", clauses) + ")";
   }
 
+  // task_entity.id uses the MySQL 8 collation, while relationship IDs can inherit
+  // the database default from an earlier release. Keep the indexed task ID bare.
+  private static String taskIdOperand(String expression) {
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? "CONVERT(" + expression + " USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+        : expression;
+  }
+
   private String getTaskWorkflowDefinitionCondition(String tableName) {
     final String fqn = queryParams.get("taskWorkflowDefinitionName");
     String condition = "";
@@ -2176,7 +2201,8 @@ public class ListFilter extends Filter<ListFilter> {
       final String json = qualifyColumn(tableName, "json");
       final String workflowId =
           Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
-              ? "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.workflowDefinitionId'))".formatted(json)
+              ? "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.workflowDefinitionId')) COLLATE utf8mb4_bin"
+                  .formatted(json)
               : json + "->>'workflowDefinitionId'";
       condition =
           workflowId

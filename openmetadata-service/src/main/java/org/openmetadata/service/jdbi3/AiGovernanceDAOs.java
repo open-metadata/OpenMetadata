@@ -222,8 +222,11 @@ public interface AiGovernanceDAOs {
   }
 
   interface AISkillDAO extends EntityDAO<AISkill> {
+    String TABLE = "ai_registry_skill_entity";
     String LIVE_PACKAGE =
-        " FROM entity_extension e JOIN ai_skill_entity s ON s.id = e.id "
+        " FROM entity_extension e JOIN "
+            + TABLE
+            + " s ON s.id = :id "
             + "WHERE e.id = :id AND e.extension = :extension AND s.deleted = FALSE";
 
     @SqlQuery("SELECT e.json" + LIVE_PACKAGE)
@@ -247,18 +250,30 @@ public interface AiGovernanceDAOs {
         @Bind("extension") String extension,
         @Bind("version") double version);
 
+    String LIVE_HASHES =
+        "SELECT s.id, s.fqnHash AS fqn_hash FROM entity_extension e JOIN "
+            + TABLE
+            + " s ON s.id = ";
+    String LIVE_CANDIDATES =
+        " WHERE e.id IN (<ids>) AND e.extension = :extension AND s.deleted = FALSE";
+
     @KeyColumn("id")
     @ValueColumn("fqn_hash")
-    @SqlQuery(
-        "SELECT s.id, s.fqnHash AS fqn_hash FROM ai_skill_entity s "
-            + "JOIN entity_extension e ON e.id = s.id AND e.extension = :extension "
-            + "WHERE s.id IN (<ids>) AND s.deleted = FALSE")
+    @ConnectionAwareSqlQuery(
+        value =
+            LIVE_HASHES
+                + "CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+                + LIVE_CANDIDATES,
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value = LIVE_HASHES + "e.id" + LIVE_CANDIDATES,
+        connectionType = POSTGRES)
     Map<String, String> getLivePackageNameHashes(
         @BindList("ids") List<String> ids, @Bind("extension") String extension);
 
     @Override
     default String getTableName() {
-      return "ai_skill_entity";
+      return TABLE;
     }
 
     @Override
