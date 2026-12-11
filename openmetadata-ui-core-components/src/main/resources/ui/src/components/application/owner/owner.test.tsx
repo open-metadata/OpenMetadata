@@ -569,6 +569,22 @@ describe('Owner interactive={false} (read-only preview)', () => {
       }
     );
 
+    it("shows a focus ring on the owner's name link", () => {
+      render(
+        <Owner
+          interactive="links"
+          isCompactView={false}
+          owners={owners.slice(0, 1)}
+          showLabel={false}
+        />
+      );
+
+      expect(screen.getByTestId('owner-link')).toHaveClass(
+        'tw:focus-visible:outline-2',
+        'tw:outline-focus-ring'
+      );
+    });
+
     it('keeps +N a plain count', () => {
       render(
         <Owner

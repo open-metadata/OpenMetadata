@@ -136,7 +136,7 @@ export const OwnerChip = ({
             stay native. */}
         {href ? (
           <AriaLink
-            className="tw:truncate tw:text-sm tw:text-primary tw:hover:underline"
+            className="tw:truncate tw:rounded-xs tw:text-sm tw:text-primary tw:outline-focus-ring tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2"
             data-testid="owner-link"
             href={href}>
             {nameNode}
