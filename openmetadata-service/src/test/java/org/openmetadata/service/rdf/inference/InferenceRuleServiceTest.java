@@ -112,6 +112,7 @@ class InferenceRuleServiceTest {
 
     assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
     assertEquals(1, store.tripleCount(graph(COPY_A_TO_B)));
+    assertFalse(service.get(COPY_B_TO_C).getDirty());
   }
 
   @Test
