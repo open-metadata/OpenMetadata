@@ -20,6 +20,10 @@ and Collate.
 Retire the `/v1/rdf/rules` API, including list, get, upsert, delete, validate, and materialize.
 Remove its SDK and UI clients, the rule runner, and the bundled rule definitions.
 
+Provider refresh scheduling, on-demand triggers, and ownership of the RDF maintenance
+exclusion are deferred to the provider integration. Each future refresh must hold that
+exclusion from submission until the job ends.
+
 ## Consequences
 
 The upgrade preserves stored rule records, inferred facts, and historical run records. The

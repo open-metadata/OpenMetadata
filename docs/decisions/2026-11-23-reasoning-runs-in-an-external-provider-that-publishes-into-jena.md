@@ -20,6 +20,12 @@ ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api retires the scheduled
 rule metadata and inferred graphs for historical reads, and the materialized inference
 setting controls SPARQL access to those graphs on Fuseki.
 
+This amendment supersedes the original assignments to `RdfInferenceApp` in the
+freshness and compaction clauses below. It also supersedes the decision to retain
+the rule CRUD API and validator and to deprecate the materialized inference setting. The
+retirement record defines the exclusion required for future refreshes and leaves
+refresh scheduling and lock ownership to the provider integration.
+
 ## Context
 
 The [Fuseki-native reasoning plan](../plans/2026-10-07-fuseki-native-reasoning.md) put all

@@ -227,16 +227,12 @@ older server's blue/green promotion also switches datasets without assigning a n
 Avoid blue/green rebuilds until every server runs 2.1.0. Saved inference results can remain stale
 after a rolling upgrade.
 
-The planned 2.2 reasoning provider publishes derived facts into Fuseki
+The planned reasoning provider publishes derived facts into Fuseki
 (ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena).
-OpenMetadata readiness reports `DISABLED` until a distribution supplies a provider.
-The provider handles full recomputes, daily by default and on demand. The planned triggers are
-an admin "refresh now", ontology activation, and a blue/green promotion. Full recomputes can leave
-answers up
-to one schedule interval old. Every answer carries `computedAt`, and `ReasoningFreshness` labels
-it `CURRENT` or `STALE` by comparing the live-write watermark the refresh captured with the
-current one. A refresh after the last older server stops is still the way to make results
-current after a rolling upgrade.
+OpenMetadata 2.2.0 retires scheduled and on-demand inference refreshes. The provider
+integration will define refresh triggers and which component holds the RDF maintenance
+exclusion. Each future refresh must hold that exclusion from submission until the job ends
+(ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api).
 
 ## Write throughput
 
@@ -551,8 +547,9 @@ writes to the serving dataset first, on every server. Queued live writes wait in
 applied once the pause ends; waiting does not count as a failed delivery attempt and does not mark
 the projection degraded. Other writes wait for the pause for up to `RDF_REQUEST_TIMEOUT_MS`, then
 get HTTP 503 with `Retry-After`. A write that times out while Fuseki compacts, whoever started the
-compaction, is retried the same way. Maintenance never overlaps a reindex or an inference run, and a
-server's first check runs five minutes after it starts.
+compaction, is retried the same way. Compaction holds both the reindex lock and the legacy
+inference lock. The legacy lock lets compaction defer to a materialization run on an older
+server during a rolling upgrade. A server's first check runs five minutes after it starts.
 `RDF_MAINTENANCE_MAX_DURATION_MINUTES` bounds how long a compaction, or the clear that starts a
 recreate run, may hold that pause. Both run under this budget rather than the per-request timeout:
 Fuseki cannot cancel a `CLEAR`, so a shorter budget would only abandon a clear that still completes.
